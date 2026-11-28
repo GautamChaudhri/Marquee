@@ -183,6 +183,35 @@ test('the confirmation sits on the Evaluation popup, and Escape closes only it',
 	expect(await receivedBodies('/api/taste/evaluations')).toEqual([]);
 });
 
+test('while the confirmation is busy, Escape closes neither it nor the popup under it', async ({
+	page
+}) => {
+	await resetBackend();
+	// Hold the browser's request to queue the evaluation, so the confirmation stays busy.
+	let release: () => void = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/taste/evaluations', async (route) => {
+		if (route.request().method() !== 'POST') return route.continue();
+		await held;
+		await route.continue();
+	});
+	await page.goto('/taste');
+	await page.getByTestId('card-top-pick').click();
+	const popup = page.getByTestId('evaluation-dialog');
+	await popup.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
+	const confirm = page.getByRole('dialog', { name: 'Run a blind evaluation?' });
+	await confirm.getByRole('button', { name: 'Run it' }).click();
+	await expect(confirm).toContainText('Working…');
+	await page.keyboard.press('Escape');
+	await expect(confirm).toBeVisible();
+	await expect(popup).toBeVisible();
+	release();
+	await expect(confirm).toHaveCount(0);
+	await expect(popup).toBeVisible();
+	await expect(popup.getByTestId('evaluation-progress')).toContainText('Evaluation 1 is running');
+	expect(await receivedBodies('/api/taste/evaluations')).toEqual([{}]);
+});
+
 test('an evaluation in progress shows its progress and its results so far', async ({ page }) => {
 	await resetBackend({ evaluations: 'running' });
 	await page.goto('/taste');

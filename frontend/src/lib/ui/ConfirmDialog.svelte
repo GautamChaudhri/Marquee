@@ -29,13 +29,13 @@
 		children?: Snippet;
 	} = $props();
 
-	// Heard in the capture phase and marked as handled, so a popup this confirmation sits on
-	// (lib/ui/Modal.svelte) leaves its own Escape alone and stays open.
+	// Heard in the capture phase and marked as handled while open, busy or not, so a popup this
+	// confirmation sits on (lib/ui/Modal.svelte) leaves its own Escape alone and stays open.
+	// It cancels only when not busy.
 	function onKey(e: KeyboardEvent) {
-		if (open && e.key === 'Escape' && !busy) {
-			e.preventDefault();
-			onCancel();
-		}
+		if (!open || e.key !== 'Escape') return;
+		e.preventDefault();
+		if (!busy) onCancel();
 	}
 </script>
 
