@@ -17,7 +17,7 @@ Marquee works on movies managed by Radarr, and it needs an NVIDIA GPU.
 > rebuilt from your feedback. Nothing is written to your library unless you ask for it or turn
 > on `DEPLOY_POLICY`, and your own choice always beats the policy's. A web interface shows
 > the library, each movie's latest run and poster history, and the job queue; its review page
-> answers a run (keep the pick, use another, rank the designs with a hate pile, or refuse them
+> answers a run (keep the top pick, use another, rank the designs with a hate pile, or refuse them
 > all, then undo it), its taste page shows the profile, the agreement, and the exemplars, and
 > its system page shows how the installation is set. A learned correction to the score turns
 > on once there is enough feedback. All of it runs as a Docker Compose stack that dumps its
@@ -455,7 +455,8 @@ movies that share a title, `--no-wait` queues the run and returns, and `--json` 
 summary as JSON. It needs a running worker, unless `--no-wait` is given. Every run is
 recorded in the database with its candidates, and leaves a folder under `data/runs/`, named
 after the run (`00000042-die-hard`): the candidates it downloaded, the ranked posters,
-`pipeline.log`, and the run archive `pipeline_run.json`. `marquee runs list` and
+`pipeline.log`, the run archive `pipeline_run.json`, and `large/`, a copy up to 1500 px wide
+of each ranked poster for looking at one closely in the web app. `marquee runs list` and
 `marquee runs show <id>` show them, and `marquee runs batch --scope never-run|no-poster|all`
 queues runs of many movies at once (`--limit N` caps it). A movie can be run when Radarr has
 its file and the sync has fetched its TMDB details.
@@ -487,7 +488,7 @@ deploy policy deployed first, and `marquee review show <run>` shows a run's rank
 with their ids. Each act of feedback goes to a movie's latest run and is recorded once, with
 a copy of everything you were shown:
 
-- `review approve <run>`: you keep the pick. It becomes the movie's exemplar at weight 0.75,
+- `review approve <run>`: you keep the top pick. It becomes the movie's exemplar at weight 0.75,
   unless the movie already has one.
 - `review pick <run> --candidate <id>`: you choose another poster. It replaces the movie's
   exemplar at full weight.
@@ -569,7 +570,8 @@ jobs it was running. Only one worker runs at a time. `marquee jobs list`, `show`
 `marquee api` serves a small HTTP API: `/health/live` and `/health/ready` for probes, and,
 under `/api`, the movie list (`/api/movies`, with search, filters, sorting, and paging), one
 movie, and its poster; runs (`POST /api/movies/{id}/run`, `POST /api/runs/batch`,
-`/api/runs`, one run with its candidates, and each candidate's image), deploys
+`/api/runs`, one run with its candidates and what each ranked score is made of, and each
+candidate's image and large copy), deploys
 (`POST /api/runs/{id}/deploy`), the deployments and restoring one
 (`POST /api/deployments/{id}/restore`); review (`/api/review`, `POST` and `GET`
 `/api/runs/{id}/feedback`, `/api/feedback`, `POST /api/feedback/{id}/revoke`) and taste
@@ -629,7 +631,7 @@ waiting is in the navigation), **Taste** (the profile, the agreement, the residu
 evaluation with a button that runs one and a page of every poster's result, recent feedback,
 and the exemplars), **Activity** (the job queue), and **System** (what the installation is and how it
 is set, read-only). On a run's review page each card is one design, its variants folded
-under it; keep the pick, use another design, put them in your order with a hate pile (with
+under it; keep the top pick, use another design, put them in your order with a hate pile (with
 the buttons on each card, or by dragging), or refuse them all. "Write the chosen poster to
 the movie's folder" is on by default; the page asks first before anything replaces your own
 poster, and Undo takes an answer back without touching the folder (put the poster back from

@@ -33,17 +33,67 @@ for (const width of [390, 1440]) {
 		await page.goto('/review');
 		await expect(page.getByTestId('review-row').first()).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
+		const queueColumns = await page
+			.getByTestId('review-queue')
+			.evaluate((list) => getComputedStyle(list).gridTemplateColumns.split(' ').length);
+		expect(queueColumns).toBe(width < 500 ? 1 : 2);
+		await page.getByRole('button', { name: 'Gallery' }).click();
+		await expect(page.getByTestId('review-tile').first()).toBeVisible();
+		expect(await overflowsSideways(page)).toBe(false);
+		const galleryColumns = await page
+			.getByTestId('review-gallery')
+			.evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length);
+		expect(galleryColumns).toBeGreaterThanOrEqual(width < 500 ? 2 : 6);
+		await page.getByRole('button', { name: 'List' }).click();
 
 		await page.goto('/review/12');
 		await expect(page.getByTestId('review-card').first()).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Keep the pick' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Keep the top pick' })).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 		const cardColumns = await page
 			.getByTestId('order-list')
 			.evaluate((zone) => getComputedStyle(zone).gridTemplateColumns.split(' ').length);
 		expect(cardColumns).toBeGreaterThanOrEqual(width < 500 ? 2 : 6);
+		// A design's popup and the large view both stay inside the window.
+		await page.getByTestId('review-card').first().getByTestId('open-design').click();
+		const dialog = page.getByTestId('design-dialog');
+		await expect(dialog.getByTestId('use-this-one')).toBeVisible();
+		expect(await overflowsSideways(page)).toBe(false);
+		const panel = (await dialog.boundingBox())!;
+		expect(panel.x).toBeGreaterThanOrEqual(0);
+		expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+		expect(panel.y + panel.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+		// Nothing in the popup is squeezed over anything else: the score details begin where
+		// the posters end (below them on a phone, beside them on a desk).
+		const variants = (await dialog.getByTestId('variants').boundingBox())!;
+		const selected = (await dialog.getByTestId('selected-poster').boundingBox())!;
+		const scores = (await dialog.getByTestId('design-scores').boundingBox())!;
+		if (width < 500) {
+			expect(selected.y + selected.height).toBeLessThanOrEqual(variants.y);
+			expect(scores.y).toBeGreaterThanOrEqual(variants.y + variants.height);
+		} else {
+			expect(selected.x + selected.width).toBeLessThanOrEqual(variants.x);
+			expect(scores.x + scores.width).toBeLessThanOrEqual(variants.x);
+			expect(scores.y).toBeGreaterThanOrEqual(selected.y + selected.height);
+		}
+		await dialog.getByRole('button', { name: 'Look closer at variant 1', exact: true }).click();
+		// The large copy (1000 by 1500 px) is whole, in a poster's shape, inside the window.
+		const picture = page.getByTestId('lightbox-image');
+		await expect(picture).toHaveJSProperty('naturalHeight', 1500);
+		await page
+			.getByTestId('lightbox')
+			.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+		const large = (await picture.boundingBox())!;
+		expect(large.x).toBeGreaterThanOrEqual(0);
+		expect(large.x + large.width).toBeLessThanOrEqual(width);
+		expect(large.y).toBeGreaterThanOrEqual(0);
+		expect(large.y + large.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+		expect(large.width / large.height).toBeCloseTo(2 / 3, 1);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
 		await page.getByTestId('deploy-checkbox').uncheck();
-		await page.getByRole('button', { name: 'Keep the pick' }).click();
+		await page.getByRole('button', { name: 'Keep the top pick' }).click();
 		await expect(page.getByTestId('answer-result')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 

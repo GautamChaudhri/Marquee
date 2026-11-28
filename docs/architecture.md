@@ -395,6 +395,13 @@ and keeps the database work around the GPU child's:
    run is recorded as ranked by `residual` (with the training's id) only when every ranked
    candidate's contributions in the archive carry the residual's; the engine can fall back part
    way through a run, and then the run says `weighted`.
+5. A run of the product loop (never a masked one) then fetches a large copy of each ranked
+   candidate for the web app (`artwork/large.py`): TMDB's original-size file, scaled down to
+   at most 1500 px wide and never enlarged, kept as `large/<TMDB file stem>.jpg` in the run's
+   folder. The engine never reads them and nothing is ranked with them; a deploy still fetches
+   its own original and writes those bytes untouched. It is best effort: the run is complete
+   before it starts, four files are fetched at a time for at most three minutes, and a poster
+   TMDB will not send is logged and left out. A run made before this step existed has none.
 
 A cancel that was asked for marks the run cancelled and removes its folder; a stopping worker
 puts the job back instead, and its next attempt starts the run over. A failure marks it failed
@@ -873,12 +880,13 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run |
 | `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
-| `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it |
+| `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image` | yes | the 500 px file the run downloaded, confined to the runs directory and checked against its recorded hash (the ETag) |
+| `GET /api/runs/{id}/candidates/{candidate_id}/image/large` | yes | the large copy the run kept of a ranked candidate (a JPEG up to 1500 px wide), confined to the run folder's `large` folder; 404 when the run kept none |
 | `POST /api/runs/{id}/deploy` | yes | `{"candidate_id": N}` optional (the pick by default): queues the owner's deploy, 202; 200 with the job when the same request is the movie's newest write and still queued; 409 when the candidate cannot be deployed |
 | `GET /api/deployments` | yes | one page of deployments, newest first, with a `movie_id` filter |
 | `POST /api/deployments/{id}/restore` | yes | queues a restore of any deployment, 202; 200 with the job when the same request is the movie's newest write and still queued |
-| `GET /api/review` | yes | movies whose latest completed run has no feedback that stands, policy deploys first, each with the movie's `poster` (as a movie item has it) and `pick_image_url`, the pick's 500 px file when it was downloaded |
+| `GET /api/review` | yes | movies whose latest completed run has no feedback that stands, policy deploys first, each with `ranked` and `designs` (how many posters the run ranked and how many designs they make), the movie's `poster` (as a movie item has it) and `pick_image_url`, the pick's 500 px file when it was downloaded |
 | `POST /api/runs/{id}/feedback` | yes | `{"action", "candidate_id", "order", "hated", "shown", "deploy" (default true), "idempotency_key" (required)}`: 201 with the event, the exemplar changes, and the job ids; 200 with the same body when the key was used before; 404 for an unknown run or candidate; 409 with the reason when refused; 422 for a malformed body |
 | `GET /api/runs/{id}/feedback` | yes | the run's events and the revokes of them |
 | `GET /api/feedback` | yes | every act of feedback, revokes included, newest first and paged, with an optional `movie_id`; each with its movie's title and year, how many candidates were shown (not the copy itself), and `revoked_by` |
@@ -1003,7 +1011,7 @@ it sends one.
 |---|---|---|
 | `/` Library | the grid of movies with a file, width-320 thumbnails with their `version`, title and year, a mark for no poster and for Marquee's poster; search, filters (poster, whose, runs), and sort, kept in the address; more load as the owner scrolls | Sync now (`POST /api/sync`), then follows the job |
 | `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first | Run (`POST /api/movies/{id}/run`, then follows the job and shows the new run); put back what was there before a deployment, behind a confirmation |
-| `/review` | the runs waiting for an answer: the movie's poster now and the pick, title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the pick | opens a run's review |
+| `/review` | the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (each design's best-ranked variant, as the review page groups them, read from `GET /api/runs/{id}`; the pick alone until that answers): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title a quiet line in two tints, `6 groups · 9 posters`: the designs the run's ranked posters make (`designs`) and the posters it ranked | opens a run's review from its title, any poster, the Review button, or a gallery tile |
 | `/review/[runId]` | the movie, its poster now and whose it is, the run's line, the run's earlier answers (newest first), and the rank panel | the four answers, Undo, Next (below) |
 | `/taste` | the active profile, the exemplars by state and whether a rebuild is due, agreement over blind reviews (a percentage from 10; the others apart), the residual (in use or not and why, in one plain sentence that says each fact once and never shows an engine identifier, held-out accuracy before and after, the features it leans on, the last training, what is missing), the blind evaluation (the latest headline in a sentence, the one before, and one running with its progress), recent feedback, and a paged grid of exemplars filtered by polarity and state, each saying what ended it | Rebuild now (followed to its end); Run a blind evaluation, behind a confirmation that says how long it takes and that it changes nothing in the library (followed to its end); Undo on a recent answer |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
@@ -1018,19 +1026,54 @@ page. A movie's page links its latest run to its review when that run completed.
 
 **The rank panel** (`src/lib/features/review/`). One card is one design: a run's ranked
 candidates are grouped by design stack (`3B` is stack 3, variant B), and a card shows the
-stack's best-ranked variant until the owner opens the stack and makes another variant the
-one it shows. An answer names one candidate per card, the variant the card shows; the old app
-sent every variant of a stack, and eight near-identical negatives teach less than eight
-different ones. A card whose candidate was never downloaded says it cannot be chosen or hated.
-The cards stand in the owner's order, with a hate pile below; every card has buttons (move up,
-move down, hate, and in the pile bring back), and dragging a card by its handle, with the
-pointer, by touch, or from the keyboard, does the same. A line says whether the order differs
-from the engine's. The four answers, each `POST /api/runs/{id}/feedback`:
+stack's best-ranked variant until the owner selects another in the design's popup. An answer
+names one candidate per card, the variant the card shows; the old app sent every variant of a
+stack, and eight near-identical negatives teach less than eight different ones. The cards
+stand in the owner's order, with a hate pile below, and every card has the same four rows, so
+every card is the same height: the poster, the design's place in the order (`#1`, `#2`, with
+no gaps) beside its score, the score as a bar, and the buttons (move up, move down, hate, and
+in the pile bring back). On the poster a yellow dot at the top right counts the variants of a
+design that has more than one, the top pick is tagged "Top pick" at the top left, and a handle at the bottom
+right drags the card (with the pointer, by touch, or from the keyboard, which does what the
+buttons do). With a mouse the handle shows only while the pointer is on the
+poster (it fades in and out), as the popup's magnifiers do; on a touch screen they stay. A card has no magnifier; that is in the popup. A line says whether the order
+differs from the engine's.
+
+*The design popup.* A card's poster opens its design: on the left the selected variant,
+larger (the run's large copy when it kept one), with its own magnifier, the resolution of
+its file under it in faint type, and below that its
+score laid out part by part; on the right a gallery of the design's variants as small
+posters, numbered within the design (`#1` is its best), each with its score, its bar, and its
+own magnifier. A design with more variants than fit scrolls its gallery while the rest of the
+popup stays put, and the page behind a popup does not scroll (`lib/ui/Modal.svelte`). On a
+phone the selected poster comes first, then the variants, then the score, and the popup's
+body scrolls as one. A lone poster has no gallery: it stands on the left at the same size,
+with its score to its right. This is the
+one place a poster is chosen, for a design with many variants and for a lone poster alike:
+select one, then "Use this one", which sits in the same corner either way. Selecting a variant
+also makes it the one the card shows. The popup can hate the design or bring it back, and
+says when the selected poster was never downloaded and cannot be chosen or hated.
+
+*The score bar* (`score.ts`). The API's score parts are folded into four families, Taste
+(`knn_sim`, `dino_knn`, `taste_typicality`), Look (`aesthetic`, `title_colorfulness`,
+`sharpness`, `quality_artifacts`, `resolution`), Content (`face_area`, `text_residual`), and
+Source (`provenance`, `official_family`, `lang_match`), with one more for what a residual
+changed. A bar stacks one segment per family and is as long as the score, so a longer bar is a
+better score. The popup's breakdown names every part: how the poster did on it (a bar from 0
+to 1) and what it added to the score. A run whose archive is gone shows an empty bar.
+
+*The large view.* A magnifier shows one poster whole, as large as fits the window, with
+nothing else on screen: the run's large copy when it kept one (scaled down to fit, so it is
+sharp), else the 500 px file enlarged to the same size. The caption gives the resolution of
+the file on screen (`1500 × 2250 px`). The arrows, on screen and on the keyboard, step through the variants of
+its design. Escape closes one layer at a time.
+
+The four answers, each `POST /api/runs/{id}/feedback`:
 
 | Button | `action` | Body besides the key |
 |---|---|---|
-| Keep the pick | `approval` | `shown`, `deploy` |
-| Use this one (on any card) | `override` | `candidate_id`, `shown`, `deploy` |
+| Keep the top pick | `approval` | `shown`, `deploy` |
+| Use this one (in a design's popup) | `override` | `candidate_id`, `shown`, `deploy` |
 | Save this ranking | `rank` | `order` (the cards not hated, in the owner's order), `hated`, `shown`, `deploy` |
 | None of these | `reject` | `shown` (the API hates every shown one and keeps the best-ranked 8) |
 
@@ -1038,7 +1081,7 @@ from the engine's. The four answers, each `POST /api/runs/{id}/feedback`:
 order), at most 100. `deploy` comes from a checkbox, "Write the chosen poster to the movie's
 folder", on by default. Saving a ranking and refusing all ask first, saying which poster is
 written (or that none is) and that the hated designs become examples of what the owner does
-not want; keeping the pick and using another ask only when the deploy is on and the folder
+not want; keeping the top pick and using another ask only when the deploy is on and the folder
 holds the owner's own poster. Each answer gets its own idempotency key when the button is
 pressed, kept while that request is retried after a network failure (no answer, 502, 503,
 504) and replaced for the next answer; a 200 instead of a 201 means the key was used before,
@@ -1088,7 +1131,8 @@ data/
               container cuda-jit/, the CUDA driver's kernel cache (the image points the
               driver there, not Marquee)
   runs/       one folder per run, named <run id, 8 digits>-<title slug>: the candidates it
-              downloaded, ranked/ output, pipeline.log, and the run archive pipeline_run.json
+              downloaded, ranked/ output, pipeline.log, the run archive pipeline_run.json,
+              and large/: a copy up to 1500 px wide of each ranked poster, for the web app
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
               database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
               manual-... from `marquee db backup`, pre-restore-<UTC time>.dump from a restore)
