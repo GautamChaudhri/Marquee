@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
-from marquee.db.models import Artwork, Movie, PosterRun, RunCandidate
+from marquee.db.models import Artwork, Exemplar, Movie, PosterRun, RunCandidate
 
 NOW = datetime(2026, 11, 24, tzinfo=UTC)
 
@@ -26,6 +26,8 @@ ROUTES = [
     ("POST", "/api/taste/rebuild"),
     ("GET", "/api/taste/exemplars"),
     ("GET", "/api/taste/exemplars/1/image"),
+    ("GET", "/api/taste/exemplars?q=alien&source=seed"),
+    ("GET", "/api/taste/exemplars/1/image?width=160"),
 ]
 
 
@@ -624,3 +626,161 @@ async def test_an_evaluations_results_carry_the_images_to_show(
         await client.get("/api/taste/evaluations/999/results", headers=headers)
     ).status_code == 404
     assert str(data_dir) not in json.dumps(results)
+
+
+# ── Exemplar thumbnails, search, and source ──────────────────────────────
+
+
+def _picture(width: int, height: int) -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (30, 120, 200)).save(out, format="PNG")
+    return out.getvalue()
+
+
+async def _exemplar(
+    session: AsyncSession, data_dir: Path, title: str, data: bytes, n: int
+) -> Exemplar:
+    """A seed exemplar of a movie of its own, with its kept image in the store."""
+    movie = Movie(
+        radarr_id=100 + n,
+        title=title,
+        sort_title=title.lower(),
+        year=2000 + n,
+        radarr_path=f"/radarr/movies/{title}",
+        has_file=True,
+        is_present=True,
+        last_seen_at=NOW,
+    )
+    session.add(movie)
+    await session.flush()
+    sha = hashlib.sha256(data).hexdigest()
+    store = data_dir / "ml" / "exemplars"
+    store.mkdir(parents=True, exist_ok=True)
+    (store / f"{sha}.png").write_bytes(data)
+    row = Exemplar(
+        movie_id=movie.id,
+        polarity="positive",
+        weight=1.0,
+        source="seed",
+        state="active",
+        sha256=sha,
+        file_name=f"{sha}.png",
+        staged_name=f"{title} ({2000 + n}).png",
+    )
+    session.add(row)
+    await session.commit()
+    return row
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int]:
+    import io
+
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        assert image.format == "JPEG"
+        return image.size
+
+
+async def test_an_exemplar_thumbnail_is_made_once_kept_and_revalidated(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    original = _picture(500, 750)
+    row = await _exemplar(db_session, data_dir, "Heat", original, 1)
+    url = f"/api/taste/exemplars/{row.id}/image"
+
+    small = await client.get(url, headers=headers, params={"width": 160})
+    assert small.status_code == 200, small.text
+    assert small.headers["content-type"] == "image/jpeg"
+    assert _jpeg_size(small.content) == (160, 240)
+    assert small.headers["etag"] == f'"{row.sha256}-160"'
+    kept = data_dir / "cache" / "thumbs" / f"{row.sha256}-160.jpg"
+    assert kept.read_bytes() == small.content
+
+    # The second request is served from the cache: the kept image is not read again.
+    (data_dir / "ml" / "exemplars" / row.file_name).unlink()
+    again = await client.get(url, headers=headers, params={"width": 160})
+    assert again.status_code == 200 and again.content == small.content
+    unchanged = await client.get(
+        url, headers={**headers, "If-None-Match": f'"{row.sha256}-160"'}, params={"width": 160}
+    )
+    assert unchanged.status_code == 304 and unchanged.content == b""
+
+    # Without a width the route answers as it always did: the kept file, its hash the ETag.
+    (data_dir / "ml" / "exemplars" / row.file_name).write_bytes(original)
+    whole = await client.get(url, headers=headers)
+    assert whole.status_code == 200 and whole.content == original
+    assert whole.headers["content-type"] == "image/png"
+    assert whole.headers["etag"] == f'"{row.sha256}"'
+
+
+async def test_exemplar_thumbnail_refusals(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    narrow = await _exemplar(db_session, data_dir, "Moon", _picture(100, 150), 1)
+    served = await client.get(
+        f"/api/taste/exemplars/{narrow.id}/image", headers=headers, params={"width": 640}
+    )
+    assert _jpeg_size(served.content) == (100, 150)  # never enlarged
+
+    broken = await _exemplar(db_session, data_dir, "Alien", b"not an image at all", 2)
+    url = f"/api/taste/exemplars/{broken.id}/image"
+    assert (await client.get(url, headers=headers, params={"width": 500})).status_code == 422
+    refused = await client.get(url, headers=headers, params={"width": 320})
+    assert refused.status_code == 409
+    assert not (data_dir / "cache" / "thumbs" / f"{broken.sha256}-320.jpg").exists()
+    # The file itself is still served as it is: only a thumbnail needs it to decode.
+    assert (await client.get(url, headers=headers)).content == b"not an image at all"
+
+    (data_dir / "ml" / "exemplars" / narrow.file_name).write_bytes(b"changed")
+    changed = await client.get(
+        f"/api/taste/exemplars/{narrow.id}/image", headers=headers, params={"width": 320}
+    )
+    assert changed.status_code == 404
+    assert (await client.get(url, params={"width": 320})).status_code == 401
+
+
+async def test_exemplars_are_searched_by_title(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    for n, title in enumerate(["Alien", "Aliens", "100% Wolf", "Heat", "A_B"], start=1):
+        await _exemplar(db_session, data_dir, title, _picture(10, 15 + n), n)
+
+    async def titles(q: str) -> tuple[int, list[str]]:
+        found = (await client.get("/api/taste/exemplars", headers=headers, params={"q": q})).json()
+        return found["total"], sorted(item["title"] for item in found["items"])
+
+    assert await titles("alien") == (2, ["Alien", "Aliens"])
+    assert await titles("ALIENS") == (1, ["Aliens"])
+    assert await titles("nothing like it") == (0, [])
+    assert await titles("%") == (1, ["100% Wolf"])
+    assert await titles("_") == (1, ["A_B"])
+    too_long = await client.get("/api/taste/exemplars", headers=headers, params={"q": "x" * 101})
+    assert too_long.status_code == 422
+
+
+async def test_exemplars_are_filtered_by_source(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    ids = await _run(db_session, data_dir)
+    await client.post(
+        f"/api/runs/{ids['run']}/feedback",
+        headers=headers,
+        json={"action": "approval", "deploy": False, "idempotency_key": "s"},
+    )
+    await _exemplar(db_session, data_dir, "Heat", _picture(10, 15), 1)
+
+    async def sources(source: str) -> tuple[int, set[str]]:
+        found = (
+            await client.get("/api/taste/exemplars", headers=headers, params={"source": source})
+        ).json()
+        return found["total"], {item["source"] for item in found["items"]}
+
+    assert await sources("feedback") == (1, {"feedback"})
+    assert await sources("seed") == (1, {"seed"})
+    unknown = await client.get("/api/taste/exemplars", headers=headers, params={"source": "x"})
+    assert unknown.status_code == 422

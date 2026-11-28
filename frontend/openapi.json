@@ -2295,6 +2295,47 @@
             }
           },
           {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "seed",
+                    "feedback"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only exemplars from the library seed, or from feedback",
+              "title": "Source"
+            },
+            "description": "Only exemplars from the library seed, or from feedback"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Case-insensitive search in the movie's title",
+              "title": "Q"
+            },
+            "description": "Case-insensitive search in the movie's title"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -2350,7 +2391,7 @@
           "review"
         ],
         "summary": "Get Exemplar Image",
-        "description": "An exemplar's kept image, with its hash as the ETag.",
+        "description": "An exemplar's kept image, with its hash as the ETag, or a JPEG thumbnail of it.",
         "operationId": "get_exemplar_image_api_taste_exemplars__exemplar_id__image_get",
         "security": [
           {
@@ -2371,6 +2412,24 @@
             }
           },
           {
+            "name": "width",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ThumbnailWidth"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A thumbnail this wide (never enlarged); the kept image without",
+              "title": "Width"
+            },
+            "description": "A thumbnail this wide (never enlarged); the kept image without"
+          },
+          {
             "name": "if-none-match",
             "in": "header",
             "required": false,
@@ -2389,7 +2448,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The kept image",
+            "description": "The kept image, or a JPEG thumbnail of it",
             "content": {
               "image/jpeg": {},
               "image/png": {}
@@ -2400,6 +2459,9 @@
           },
           "404": {
             "description": "No such exemplar, or its image is gone or changed"
+          },
+          "409": {
+            "description": "A thumbnail was asked for and the kept image does not decode"
           },
           "422": {
             "description": "Validation Error",

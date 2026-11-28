@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import os
+from pathlib import PurePosixPath
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from fastapi.responses import Response as FileResponse
 from sqlalchemy import func, select
 
-from marquee.api.files import file_response
+from marquee.api.files import etag_matches, file_response
 from marquee.api.routes.jobs import job_item
 from marquee.api.schemas.evaluation import (
     EvaluationHeadline,
@@ -25,7 +28,7 @@ from marquee.api.schemas.evaluation import (
     Outcome,
 )
 from marquee.api.schemas.jobs import JobItem
-from marquee.api.schemas.library import Poster
+from marquee.api.schemas.library import Poster, ThumbnailWidth
 from marquee.api.schemas.taste import (
     EventItem,
     EventList,
@@ -46,10 +49,15 @@ from marquee.api.schemas.taste import (
     TasteStatus,
 )
 from marquee.api.sessions import Session
-from marquee.artwork import runs
+from marquee.artwork import runs, thumbnails
 from marquee.config import settings
-from marquee.db.models import Evaluation, Exemplar
-from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
+from marquee.db.models import Evaluation, Exemplar, Movie
+from marquee.fs.boundary import (
+    ClassifiedPath,
+    FilesystemBoundary,
+    FilesystemBoundaryError,
+    boundary_for_roots,
+)
 from marquee.jobs import review
 from marquee.jobs.handlers.poster_run import (
     EvaluationMoviesError,
@@ -57,7 +65,7 @@ from marquee.jobs.handlers.poster_run import (
     enqueue_evaluation,
 )
 from marquee.jobs.handlers.taste_rebuild import enqueue_rebuild
-from marquee.library.queries import movie_names
+from marquee.library.queries import escape_like, movie_names
 from marquee.taste import agreement, evaluation, exemplars, feedback
 
 logger = logging.getLogger(__name__)
@@ -418,6 +426,14 @@ async def list_exemplars(
     movie_id: int | None = None,
     state: ExemplarState | None = None,
     polarity: Polarity | None = None,
+    source: Annotated[
+        ExemplarSource | None,
+        Query(description="Only exemplars from the library seed, or from feedback"),
+    ] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=100, description="Case-insensitive search in the movie's title"),
+    ] = None,
     page: Annotated[int, Query(ge=1, description="Page number, from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> ExemplarList:
@@ -429,6 +445,11 @@ async def list_exemplars(
         conditions.append(Exemplar.state == state)
     if polarity is not None:
         conditions.append(Exemplar.polarity == polarity)
+    if source is not None:
+        conditions.append(Exemplar.source == source)
+    if q:
+        titled = select(Movie.id).where(Movie.title.ilike(f"%{escape_like(q)}%", escape="\\"))
+        conditions.append(Exemplar.movie_id.in_(titled))
     total = await session.scalar(select(func.count()).select_from(Exemplar).where(*conditions))
     rows = list(
         await session.scalars(
@@ -456,14 +477,16 @@ _MEDIA_TYPES = {
 }
 
 
-def _kept_image(file_name: str, sha256: str, if_none_match: str | None) -> FileResponse:
-    """Blocking: the kept image, confined to the exemplar store and checked by its hash."""
-    import hashlib
-    from pathlib import PurePosixPath
-
+def _kept_boundary(file_name: str) -> tuple[FilesystemBoundary, ClassifiedPath]:
+    """The kept image's path, confined to the exemplar store."""
     root = settings.exemplars_dir
     boundary = boundary_for_roots({"exemplars": root}, access="read", purpose="exemplars")
-    classified = boundary.classify(exemplars.kept_path(file_name, root), require_file=True)
+    return boundary, boundary.classify(exemplars.kept_path(file_name, root), require_file=True)
+
+
+def _kept_image(file_name: str, sha256: str, if_none_match: str | None) -> FileResponse:
+    """Blocking: the kept image, confined to the exemplar store and checked by its hash."""
+    boundary, classified = _kept_boundary(file_name)
 
     def same_bytes(handle: BinaryIO) -> None:
         if hashlib.file_digest(handle, "sha256").hexdigest() != sha256:
@@ -480,26 +503,61 @@ def _kept_image(file_name: str, sha256: str, if_none_match: str | None) -> FileR
     )
 
 
+def _kept_thumbnail(file_name: str, sha256: str, width: int) -> bytes:
+    """Blocking: the kept thumbnail, or a new one made from the kept image (read through the
+    store's confined path and checked by its hash) and kept."""
+    data = thumbnails.cached(sha256, width)
+    if data is None:
+        boundary, classified = _kept_boundary(file_name)
+        with os.fdopen(boundary.open_read(classified), "rb") as handle:
+            original = handle.read()
+        if hashlib.sha256(original).hexdigest() != sha256:
+            raise FilesystemBoundaryError("the file no longer matches its record")
+        data = thumbnails.make(original, width)
+        thumbnails.store(sha256, width, data)
+    return data
+
+
 @router.get(
     "/taste/exemplars/{exemplar_id}/image",
     response_class=FileResponse,
     responses={
-        200: {"content": {"image/jpeg": {}, "image/png": {}}, "description": "The kept image"},
+        200: {
+            "content": {"image/jpeg": {}, "image/png": {}},
+            "description": "The kept image, or a JPEG thumbnail of it",
+        },
         304: {"description": "Unchanged since the ETag the client holds"},
         404: {"description": "No such exemplar, or its image is gone or changed"},
+        409: {"description": "A thumbnail was asked for and the kept image does not decode"},
     },
 )
 async def get_exemplar_image(
     session: Session,
     exemplar_id: int,
+    width: Annotated[
+        ThumbnailWidth | None,
+        Query(description="A thumbnail this wide (never enlarged); the kept image without"),
+    ] = None,
     if_none_match: Annotated[str | None, Header()] = None,
 ) -> FileResponse:
-    """An exemplar's kept image, with its hash as the ETag."""
+    """An exemplar's kept image, with its hash as the ETag, or a JPEG thumbnail of it."""
     row = await session.get(Exemplar, exemplar_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such exemplar")
     try:
-        return await asyncio.to_thread(_kept_image, row.file_name, row.sha256, if_none_match)
+        if width is None:
+            return await asyncio.to_thread(_kept_image, row.file_name, row.sha256, if_none_match)
+        size = int(width)
+        headers = {"etag": f'"{row.sha256}-{size}"', "cache-control": "private, max-age=86400"}
+        if if_none_match is not None and etag_matches(if_none_match, headers["etag"]):
+            return FileResponse(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+        data = await asyncio.to_thread(_kept_thumbnail, row.file_name, row.sha256, size)
+        return FileResponse(content=data, media_type="image/jpeg", headers=headers)
+    except thumbnails.ThumbnailError as exc:
+        logger.warning("API | thumbnail of exemplar %s: the image does not decode", exemplar_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="the kept image does not decode"
+        ) from exc
     except (exemplars.ExemplarError, FilesystemBoundaryError, OSError) as exc:
         logger.warning(
             "API | image of exemplar %s unavailable: %s", exemplar_id, type(exc).__name__

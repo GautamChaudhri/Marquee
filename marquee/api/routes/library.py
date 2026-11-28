@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import logging
 import os
-from enum import IntEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -14,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, status
 from fastapi.responses import Response
 
 from marquee.api.files import etag_matches, file_response
-from marquee.api.schemas.library import MovieItem, MovieList
+from marquee.api.schemas.library import MovieItem, MovieList, ThumbnailWidth
 from marquee.api.sessions import Session
 from marquee.artwork import thumbnails
 from marquee.config import settings
@@ -33,14 +32,6 @@ router = APIRouter(prefix="/movies", tags=["library"])
 
 _NOT_FOUND = {404: {"description": "No such movie, or Radarr no longer lists it"}}
 VERSION_LENGTH = 12
-
-
-class ThumbnailWidth(IntEnum):
-    """The widths a thumbnail is made at (:data:`marquee.artwork.thumbnails.WIDTHS`)."""
-
-    SMALL = 160
-    MEDIUM = 320
-    LARGE = 640
 
 
 CACHE_FOR_A_YEAR = "private, max-age=31536000, immutable"

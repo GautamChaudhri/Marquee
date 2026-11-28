@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from datetime import datetime
+from enum import IntEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from marquee.db.models import Artwork
 from marquee.library.queries import MovieWithPoster
+
+
+class ThumbnailWidth(IntEnum):
+    """The widths a thumbnail is made at (:data:`marquee.artwork.thumbnails.WIDTHS`)."""
+
+    SMALL = 160
+    MEDIUM = 320
+    LARGE = 640
 
 
 class Poster(BaseModel):
