@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
 import {
+	cardFigure,
 	compareLine,
 	duration,
+	gateRows,
 	headline,
 	ordinal,
+	outcomeLabel,
 	outcomeLine,
+	outcomeSegments,
+	percentOf,
 	progressLine,
 	residualLines,
-	stateLine
+	stateLine,
+	trendPoints
 } from './evaluation';
 
 function tally(values: Partial<EvaluationTally> = {}): EvaluationTally {
@@ -89,12 +95,12 @@ describe('the evaluation in words', () => {
 				tally({ evaluated: 147, same_design: 61, top3: 98, gated: 12, not_offered: 9, ranked: 126 })
 			)
 		).toBe(
-			'On 147 posters you picked by hand, the blind pick was your design 61 times (41%); ' +
+			'On 147 posters you picked by hand, the blind top pick was your design 61 times (41%); ' +
 				'your design was in the first three 98 times; 12 of your posters were removed by a ' +
 				'gate; 9 are not among TMDB’s candidates.'
 		);
 		expect(headline(tally({ evaluated: 1, same_design: 1, top3: 1, gated: 1, failed: 2 }))).toBe(
-			'On 1 poster you picked by hand, the blind pick was your design 1 time (100%); your ' +
+			'On 1 poster you picked by hand, the blind top pick was your design 1 time (100%); your ' +
 				'design was in the first three 1 time; 1 of your posters was removed by a gate; 0 are ' +
 				'not among TMDB’s candidates; 2 runs failed.'
 		);
@@ -110,7 +116,7 @@ describe('the evaluation in words', () => {
 			}
 		});
 		expect(compareLine(earlier)).toBe(
-			'Evaluation 3: your design was the pick 50 of 140 (36%), in the first three 90.'
+			'Evaluation 3: your design was the top pick 50 of 140 (36%), in the first three 90.'
 		);
 		expect(
 			progressLine(
@@ -282,6 +288,102 @@ describe('the residual in words', () => {
 			'title_colorfulness',
 			'knn_sim',
 			'aesthetic'
+		]);
+	});
+});
+
+describe('the headline cards', () => {
+	it('gives a percent, the counts, and the earlier figure when there is one', () => {
+		expect(percentOf(77, 147)).toBe(52);
+		expect(percentOf(1, 0)).toBeNull();
+		expect(cardFigure(109, 147)).toEqual({ value: '74%', line: '109 of 147', trend: null });
+		expect(cardFigure(77, 147, { count: 53, of: 147 })).toEqual({
+			value: '52%',
+			line: '77 of 147 · was 36%',
+			trend: 'up'
+		});
+		expect(cardFigure(50, 147, { count: 53, of: 147 }).trend).toBe('down');
+		expect(cardFigure(53, 147, { count: 53, of: 147 }).trend).toBe('same');
+	});
+
+	it('says how to measure it before any evaluation', () => {
+		expect(cardFigure(0, 0)).toEqual({
+			value: '–',
+			line: 'Run a blind evaluation to measure this',
+			trend: null
+		});
+	});
+});
+
+describe('where the posters landed', () => {
+	const fifth = tally({
+		evaluated: 147,
+		ranked: 135,
+		same_design: 77,
+		top3: 109,
+		top5: 121,
+		gated: 11,
+		not_offered: 1
+	});
+
+	it('splits every poster evaluated into the outcomes, in order', () => {
+		const segments = outcomeSegments(fifth);
+		expect(segments.map((s) => [s.label, s.count])).toEqual([
+			['Top pick', 77],
+			['Cards 2–3', 32],
+			['Cards 4–5', 12],
+			['Lower', 14],
+			['Removed by a gate', 11],
+			['Not on TMDB', 1]
+		]);
+		expect(segments.reduce((sum, s) => sum + s.share, 0)).toBeCloseTo(1);
+		expect(outcomeLabel(segments)).toBe(
+			'Top pick: 77, Cards 2–3: 32, Cards 4–5: 12, Lower: 14, Removed by a gate: 11, Not on TMDB: 1'
+		);
+	});
+
+	it('keeps an empty outcome in the legend, and "Did not finish" only when a run failed', () => {
+		const segments = outcomeSegments(
+			tally({ evaluated: 3, ranked: 1, top3: 1, top5: 1, failed: 2 })
+		);
+		expect(segments.find((s) => s.key === 'top')).toMatchObject({ count: 0, share: 0 });
+		expect(segments.at(-1)).toMatchObject({ label: 'Did not finish', count: 2 });
+		expect(outcomeSegments(fifth).some((s) => s.key === 'failed')).toBe(false);
+		expect(outcomeSegments(tally()).every((s) => s.share === 0)).toBe(true);
+	});
+
+	it('names why gates removed posters, most frequent first', () => {
+		expect(
+			gateRows({
+				'gate: aesthetic_floor': 4,
+				'ocr: text_heavy': 5,
+				'ocr: no_text': 2,
+				'resolution: too_small': 2
+			})
+		).toEqual([
+			{ label: 'Too much other text', term: 'text_heavy', count: 5 },
+			{ label: 'Below the look floor', term: 'aesthetic_floor', count: 4 },
+			{ label: 'No text was read', term: 'no_text', count: 2 },
+			{ label: 'resolution: too_small', term: null, count: 2 }
+		]);
+		expect(
+			gateRows({ 'ocr: no_title': 1, 'final: format_blocklist': 1 }).map((r) => r.label)
+		).toEqual(['A blocked format', 'The title was not read']);
+	});
+
+	it('draws the trend from evaluations that succeeded, oldest first', () => {
+		const seed = (same_design: number, top3: number) =>
+			tally({ evaluated: 147, same_design, top3 });
+		const points = trendPoints([
+			evaluation({ id: 5, summary: { seed: seed(77, 109), feedback: tally(), all: tally() } }),
+			evaluation({ id: 6, state: 'cancelled' }),
+			evaluation({ id: 4, summary: { seed: seed(53, 93), feedback: tally(), all: tally() } }),
+			evaluation({ id: 7, state: 'running' }),
+			evaluation({ id: 3 })
+		]);
+		expect(points).toEqual([
+			{ id: 4, top: 36, top3: 63 },
+			{ id: 5, top: 52, top3: 74 }
 		]);
 	});
 });

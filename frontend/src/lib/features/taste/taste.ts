@@ -1,5 +1,6 @@
 /** What the Taste page says: the profile, agreement, the residual, and exemplars. */
-import type { Exemplar, TasteStatus, Tally } from '#lib/api/types.ts';
+import type { Exemplar, FeedbackListItem, Residual, TasteStatus, Tally } from '#lib/api/types.ts';
+import { residualLines } from './evaluation';
 
 /** The number of blind reviews from which the API gives a percentage. */
 export const REVIEWS_FOR_PERCENT = 10;
@@ -45,7 +46,7 @@ export function agreementLines(agreement: TasteStatus['agreement']): {
 }
 
 function tallyLine(t: Tally, what: string): string {
-	return `${plural(t.reviewed, what)} (pick kept in ${t.agreed})`;
+	return `${plural(t.reviewed, what)} (top pick kept in ${t.agreed})`;
 }
 
 /** Exemplar counts by state, as one line: "Active: 148 liked, 2 disliked · Superseded: 1". */
@@ -75,4 +76,120 @@ export function exemplarEnding(
 	return exemplar.ended_by_event_id
 		? `${how} by answer ${exemplar.ended_by_event_id}`
 		: `${how} (before that was recorded)`;
+}
+
+/** The one marker a poster carries, only where it differs from the common case (a liked
+ *  poster from the library, still used). A poster no longer used is dimmed, not marked. */
+export function exemplarMarker(
+	exemplar: Pick<Exemplar, 'polarity' | 'source'>
+): 'Disliked' | 'Answer' | null {
+	if (exemplar.polarity === 'negative') return 'Disliked';
+	return exemplar.source === 'feedback' ? 'Answer' : null;
+}
+
+/** Where a poster came from and whether it is still used, in one sentence each. */
+export function exemplarSentence(
+	exemplar: Pick<Exemplar, 'polarity' | 'source' | 'event_id' | 'state' | 'ended_by_event_id'>
+): string {
+	const liked = exemplar.polarity === 'positive' ? 'Liked' : 'Disliked';
+	const ending = exemplarEnding(exemplar);
+	return `${liked}. ${exemplarSource(exemplar)}. ${ending ? `${ending}.` : 'Still used.'}`;
+}
+
+/** What an answer did, in plain words, without file names. */
+export function answerAction(
+	item: Pick<FeedbackListItem, 'action' | 'context' | 'revokes_event_id'>
+): string {
+	switch (item.action) {
+		case 'approval':
+			return 'Kept the top pick';
+		case 'override':
+			return 'Chose another poster';
+		case 'rank': {
+			const order = item.context?.['order'];
+			const n = Array.isArray(order) ? order.length : 0;
+			return n > 0 ? `Ranked ${plural(n, 'design')}` : 'Ranked the designs';
+		}
+		case 'reject':
+			return 'Refused every design';
+		case 'revoke':
+			return `Undid answer ${item.revokes_event_id ?? ''}`.trim();
+	}
+}
+
+/** What an answer changed in the posters the profile learns from, from that movie's
+ *  exemplars: those it made (their `event_id` is the answer) and those it ended. */
+export function answerChange(
+	item: Pick<FeedbackListItem, 'id' | 'action'>,
+	exemplars: readonly Pick<
+		Exemplar,
+		'polarity' | 'source' | 'event_id' | 'ended_by_event_id' | 'state'
+	>[]
+): string {
+	const made = exemplars.filter((x) => x.event_id === item.id);
+	const ended = exemplars.filter((x) => x.ended_by_event_id === item.id);
+	if (item.action === 'revoke') {
+		return ended.length > 0
+			? `stopped learning from ${plural(ended.length, 'poster')}`
+			: 'nothing changed in the profile';
+	}
+	const liked = made.filter((x) => x.polarity === 'positive');
+	const disliked = made.filter((x) => x.polarity === 'negative');
+	const replaced = ended.find((x) => x.polarity === 'positive');
+	const parts: string[] = [];
+	if (liked.length > 0 && replaced) {
+		parts.push(
+			replaced.source === 'seed'
+				? 'replaced your library poster in the profile'
+				: 'replaced your earlier choice in the profile'
+		);
+	} else if (liked.length > 0) {
+		parts.push('now learns from this poster');
+	}
+	if (disliked.length > 0) parts.push(`learns to avoid ${plural(disliked.length, 'poster')}`);
+	if (parts.length === 0) {
+		if (ended.length > 0) return `stopped learning from ${plural(ended.length, 'poster')}`;
+		return 'nothing changed in the profile';
+	}
+	return parts.join(' and ');
+}
+
+/** The learning card: its number, the words after it, the line beneath, and how far along
+ *  it is (0 to 1) while it is not in use. */
+export function learningFigure(residual: Residual): {
+	value: string;
+	unit: string | null;
+	line: string | null;
+	progress: number | null;
+} {
+	if (residual.scorer === 'weighted') {
+		return { value: 'Off', unit: null, line: residualLines(residual).state, progress: null };
+	}
+	const active = residual.active;
+	if (residual.in_use && active) {
+		const before = active.baseline_accuracy;
+		const after = active.candidate_accuracy;
+		const line =
+			before != null && after != null
+				? `Held-out accuracy ${Math.round(before * 100)}% → ${Math.round(after * 100)}%`
+				: null;
+		return { value: 'On', unit: null, line, progress: null };
+	}
+	const of = residual.min_subjects;
+	return {
+		value: String(residual.subjects),
+		unit: `of ${of} movies`,
+		line: null,
+		progress: of > 0 ? Math.min(1, residual.subjects / of) : 1
+	};
+}
+
+/** A by-month or by-profile tally as rows, by key (months sort oldest first). */
+export function agreementRows(
+	tallies: Record<string, Tally>
+): { key: string; reviewed: number; agreed: number; top3: number }[] {
+	return Object.entries(tallies)
+		.filter(([, t]) => t.reviewed > 0)
+		.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
+		.map(([key, t]) => ({ key, reviewed: t.reviewed, agreed: t.agreed, top3: t.top3 }));
 }

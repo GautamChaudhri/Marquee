@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { TasteStatus } from '#lib/api/types.ts';
-import { agreementLines, exemplarCounts, exemplarEnding, exemplarSource } from './taste';
+import type { Residual } from '#lib/api/types.ts';
+import {
+	agreementLines,
+	agreementRows,
+	answerAction,
+	answerChange,
+	exemplarCounts,
+	exemplarEnding,
+	exemplarMarker,
+	exemplarSentence,
+	exemplarSource,
+	learningFigure
+} from './taste';
 
 const tally = (reviewed: number, agreed: number, top3: number, percent: number | null = null) => ({
 	reviewed,
@@ -43,8 +55,8 @@ describe('agreement', () => {
 		const lines = agreementLines(agreement(tally(1, 1, 1), tally(3, 3, 3), tally(1, 0, 0)));
 		expect(lines.blind[0]).toBe('You kept the top pick in 1 of 1 blind review.');
 		expect(lines.apart).toEqual([
-			'3 reviews (pick kept in 3) of runs that were not blind, counted apart and never in the percentage.',
-			'1 review (pick kept in 0) of runs whose profile is not registered, counted apart.'
+			'3 reviews (top pick kept in 3) of runs that were not blind, counted apart and never in the percentage.',
+			'1 review (top pick kept in 0) of runs whose profile is not registered, counted apart.'
 		]);
 	});
 });
@@ -69,5 +81,169 @@ describe('the residual and exemplars', () => {
 		expect(exemplarEnding({ state: 'revoked', ended_by_event_id: null })).toBe(
 			'Revoked (before that was recorded)'
 		);
+	});
+});
+
+describe('a poster on the page', () => {
+	it('is marked only where it is not the common case', () => {
+		expect(exemplarMarker({ polarity: 'positive', source: 'seed' })).toBeNull();
+		expect(exemplarMarker({ polarity: 'positive', source: 'feedback' })).toBe('Answer');
+		expect(exemplarMarker({ polarity: 'negative', source: 'feedback' })).toBe('Disliked');
+	});
+
+	it('says where it came from and whether it is still used', () => {
+		expect(
+			exemplarSentence({
+				polarity: 'positive',
+				source: 'seed',
+				event_id: null,
+				state: 'active',
+				ended_by_event_id: null
+			})
+		).toBe('Liked. From your library. Still used.');
+		expect(
+			exemplarSentence({
+				polarity: 'negative',
+				source: 'feedback',
+				event_id: 3,
+				state: 'revoked',
+				ended_by_event_id: 4
+			})
+		).toBe('Disliked. From answer 3. Revoked by answer 4.');
+	});
+});
+
+describe('what an answer did and changed', () => {
+	const ex = (values: {
+		polarity?: 'positive' | 'negative';
+		source?: 'seed' | 'feedback';
+		event_id?: number | null;
+		ended_by_event_id?: number | null;
+		state?: 'active' | 'superseded' | 'revoked';
+	}) => ({
+		polarity: 'positive' as const,
+		source: 'feedback' as const,
+		event_id: null,
+		ended_by_event_id: null,
+		state: 'active' as const,
+		...values
+	});
+
+	it('says what was done in plain words', () => {
+		const item = { context: {}, revokes_event_id: null };
+		expect(answerAction({ ...item, action: 'approval' })).toBe('Kept the top pick');
+		expect(answerAction({ ...item, action: 'override' })).toBe('Chose another poster');
+		expect(answerAction({ ...item, action: 'rank', context: { order: ['a', 'b', 'c'] } })).toBe(
+			'Ranked 3 designs'
+		);
+		expect(answerAction({ ...item, action: 'reject' })).toBe('Refused every design');
+		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe('Undid answer 2');
+	});
+
+	it('reads what changed from the movie’s exemplars', () => {
+		const answer = { id: 2, action: 'override' as const };
+		expect(
+			answerChange(answer, [
+				ex({ event_id: 2 }),
+				ex({ source: 'seed', state: 'superseded', ended_by_event_id: 2 })
+			])
+		).toBe('replaced your library poster in the profile');
+		expect(
+			answerChange(answer, [
+				ex({ event_id: 2 }),
+				ex({ event_id: 1, state: 'superseded', ended_by_event_id: 2 })
+			])
+		).toBe('replaced your earlier choice in the profile');
+		expect(answerChange(answer, [ex({ event_id: 2 })])).toBe('now learns from this poster');
+		expect(
+			answerChange({ id: 5, action: 'rank' }, [
+				ex({ event_id: 5 }),
+				ex({ event_id: 5, polarity: 'negative' }),
+				ex({ event_id: 5, polarity: 'negative' })
+			])
+		).toBe('now learns from this poster and learns to avoid 2 posters');
+		expect(answerChange({ id: 3, action: 'approval' }, [ex({ source: 'seed' })])).toBe(
+			'nothing changed in the profile'
+		);
+	});
+
+	it('says what an undo stopped', () => {
+		expect(
+			answerChange({ id: 4, action: 'revoke' }, [
+				ex({ event_id: 2, state: 'revoked', ended_by_event_id: 4 })
+			])
+		).toBe('stopped learning from 1 poster');
+		expect(answerChange({ id: 4, action: 'revoke' }, [])).toBe('nothing changed in the profile');
+	});
+});
+
+describe('the learning card', () => {
+	const residual = (values: Partial<Residual> = {}): Residual => ({
+		subjects: 2,
+		pairs: 6,
+		min_subjects: 25,
+		min_pairs: 200,
+		trained: false,
+		scorer: 'auto',
+		in_use: false,
+		why: 'it needs more feedback',
+		active: null,
+		last_training: null,
+		missing: { subjects: 23, pairs: 194 },
+		...values
+	});
+
+	it('counts movies against the minimum while it is not in use', () => {
+		expect(learningFigure(residual())).toEqual({
+			value: '2',
+			unit: 'of 25 movies',
+			line: null,
+			progress: 0.08
+		});
+		expect(learningFigure(residual({ subjects: 40 })).progress).toBe(1);
+	});
+
+	it('says On with the held-out accuracy, or Off with the reason', () => {
+		const active = {
+			id: 4,
+			trained_at: '2026-11-24T12:00:00Z',
+			profile_id: 2,
+			subjects: 30,
+			pairs: 840,
+			baseline_accuracy: 0.62,
+			candidate_accuracy: 0.81,
+			held_out_subjects: 6,
+			held_out_pairs: 168,
+			weights: {}
+		};
+		expect(learningFigure(residual({ in_use: true, trained: true, active }))).toEqual({
+			value: 'On',
+			unit: null,
+			line: 'Held-out accuracy 62% → 81%',
+			progress: null
+		});
+		expect(
+			learningFigure(residual({ scorer: 'weighted', why: 'the SCORER setting is weighted' }))
+		).toEqual({
+			value: 'Off',
+			unit: null,
+			line: 'Runs rank with the weighted scorer: the SCORER setting is weighted.',
+			progress: null
+		});
+	});
+});
+
+describe('agreement by month and by profile', () => {
+	it('lists tallies with reviews, months oldest first', () => {
+		expect(
+			agreementRows({
+				'2026-12': tally(2, 1, 2),
+				'2026-11': tally(3, 2, 3),
+				'2026-10': tally(0, 0, 0)
+			})
+		).toEqual([
+			{ key: '2026-11', reviewed: 3, agreed: 2, top3: 3 },
+			{ key: '2026-12', reviewed: 2, agreed: 1, top3: 2 }
+		]);
 	});
 });

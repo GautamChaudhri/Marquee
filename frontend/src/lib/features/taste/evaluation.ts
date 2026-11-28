@@ -24,7 +24,7 @@ export function headline(tally: EvaluationTally): string {
 	const n = tally.evaluated;
 	if (n === 0) return 'No poster you picked by hand was evaluated.';
 	const parts = [
-		`On ${plural(n, 'poster')} you picked by hand, the blind pick was your design ` +
+		`On ${plural(n, 'poster')} you picked by hand, the blind top pick was your design ` +
 			`${plural(tally.same_design, 'time')}${share(tally.same_design, n)}`,
 		`your design was in the first three ${plural(tally.top3, 'time')}`,
 		`${tally.gated} of your posters ${tally.gated === 1 ? 'was' : 'were'} removed by a gate`,
@@ -38,7 +38,7 @@ export function headline(tally: EvaluationTally): string {
 export function compareLine(item: Evaluation): string {
 	const t = item.summary.seed;
 	return (
-		`Evaluation ${item.id}: your design was the pick ${t.same_design} of ${t.evaluated}` +
+		`Evaluation ${item.id}: your design was the top pick ${t.same_design} of ${t.evaluated}` +
 		`${share(t.same_design, t.evaluated)}, in the first three ${t.top3}.`
 	);
 }
@@ -149,4 +149,106 @@ export function residualLines(residual: Residual): {
 		.sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight))
 		.slice(0, 6);
 	return { state, details, features };
+}
+
+/** A share as a whole percent, or null when there is nothing to share. */
+export function percentOf(count: number, of: number): number | null {
+	return of > 0 ? Math.round((100 * count) / of) : null;
+}
+
+/** A headline card's number and the line beneath it: "52%", and "77 of 147 · was 36%" when
+ *  there is an earlier figure to compare with. `trend` says whether it went up. */
+export function cardFigure(
+	count: number,
+	of: number,
+	before?: { count: number; of: number } | null
+): { value: string; line: string; trend: 'up' | 'down' | 'same' | null } {
+	const now = percentOf(count, of);
+	if (now === null)
+		return { value: '–', line: 'Run a blind evaluation to measure this', trend: null };
+	const was = before ? percentOf(before.count, before.of) : null;
+	if (was === null) return { value: `${now}%`, line: `${count} of ${of}`, trend: null };
+	const trend = now > was ? 'up' : now < was ? 'down' : 'same';
+	return { value: `${now}%`, line: `${count} of ${of} · was ${was}%`, trend };
+}
+
+export type OutcomeKey = 'top' | 'top3' | 'top5' | 'lower' | 'gated' | 'not_offered' | 'failed';
+
+export interface OutcomeSegment {
+	key: OutcomeKey;
+	label: string;
+	count: number;
+	/** Its share of the whole bar, from 0 to 1. */
+	share: number;
+}
+
+/** Where the owner's posters landed, as the bar's segments in order: the whole is every
+ *  poster evaluated. "Did not finish" is there only when a run failed. */
+export function outcomeSegments(tally: EvaluationTally): OutcomeSegment[] {
+	const parts: [OutcomeKey, string, number][] = [
+		['top', 'Top pick', tally.same_design],
+		['top3', 'Cards 2–3', tally.top3 - tally.same_design],
+		['top5', 'Cards 4–5', tally.top5 - tally.top3],
+		['lower', 'Lower', tally.ranked - tally.top5],
+		['gated', 'Removed by a gate', tally.gated],
+		['not_offered', 'Not on TMDB', tally.not_offered]
+	];
+	if (tally.failed > 0) parts.push(['failed', 'Did not finish', tally.failed]);
+	const whole = tally.evaluated;
+	return parts.map(([key, label, raw]) => {
+		const count = Math.max(0, raw);
+		return { key, label, count, share: whole > 0 ? count / whole : 0 };
+	});
+}
+
+/** The bar's legend as one sentence, for a screen reader: "Top pick: 77, Cards 2–3: 32, …". */
+export function outcomeLabel(segments: readonly OutcomeSegment[]): string {
+	return segments.map((s) => `${s.label}: ${s.count}`).join(', ');
+}
+
+const GATE_REASONS: Record<string, string> = {
+	text_heavy: 'Too much other text',
+	no_text: 'No text was read',
+	no_title: 'The title was not read',
+	aesthetic_floor: 'Below the look floor',
+	format_blocklist: 'A blocked format'
+};
+
+/** Why a gate removed the owner's posters, most frequent first. A key is "stage: reason";
+ *  a reason this page knows gets a plain label with the engine's reason beneath, any other
+ *  key shows as it is. */
+export function gateRows(
+	gatedBy: Record<string, number>
+): { label: string; term: string | null; count: number }[] {
+	return Object.entries(gatedBy)
+		.map(([key, count]) => {
+			const reason = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
+			const plain = GATE_REASONS[reason];
+			return plain ? { label: plain, term: reason, count } : { label: key, term: null, count };
+		})
+		.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+export interface TrendPoint {
+	id: number;
+	/** "Top pick is your design", in percent. */
+	top: number;
+	/** "In the first three", in percent. */
+	top3: number;
+}
+
+/** Every evaluation that succeeded, oldest first, as points for the trend. One with no
+ *  hand-picked poster evaluated has no point. */
+export function trendPoints(items: readonly Evaluation[]): TrendPoint[] {
+	return items
+		.filter((item) => item.state === 'succeeded' && item.summary.seed.evaluated > 0)
+		.sort((a, b) => a.id - b.id)
+		.map((item) => {
+			const t = item.summary.seed;
+			return {
+				id: item.id,
+				top: percentOf(t.same_design, t.evaluated) ?? 0,
+				top3: percentOf(t.top3, t.evaluated) ?? 0
+			};
+		});
 }
