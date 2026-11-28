@@ -48,7 +48,8 @@ test('the page shows its status, four figures, the outcome and map cards, poster
 	page
 }) => {
 	await page.goto('/taste');
-	await expect(page.getByRole('heading', { level: 1, name: 'Taste' })).toBeVisible();
+	// The top bar names the page; its h1 is for screen readers, and the status leads the row.
+	await expect(page.getByRole('heading', { level: 1, name: 'Taste' })).toHaveClass(/sr-only/);
 	await expect(page.getByTestId('taste-status')).toContainText('Up to date · built');
 	await expect(page.getByTestId('rebuild-due')).toHaveCount(0);
 	// Rebuild is a plain button unless a rebuild is due.

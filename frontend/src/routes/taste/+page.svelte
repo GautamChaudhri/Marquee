@@ -147,7 +147,7 @@
 {:else}
 	<div class="page">
 		<header class="status">
-			<h1>Taste</h1>
+			<h1 class="sr-only">Taste</h1>
 			<p class="phrase" data-testid="taste-status">
 				{#if rebuilding && rebuildJob}
 					<span data-testid="rebuild-job">
@@ -352,11 +352,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 10px 18px;
-	}
-	h1 {
-		margin: 0;
-		font-size: 19px;
-		font-weight: 650;
 	}
 	.phrase {
 		margin: 0;
