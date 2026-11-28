@@ -1339,8 +1339,15 @@ function route(req, res, url) {
 	}
 	if (path === '/api/taste/exemplars' && method === 'GET') {
 		let items = state.exemplars;
+		if (query.get('movie_id'))
+			items = items.filter((x) => x.movie_id === Number(query.get('movie_id')));
 		if (query.get('polarity')) items = items.filter((x) => x.polarity === query.get('polarity'));
 		if (query.get('state')) items = items.filter((x) => x.state === query.get('state'));
+		if (query.get('source')) items = items.filter((x) => x.source === query.get('source'));
+		// The title search, case-insensitive, every character literal; `width` on the image is
+		// ignored (the fake has one picture).
+		const q = (query.get('q') ?? '').toLowerCase();
+		if (q) items = items.filter((x) => x.title.toLowerCase().includes(q));
 		return send(res, 200, page(items, query));
 	}
 	if (path.match(/^\/api\/taste\/exemplars\/\d+\/image$/) && method === 'GET')
