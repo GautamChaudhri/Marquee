@@ -276,10 +276,12 @@
 	.chip.on .n {
 		color: var(--muted);
 	}
+	/* One height whatever the search finds, so the popup does not jump as the owner types. */
 	.body {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		min-height: 0;
+		height: min(680px, calc(100dvh - 190px));
 		flex: 1 1 auto;
 	}
 	.body.picked {

@@ -31,7 +31,7 @@
 
 <button class="card" type="button" {onclick} data-testid={testid}>
 	<span class="chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span>
-	<LabelTerm {label} {term} size="sm" />
+	<span class="labels"><LabelTerm {label} {term} size="sm" /></span>
 	<span class="figure">
 		<span class="value">{value}</span>
 		{#if unit}<span class="unit">{unit}</span>{/if}
@@ -69,6 +69,10 @@
 	}
 	.card:hover .chevron {
 		color: var(--muted);
+	}
+	/* Clear of the chevron in the corner. */
+	.labels {
+		padding-right: 18px;
 	}
 	.figure {
 		display: flex;

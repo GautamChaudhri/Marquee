@@ -6,7 +6,10 @@
 	 *  number. One evaluation is one point and no line. */
 	let { points }: { points: TrendPoint[] } = $props();
 
-	const W = 700;
+	// The drawing is as wide in its own units as on the screen, so its labels keep their size
+	// at any width.
+	let width = $state(700);
+	const W = $derived(Math.max(280, Math.round(width)));
 	const H = 170;
 	const LEFT = 34;
 	const RIGHT = 16;
@@ -25,7 +28,7 @@
 	);
 </script>
 
-<figure class="trend">
+<figure class="trend" bind:clientWidth={width}>
 	<svg viewBox="0 0 {W} {H}" role="img" aria-label={label} data-testid="trend">
 		{#each [0, 50, 100] as level (level)}
 			<line class="grid" x1={LEFT} x2={W - RIGHT} y1={y(level)} y2={y(level)} />
