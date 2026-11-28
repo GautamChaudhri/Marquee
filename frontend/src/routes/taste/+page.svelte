@@ -37,7 +37,6 @@
 	let error = $state<string | null>(null);
 	let popup = $state<Popup | null>(null);
 	let postersAt = $state<Exemplar | null>(null);
-	let posterTotal = $state(0);
 	// Moves on whenever the posters or the answers may have changed (an undo, a rebuild).
 	let version = $state(0);
 
@@ -280,10 +279,10 @@
 			<div class="head">
 				<LabelTerm label="Posters it learns from" term="exemplars" as="h2" />
 				<button class="link more" type="button" onclick={() => openPosters()}
-					>See all {posterTotal}</button
+					>See all {liked + disliked}</button
 				>
 			</div>
-			<PosterRow {version} bind:total={posterTotal} onOpen={(exemplar) => openPosters(exemplar)} />
+			<PosterRow {version} onOpen={(exemplar) => openPosters(exemplar)} />
 		</section>
 
 		<section class="card" data-testid="answers-section">
@@ -314,7 +313,12 @@
 	{:else if popup === 'evaluation'}
 		<EvaluationDialog evaluation={status.evaluation} {run} onClose={() => (popup = null)} />
 	{:else if popup === 'posters'}
-		<PostersDialog counts={status.exemplars} selected={postersAt} onClose={() => (popup = null)} />
+		<PostersDialog
+			counts={status.exemplars}
+			inUse={liked + disliked}
+			selected={postersAt}
+			onClose={() => (popup = null)}
+		/>
 	{:else if popup === 'learning'}
 		<LearningDialog residual={status.residual} onClose={() => (popup = null)} />
 	{:else if popup === 'reviews'}

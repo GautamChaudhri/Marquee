@@ -16,11 +16,15 @@
 	 *  can open on a filter and a poster (`filter`, `selected`), as the map will. */
 	let {
 		counts,
+		inUse,
 		filter: startFilter = 'all',
 		selected: startSelected = null,
 		onClose
 	}: {
 		counts: TasteStatus['exemplars'];
+		/** How many it learns from now, the count the page shows; the All chip counts every
+		 *  state. */
+		inUse: number;
 		filter?: PosterFilter;
 		selected?: Exemplar | null;
 		onClose: () => void;
@@ -126,12 +130,7 @@
 </script>
 
 <Modal label="Posters it learns from" {onClose} maxWidth="1120px" testid="posters-dialog">
-	<ModalHead
-		label="Posters it learns from"
-		term="exemplars"
-		count={chipCount('all') !== null ? String(chipCount('all')) : null}
-		{onClose}
-	/>
+	<ModalHead label="Posters it learns from" term="exemplars" count="{inUse} in use" {onClose} />
 	<div class="tools">
 		<label class="search">
 			<span class="sr-only">Search by title</span>

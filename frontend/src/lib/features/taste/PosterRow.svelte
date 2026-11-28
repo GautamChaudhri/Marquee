@@ -5,14 +5,11 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import PosterTile from './PosterTile.svelte';
 
-	/** One row of the posters the profile learns from, newest first (answers come first), as
-	 *  many as fit at this width and never a second row. A poster opens the Posters popup on
-	 *  it. `version` changes when they may have changed (an undo, a rebuild). */
-	let {
-		version,
-		total = $bindable(0),
-		onOpen
-	}: { version: number; total?: number; onOpen: (exemplar: Exemplar) => void } = $props();
+	/** One row of the posters the profile learns from now (active ones only), newest first
+	 *  (answers come first), as many as fit at this width and never a second row. A poster
+	 *  opens the Posters popup on it. `version` changes when they may have changed (an undo,
+	 *  a rebuild). */
+	let { version, onOpen }: { version: number; onOpen: (exemplar: Exemplar) => void } = $props();
 
 	const FETCH = 30;
 	const TILE = 96;
@@ -28,7 +25,7 @@
 	async function load(_version: number) {
 		error = null;
 		const result = await call(
-			api.GET('/api/taste/exemplars', { params: { query: { page_size: FETCH } } })
+			api.GET('/api/taste/exemplars', { params: { query: { state: 'active', page_size: FETCH } } })
 		);
 		if (_version !== version) return;
 		if (!result.ok) {
@@ -36,7 +33,6 @@
 			return;
 		}
 		items = result.data.items;
-		total = result.data.total;
 	}
 
 	$effect(() => {

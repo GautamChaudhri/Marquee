@@ -84,16 +84,21 @@ test('the page shows its status, four figures, the outcome and map cards, poster
 
 	const row = page.getByTestId('poster-row').getByTestId('exemplar');
 	await expect(row.first()).toContainText('Heat');
-	await expect(page.getByRole('button', { name: 'See all 60' })).toBeVisible();
+	// The row and its link count the posters in use, as the card does: one count on the page.
+	await expect(page.getByRole('button', { name: 'See all 59' })).toBeVisible();
 	// One row only, however many fit.
 	const count = await row.count();
 	expect(count).toBeGreaterThan(1);
 	expect(count).toBeLessThan(60);
 	const tops = await row.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
 	expect(new Set(tops).size).toBe(1);
-	// A poster from the library, still used, carries no marker; a replaced one is dimmed.
+	// A poster from the library, still used, carries no marker; a replaced one is not in the row.
 	await expect(row.first()).toHaveAccessibleName('Heat');
-	await expect(row.nth(1)).toHaveAccessibleName('Alien, replaced');
+	await expect(row.nth(1)).toHaveAccessibleName('Arrival');
+	await expect(row.filter({ hasText: 'Alien' })).toHaveCount(0);
+	const names = await row.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+	expect(names.filter((name) => /, (replaced|revoked)$/.test(name ?? ''))).toEqual([]);
+	expect(await page.getByTestId('poster-row').locator('button.ended').count()).toBe(0);
 
 	await expect(page.getByText('No feedback yet. Answer a run on the Review page.')).toBeVisible();
 });
@@ -126,9 +131,12 @@ test('each figure and section opens its popup, and Escape gives focus back', asy
 	});
 	await opens(
 		page,
-		page.getByRole('button', { name: 'See all 60' }),
+		page.getByRole('button', { name: 'See all 59' }),
 		'posters-dialog',
-		async () => {}
+		async (d) => {
+			await expect(d.getByRole('heading', { level: 2 })).toContainText('Posters it learns from');
+			await expect(d).toContainText('59 in use');
+		}
 	);
 	await opens(page, page.getByTestId('card-learning'), 'learning-dialog', async (d) => {
 		await expect(d.getByTestId('residual-state')).toHaveText(
@@ -159,6 +167,8 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	await expect(dialog).toContainText('exemplars');
 	await expect(tiles).toHaveCount(48);
 	await expect(tiles.first()).toContainText('Heat');
+	// The head counts the posters in use, as the page does; the All chip counts every state.
+	await expect(dialog).toContainText('59 in use');
 	await expect(dialog.getByTestId('chip-all')).toHaveText('All60');
 	await expect(dialog.getByTestId('chip-feedback')).toHaveText('From your answers0');
 	await expect(dialog.getByTestId('chip-disliked')).toHaveText('Disliked0');
@@ -175,6 +185,9 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	await expect(dialog.getByTestId('chip-replaced')).toHaveAttribute('aria-pressed', 'true');
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles.first()).toContainText('Alien');
+	// A poster no longer used is dimmed in the popup, and says so to a screen reader.
+	await expect(tiles.first()).toHaveAccessibleName('Alien, replaced');
+	await expect(tiles.first()).toHaveClass(/ended/);
 	await tiles.first().click();
 	const detail = dialog.getByTestId('poster-detail');
 	await expect(detail).toContainText('Alien');
