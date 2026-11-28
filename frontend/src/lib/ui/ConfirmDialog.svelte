@@ -29,12 +29,17 @@
 		children?: Snippet;
 	} = $props();
 
+	// Heard in the capture phase and marked as handled, so a popup this confirmation sits on
+	// (lib/ui/Modal.svelte) leaves its own Escape alone and stays open.
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && !busy) onCancel();
+		if (open && e.key === 'Escape' && !busy) {
+			e.preventDefault();
+			onCancel();
+		}
 	}
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydowncapture={onKey} />
 
 {#if open}
 	<div

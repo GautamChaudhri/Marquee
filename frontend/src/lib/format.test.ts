@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, formatDuration, formatScore, formatWhen } from './format';
+import { formatBytes, formatDay, formatDuration, formatScore, formatWhen } from './format';
 
 describe('formatting', () => {
 	it('dates, and nothing for none', () => {
 		expect(formatWhen('2026-11-24T12:00:00Z', 'en-GB')).toMatch(/24 Nov 2026/);
 		expect(formatWhen(null)).toBe('—');
 		expect(formatWhen('not a date')).toBe('—');
+	});
+
+	it('days, with the year only when it is another one', () => {
+		const now = new Date('2026-11-28T12:00:00Z');
+		expect(formatDay('2026-11-26T12:00:00Z', 'en-US', now)).toBe('Nov 26');
+		expect(formatDay('2025-11-26T12:00:00Z', 'en-US', now)).toBe('Nov 26, 2025');
+		expect(formatDay(null)).toBe('—');
+		expect(formatDay('not a date')).toBe('—');
 	});
 
 	it('durations', () => {

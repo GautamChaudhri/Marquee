@@ -42,7 +42,7 @@
 	});
 
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && stack[stack.length - 1] === me) {
+		if (e.key === 'Escape' && !e.defaultPrevented && stack[stack.length - 1] === me) {
 			e.preventDefault();
 			onClose();
 		}

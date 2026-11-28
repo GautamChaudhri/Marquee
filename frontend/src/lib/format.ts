@@ -43,3 +43,19 @@ export function formatBytes(bytes: number | null | undefined): string {
 export function formatScore(score: number | null | undefined): string {
 	return score === null || score === undefined || !Number.isFinite(score) ? '—' : score.toFixed(3);
 }
+
+/** A day, short: "Nov 26", with the year only when it is not this one. */
+export function formatDay(
+	iso: string | null | undefined,
+	locale?: string,
+	now = new Date()
+): string {
+	if (!iso) return '—';
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return '—';
+	return date.toLocaleDateString(locale, {
+		month: 'short',
+		day: 'numeric',
+		...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' })
+	});
+}
