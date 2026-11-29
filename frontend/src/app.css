@@ -59,7 +59,9 @@
 	/* Taste map and outcome colours. Each has at least 3:1 contrast against --panel in its
 	   theme (the taste map draws on --panel). Eight category colours, one grey for "other"
 	   and for "no value", five steps of one hue (step 1 the faintest against the
-	   background, step 5 the strongest), and where a blind evaluation's poster landed. */
+	   background, step 5 the strongest; the hue turns as well, violet to yellow in dark and amber
+	   to indigo in light, so neighbouring steps stay apart on a small dot), and where a blind
+	   evaluation's poster landed. */
 	--map-cat-1: #3987e5;
 	--map-cat-2: #d95926;
 	--map-cat-3: #199e70;
@@ -69,11 +71,11 @@
 	--map-cat-7: #9085e9;
 	--map-cat-8: #e66767;
 	--map-other: #7a7f8b;
-	--map-seq-1: #4a7fc4;
-	--map-seq-2: #5b95dd;
-	--map-seq-3: #7aaeea;
-	--map-seq-4: #9fc6f2;
-	--map-seq-5: #c6ddf8;
+	--map-seq-1: #6f6fe0;
+	--map-seq-2: #2f9fd0;
+	--map-seq-3: #27b47a;
+	--map-seq-4: #a3c43a;
+	--map-seq-5: #f6d24a;
 	--land-top: #46d18a;
 	--land-top3: #36a46f;
 	--land-top5: #2b7d5a;
@@ -143,11 +145,11 @@
 	--map-cat-7: #6250d6;
 	--map-cat-8: #d0393a;
 	--map-other: #7f8592;
-	--map-seq-1: #5b8fd0;
-	--map-seq-2: #4277c0;
-	--map-seq-3: #2d60aa;
-	--map-seq-4: #1d4a8c;
-	--map-seq-5: #0f3468;
+	--map-seq-1: #b07d00;
+	--map-seq-2: #5a9a1e;
+	--map-seq-3: #118a77;
+	--map-seq-4: #2a63b8;
+	--map-seq-5: #4a2a9a;
 	--land-top: #0f6b38;
 	--land-top3: #1d8a4d;
 	--land-top5: #3f9f6c;
