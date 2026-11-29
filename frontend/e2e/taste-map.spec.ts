@@ -493,7 +493,10 @@ test.describe('the taste map’s states', () => {
 		await resetBackend({ map: 'stale', hold: true });
 		await signIn(page);
 		await page.goto('/taste/map');
-		await expect(page.getByTestId('map-stale')).toContainText('Drawn before your latest changes');
+		await expect(page.getByTestId('map-stale')).toContainText(
+			'Drawn before your latest changes; a new map is being built (running).'
+		);
+		await expect(page.getByTestId('map-stale').getByRole('button')).toHaveCount(0);
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
 		await page.getByRole('button', { name: '3D' }).click();
 		const before = await settled(page);
@@ -501,6 +504,34 @@ test.describe('the taste map’s states', () => {
 		await expect(page.getByTestId('map-stale')).toHaveCount(0, { timeout: 10_000 });
 		// The refreshed map keeps the camera.
 		expect(await settled(page)).toEqual(before);
+	});
+
+	test('an older map whose new build failed says why and tries again', async ({ page }) => {
+		await resetBackend({ map: 'stale_failed' });
+		await signIn(page);
+		await page.goto('/taste/map');
+		const note = page.getByTestId('map-stale');
+		await expect(note).toContainText(
+			'Drawn before your latest changes. The new map could not be drawn: the taste map’s process died (signal 9, SIGKILL).'
+		);
+		await expect(note).not.toContainText('is being built');
+		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
+		await note.getByRole('button', { name: 'Try again' }).click();
+		await expect(note).toContainText('a new map is being built');
+		await expect(note).toHaveCount(0, { timeout: 10_000 });
+	});
+
+	test('an older map with nothing queued offers to draw the new one', async ({ page }) => {
+		await resetBackend({ map: 'stale_idle' });
+		await signIn(page);
+		await page.goto('/taste/map');
+		const note = page.getByTestId('map-stale');
+		await expect(note).toHaveText(/^\s*Drawn before your latest changes\.\s*Draw the new map\s*$/);
+		await note.getByRole('button', { name: 'Draw the new map' }).click();
+		await expect
+			.poll(async () => (await fetch(`${FAKE_URL}/__fake/received?path=/api/taste/map`)).json())
+			.toEqual([{ fresh: false }]);
+		await expect(note).toHaveCount(0, { timeout: 10_000 });
 	});
 
 	test('Details names the method and rebuilds from scratch after asking', async ({ page }) => {

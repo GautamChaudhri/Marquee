@@ -11,8 +11,9 @@ import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
  *  finished database backup job and a finished retention job; `hold` keeps every job the
  *  fake makes where it starts until `releaseJobs()`, so a test can look at a running job
  *  without racing the fake's clock. `map` sets the taste map's state (`ready` by default;
- *  `stale` is an older map with a build running, `running` and `failed` no map with a build
- *  running or failed), and `mapPoints` how many made-up points it has (60 by default). */
+ *  `stale` is an older map with a build running, `stale_failed` one whose new build failed,
+ *  `stale_idle` one with no build queued, `running` and `failed` no map with a build running
+ *  or failed), and `mapPoints` how many made-up points it has (60 by default). */
 export async function resetBackend(
 	options: {
 		review?: 'none' | 'many';
@@ -23,7 +24,16 @@ export async function resetBackend(
 		deployedBy?: 'owner';
 		maintenance?: boolean;
 		hold?: boolean;
-		map?: 'ready' | 'stale' | 'none' | 'running' | 'failed' | 'too_few' | 'no_profile';
+		map?:
+			| 'ready'
+			| 'stale'
+			| 'stale_failed'
+			| 'stale_idle'
+			| 'none'
+			| 'running'
+			| 'failed'
+			| 'too_few'
+			| 'no_profile';
 		mapPoints?: number;
 	} = {}
 ): Promise<void> {

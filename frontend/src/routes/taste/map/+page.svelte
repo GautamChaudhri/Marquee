@@ -226,11 +226,25 @@
 		{#if jobNote}<p class="note" role="status">{jobNote}</p>{/if}
 	{:else if colours && ink}
 		{#if !answer.current}
-			<p class="note" data-testid="map-stale">
-				Drawn before your latest changes; a new map is being built{running && job
-					? ` (${describeJob(job).toLowerCase()})`
-					: ''}.
-			</p>
+			<div class="stale" data-testid="map-stale">
+				{#if running && job}
+					<p class="note">
+						Drawn before your latest changes; a new map is being built ({describeJob(
+							job
+						).toLowerCase()}).
+					</p>
+				{:else if job?.state === 'failed'}
+					<p class="note warn">
+						Drawn before your latest changes. The new map could not be drawn: {job.error ??
+							'no reason recorded'}.
+					</p>
+					<Button {busy} onclick={() => build(false)}>Try again</Button>
+				{:else}
+					<p class="note">Drawn before your latest changes.</p>
+					<Button {busy} onclick={() => build(false)}>Draw the new map</Button>
+				{/if}
+			</div>
+			{#if jobNote}<p class="note" role="status">{jobNote}</p>{/if}
 		{:else if job?.state === 'failed'}
 			<p class="note warn" data-testid="map-job-failed">
 				The last rebuild of the map failed: {job.error ?? 'no reason recorded'}.
@@ -424,6 +438,12 @@
 	}
 	.warn {
 		color: var(--warn-copy);
+	}
+	.stale {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
 	}
 	.toolbar {
 		display: flex;

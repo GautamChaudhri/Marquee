@@ -135,8 +135,13 @@ export function makePoints(count) {
 
 const cache = new Map();
 
+/** The modes that serve an older map (`current: false`): a build running, a build that
+ *  failed, or no build at all. */
+export const STALE = ['stale', 'stale_failed', 'stale_idle'];
+
 /** The map answer of the fake, by mode: `ready`, `stale` (an older map, a build running),
- *  `none`, `running` and `failed` (no map, a build running or failed), `too_few`,
+ *  `stale_failed` (an older map, its new build failed), `stale_idle` (an older map, nothing
+ *  queued), `none`, `running` and `failed` (no map, a build running or failed), `too_few`,
  *  `no_profile`. `job` is the newest taste_map job, or null. */
 export function mapAnswer(mode, count, job, publicJob) {
 	const empty = {
@@ -152,14 +157,12 @@ export function mapAnswer(mode, count, job, publicJob) {
 		groups: [],
 		evaluation: null
 	};
-	if (!['ready', 'stale'].includes(mode)) return empty;
-	if (fixture) {
-		return {
-			...fixture,
-			current: mode === 'ready',
-			job: mode === 'stale' && job ? publicJob(job) : null
-		};
-	}
+	if (!['ready', ...STALE].includes(mode)) return empty;
+	const shownJob =
+		mode !== 'ready' && job && ['queued', 'running', 'failed'].includes(job.state)
+			? publicJob(job)
+			: null;
+	if (fixture) return { ...fixture, current: mode === 'ready', job: shownJob };
 	if (!cache.has(count)) cache.set(count, makePoints(count));
 	const points = cache.get(count);
 	const groups = GROUP_NAMES.map((name, id) => ({
@@ -170,7 +173,7 @@ export function mapAnswer(mode, count, job, publicJob) {
 	return {
 		state: 'ready',
 		current: mode === 'ready',
-		job: mode === 'stale' && job ? publicJob(job) : null,
+		job: shownJob,
 		method: count >= 20 ? 'umap' : 'pca',
 		fallback: null,
 		built_at: '2026-11-28T09:30:00Z',

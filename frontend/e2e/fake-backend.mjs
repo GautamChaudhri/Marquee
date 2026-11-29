@@ -8,7 +8,7 @@
 // `reset`.
 import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
-import { fixtureImage, mapAnswer } from './fake-map.mjs';
+import { fixtureImage, mapAnswer, STALE } from './fake-map.mjs';
 
 const PORT = Number(process.env.FAKE_API_PORT ?? 3199);
 const KEY = process.env.FAKE_API_KEY ?? '';
@@ -1361,7 +1361,7 @@ function route(req, res, url) {
 		const job = state.jobs.find((j) => j.kind === 'taste_map') ?? null;
 		if (
 			job?.state === 'succeeded' &&
-			['none', 'running', 'failed', 'stale'].includes(state.map.mode)
+			['none', 'running', 'failed', ...STALE].includes(state.map.mode)
 		)
 			state.map.mode = 'ready';
 		return send(res, 200, mapAnswer(state.map.mode, state.map.count, job, publicJob));
@@ -1514,7 +1514,7 @@ createServer((req, res) => {
 		if (state.map.mode === 'running')
 			addJob(state, 'taste_map', mapPayload, { state: 'running', auto: false });
 		if (state.map.mode === 'stale') addJob(state, 'taste_map', mapPayload, { state: 'running' });
-		if (state.map.mode === 'failed')
+		if (state.map.mode === 'failed' || state.map.mode === 'stale_failed')
 			addJob(state, 'taste_map', mapPayload, {
 				state: 'failed',
 				auto: false,
