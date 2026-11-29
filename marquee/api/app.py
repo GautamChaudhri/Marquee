@@ -23,7 +23,7 @@ from fastapi.responses import Response
 from marquee import __version__
 from marquee.api.auth import require_api_key
 from marquee.api.rate_limit import WrongKeyLimiter
-from marquee.api.routes import deployments, health, jobs, library, runs, system, taste
+from marquee.api.routes import deployments, health, jobs, library, runs, system, taste, taste_map
 from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
@@ -87,6 +87,7 @@ def create_app(
     api.include_router(runs.router)
     api.include_router(deployments.router)
     api.include_router(taste.router)
+    api.include_router(taste_map.router)
     api.include_router(system.router)
     app.include_router(api)
     return app
