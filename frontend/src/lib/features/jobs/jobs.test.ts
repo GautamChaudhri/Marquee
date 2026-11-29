@@ -66,6 +66,8 @@ describe('jobs', () => {
 		expect(kindLabel('db_backup')).toBe('Database backup');
 		expect(kindLabel('retention')).toBe('Retention');
 		expect(KIND_NAMES).toEqual(expect.arrayContaining(['db_backup', 'retention']));
+		expect(kindLabel('taste_map')).toBe('Taste map');
+		expect(KIND_NAMES).toContain('taste_map');
 		expect(kindLabel('something_new')).toBe('something new');
 	});
 

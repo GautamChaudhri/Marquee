@@ -511,7 +511,9 @@
 	// ── Size, data, and theme ──────────────────────────────────────────────────
 
 	function fit() {
-		const rect = wrapper.getBoundingClientRect();
+		// The canvas's own box (inside the wrapper's border): pointer positions are read
+		// against it too.
+		const rect = canvas.getBoundingClientRect();
 		width = rect.width;
 		height = rect.height;
 		dpr = window.devicePixelRatio || 1;

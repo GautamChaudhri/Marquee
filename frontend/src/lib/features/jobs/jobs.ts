@@ -26,6 +26,7 @@ const KIND_LABELS: Record<string, string> = {
 	poster_deploy: 'Deploy',
 	poster_restore: 'Restore',
 	taste_rebuild: 'Taste rebuild',
+	taste_map: 'Taste map',
 	gpu_selftest: 'GPU self-test',
 	db_backup: 'Database backup',
 	retention: 'Retention',
