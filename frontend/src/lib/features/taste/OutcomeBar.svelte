@@ -58,25 +58,26 @@
 		height: 9px;
 		border-radius: 2px;
 	}
+	/* The same tokens the taste map colours "where it landed" with (app.css). */
 	.top {
-		background: var(--good);
+		background: var(--land-top);
 	}
 	.top3 {
-		background: color-mix(in srgb, var(--good) 62%, var(--panel));
+		background: var(--land-top3);
 	}
 	.top5 {
-		background: color-mix(in srgb, var(--good) 34%, var(--panel));
+		background: var(--land-top5);
 	}
 	.lower {
-		background: var(--faint);
+		background: var(--land-lower);
 	}
 	.gated {
-		background: var(--warn);
+		background: var(--land-gated);
 	}
 	.not_offered {
-		background: var(--faint2);
+		background: var(--land-none);
 	}
 	.failed {
-		background: var(--bad);
+		background: var(--land-failed);
 	}
 </style>

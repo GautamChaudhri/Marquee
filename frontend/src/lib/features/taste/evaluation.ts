@@ -174,6 +174,48 @@ export function cardFigure(
 
 export type OutcomeKey = 'top' | 'top3' | 'top5' | 'lower' | 'gated' | 'not_offered' | 'failed';
 
+/** Every place a hand pick can land, in the bar's order, with its words and its colour's
+ *  token: the Taste page's bar and the taste map both read them from here. */
+export const OUTCOMES: readonly { key: OutcomeKey; label: string; token: string }[] = [
+	{ key: 'top', label: 'Top pick', token: '--land-top' },
+	{ key: 'top3', label: 'Cards 2–3', token: '--land-top3' },
+	{ key: 'top5', label: 'Cards 4–5', token: '--land-top5' },
+	{ key: 'lower', label: 'Lower', token: '--land-lower' },
+	{ key: 'gated', label: 'Removed by a gate', token: '--land-gated' },
+	{ key: 'not_offered', label: 'Not on TMDB', token: '--land-none' },
+	{ key: 'failed', label: 'Did not finish', token: '--land-failed' }
+];
+
+const OUTCOME_LABEL = Object.fromEntries(OUTCOMES.map((o) => [o.key, o.label])) as Record<
+	OutcomeKey,
+	string
+>;
+
+/** Where one movie's hand pick landed, as one of the bar's segments: the same rules the
+ *  evaluation's tally counts by (top pick when the pick was its design, then by card). */
+export function landingKey(
+	landing: { outcome: string; card?: number | null; same_design?: boolean | null } | null
+): OutcomeKey | null {
+	if (!landing) return null;
+	switch (landing.outcome) {
+		case 'ranked': {
+			if (landing.same_design) return 'top';
+			const card = landing.card ?? Infinity;
+			if (card <= 3) return 'top3';
+			if (card <= 5) return 'top5';
+			return 'lower';
+		}
+		case 'gated':
+			return 'gated';
+		case 'not_offered':
+			return 'not_offered';
+		case 'failed':
+			return 'failed';
+		default:
+			return null;
+	}
+}
+
 export interface OutcomeSegment {
 	key: OutcomeKey;
 	label: string;
@@ -185,19 +227,19 @@ export interface OutcomeSegment {
 /** Where the owner's posters landed, as the bar's segments in order: the whole is every
  *  poster evaluated. "Did not finish" is there only when a run failed. */
 export function outcomeSegments(tally: EvaluationTally): OutcomeSegment[] {
-	const parts: [OutcomeKey, string, number][] = [
-		['top', 'Top pick', tally.same_design],
-		['top3', 'Cards 2–3', tally.top3 - tally.same_design],
-		['top5', 'Cards 4–5', tally.top5 - tally.top3],
-		['lower', 'Lower', tally.ranked - tally.top5],
-		['gated', 'Removed by a gate', tally.gated],
-		['not_offered', 'Not on TMDB', tally.not_offered]
+	const parts: [OutcomeKey, number][] = [
+		['top', tally.same_design],
+		['top3', tally.top3 - tally.same_design],
+		['top5', tally.top5 - tally.top3],
+		['lower', tally.ranked - tally.top5],
+		['gated', tally.gated],
+		['not_offered', tally.not_offered]
 	];
-	if (tally.failed > 0) parts.push(['failed', 'Did not finish', tally.failed]);
+	if (tally.failed > 0) parts.push(['failed', tally.failed]);
 	const whole = tally.evaluated;
-	return parts.map(([key, label, raw]) => {
+	return parts.map(([key, raw]) => {
 		const count = Math.max(0, raw);
-		return { key, label, count, share: whole > 0 ? count / whole : 0 };
+		return { key, label: OUTCOME_LABEL[key], count, share: whole > 0 ? count / whole : 0 };
 	});
 }
 

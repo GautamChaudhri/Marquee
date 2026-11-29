@@ -56,6 +56,32 @@
 	--shadow: rgba(0, 0, 0, 0.7);
 	--poster-shade: rgba(0, 0, 0, 0.34);
 
+	/* Taste map and outcome colours. Each has at least 3:1 contrast against --panel in its
+	   theme (the taste map draws on --panel). Eight category colours, one grey for "other"
+	   and for "no value", five steps of one hue (step 1 the faintest against the
+	   background, step 5 the strongest), and where a blind evaluation's poster landed. */
+	--map-cat-1: #3987e5;
+	--map-cat-2: #d95926;
+	--map-cat-3: #199e70;
+	--map-cat-4: #c98500;
+	--map-cat-5: #d55181;
+	--map-cat-6: #0ca30c;
+	--map-cat-7: #9085e9;
+	--map-cat-8: #e66767;
+	--map-other: #7a7f8b;
+	--map-seq-1: #4a7fc4;
+	--map-seq-2: #5b95dd;
+	--map-seq-3: #7aaeea;
+	--map-seq-4: #9fc6f2;
+	--map-seq-5: #c6ddf8;
+	--land-top: #46d18a;
+	--land-top3: #36a46f;
+	--land-top5: #2b7d5a;
+	--land-lower: #8a93a8;
+	--land-gated: #fbbf24;
+	--land-none: #676d7d;
+	--land-failed: #f87171;
+
 	--font-sans:
 		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 	--font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, 'Cascadia Code', Consolas, monospace;
@@ -108,6 +134,27 @@
 	--shadow: rgba(20, 28, 48, 0.18);
 	--cpu: #2f6fd6;
 	--gpu: #1f9d57;
+	--map-cat-1: #2a6fd4;
+	--map-cat-2: #c4501a;
+	--map-cat-3: #12855a;
+	--map-cat-4: #a86d00;
+	--map-cat-5: #c2477a;
+	--map-cat-6: #2a7d0c;
+	--map-cat-7: #6250d6;
+	--map-cat-8: #d0393a;
+	--map-other: #7f8592;
+	--map-seq-1: #5b8fd0;
+	--map-seq-2: #4277c0;
+	--map-seq-3: #2d60aa;
+	--map-seq-4: #1d4a8c;
+	--map-seq-5: #0f3468;
+	--land-top: #0f6b38;
+	--land-top3: #1d8a4d;
+	--land-top5: #3f9f6c;
+	--land-lower: #7d8494;
+	--land-gated: #a16c00;
+	--land-none: #8d93a0;
+	--land-failed: #d4453f;
 }
 
 * {
