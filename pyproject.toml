@@ -39,6 +39,10 @@ dependencies = [
     # The HTTP API (marquee.api, the only package allowed to import it), served by uvicorn.
     "fastapi>=0.115,<1.0",
     "uvicorn>=0.54,<1.0",
+    # The taste map's layout (marquee.taste.map): UMAP, and scikit-learn for its groups.
+    # Run only in the map job's own process, never by the engine.
+    "umap-learn>=0.6,<0.7",
+    "scikit-learn>=1.9,<2.0",
 ]
 
 [project.optional-dependencies]
