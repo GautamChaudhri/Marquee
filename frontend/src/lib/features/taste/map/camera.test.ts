@@ -169,11 +169,13 @@ describe('the camera', () => {
 
 	it('returns exactly the starting camera on Reset', () => {
 		expect(startCamera('2d')).toEqual({ t: 0, yaw: 0, pitch: 0, zoom: 1, cx: 0, cy: 0, cz: 0 });
-		const bounds = boundsOf(points());
-		const a = startCamera('3d', bounds);
-		const b = startCamera('3d', bounds);
-		expect(sameCamera(a, b)).toBe(true);
-		expect(a.t).toBe(1);
+		const a = startCamera('3d');
+		expect(sameCamera(a, startCamera('3d'))).toBe(true);
+		expect([a.t, a.zoom, a.cx, a.cy, a.cz]).toEqual([1, 1, 0, 0, 0]);
+		// Reset after any steering is the starting camera exactly.
+		const steered = zoomAt(turn(startCamera('3d'), 40, 9), VIEW, 100, 80, 3, BOUNDS);
+		expect(sameCamera(steered, a)).toBe(false);
+		expect(between(steered, startCamera('3d'), 1)).toEqual(a);
 	});
 
 	it('centres on a point and zooms in, never out', () => {

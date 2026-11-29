@@ -263,10 +263,7 @@
 					type="search"
 					placeholder="Find a poster"
 					aria-label="Find a poster"
-					role="combobox"
-					aria-expanded={findOpen && matches.length > 0}
 					aria-controls="map-find-list"
-					aria-autocomplete="list"
 					bind:value={query}
 					oninput={() => (findOpen = true)}
 					onkeydown={(e) => {
@@ -281,11 +278,12 @@
 					data-testid="find-poster"
 				/>
 				{#if findOpen && matches.length > 0}
-					<ul id="map-find-list" role="listbox" class="matches">
+					<ul id="map-find-list" class="matches" aria-label="Matching posters">
 						{#each matches as m (m.exemplar_id)}
-							<li role="option" aria-selected="false">
+							<li>
 								<button
 									type="button"
+									data-testid="find-match"
 									onmousedown={(e) => e.preventDefault()}
 									onclick={() => find(m)}
 									>{m.title}{m.year ? ` (${m.year})` : ''}{m.liked ? '' : ' · disliked'}</button

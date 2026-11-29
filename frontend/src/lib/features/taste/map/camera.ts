@@ -59,18 +59,18 @@ export const FOCUS_ZOOM = 4;
 const START_YAW = 0.6;
 const START_PITCH = 0.3;
 
-/** Where the 2D view and the 3D view start: face-on, or turned a little, centred on the box. */
-export function startCamera(view: '2d' | '3d', bounds: Bounds | null = null): Camera {
-	const c = bounds ? centreOf(bounds) : ([0, 0, 0] as const);
+/** Where the 2D view and the 3D view start: face-on, or turned a little, on the origin (both
+ *  layouts are centred there), at zoom 1. Reset view returns exactly here. */
+export function startCamera(view: '2d' | '3d'): Camera {
 	const three = view === '3d';
 	return {
 		t: three ? 1 : 0,
 		yaw: three ? START_YAW : 0,
 		pitch: three ? START_PITCH : 0,
 		zoom: 1,
-		cx: c[0],
-		cy: c[1],
-		cz: three ? c[2] : 0
+		cx: 0,
+		cy: 0,
+		cz: 0
 	};
 }
 
@@ -241,7 +241,7 @@ export function switchView(
 	bounds: Bounds,
 	focus: { pos2: readonly number[]; pos3: readonly number[] } | null
 ): Camera {
-	const start = startCamera(view, bounds);
+	const start = startCamera(view);
 	const centre = focus ? worldAt(focus.pos2, focus.pos3, start.t) : [start.cx, start.cy, start.cz];
 	return clampCamera(
 		{ ...start, zoom: cam.zoom, cx: centre[0], cy: centre[1], cz: centre[2] },

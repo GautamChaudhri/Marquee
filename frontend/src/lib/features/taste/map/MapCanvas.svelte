@@ -93,9 +93,14 @@
 		if (!frame && ctx) frame = requestAnimationFrame(draw);
 	}
 
+	/** End an animated move where it is, except that a switch between 2D and 3D is finished:
+	 *  the scene is never left part-way between the two layouts. */
 	function stopTween() {
 		if (!tween) return;
-		camera = between(tween.from, tween.to, (performance.now() - tween.start) / MOVE_MS);
+		camera =
+			tween.from.t !== tween.to.t
+				? tween.to
+				: between(tween.from, tween.to, (performance.now() - tween.start) / MOVE_MS);
 		tween = null;
 	}
 
@@ -136,12 +141,12 @@
 		view = next;
 		tween = null;
 		bounds = boundsOf(points);
-		camera = startCamera(next, bounds);
+		camera = startCamera(next);
 		request();
 	}
 
 	export function reset() {
-		goTo(startCamera(view, bounds));
+		goTo(startCamera(view));
 	}
 
 	export function focus(exemplarId: number) {
