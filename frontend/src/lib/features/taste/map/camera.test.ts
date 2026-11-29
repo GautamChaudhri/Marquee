@@ -5,6 +5,8 @@ import {
 	cameraData,
 	centreOn,
 	clampCamera,
+	depthAlpha,
+	FAR_ALPHA,
 	FOCUS_ZOOM,
 	focusZoom,
 	move,
@@ -210,6 +212,18 @@ describe('the camera', () => {
 			scaleOf({ ...startCamera('2d'), zoom: FOCUS_ZOOM }, { width: 355, height: 506 }) *
 				POSTER_WIDTH
 		).toBeLessThan(THUMB_MIN_PX);
+	});
+
+	it('fades far posters in 3D no lower than FAR_ALPHA, and none in 2D', () => {
+		expect(FAR_ALPHA).toBeGreaterThanOrEqual(0.65);
+		for (const depth of [-5, -1.1, -0.5, 0, 0.5, 1.1, 5]) {
+			expect(depthAlpha(0, depth)).toBe(1);
+			expect(depthAlpha(1, depth)).toBeGreaterThanOrEqual(FAR_ALPHA);
+			expect(depthAlpha(1, depth)).toBeLessThanOrEqual(1);
+		}
+		expect(depthAlpha(1, -5)).toBeCloseTo(FAR_ALPHA, 9);
+		expect(depthAlpha(1, 1.1)).toBe(1);
+		expect(depthAlpha(1, -0.5)).toBeLessThan(depthAlpha(1, 0.5));
 	});
 
 	it('draws nearer points larger in 3D and every point the same size in 2D', () => {

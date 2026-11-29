@@ -7,6 +7,7 @@
 		cameraData,
 		centreOn,
 		clampCamera,
+		depthAlpha,
 		focusZoom,
 		move,
 		pick,
@@ -248,8 +249,7 @@
 			const k = scale[i];
 			const posterWidth = s * POSTER_WIDTH * k;
 			// In 3D the far side fades a little, so nearer posters read stronger.
-			const near = Math.max(0, Math.min(1, (depth[i] + 1.1) / 2.2));
-			const alpha = dimmed ? 0.16 : 1 - cam.t * 0.55 * (1 - near);
+			const alpha = dimmed ? 0.16 : depthAlpha(cam.t, depth[i]);
 			let drewThumb = false;
 			if (!dimmed && posterWidth >= THUMB_MIN_PX) {
 				const image = thumbs.get(

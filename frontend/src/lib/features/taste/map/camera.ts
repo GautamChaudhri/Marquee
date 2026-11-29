@@ -284,6 +284,17 @@ export function between(from: Camera, to: Camera, u: number): Camera {
 	};
 }
 
+/** How far the farthest posters fade in 3D: no lower than this, so the darker colours stay
+ *  clear of the panel; size carries the rest of the depth. */
+export const FAR_ALPHA = 0.65;
+
+/** A poster's opacity at this depth: 1 in 2D and on the near side, fading toward the far
+ *  side of the cloud as the view turns 3D, never under `FAR_ALPHA`. */
+export function depthAlpha(t: number, depth: number): number {
+	const near = Math.max(0, Math.min(1, (depth + 1.1) / 2.2));
+	return 1 - t * (1 - FAR_ALPHA) * (1 - near);
+}
+
 export function sameCamera(a: Camera, b: Camera): boolean {
 	return (
 		a.t === b.t &&
