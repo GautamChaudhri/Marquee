@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import logging
 import multiprocessing
+import os
 import re
 import signal
 import time
@@ -96,6 +97,11 @@ async def run_build(ctx: JobContext, request: map_file.BuildRequest) -> dict[str
         daemon=True,
     )
     finished = False
+    if request.numba_cache_dir:
+        # The child inherits it from birth, so numba reads it wherever it is first imported
+        # (a spawned child imports its parent's main module again). The worker never imports
+        # numba itself.
+        os.environ["NUMBA_CACHE_DIR"] = request.numba_cache_dir
     try:
         await asyncio.to_thread(process.start)
         sender.close()

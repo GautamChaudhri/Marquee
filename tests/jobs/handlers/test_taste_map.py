@@ -139,6 +139,15 @@ async def test_the_map_is_built_in_its_own_process_and_a_second_run_changes_noth
     assert map_file.map_path(sha).stat().st_mtime_ns == stamp
 
 
+async def test_the_build_process_is_born_with_numba_cache_in_the_data_folder(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NUMBA_CACHE_DIR", raising=False)
+    sha = await _active(sessions)
+    await handler.taste_map(_context({"profile_sha256": sha}))
+    assert os.environ["NUMBA_CACHE_DIR"] == str(settings.numba_cache_dir)
+
+
 async def test_fresh_builds_again_and_never_starts_from_the_previous_map(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
