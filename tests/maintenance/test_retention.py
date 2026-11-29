@@ -617,6 +617,27 @@ async def test_what_is_never_deleted_stays_however_old(
     assert all(p.exists() for p in never)
 
 
+async def test_the_taste_maps_and_the_numba_cache_are_never_listed(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    kept = [
+        _file(data / "cache" / "taste-map" / f"{SHA}.npz", OLD),
+        _file(data / "cache" / "taste-map" / f"{'b' * 64}.npz", OLD),
+        _file(data / "cache" / "taste-map" / f"{SHA}.npz.tmp.npz", OLD),
+        _file(data / "cache" / "numba" / "umap_layouts" / "x.nbi", OLD),
+        _file(data / "cache" / "numba" / "pynndescent" / "y.nbc", OLD),
+    ]
+
+    async with sessions() as session:
+        planned = await retention.plan(session, now=NOW)
+    report = await _run(sessions)
+
+    for listed in (planned.items, report.items):
+        assert not [i for i in listed if "taste-map" in i.name or "numba" in i.name]
+    assert report.items == []
+    assert all(p.exists() for p in kept)
+
+
 async def test_a_dry_run_deletes_nothing_and_lists_exactly_what_then_goes(
     data: Path, sessions: async_sessionmaker[AsyncSession]
 ) -> None:

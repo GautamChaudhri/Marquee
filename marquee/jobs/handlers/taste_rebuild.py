@@ -10,7 +10,9 @@ complete profile, the old one or the new one.
 A rebuild that published a profile then trains the residual for it
 (:func:`marquee.taste.residuals.train`): the engine binds an artifact to one profile, so
 without a training straight after, runs would fall back to the weighted scorer. A training
-that fails or raises never fails the rebuild; the job's result says what it did.
+that fails or raises never fails the rebuild; the job's result says what it did. Then it
+queues the taste map of the new profile (:mod:`marquee.jobs.handlers.taste_map`), on the
+same terms: a failure to queue is logged and goes into the result.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Job
 from marquee.db.models.taste import PROFILE_SOURCE_REBUILD
 from marquee.jobs import queue
+from marquee.jobs.handlers.taste_map import add_map
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.taste import exemplars, rebuild, residuals
 
@@ -119,6 +122,20 @@ async def _train(sessions: async_sessionmaker[AsyncSession], job_id: int) -> dic
         return {"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:500]}
 
 
+async def _queue_map(
+    sessions: async_sessionmaker[AsyncSession], job_id: int, sha256: str
+) -> dict[str, Any]:
+    """Queue the taste map of the profile just published. Never raises."""
+    try:
+        async with sessions() as session:
+            job, created = await add_map(session, sha256)
+            await session.commit()
+            return {"job_id": job.id, "created": created}
+    except Exception as exc:  # a boundary: the rebuild already published its profile
+        logger.exception("TASTE | job %d: queueing the taste map after the rebuild failed", job_id)
+        return {"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:500]}
+
+
 async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
     revision, force = _payload(ctx.payload)
     started = time.perf_counter()
@@ -191,6 +208,7 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
             sha256 = facts.sha256
         published = await _publish(sessions, plan, sha256, ctx.job_id, build_dir)
         trained = await _train(sessions, ctx.job_id)
+        mapped = await _queue_map(sessions, ctx.job_id, sha256)
         return {
             **base,
             "skipped": None,
@@ -198,6 +216,7 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
             **published,
             "movies": len(plan.movie_ids),
             "residual": trained,
+            "taste_map": mapped,
             "seconds": round(time.perf_counter() - started, 1),
         }
     finally:

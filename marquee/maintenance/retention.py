@@ -30,7 +30,8 @@ is 90 by default):
 
 Never deleted: poster backups (``backups/posters/``), deployments, preference events,
 exemplars and their images, evaluations and their results, ``ml/seed/``, the models, the
-kernel cache, database dumps (the backup job and a restore keep their own counts), anything
+kernel cache, the taste maps (``cache/taste-map/``: the map job keeps its own two) and what
+numba compiled for them (``cache/numba/``), database dumps (the backup job and a restore keep their own counts), anything
 outside the data folder, and anything in it these rules do not name.
 
 Every file deletion goes through :mod:`marquee.fs.boundary`, confined to the data folder,

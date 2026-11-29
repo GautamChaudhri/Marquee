@@ -218,7 +218,12 @@ async def test_a_rebuild_stages_builds_and_publishes(
     assert result["residual"]["profile_id"] == active.id
     async with sessions() as session:
         training = await session.scalar(select(ResidualTraining))
+        mapped = await session.scalar(select(Job).where(Job.kind == "taste_map"))
     assert training is not None and training.job_id == job_id
+    # It queued the taste map of the new profile.
+    assert mapped is not None and mapped.state == "queued"
+    assert mapped.payload == {"profile_sha256": sha, "fresh": False}
+    assert result["taste_map"] == {"job_id": mapped.id, "created": True}
 
     again = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": ids["revision"], "force": False}, None)
@@ -389,6 +394,30 @@ async def test_a_training_that_fails_never_fails_the_rebuild(
     assert active is not None and active.id == result["profile_id"]
 
 
+async def test_a_map_that_cannot_be_queued_never_fails_the_rebuild(
+    sessions: async_sessionmaker[AsyncSession], _scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = await _records(sessions)
+    await _seed_profile(sessions, _scratch)
+
+    async def broken(session: AsyncSession, profile_sha256: str, *, fresh: bool = False) -> Any:
+        raise RuntimeError("the queue is gone")
+
+    monkeypatch.setattr(handler, "add_map", broken)
+    result = await handler.taste_rebuild(
+        _context(
+            await _job(sessions), {"revision": ids["revision"], "force": False}, _fake_child([])
+        )
+    )
+    assert result["skipped"] is None and result["built"] is True
+    assert result["taste_map"]["outcome"] == "failed"
+    assert "the queue is gone" in result["taste_map"]["error"]
+    async with sessions() as session:
+        active = await rebuild.active_profile(session)
+        mapped = await session.scalar(select(Job).where(Job.kind == "taste_map"))
+    assert active is not None and active.id == result["profile_id"] and mapped is None
+
+
 async def test_a_skipped_rebuild_trains_nothing(
     sessions: async_sessionmaker[AsyncSession], _scratch: Path
 ) -> None:
@@ -397,6 +426,7 @@ async def test_a_skipped_rebuild_trains_nothing(
         _context(await _job(sessions), {"revision": "f" * 64, "force": False}, None)
     )
     assert result["skipped"] == "superseded" and "residual" not in result
+    assert "taste_map" not in result
     async with sessions() as session:
         assert await session.scalar(select(ResidualTraining)) is None
     assert ids

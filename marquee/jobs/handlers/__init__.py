@@ -10,6 +10,7 @@ from marquee.jobs.handlers.library_sync import library_sync
 from marquee.jobs.handlers.maintenance import DB_BACKUP, RETENTION
 from marquee.jobs.handlers.poster_run import POSTER_RUN, POSTER_RUN_MASKED
 from marquee.jobs.handlers.poster_write import POSTER_DEPLOY, POSTER_RESTORE
+from marquee.jobs.handlers.taste_map import TASTE_MAP
 from marquee.jobs.handlers.taste_rebuild import TASTE_REBUILD
 from marquee.jobs.registry import JobKind
 
@@ -33,6 +34,7 @@ KINDS: tuple[JobKind, ...] = (
     POSTER_DEPLOY,
     POSTER_RESTORE,
     TASTE_REBUILD,
+    TASTE_MAP,
     DB_BACKUP,
     RETENTION,
 )

@@ -12,8 +12,10 @@ from marquee.ml.artifact_codec import (
     ensure_safe_artifact,
     json_string_array,
     load_npz_safe,
+    save_npz_atomic,
     unicode_array,
     unicode_scalar,
+    validate_payload,
 )
 from marquee.ml.taste_store import NumpyTasteStore
 from marquee.ml.zeroshot import ZeroShotAxes
@@ -73,9 +75,52 @@ def test_legacy_zeroshot_axes_migrates_and_loads(tmp_path):
     assert loaded.axis_names == ["axis_one", "axis_two"]
 
 
-def test_legacy_taste_map_migrates_and_loads(tmp_path):
-    """The codec still reads an old taste-map file (the map module that wrote and read one is
-    gone; the codec keeps the kind for files already on disk)."""
+def _taste_map(rows: int = 3) -> dict[str, np.ndarray]:
+    """A taste map as ``marquee.taste.map_file`` writes one."""
+    return {
+        "format": np.asarray(1, dtype=np.int64),
+        "profile_sha256": unicode_scalar("a" * 64),
+        "model_name": unicode_scalar("clip-vit-b-32"),
+        "built_at": unicode_scalar("2026-11-29T00:00:00+00:00"),
+        "method": unicode_scalar("pca"),
+        "fallback": unicode_scalar(""),
+        "started_from": unicode_scalar(""),
+        "poster_sha256s": unicode_array([f"{i:064x}" for i in range(rows - 1)] + [""]),
+        "poster_names": unicode_array([f"p{i}.png" for i in range(rows)]),
+        "liked": np.asarray([True] * (rows - 1) + [False]),
+        "coords_2d": np.zeros((rows, 2)),
+        "coords_3d": np.zeros((rows, 3)),
+        "groups": np.full(rows, -1, dtype=np.int64),
+        "nearest": np.asarray([[(i + 1) % rows] for i in range(rows)], dtype=np.int64),
+        "nearest_similarity": np.full((rows, 1), 0.5),
+        "measure_names": unicode_array(["darkness"]),
+        "measure_values": np.asarray([[0.1, 0.2, np.nan]]),
+    }
+
+
+def test_a_taste_map_is_validated_by_its_shapes(tmp_path):
+    path = tmp_path / "cache" / "taste-map" / f"{'a' * 64}.npz"
+    save_npz_atomic(path, _taste_map())
+    assert ensure_safe_artifact(path, "taste_map").migrated is False
+
+    for key, bad in (
+        ("coords_2d", np.zeros((2, 2))),
+        ("coords_3d", np.full((3, 3), np.nan)),
+        ("nearest", np.asarray([[5], [0], [1]], dtype=np.int64)),
+        ("measure_values", np.zeros((2, 3))),
+    ):
+        broken = {**_taste_map(), key: bad}
+        with pytest.raises(ArtifactMigrationError):
+            validate_payload("taste_map", broken)
+    without = _taste_map()
+    del without["groups"]
+    with pytest.raises(ArtifactMigrationError, match="missing required keys: groups"):
+        validate_payload("taste_map", without)
+
+
+def test_an_old_taste_map_is_refused_and_left_untouched(tmp_path):
+    """The old app's map file (object arrays, other keys) is not this map: the codec will not
+    migrate it, and leaves the file as it was. The map job writes a new one beside it."""
     map_path = tmp_path / "cache" / "taste_map.clip-vit-b-32.npz"
     map_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
@@ -86,19 +131,14 @@ def test_legacy_taste_map_migrates_and_loads(tmp_path):
         self_knn=np.asarray([0.9, 0.8, 0.7], dtype=np.float64),
         projection_method=np.asarray("pca"),
         computed_at=np.asarray("2026-06-17T00:00:00+00:00"),
-        profile_mtime=np.float64(0.0),
         cluster_names=np.asarray(["0:Cluster 0 (3)"], dtype=object),
         genres=np.asarray([["Action"], [], ["Drama"]], dtype=object),
-        years=np.asarray([2000, 2001, 2002], dtype=np.int64),
     )
+    original = map_path.read_bytes()
 
-    assert ensure_safe_artifact(map_path, "taste_map").migrated is True
-    with load_npz_safe(map_path) as data:
-        assert decode_unicode_list(data["poster_names"]) == ["a.jpg", "b.jpg", "c.jpg"]
-        assert decode_json_string_array(data[GENRES_JSON_KEY]) == [["Action"], [], ["Drama"]]
-        assert decode_unicode_list(data["cluster_names"]) == ["0:Cluster 0 (3)"]
-        assert data["years"].tolist() == [2000, 2001, 2002]
-    assert ensure_safe_artifact(map_path, "taste_map").migrated is False
+    with pytest.raises(ArtifactMigrationError):
+        ensure_safe_artifact(map_path, "taste_map")
+    assert map_path.read_bytes() == original
 
 
 def test_failed_migration_leaves_original_untouched(tmp_path):

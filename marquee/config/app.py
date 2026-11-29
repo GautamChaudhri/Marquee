@@ -212,6 +212,18 @@ class Settings(BaseSettings):
         return self.cache_dir / "taste-build"
 
     @property
+    def taste_map_dir(self) -> Path:
+        """The taste map of a profile, ``<profile sha256>.npz``: the active one's and one
+        older, which the map job keeps."""
+        return self.cache_dir / "taste-map"
+
+    @property
+    def numba_cache_dir(self) -> Path:
+        """What numba compiled for the taste map's layout, so a build does not compile again
+        (the package folder is read-only in the image)."""
+        return self.cache_dir / "numba"
+
+    @property
     def embedding_cache_dir(self) -> Path:
         return self.cache_dir / "embeddings"
 

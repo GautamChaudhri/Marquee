@@ -52,7 +52,7 @@ _STRING_LIST_KEYS: dict[ArtifactKind, set[str]] = {
     },
     "ranking_residual": {"feature_names"},
     "zeroshot_axes": {"axis_names"},
-    "taste_map": {"poster_names", "cluster_names"},
+    "taste_map": {"poster_sha256s", "poster_names", "measure_names"},
 }
 
 _SCALAR_STRING_KEYS: dict[ArtifactKind, set[str]] = {
@@ -68,7 +68,7 @@ _SCALAR_STRING_KEYS: dict[ArtifactKind, set[str]] = {
         "trained_at",
     },
     "zeroshot_axes": {"model_name"},
-    "taste_map": {"projection_method", "computed_at"},
+    "taste_map": {"profile_sha256", "model_name", "built_at", "method", "fallback", "started_from"},
 }
 
 _JSON_STRING_ARRAY_KEYS: dict[ArtifactKind, set[str]] = {
@@ -76,7 +76,7 @@ _JSON_STRING_ARRAY_KEYS: dict[ArtifactKind, set[str]] = {
     "taste_profile_tv": {"genres"},
     "ranking_residual": set(),
     "zeroshot_axes": set(),
-    "taste_map": {"genres"},
+    "taste_map": set(),
 }
 
 _REQUIRED_KEYS: dict[ArtifactKind, set[str]] = {
@@ -97,7 +97,23 @@ _REQUIRED_KEYS: dict[ArtifactKind, set[str]] = {
         "trained_at",
     },
     "zeroshot_axes": {"axis_names", "directions", "model_name"},
-    "taste_map": {"coords_3d", "coords_2d", "poster_names", "self_knn"},
+    "taste_map": {
+        "format",
+        "profile_sha256",
+        "model_name",
+        "built_at",
+        "method",
+        "poster_sha256s",
+        "poster_names",
+        "liked",
+        "coords_2d",
+        "coords_3d",
+        "groups",
+        "nearest",
+        "nearest_similarity",
+        "measure_names",
+        "measure_values",
+    },
 }
 
 _REBUILD_HINTS: dict[ArtifactKind, str] = {
@@ -105,7 +121,7 @@ _REBUILD_HINTS: dict[ArtifactKind, str] = {
     "taste_profile_tv": "Rebuild the TV taste profile.",
     "ranking_residual": "Retrain it with the canonical ranking_residual_train job.",
     "zeroshot_axes": "Rebuild it with `marquee models fetch --force zeroshot`.",
-    "taste_map": "Rebuild it by reloading the taste map endpoint or on the next app start.",
+    "taste_map": "Build it again from the taste map page (Details, Rebuild map).",
 }
 
 
@@ -174,7 +190,7 @@ def _allowed_legacy_object_keys(kind: ArtifactKind) -> set[str]:
 
 def needs_migration(kind: ArtifactKind, payload: dict[str, np.ndarray]) -> bool:
     return bool(_artifact_object_keys(kind, payload)) or (
-        kind in {"taste_profile", "taste_map"} and "genres" in payload
+        kind == "taste_profile" and "genres" in payload
     )
 
 
@@ -305,25 +321,30 @@ def validate_payload(kind: ArtifactKind, payload: dict[str, np.ndarray]) -> None
             raise ArtifactMigrationError("axis_names length does not match directions")
     elif kind == "taste_map":
         names = decode_unicode_list(payload["poster_names"])
-        coords_3d = np.asarray(payload["coords_3d"], dtype=np.float32)
-        coords_2d = np.asarray(payload["coords_2d"], dtype=np.float32)
-        self_knn = np.asarray(payload["self_knn"], dtype=np.float64)
-        if coords_3d.ndim != 2 or coords_3d.shape[1] != 3:
-            raise ArtifactMigrationError(f"Invalid 3D map shape: {coords_3d.shape}")
-        if coords_2d.ndim != 2 or coords_2d.shape[1] != 2:
-            raise ArtifactMigrationError(f"Invalid 2D map shape: {coords_2d.shape}")
-        if coords_3d.shape[0] != len(names) or coords_2d.shape[0] != len(names):
-            raise ArtifactMigrationError("Taste-map coordinate rows do not match poster_names")
-        if self_knn.shape[0] != len(names):
-            raise ArtifactMigrationError("self_knn length does not match poster_names")
-        if "cluster_names" in payload:
-            for entry in decode_unicode_list(payload["cluster_names"]):
-                if ":" not in entry:
-                    raise ArtifactMigrationError("cluster_names entries must keep id:name shape")
-        if GENRES_JSON_KEY in payload:
-            rows = decode_json_string_array(payload[GENRES_JSON_KEY])
-            if len(rows) != len(names):
-                raise ArtifactMigrationError("genres_json length does not match poster_names")
+        n = len(names)
+        if len(decode_unicode_list(payload["poster_sha256s"])) != n:
+            raise ArtifactMigrationError("poster_sha256s length does not match poster_names")
+        shapes = {
+            "liked": (n,),
+            "coords_2d": (n, 2),
+            "coords_3d": (n, 3),
+            "groups": (n,),
+        }
+        for key, shape in shapes.items():
+            if np.asarray(payload[key]).shape != shape:
+                raise ArtifactMigrationError(f"Invalid taste-map {key} shape")
+        nearest = np.asarray(payload["nearest"])
+        similarity = np.asarray(payload["nearest_similarity"])
+        if nearest.ndim != 2 or nearest.shape[0] != n or similarity.shape != nearest.shape:
+            raise ArtifactMigrationError("Invalid taste-map nearest shape")
+        if nearest.size and (nearest.min() < 0 or nearest.max() >= n):
+            raise ArtifactMigrationError("taste-map nearest names a row that does not exist")
+        measures = decode_unicode_list(payload["measure_names"])
+        if np.asarray(payload["measure_values"]).shape != (len(measures), n):
+            raise ArtifactMigrationError("Invalid taste-map measure_values shape")
+        for key in ("coords_2d", "coords_3d", "nearest_similarity"):
+            if not np.isfinite(np.asarray(payload[key], dtype=np.float64)).all():
+                raise ArtifactMigrationError(f"taste-map {key} is not finite")
 
 
 def ensure_safe_artifact(path: str | Path, kind: ArtifactKind) -> ArtifactMigrationResult:
