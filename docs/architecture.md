@@ -42,7 +42,11 @@ marquee/
                    feedback (feedback.py), the profile registry and how a rebuild is published
                    (rebuild.py), agreement and the review list (agreement.py), the mask: a
                    profile without one movie's exemplars (blind.py), blind evaluation
-                   (evaluation.py), and the residual's training and state (residuals.py)
+                   (evaluation.py), the residual's training and state (residuals.py), and
+                   the taste map: its layout (map.py: UMAP, or PCA for a small profile, with
+                   scikit-learn's Ward groups; no database, no settings), its file and the
+                   build its own process runs (map_file.py), and what the map page reads
+                   (map_view.py)
   maintenance/     keeping an installation in order: database dumps, their keep counts, and
                    the restore (dumps.py), and retention, deleting by written rules what has
                    gone stale (retention.py)
@@ -51,10 +55,11 @@ marquee/
                    the GPU child process (gpu_child.py), review.py (feedback with the deploy and
                    the rebuild it calls for, in one commit), and handlers/, adapters from a job
                    to the domain code that does the work (the sync, the run, deploy and
-                   restore, the taste rebuild, the database dump, retention)
+                   restore, the taste rebuild, the taste map, the database dump, retention)
   api/             the HTTP API: the app factory, the server, and the OpenAPI document the
                    web app's types come from (app.py), API-key auth (auth.py),
-                   routes/ (health, library, jobs, runs, deployments, taste, system),
+                   routes/ (health, library, jobs, runs, deployments, taste, taste_map,
+                   system),
                    schemas/ (response models), the system summary (system.py), file
                    responses (files.py), and the limiter for wrong keys (rate_limit.py)
 ```
@@ -303,7 +308,8 @@ kind's timeout.
 | `poster_restore` | media_write | 3 | 5 min | Puts back what was in the folder before a deployment, any deployment of the movie (`{"deployment_id", "movie_id"}`); the newest write request wins here too |
 | `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. Its result: the file's name, size, SHA-256, schema revision, seconds, and what was deleted. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
-| `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
+| `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
+| `taste_map` | maintenance | 2 | 10 min | Lays out the active profile's posters (`{"profile_sha256", "fresh"}`); see [The taste map](#the-taste-map). One active build per profile (`taste_map:{profile_sha256}`) |
 
 A dedupe key may name payload fields in braces (`poster_run:{movie_id}`), so a kind can allow
 one active job per movie. A batch's children keep their kind's key: a child whose key an active
@@ -802,6 +808,72 @@ both: evaluated, ranked, gated by stage and reason, not offered, failed, and ove
 exact, same design, first 3 and first 5 cards, the median card, and the mean reciprocal card.
 A cancelled batch's runs that never ran are counted as not run.
 
+### The taste map
+
+The posters the taste profile is built from, laid out by likeness in 2D and in 3D, on the
+page `/taste/map`. It only reads: nothing about what Marquee decides depends on it.
+
+**The layout** (`marquee/taste/map.py`) takes the profile's liked embeddings and its disliked
+ones, stacked and L2-normalised. Fewer than 5 rows make no map; 5 to 19 are laid out by PCA
+(SVD, each component's sign fixed); from 20, UMAP (`n_neighbors=min(15, n-1)`,
+`min_dist=0.1`, cosine, `random_state=42`), falling back to PCA, with the reason recorded, if
+the fit raises or gives a value that is not finite. 2D and 3D are fitted separately, each
+centred and scaled to a largest coordinate of 1; the 3D is then turned (orthogonal
+Procrustes, rotation and mirror) and scaled so its first two axes sit on the 2D as closely as
+they can, and its depth's sign follows the previous map (else the row deepest from the screen
+is put in front), so the 2D/3D switch on the page is one smooth move and the same input never
+comes out mirrored. When at least half the rows are in the previous map, the 2D fit starts
+from the previous positions (a new row at the mean of its five nearest placed rows) and the
+result is turned to face the previous map. Groups, from 12 rows: Ward linkage
+(`AgglomerativeClustering`), `k = min(8, max(3, round(sqrt(n / 2))))`, every row in one,
+numbered by size. Each row also gets its eight nearest rows by cosine. The same input gives
+byte-identical output in two processes; anything not finite fails the build.
+
+**The file** is `data/cache/taste-map/<profile sha256>.npz`, written atomically through
+`marquee/ml/artifact_codec.py` (kind `taste_map`) and never pickled: a format number, the
+profile's hash and model, when and how it was built (and from which earlier map), and per row
+the poster's hash (liked rows) or the profile's name for it (disliked rows), liked or not,
+both positions, the group, the nearest rows and their similarities, and `darkness`,
+`global_colorfulness`, `aesthetic`, and `face_count` from the profile's calibration (NaN where
+a row has none). A file of another format or model reads as no map.
+
+**The job** (`taste_map`, `marquee/jobs/handlers/taste_map.py`) builds the active profile's map;
+a payload naming another profile is skipped as superseded, and one whose map exists as up to
+date unless it says `fresh` (which also means "do not start from the previous map"). A
+profile with fewer than 5 posters is skipped. The fit runs in a short-lived process of its own
+(spawned; never the worker's process or the GPU child), which points numba's compile cache at
+`data/cache/numba/` (`NUMBA_CACHE_DIR`; the image's package folder is read-only) before UMAP is
+imported. The worker waits for it without blocking its loop; a cancel or a timeout kills it
+and removes anything half written, and a process that dies fails the attempt with how it
+died. Afterwards the job keeps the active profile's map and the newest one other. A taste
+rebuild queues it once its profile is published; a failure to queue never fails the rebuild.
+
+**The read** (`marquee/taste/map_view.py`, `GET /api/taste/map`) serves the active profile's
+map, or the newest older one with `current: false` while a new one is built. Rows are tied to
+exemplars by hash (liked) and by kept file name (disliked), as the mask in `blind.py` names
+them, preferring an active exemplar, never by a title read from a file name; a row tied to
+nothing is left out and counted. Titles, years, genres, and where each movie's hand pick
+landed in the newest succeeded blind evaluation are joined from the database on every read. A
+group's name comes from its liked members' two most common first genres.
+
+**The page** draws the map on a canvas of its own, with no chart or 3D library
+(`frontend/src/lib/features/taste/map/`). `camera.ts` is the camera as plain data and pure
+functions: one camera for both views, 2D being the scene face-on without perspective; it moves
+only on the owner's gesture (drag moves in 2D and turns in 3D with the tilt stopping short of
+the poles, Shift-, right- or two-finger drag moves, the wheel or a pinch zooms at the pointer,
+a double-click centres on a poster, arrow keys, `+`, `-`, `0`), the 2D/3D switch (one
+animated move), Reset view, Find a poster, or a click on a nearest poster; zoom has a floor and
+a ceiling and the centre stays within a fifth of the cloud's box. `colour.ts` is the colour
+settings as one table and one function, `colourise`, which decides every point's class and
+colour; the canvas and the legend read only what it returns. Genre, where it landed (the Taste
+page's labels and colours, from `evaluation.ts`), decade, group, where it came from, and four
+measured values (five equal-width bins between the 5th and 95th percentiles); a value's
+colour is decided from all the points, a missing value is its own hollow class, and a setting
+with nothing to show stays in the menu, disabled, with its reason. The colours are tokens in
+`app.css` (`--map-*`, `--land-*`), each at least 3:1 against the map's background in both
+themes. Zoomed in, posters are drawn as their thumbnails (loaded only on screen, six at a
+time, at most 400 kept); disliked posters are diamonds. It draws only when something changed.
+
 ## Database dumps
 
 `marquee/maintenance/dumps.py`. A dump is `pg_dump`'s custom format of the whole database,
@@ -849,8 +921,9 @@ checking each item again just before it goes.
 
 "Untouched" is the modification time; for a folder, the newest of anything in it. Never
 deleted: `backups/posters/`, deployments, preference events, exemplars and their images,
-evaluations and results, `ml/seed/`, models, the kernel cache, dumps, anything outside the
-data folder, and anything in it the rules do not name. Every file deletion goes through
+evaluations and results, `ml/seed/`, models, the kernel cache, the taste maps
+(`cache/taste-map/`, which the map job keeps to two) and numba's compile cache
+(`cache/numba/`), dumps, anything outside the data folder, and anything in it the rules do not name. Every file deletion goes through
 `marquee/fs/boundary.py` with the data folder as its root (run folders with the runs folder
 as theirs), so nothing outside it, and no symbolic link, is followed. The pass refuses to run
 when the data folder is inside a movie root or a movie root is inside it. The job's result
@@ -899,6 +972,8 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/taste/rebuild` | yes | `{"force": bool}` optional: queues a rebuild, 202; 200 with the one already queued |
 | `GET /api/taste/exemplars` | yes | one page of exemplars, newest first, with `movie_id`, `state`, `polarity`, and `source` (`seed` or `feedback`) filters and `q`, a case-insensitive search in the movie's title (at most 100 characters, `%`, `_`, and `\` matched literally; `total` counts the filtered rows); each with its movie's title and year, `updated_at`, and `ended_by_event_id` |
 | `GET /api/taste/exemplars/{id}/image` | yes | the kept image, checked against its hash (the ETag). With `width` (160, 320, or 640; 422 otherwise) a JPEG thumbnail, never enlarged, ETag `"<sha256>-<width>"`, made once from the kept image (read through the store's confined path, its bytes hashing to the row's) and kept in `data/cache/thumbs/`, as the poster route does; 409 when the kept image does not decode |
+| `GET /api/taste/map` | yes | the taste map (see [The taste map](#the-taste-map)): `state` (`ready`, `none`, `too_few`, `no_profile`), `current`, the newest map job while it is queued or running or when it failed after the map shown, the method, when it was built, the profile, the rows tied to no exemplar, every point (exemplar, movie, title, year, genres, liked or disliked, source, image URL, 2D and 3D positions, group, four measured values, the eight nearest by exemplar id, where the movie's hand pick landed), the groups with names, and the evaluation the landings come from. It only reads. An `ETag` over the whole answer, 304 to a match, `Cache-Control: private, no-cache` |
+| `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
 
 Every `/api` route requires the key in `API_KEY`, as `Authorization: Bearer <key>` or
@@ -1013,7 +1088,8 @@ it sends one.
 | `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first | Run (`POST /api/movies/{id}/run`, then follows the job and shows the new run); put back what was there before a deployment, behind a confirmation |
 | `/review` | the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (each design's best-ranked variant, as the review page groups them, read from `GET /api/runs/{id}`; the pick alone until that answers): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title a quiet line in two tints, `6 groups · 9 posters`: the designs the run's ranked posters make (`designs`) and the posters it ranked | opens a run's review from its title, any poster, the Review button, or a gallery tile |
 | `/review/[runId]` | the movie, its poster now and whose it is, the run's line, the run's earlier answers (newest first), and the rank panel | the four answers, Undo, Next (below) |
-| `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Details opens the profile's number, hash, source, counts by state, and revision). Four headline cards, each a button: the latest succeeded evaluation's "top pick is your design" and "in the first three" as percentages of the hand-picked posters (with the one before, when there is one), the posters it learns from (liked and disliked), and the residual (movies against its minimum, On with held-out accuracy, or Off). Where the hand-picked posters landed as one stacked bar with a legend that says every count, with a running evaluation's progress and a line on agreement over blind reviews; beside it the taste map's place, marked Coming (not a link). One row of the posters it learns from (width-160 thumbnails, a marker only for one from an answer or disliked, dimmed when no longer used). The five newest answers, each saying in plain words what it did and what it changed in the profile (read from the movie's exemplars). Every label is plain words first with the engine's term beneath it. The popups: *Evaluation* (the headline sentence, a trend line of every succeeded evaluation, the breakdown, why gates removed posters, how it is measured, the earlier evaluations); *Posters* (title search, one filter chip at a time with its count, a grid that loads more as it scrolls, a selected poster's panel with where it came from, the movie, and the answer it came from); *Learning* (the residual's state, progress towards its minimums, the last training, held-out accuracy, and behind Details what it leans on in plain names); *Reviews* (agreement, by month, and by profile behind Details); *Answers* (every answer, loading more as it scrolls) | Rebuild (primary only while one is due; followed to its end); Run a blind evaluation, behind a confirmation that says how long it takes and that it changes nothing in the library (followed to its end); Undo on an answer, on the page or in the Answers popup (then the status, the posters, the answers, and the Review count are read again) |
+| `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Details opens the profile's number, hash, source, counts by state, and revision). Four headline cards, each a button: the latest succeeded evaluation's "top pick is your design" and "in the first three" as percentages of the hand-picked posters (with the one before, when there is one), the posters it learns from (liked and disliked), and the residual (movies against its minimum, On with held-out accuracy, or Off). Where the hand-picked posters landed as one stacked bar with a legend that says every count, with a running evaluation's progress and a line on agreement over blind reviews; beside it the taste map's card, a link to `/taste/map` with a small still picture of the real 2D layout (a placeholder and "Not built yet" before the first map). One row of the posters it learns from (width-160 thumbnails, a marker only for one from an answer or disliked, dimmed when no longer used). The five newest answers, each saying in plain words what it did and what it changed in the profile (read from the movie's exemplars). Every label is plain words first with the engine's term beneath it. The popups: *Evaluation* (the headline sentence, a trend line of every succeeded evaluation, the breakdown, why gates removed posters, how it is measured, the earlier evaluations); *Posters* (title search, one filter chip at a time with its count, a grid that loads more as it scrolls, a selected poster's panel with where it came from, the movie, and the answer it came from); *Learning* (the residual's state, progress towards its minimums, the last training, held-out accuracy, and behind Details what it leans on in plain names); *Reviews* (agreement, by month, and by profile behind Details); *Answers* (every answer, loading more as it scrolls) | Rebuild (primary only while one is due; followed to its end); Run a blind evaluation, behind a confirmation that says how long it takes and that it changes nothing in the library (followed to its end); Undo on an answer, on the page or in the Answers popup (then the status, the posters, the answers, and the Review count are read again) |
+| `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details (method, profile, when built, rows left out, the evaluation the landings come from), the toolbar (2D or 3D, Colour by, Find a poster, Reset view), the map on a canvas beside a detail panel (the poster, what it is, where it landed, its group and measured values, its eight nearest posters, Open the movie), and the legend under the map; at 900 px and below the panel goes under the legend. The view and the colour setting are kept in the browser (`marquee:taste-map`, checked when read) | Build the map (when there is none), Try again (after a failed build), Rebuild map in Details (drawn again from scratch, behind a confirmation); a running build is followed and the map loads when it ends |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events and error | Cancel and Retry where the API allows |
 | `/system` | plain tables of `GET /api/system` and `GET /api/worker` (blind runs on their own line); in production the paths are labelled as the containers' and the settings that hold the host's folders are named; a schema behind the code, a missing model file or manifest, and a worker that is not running are listed first as problems, in words; at the foot, Credits: TMDB's logo and the notice its terms ask for | nothing: it changes no setting |
@@ -1127,8 +1203,10 @@ data/
               deploys/ (originals a deploy fetched and the write's intent, <job id>.json, until
               it records its write), taste-build/<job id>/ (a rebuild's staged exemplars and
               its build, removed once published), blind-profiles/ (a masked run's derived
-              profile, <profile sha256>-<movie id>.npz, while it runs), and in a
-              container cuda-jit/, the CUDA driver's kernel cache (the image points the
+              profile, <profile sha256>-<movie id>.npz, while it runs), taste-map/
+              (the taste map of a profile, <profile sha256>.npz: the active profile's and
+              the newest one other), numba/ (what numba compiled for the map's layout),
+              and in a container cuda-jit/, the CUDA driver's kernel cache (the image points the
               driver there, not Marquee)
   runs/       one folder per run, named <run id, 8 digits>-<title slug>: the candidates it
               downloaded, ranked/ output, pipeline.log, the run archive pipeline_run.json,

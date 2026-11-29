@@ -697,7 +697,9 @@ weights are AGPL-3.0, and the face detector (SCRFD, from InsightFace's `buffalo_
 published for non-commercial research use only, so a Marquee installation with the default
 models is for personal, non-commercial use.** NVIDIA's CUDA libraries are installed on your
 machine under NVIDIA's terms. The project publishes no image and no model: you build both
-on your own machine.
+on your own machine. The taste map's layout uses UMAP (`umap-learn`, BSD) and scikit-learn
+(BSD-3-Clause), with numba and llvmlite (BSD-2-Clause and Apache-2.0 with the LLVM
+exception) beneath them.
 
 Movie details and posters come from [TMDB](https://www.themoviedb.org/). This product uses
 TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. The

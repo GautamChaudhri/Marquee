@@ -60,6 +60,15 @@ docker run --rm -i --entrypoint python marquee:runtime - < licences.py
 None of these licences prevents combining them with GPL-3.0-only code. psycopg, Marquee's
 database driver, is LGPL-3.0-only.
 
+**Added for the taste map (2026-11-29)**, not in the lists above, which were read from the
+image before: `umap-learn` 0.6.0 (BSD; the map's layout) and `scikit-learn` 1.9.1
+(BSD-3-Clause; its groups), which Marquee depends on, and what they need: `numba` 0.68.1
+(BSD), `llvmlite` 0.50.0 (BSD-2-Clause AND Apache-2.0 WITH LLVM-exception), `pynndescent`
+0.7.0 (BSD-2-Clause), `joblib` 1.6.0 (BSD-3-Clause), `threadpoolctl` 3.8.0 (BSD-3-Clause),
+`cloudpickle` 3.1.3 (BSD-3-Clause), and `narwhals` 2.29.0 (MIT). Read from each package's
+own metadata. About 230 MB installed, 175 MB of it `llvmlite`. Only the taste map's own
+short-lived process imports them; the selection engine never does.
+
 The `export` dependency group (PyTorch 2.15 CPU build, Transformers, ONNX), which only
 `marquee models fetch` uses, is installed in the `marquee:export` image. Ultralytics 8.4.216
 (AGPL-3.0) runs in its own isolated `uv tool` environment during that one export and never
