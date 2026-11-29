@@ -823,8 +823,11 @@ Procrustes, rotation and mirror) and scaled so its first two axes sit on the 2D 
 they can, and its depth's sign follows the previous map (else the row deepest from the screen
 is put in front), so the 2D/3D switch on the page is one smooth move and the same input never
 comes out mirrored. When at least half the rows are in the previous map, the 2D fit starts
-from the previous positions (a new row at the mean of its five nearest placed rows) and the
-result is turned to face the previous map. Groups, from 12 rows: Ward linkage
+from the previous positions (a new row at the mean of its five nearest placed rows), with a
+gentler optimisation than a fresh fit (learning rate 0.05, 100 epochs, so it does not re-flow
+the start: on the real profile a rebuild adding 8 posters moves the 2D a median 0.06 of its
+width, against 0.17 at UMAP's defaults, and stays as accurate as a fresh fit), and the result
+is turned to face the previous map. Groups, from 12 rows: Ward linkage
 (`AgglomerativeClustering`), `k = min(8, max(3, round(sqrt(n / 2))))`, every row in one,
 numbered by size. Each row also gets its eight nearest rows by cosine. The same input gives
 byte-identical output in two processes; anything not finite fails the build.

@@ -214,6 +214,36 @@ def test_real_umap_keeps_its_shape_when_rows_are_added() -> None:
     kept = np.setdiff1d(np.arange(64), held)
     assert _median_move(before.pos2, after.pos2[kept]) < 0.15
 
+    # On rows that form a continuum, as the real posters do, the gentler warm fit holds the
+    # shape closely (measured 0.054; UMAP's default optimisation moved it 0.098).
+    sheet = _sheet(88, seed=7)
+    keys = _keys(88)
+    before = taste_map.lay_out(sheet[:80], keys[:80])
+    previous = taste_map.Previous(keys[:80], before.pos2, before.pos3)
+    after = taste_map.lay_out(sheet, keys, previous)
+    assert after.started_from_previous is True
+    assert _median_move(before.pos2, after.pos2[:80]) < 0.08
+
+
+def test_a_warm_start_fits_gently(monkeypatch: pytest.MonkeyPatch) -> None:
+    import umap
+
+    seen: list[dict] = []
+
+    class Recorder:
+        def __init__(self, **kw: object) -> None:
+            seen.append(kw)
+
+        def fit_transform(self, x: np.ndarray) -> np.ndarray:
+            return taste_map.pca_fit(x, int(seen[-1]["n_components"]))  # type: ignore[call-overload]
+
+    monkeypatch.setattr(umap, "UMAP", Recorder)
+    taste_map.umap_fit(_clumps(30), 2, None)
+    taste_map.umap_fit(_clumps(30), 2, np.zeros((30, 2)))
+    assert "learning_rate" not in seen[0] and "n_epochs" not in seen[0]
+    assert seen[1]["learning_rate"] == taste_map.WARM_LEARNING_RATE == 0.05
+    assert seen[1]["n_epochs"] == taste_map.WARM_EPOCHS == 100
+
 
 _DETERMINISM = textwrap.dedent(
     """
@@ -223,10 +253,16 @@ _DETERMINISM = textwrap.dedent(
     rng = np.random.default_rng(3)
     centres = rng.standard_normal((4, 512))
     x = centres[np.arange(48) % 4] + rng.standard_normal((48, 512)) * 0.6
-    layout = taste_map.lay_out(x, [f"pos:{i}" for i in range(48)])
+    keys = [f"pos:{i}" for i in range(48)]
+    layout = taste_map.lay_out(x, keys)
+    # And a warm-started, gently fitted map that adds rows to the first.
+    y = np.vstack([x, centres[np.arange(6) % 4] + rng.standard_normal((6, 512)) * 0.6])
+    previous = taste_map.Previous(keys, layout.pos2, layout.pos3)
+    warm = taste_map.lay_out(y, keys + [f"pos:{i}" for i in range(48, 54)], previous)
+    assert warm.started_from_previous
     digest = hashlib.sha256()
     for array in (layout.pos2, layout.pos3, layout.groups, layout.nearest,
-                  layout.nearest_similarity):
+                  layout.nearest_similarity, warm.pos2, warm.pos3):
         digest.update(np.ascontiguousarray(array).tobytes())
     sys.stdout.write(layout.method + " " + digest.hexdigest())
     """
