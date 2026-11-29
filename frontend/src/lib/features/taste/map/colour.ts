@@ -397,3 +397,33 @@ export function colourise(
 	});
 	return { classOf: (draftOf as number[]).map((d) => index[d]), classes };
 }
+
+/** The lit classes as indices into `classes`, from the keys the page keeps. A key no longer
+ *  among the classes is dropped; none left, or every class lit, is null (all lit). Keys, not
+ *  positions, so a map that reloads with its classes in another order lights the same ones. */
+export function litIndices(
+	classes: readonly ColourClass[],
+	keys: ReadonlySet<string> | null
+): Set<number> | null {
+	if (keys === null) return null;
+	const lit = new Set<number>();
+	classes.forEach((c, i) => {
+		if (keys.has(c.key)) lit.add(i);
+	});
+	return lit.size === 0 || lit.size === classes.length ? null : lit;
+}
+
+/** The kept keys after a legend click on `key`: alone (again: all), or, with `add`, added or
+ *  removed. Null is all lit. */
+export function toggleLit(
+	classes: readonly ColourClass[],
+	keys: ReadonlySet<string> | null,
+	key: string,
+	add: boolean
+): Set<string> | null {
+	const current = litIndices(classes, keys);
+	const now = current === null ? [] : [...current].map((i) => classes[i].key);
+	if (!add) return now.length === 1 && now[0] === key ? null : new Set([key]);
+	const next = now.includes(key) ? now.filter((k) => k !== key) : [...now, key];
+	return next.length === 0 || next.length === classes.length ? null : new Set(next);
+}

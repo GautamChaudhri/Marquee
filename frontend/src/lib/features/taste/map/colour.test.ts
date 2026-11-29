@@ -3,7 +3,9 @@ import type { MapGroup } from '#lib/api/types.ts';
 import { landingKey } from '#lib/features/taste/evaluation.ts';
 import {
 	colourise,
+	litIndices,
 	numberBins,
+	toggleLit,
 	SETTINGS,
 	unavailable,
 	type MapPointLike,
@@ -259,5 +261,45 @@ describe('which settings can be used', () => {
 		expect(unavailable(faces, unmeasured, GROUPS)).toBe('not measured');
 		const source = SETTINGS.find((s) => s.key === 'source')!;
 		expect(unavailable(source, [], [])).toBeNull();
+	});
+});
+
+describe('the legend filter', () => {
+	const horror = (n: number) => point(0, { genres: ['Horror'], year: 2000 + n });
+	const drama = (n: number) => point(0, { genres: ['Drama'], year: 2000 + n });
+
+	it('keeps lighting the same class when a reloaded map orders its classes otherwise', () => {
+		const before = colourise([horror(1), horror(2), drama(3)], 'genre', PALETTE);
+		expect(before.classes.map((c) => c.label)).toEqual(['Horror', 'Drama']);
+		const keys = toggleLit(before.classes, null, before.classes[1].key, false); // Drama alone
+		// After a rebuild there are more dramas than horrors: Drama is now the first class.
+		const after = colourise([horror(1), drama(2), drama(3), drama(4)], 'genre', PALETTE);
+		expect(after.classes.map((c) => c.label)).toEqual(['Drama', 'Horror']);
+		const lit = litIndices(after.classes, keys);
+		expect([...(lit ?? [])].map((i) => after.classes[i].label)).toEqual(['Drama']);
+	});
+
+	it('drops a key that no longer exists, and all dropped means all lit', () => {
+		const before = colourise([horror(1), drama(2), point(0, { genres: [] })], 'genre', PALETTE);
+		const keys = toggleLit(before.classes, null, 'none', false); // "No genre" alone
+		const after = colourise([horror(1), drama(2)], 'genre', PALETTE);
+		expect(litIndices(after.classes, keys)).toBeNull();
+		const two = toggleLit(before.classes, keys, before.classes[0].key, true);
+		expect([...(litIndices(after.classes, two) ?? [])]).toEqual([0]);
+	});
+
+	it('toggles alone, then all, and adds or removes with a modifier', () => {
+		const classes = colourise(
+			[horror(1), drama(2), point(0, { genres: ['Comedy'] })],
+			'genre',
+			PALETTE
+		).classes;
+		const one = toggleLit(classes, null, classes[0].key, false);
+		expect([...(one ?? [])]).toEqual([classes[0].key]);
+		expect(toggleLit(classes, one, classes[0].key, false)).toBeNull();
+		const two = toggleLit(classes, one, classes[1].key, true);
+		expect([...(litIndices(classes, two) ?? [])]).toEqual([0, 1]);
+		expect(toggleLit(classes, two, classes[2].key, true)).toBeNull(); // every class lit
+		expect([...(toggleLit(classes, two, classes[1].key, true) ?? [])]).toEqual([classes[0].key]);
 	});
 });

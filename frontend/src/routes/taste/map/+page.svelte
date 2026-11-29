@@ -5,8 +5,10 @@
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		colourise,
+		litIndices,
 		SETTINGS,
 		settingOf,
+		toggleLit,
 		unavailable,
 		type Palette,
 		type SettingKey
@@ -37,7 +39,8 @@
 
 	let view = $state<'2d' | '3d'>('2d');
 	let setting = $state<SettingKey>('genre');
-	let lit = $state<Set<number> | null>(null);
+	/** The lit classes by key (null: all lit); the canvas and the legend get indices. */
+	let litKeys = $state<Set<string> | null>(null);
 	let selected = $state<number | null>(null);
 	let query = $state('');
 	let findOpen = $state(false);
@@ -55,6 +58,7 @@
 		new Map(SETTINGS.map((s) => [s.key, unavailable(s, points, groups)] as const))
 	);
 	const colours = $derived(palette ? colourise(points, setting, palette, groups) : null);
+	const lit = $derived(colours ? litIndices(colours.classes, litKeys) : null);
 	const selectedPoint = $derived(selected !== null ? (byId.get(selected) ?? null) : null);
 	const running = $derived(job !== null && !isFinal(job.state));
 	const matches = $derived(
@@ -128,7 +132,7 @@
 
 	function choose(key: SettingKey) {
 		setting = key;
-		lit = null;
+		litKeys = null;
 		saveStored({ view, colour: key });
 	}
 
@@ -144,7 +148,7 @@
 		selected = id;
 		if (id === null || lit === null || !colours) return;
 		const index = points.findIndex((p) => p.exemplar_id === id);
-		if (index >= 0 && !lit.has(colours.classOf[index])) lit = null;
+		if (index >= 0 && !lit.has(colours.classOf[index])) litKeys = null;
 	}
 
 	function goTo(id: number) {
@@ -160,13 +164,7 @@
 
 	function toggle(index: number, add: boolean) {
 		if (!colours) return;
-		if (!add) {
-			lit = lit !== null && lit.size === 1 && lit.has(index) ? null : new Set([index]);
-			return;
-		}
-		const now = [...(lit ?? [])];
-		const next = now.includes(index) ? now.filter((i) => i !== index) : [...now, index];
-		lit = next.length === 0 || next.length === colours.classes.length ? null : new Set(next);
+		litKeys = toggleLit(colours.classes, litKeys, colours.classes[index].key, add);
 	}
 
 	onMount(() => {
@@ -329,7 +327,7 @@
 					caption={settingOf(setting).caption}
 					disliked={points.some((p) => !p.liked)}
 					onToggle={toggle}
-					onShowAll={() => (lit = null)}
+					onShowAll={() => (litKeys = null)}
 				/>
 			</div>
 			<MapDetail point={selectedPoint} {byId} {groups} onPick={goTo} />
