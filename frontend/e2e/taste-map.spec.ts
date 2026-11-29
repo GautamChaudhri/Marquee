@@ -428,6 +428,14 @@ test.describe('the taste map', () => {
 		expect(legend.y).toBeGreaterThan(map.y + map.height - 1);
 		expect(panel.y).toBeGreaterThan(legend.y);
 		expect(map.width).toBeLessThanOrEqual(390);
+
+		// Find centres on a poster far enough in that it is drawn as its picture.
+		await page.getByTestId('find-poster').fill('Poster 0012');
+		await page.getByTestId('find-poster').press('Enter');
+		await settled(page);
+		await expect
+			.poll(async () => Number(await canvasOf(page).getAttribute('data-thumbnails')))
+			.toBeGreaterThan(0);
 	});
 });
 

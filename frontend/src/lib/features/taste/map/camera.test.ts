@@ -5,13 +5,18 @@ import {
 	cameraData,
 	centreOn,
 	clampCamera,
+	FOCUS_ZOOM,
+	focusZoom,
 	move,
 	PITCH_LIMIT,
 	pick,
+	POSTER_WIDTH,
 	project,
 	sameCamera,
+	scaleOf,
 	startCamera,
 	switchView,
+	THUMB_MIN_PX,
 	turn,
 	worldAt,
 	ZOOM_MAX,
@@ -182,6 +187,29 @@ describe('the camera', () => {
 		const cam = centreOn({ ...startCamera('3d'), zoom: 8 }, [0.2, -0.3, 0.1], BOUNDS);
 		expect([cam.cx, cam.cy, cam.cz, cam.zoom]).toEqual([0.2, -0.3, 0.1, 8]);
 		expect(centreOn(startCamera('2d'), [0, 0, 0], BOUNDS).zoom).toBeGreaterThan(1);
+	});
+
+	it('centres on a poster far enough in to draw its picture, on any size of map', () => {
+		for (const view of [
+			{ width: 366, height: 506 }, // a 390 px phone
+			{ width: 300, height: 320 },
+			VIEW,
+			{ width: 1400, height: 900 }
+		]) {
+			const zoom = focusZoom(view);
+			expect(zoom).toBeGreaterThanOrEqual(FOCUS_ZOOM);
+			const cam = centreOn({ ...startCamera('3d'), zoom: 1 }, [0.1, 0.2, 0.3], BOUNDS, zoom);
+			const at = project(cam, view, [0.1, 0.2, 0.3]);
+			const width = scaleOf(cam, view) * POSTER_WIDTH * at.k;
+			expect(width).toBeGreaterThanOrEqual(THUMB_MIN_PX * 1.1);
+		}
+		// On a big map the zoom stays today's: the poster already shows.
+		expect(focusZoom({ width: 1400, height: 900 })).toBe(FOCUS_ZOOM);
+		// At FOCUS_ZOOM a 390 px phone's poster was just under the threshold.
+		expect(
+			scaleOf({ ...startCamera('2d'), zoom: FOCUS_ZOOM }, { width: 355, height: 506 }) *
+				POSTER_WIDTH
+		).toBeLessThan(THUMB_MIN_PX);
 	});
 
 	it('draws nearer points larger in 3D and every point the same size in 2D', () => {

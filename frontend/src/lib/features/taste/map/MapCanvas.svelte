@@ -7,12 +7,15 @@
 		cameraData,
 		centreOn,
 		clampCamera,
+		focusZoom,
 		move,
 		pick,
+		POSTER_WIDTH,
 		project,
 		scaleOf,
 		startCamera,
 		switchView,
+		THUMB_MIN_PX,
 		turn,
 		worldAt,
 		zoomAt,
@@ -47,9 +50,6 @@
 
 	const MOVE_MS = 400;
 	const CLICK_SLOP = 4;
-	/** A poster's width in world units: at zoom 1 on a 600 px map it is about 5 px wide. */
-	const POSTER = 0.03;
-	const THUMB_MIN = 18;
 	const LABEL_MIN = 30;
 	const KEY_PAN = 40;
 	const KEY_TURN = 0.1;
@@ -154,7 +154,7 @@
 		if (index === undefined) return;
 		const p = points[index];
 		const t = target().t;
-		goTo(centreOn(target(), worldAt(p.pos2, p.pos3, t), bounds));
+		goTo(centreOn(target(), worldAt(p.pos2, p.pos3, t), bounds, focusZoom(viewport())));
 	}
 
 	// ── Drawing ─────────────────────────────────────────────────────────────────
@@ -234,6 +234,7 @@
 		const hoveredIndex = hovered !== null ? (byId.get(hovered) ?? -1) : -1;
 		const margin = 60;
 		const labelled: number[] = [];
+		let thumbnailsDrawn = 0;
 
 		for (let o = 0; o < n; o += 1) {
 			const i = order[o];
@@ -245,12 +246,12 @@
 			if (!klass) continue;
 			const dimmed = lit !== null && !lit.has(colours.classOf[i]);
 			const k = scale[i];
-			const posterWidth = s * POSTER * k;
+			const posterWidth = s * POSTER_WIDTH * k;
 			// In 3D the far side fades a little, so nearer posters read stronger.
 			const near = Math.max(0, Math.min(1, (depth[i] + 1.1) / 2.2));
 			const alpha = dimmed ? 0.16 : 1 - cam.t * 0.55 * (1 - near);
 			let drewThumb = false;
-			if (!dimmed && posterWidth >= THUMB_MIN) {
+			if (!dimmed && posterWidth >= THUMB_MIN_PX) {
 				const image = thumbs.get(
 					p.exemplar_id,
 					`${p.image_url}?width=160`,
@@ -275,6 +276,7 @@
 					halfW[i] = w / 2;
 					halfH[i] = h / 2;
 					drewThumb = true;
+					thumbnailsDrawn += 1;
 				}
 			}
 			if (!drewThumb) {
@@ -345,6 +347,7 @@
 
 		wrapper.dataset.camera = JSON.stringify(cameraData(camera));
 		wrapper.dataset.view = view;
+		wrapper.dataset.thumbnails = String(thumbnailsDrawn);
 		wrapper.dataset.drawn = String(Number(wrapper.dataset.drawn ?? 0) + 1);
 		frameTimes.push(performance.now() - started);
 		if (frameTimes.length > 600) frameTimes.splice(0, frameTimes.length - 600);

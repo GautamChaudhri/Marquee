@@ -53,8 +53,14 @@ const NEAREST = 2.6;
 const FILL = 0.42;
 /** The centre may leave the cloud's box by this share of the box's size, no more. */
 const SLACK = 0.2;
-/** The zoom a double-click or a find moves to, at least. */
+/** The zoom a double-click or a find moves to, at least (more on a small map: `focusZoom`). */
 export const FOCUS_ZOOM = 4;
+/** A poster's width in world units: at zoom 1 on a 600 px map it is about 5 px wide. */
+export const POSTER_WIDTH = 0.03;
+/** A poster is drawn as its thumbnail once it is at least this wide on screen. */
+export const THUMB_MIN_PX = 18;
+/** Centring on a poster zooms this much past the thumbnail's threshold, so it shows. */
+const FOCUS_MARGIN = 1.15;
 
 const START_YAW = 0.6;
 const START_PITCH = 0.3;
@@ -225,7 +231,16 @@ export function zoomAt(
 	);
 }
 
-/** Centred on a point of the world, zoomed in to at least `FOCUS_ZOOM`. */
+/** The zoom that centring on a poster moves to at least: `FOCUS_ZOOM`, or more on a map too
+ *  small for that to draw a poster on the centre plane as its thumbnail. */
+export function focusZoom(view: Viewport): number {
+	const side = Math.min(view.width, view.height);
+	if (!(side > 0)) return FOCUS_ZOOM;
+	const thumb = (THUMB_MIN_PX * FOCUS_MARGIN) / (side * FILL * POSTER_WIDTH);
+	return Math.min(ZOOM_MAX, Math.max(FOCUS_ZOOM, thumb));
+}
+
+/** Centred on a point of the world, zoomed in to at least `zoom` (see `focusZoom`). */
 export function centreOn(cam: Camera, world: Vec3, bounds: Bounds, zoom = FOCUS_ZOOM): Camera {
 	return clampCamera(
 		{ ...cam, cx: world[0], cy: world[1], cz: world[2], zoom: Math.max(cam.zoom, zoom) },
