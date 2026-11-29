@@ -37,3 +37,6 @@ export type EvaluationTally = Schemas['EvaluationTally'];
 export type EvaluationResult = Schemas['EvaluationResultItem'];
 export type EvaluationResultList = Schemas['EvaluationResultList'];
 export type EvaluationQueued = Schemas['EvaluationQueued'];
+export type TasteMap = Schemas['TasteMap'];
+export type MapPoint = Schemas['MapPoint'];
+export type MapGroup = Schemas['MapGroup'];
