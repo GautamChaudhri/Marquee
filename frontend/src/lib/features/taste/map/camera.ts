@@ -42,7 +42,7 @@ export interface Projected {
 }
 
 export const ZOOM_MIN = 0.6;
-export const ZOOM_MAX = 40;
+export const ZOOM_MAX = 30;
 export const PITCH_LIMIT = 1.45;
 export const TURN_PER_PIXEL = 0.008;
 /** How far (in world units) the eye is from the centre plane at t = 1. */
