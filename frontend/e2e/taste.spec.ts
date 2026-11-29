@@ -75,12 +75,14 @@ test('the page shows its status, four figures, the outcome and map cards, poster
 	await expect(page.getByTestId('pending-reviews')).toHaveText('4 runs wait · Review');
 	await expect(page.getByTestId('pending-reviews')).toHaveAttribute('href', '/review');
 
+	// The taste map's card is a link to the map, with a picture of the real layout.
 	const map = page.getByTestId('taste-map-card');
 	await expect(map).toContainText('Taste map');
-	await expect(map).toContainText('Coming');
-	await expect(map).toContainText('Your posters laid out by likeness, in 2D or 3D.');
-	expect(await map.evaluate((el) => el.tagName)).toBe('SECTION');
-	await expect(map.locator('a, button, [role="button"], [role="link"], [href]')).toHaveCount(0);
+	await expect(map).not.toContainText('Coming');
+	await expect(map).toContainText('60 posters laid out by likeness');
+	expect(await map.evaluate((el) => el.tagName)).toBe('A');
+	await expect(map).toHaveAttribute('href', '/taste/map');
+	await expect(map.getByTestId('taste-map-picture')).toHaveAttribute('data-dots', '60');
 
 	const row = page.getByTestId('poster-row').getByTestId('exemplar');
 	await expect(row.first()).toContainText('Heat');

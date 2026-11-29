@@ -1,8 +1,12 @@
 <script lang="ts">
-	/** The taste map's place on the page, before the map exists: a quiet card marked "Coming"
-	 *  with a placeholder drawing. Not a link and not a button. The map's own work turns this
-	 *  into a link to /taste/map and swaps the drawing. */
-	const DOTS: [number, number][] = [
+	import { onMount } from 'svelte';
+	import { api, call } from '#lib/api/client.ts';
+	import type { TasteMap } from '#lib/api/types.ts';
+
+	/** The taste map's place on the Taste page: a link to /taste/map in every state, with a
+	 *  small still picture of the real 2D layout once the map exists, and a placeholder
+	 *  drawing before. */
+	const PLACEHOLDER: [number, number][] = [
 		[40, 30],
 		[52, 40],
 		[33, 46],
@@ -17,20 +21,67 @@
 		[92, 20],
 		[86, 58]
 	];
+	const W = 220;
+	const H = 84;
+	const MOST = 800;
+
+	let map = $state<TasteMap | null>(null);
+
+	onMount(async () => {
+		const result = await call(api.GET('/api/taste/map'));
+		if (result.ok) map = result.data;
+	});
+
+	const ready = $derived(map?.state === 'ready' && map.points.length > 0);
+	/** The 2D positions fitted into the drawing, at most `MOST` of them. */
+	const dots = $derived.by((): [number, number][] => {
+		if (!map || !ready) return PLACEHOLDER;
+		const step = Math.max(1, Math.ceil(map.points.length / MOST));
+		const shown = map.points.filter((_, i) => i % step === 0);
+		const xs = shown.map((p) => p.pos2[0]);
+		const ys = shown.map((p) => p.pos2[1]);
+		const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+		const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+		const span = Math.max(x1 - x0, ((y1 - y0) * W) / H, 1e-6);
+		const pad = 8;
+		const k = (W - pad * 2) / span;
+		const ox = (W - (x1 - x0) * k) / 2;
+		const oy = (H - (y1 - y0) * k) / 2;
+		return shown.map((p) => [ox + (p.pos2[0] - x0) * k, H - (oy + (p.pos2[1] - y0) * k)]);
+	});
+	const line = $derived(
+		!map
+			? 'Your posters laid out by likeness, in 2D or 3D.'
+			: ready && map
+				? `${map.points.length} posters laid out by likeness`
+				: map.state === 'none'
+					? 'Not built yet'
+					: map.state === 'too_few'
+						? 'Needs at least 5 posters'
+						: 'No taste profile yet'
+	);
 </script>
 
-<section class="card" data-testid="taste-map-card">
+<a class="card" href="/taste/map" data-testid="taste-map-card">
 	<div class="head">
 		<h2>Taste map</h2>
-		<span class="badge">Coming</span>
+		<span class="go" aria-hidden="true">Open →</span>
 	</div>
-	<svg class="drawing" viewBox="0 0 220 84" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
-		{#each DOTS as [x, y], i (i)}
-			<circle cx={x} cy={y} r="3.2" />
+	<svg
+		class="drawing"
+		class:real={ready}
+		viewBox="0 0 {W} {H}"
+		aria-hidden="true"
+		preserveAspectRatio="xMidYMid meet"
+		data-testid="taste-map-picture"
+		data-dots={ready ? dots.length : 0}
+	>
+		{#each dots as [x, y], i (i)}
+			<circle cx={x} cy={y} r={ready ? 1.6 : 3.2} />
 		{/each}
 	</svg>
-	<p>Your posters laid out by likeness, in 2D or 3D.</p>
-</section>
+	<p>{line}</p>
+</a>
 
 <style>
 	.card {
@@ -42,6 +93,13 @@
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--panel);
+		color: inherit;
+	}
+	.card:hover {
+		border-color: var(--line2);
+	}
+	.card:hover .go {
+		text-decoration: underline;
 	}
 	.head {
 		display: flex;
@@ -53,14 +111,10 @@
 		font-size: 15px;
 		font-weight: 600;
 	}
-	.badge {
+	.go {
 		margin-left: auto;
-		padding: 2px 9px;
-		border-radius: var(--radius-pill);
-		background: var(--gold-soft);
 		color: var(--gold-copy);
-		font-size: 11.5px;
-		font-weight: 600;
+		font-size: 13px;
 	}
 	.drawing {
 		flex: 1;
@@ -68,10 +122,12 @@
 		min-height: 96px;
 		border-radius: var(--radius-sm);
 		background: var(--panel2);
-		opacity: 0.6;
 	}
 	circle {
 		fill: var(--faint);
+	}
+	.real circle {
+		fill: var(--muted);
 	}
 	p {
 		margin: 0;
