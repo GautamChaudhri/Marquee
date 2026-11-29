@@ -8,6 +8,7 @@
 // `reset`.
 import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
+import { fixtureImage, mapAnswer } from './fake-map.mjs';
 
 const PORT = Number(process.env.FAKE_API_PORT ?? 3199);
 const KEY = process.env.FAKE_API_KEY ?? '';
@@ -223,7 +224,8 @@ function initialState() {
 		systemProblems: false,
 		evaluations: [],
 		evaluationResults: {},
-		residual: 'none'
+		residual: 'none',
+		map: { mode: 'ready', count: 60 }
 	};
 	addJob(state, 'poster_run', { movie_id: 1 }, { state: 'succeeded', auto: false, finished: true });
 	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
@@ -1073,6 +1075,7 @@ const CLASSES = {
 	poster_run_masked: 'gpu',
 	db_backup: 'maintenance',
 	retention: 'maintenance',
+	taste_map: 'maintenance',
 	batch: 'batch'
 };
 
@@ -1350,8 +1353,31 @@ function route(req, res, url) {
 		if (q) items = items.filter((x) => x.title.toLowerCase().includes(q));
 		return send(res, 200, page(items, query));
 	}
-	if (path.match(/^\/api\/taste\/exemplars\/\d+\/image$/) && method === 'GET')
-		return send(res, 200, IMAGE);
+	if ((m = path.match(/^\/api\/taste\/exemplars\/(\d+)\/image$/)) && method === 'GET') {
+		const real = fixtureImage(m[1]);
+		return real ? send(res, 200, real, { 'content-type': 'image/jpeg' }) : send(res, 200, IMAGE);
+	}
+	if (path === '/api/taste/map' && method === 'GET') {
+		const job = state.jobs.find((j) => j.kind === 'taste_map') ?? null;
+		if (
+			job?.state === 'succeeded' &&
+			['none', 'running', 'failed', 'stale'].includes(state.map.mode)
+		)
+			state.map.mode = 'ready';
+		return send(res, 200, mapAnswer(state.map.mode, state.map.count, job, publicJob));
+	}
+	if (path === '/api/taste/map' && method === 'POST') {
+		if (state.map.mode === 'no_profile')
+			return send(res, 409, { detail: 'there is no active taste profile' });
+		if (state.map.mode === 'too_few')
+			return send(res, 409, { detail: 'a map needs at least 5 posters in the taste profile' });
+		const active = state.jobs.find(
+			(j) => j.kind === 'taste_map' && ['queued', 'running'].includes(j.state)
+		);
+		if (active) return send(res, 200, publicJob(active));
+		const payload = { profile_sha256: 'e'.repeat(64), fresh: Boolean(req.body?.fresh) };
+		return send(res, 202, publicJob(addJob(state, 'taste_map', payload)));
+	}
 	if (path === '/api/system' && method === 'GET') return send(res, 200, systemInfo());
 	if (path === '/api/deployments' && method === 'GET') {
 		const movieId = query.get('movie_id');
@@ -1479,6 +1505,21 @@ createServer((req, res) => {
 			state.deployments.find((d) => d.id === 3).initiated_by = 'owner';
 		}
 		seedEvaluations(state, url.searchParams.get('evaluations') ?? 'none');
+		// The taste map: its mode, how many points, and the job a mode starts with.
+		state.map = {
+			mode: url.searchParams.get('map') ?? 'ready',
+			count: Number(url.searchParams.get('mapPoints') ?? 60)
+		};
+		const mapPayload = { profile_sha256: 'e'.repeat(64), fresh: false };
+		if (state.map.mode === 'running')
+			addJob(state, 'taste_map', mapPayload, { state: 'running', auto: false });
+		if (state.map.mode === 'stale') addJob(state, 'taste_map', mapPayload, { state: 'running' });
+		if (state.map.mode === 'failed')
+			addJob(state, 'taste_map', mapPayload, {
+				state: 'failed',
+				auto: false,
+				error: 'the taste map’s process died (signal 9, SIGKILL)'
+			});
 		state.residual = url.searchParams.get('residual') ?? 'none';
 		return send(res, 200, { ok: true });
 	}
