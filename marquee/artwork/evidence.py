@@ -1,0 +1,704 @@
+"""Why a run's candidate stands where it does, in plain words, from the run's own record.
+
+A run's archive keeps one ledger row per candidate: the stage it reached, the code of the
+reason it was removed, what the reader read on it, and the values it was measured on; the
+archive's ``config`` keeps the run's thresholds. This module turns one row into what a page
+shows: the section it belongs to, a short tag, one sentence with the run's own numbers,
+evidence lines, and the reader's regions.
+
+It explains and never decides. Every number and word comes from the row or the run's
+``config``, never from today's settings, and nothing is recomputed: a threshold the record
+does not hold is not quoted, and what the record did not keep is listed as missing.
+
+:data:`_CODES` is the one table of the engine's reason codes (``marquee/pipeline/runner.py``,
+``gate.py``, ``ocr_filter.py``, ``deduper.py``). A reason may carry a detail after a colon
+(``download_error: …``); the code before it picks the section. A code the table does not know
+goes to the ``other`` section with the code itself as its tag. Nothing here imports the
+engine, and nothing here raises on a row of the wrong shape.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+RANKED = "ranked"
+OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Section:
+    key: str
+    label: str
+    hint: str
+
+
+SECTIONS: tuple[Section, ...] = (
+    Section(
+        "duplicate", "Duplicate", "The same poster as another one of this run, which was kept."
+    ),
+    Section("too_small", "Too small", "Narrower than this run accepts."),
+    Section("off_style", "Not your style", "Too far from the posters you like."),
+    Section("no_text", "No text found", "The reader found no text it was sure of."),
+    Section("no_title", "No title found", "Text was read, but none of it matched the title."),
+    Section(
+        "other_text",
+        "Too much other text",
+        "Text besides the title was read: credits, names, taglines, marks.",
+    ),
+    Section("format_badge", "Format badge", "It carries a format mark such as 4K or IMAX."),
+    Section("title_excluded", "Has a title", "This movie's text profile wants no title."),
+    Section(
+        "quality_floor",
+        "Below the quality floor",
+        "Its quality score was under the floor, and its taste match did not make up for it.",
+    ),
+    Section("not_processed", "Could not be processed", "A download or a reading step failed."),
+    Section(OTHER, "Other", "A reason this page does not know; the engine's code is shown."),
+)
+_SECTION = {section.key: section for section in SECTIONS}
+RANKED_LABEL = "Ranked"
+
+_CODES: dict[str, tuple[str, str]] = {
+    "dedup_sha256": ("duplicate", "Same file"),
+    "dedup_phash": ("duplicate", "Same picture"),
+    "dedup_min_width": ("too_small", "Too narrow"),
+    "resolution_floor": ("too_small", "Too narrow"),
+    "off_style_floor": ("off_style", "Far from your taste"),
+    "no_text": ("no_text", "No text read"),
+    "no_title": ("no_title", "Title not read"),
+    "text_heavy": ("other_text", "Other text"),
+    "format_blocklist": ("format_badge", "Format badge"),
+    "has_title": ("title_excluded", "Has a title"),
+    "aesthetic_floor": ("quality_floor", "Low quality score"),
+    "fan_junk_combo": ("quality_floor", "Low on three counts"),
+    "download_error": ("not_processed", "Download failed"),
+    "feature_error": ("not_processed", "Could not be measured"),
+    "ocr_error": ("not_processed", "Could not be read"),
+    "ocr_rejected": (OTHER, "Text gate, no reason"),
+}
+"""Reason code -> (section key, tag). The one place a code is spelled."""
+
+NO_REASON = "No reason recorded"
+
+_KINDS = {
+    "title": "Title",
+    "tagline": "Tagline",
+    "billing": "Billing",
+    "studio": "Studio",
+    "director": "Director",
+    "rating": "Rating",
+    "season": "Season",
+    "other": "Other text",
+}
+_BUILTIN_PROFILES = frozenset({"title_only", "textless"})
+"""Text profiles that pin only the mode, so their limits are the run's ``config.ocr``
+(``marquee/pipeline/text_profiles.py``). A custom profile's own limits are not recorded."""
+
+OLD_READER_NOTE = (
+    "This run was made by the older reader, which turned some posters before reading them, "
+    "so its boxes cannot be placed on the picture. What it read is listed below."
+)
+
+
+# ── Shapes ────────────────────────────────────────────────────────────────
+
+Point = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Line:
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class Region:
+    """One piece of text the reader found."""
+
+    text: str
+    confidence: float | None
+    kind: str
+    """A plain label: Title, Tagline, Billing, Studio, Director, Rating, Other text, …"""
+    counted: bool | None
+    """It counted against the poster; ``None`` when the record does not say."""
+    note: str | None
+    polygon: list[Point] | None
+    """In the frame of the run's 500 px file; ``None`` when the record has no usable one."""
+
+
+@dataclass(frozen=True)
+class Explanation:
+    group: str
+    heading: str
+    tag: str | None
+    sentence: str | None
+    lines: list[Line] = field(default_factory=list)
+    regions: list[Region] = field(default_factory=list)
+    title_area: list[Point] | None = None
+    """Where the reader placed the title, in the frame of the 500 px file."""
+    drawable: bool = True
+    """The polygons can be drawn on the picture; false for a run of the older reader."""
+    drawable_note: str | None = None
+    missing: list[str] = field(default_factory=list)
+    """What the record did not keep that this explanation would have used."""
+    same_as: str | None = None
+    """For a duplicate: the TMDB file name of the poster that was kept."""
+
+
+@dataclass(frozen=True)
+class GroupCount:
+    key: str
+    label: str
+    hint: str
+    count: int
+
+
+# ── The table ─────────────────────────────────────────────────────────────
+
+
+def split_reason(reason: str) -> tuple[str, str | None]:
+    """``"download_error: timed out"`` -> ``("download_error", "timed out")``."""
+    code, _, detail = reason.partition(":")
+    detail = detail.strip()
+    return code.strip(), detail or None
+
+
+def classify(reason: str | None, rank: int | None) -> tuple[str, str | None]:
+    """A candidate's section key and short tag, from its row alone: ``ranked`` for a ranked
+    one, a section of :data:`SECTIONS` for a removed one."""
+    if rank is not None:
+        return RANKED, None
+    if not reason or not reason.strip():
+        return OTHER, NO_REASON
+    code, _ = split_reason(reason)
+    if code in _CODES:
+        return _CODES[code]
+    return OTHER, code or NO_REASON
+
+
+def heading(group: str) -> str:
+    return RANKED_LABEL if group == RANKED else _SECTION.get(group, _SECTION[OTHER]).label
+
+
+def group_counts(groups: Iterable[str]) -> list[GroupCount]:
+    """The removed candidates' sections present, in :data:`SECTIONS` order, with counts."""
+    counts = Counter(group for group in groups if group != RANKED)
+    return [
+        GroupCount(section.key, section.label, section.hint, counts[section.key])
+        for section in SECTIONS
+        if counts[section.key]
+    ]
+
+
+# ── Reading a row safely ──────────────────────────────────────────────────
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _polygon(value: Any) -> list[Point] | None:
+    if not isinstance(value, list) or len(value) < 3:
+        return None
+    points: list[Point] = []
+    for point in value:
+        if not isinstance(point, list | tuple) or len(point) != 2:
+            return None
+        x, y = _number(point[0]), _number(point[1])
+        if x is None or y is None:
+            return None
+        points.append((x, y))
+    return points
+
+
+def _fmt(value: float, places: int = 2) -> str:
+    """A number as the record holds it, to a few places, without trailing zeros."""
+    text = f"{value:.{places}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text if text not in {"-0", ""} else "0"
+
+
+def _fixed(value: float, places: int) -> str:
+    """A measured value to a fixed number of places, the way a score reads (4.00)."""
+    return f"{value:.{places}f}"
+
+
+def _apart(value: float, limit: float, places: int) -> tuple[str, str]:
+    """A value and the limit it fell under, with places enough that they read as different
+    (0.4499 under 0.45 is not "0.45 under 0.45")."""
+    for more in range(places, 7):
+        shown, bound = _fixed(value, more), _fmt(limit, more)
+        if float(shown) != float(bound):
+            return shown, bound
+    return _fixed(value, 6), _fmt(limit, 6)
+
+
+def _plural(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else (many or one + 's')}"
+
+
+_LOCAL_PATH = re.compile(r"(?<![\w:/.])/[^\s'\"]+")
+
+
+def _scrub(detail: str) -> str:
+    """An error's text without local paths (a URL keeps its own)."""
+    return _LOCAL_PATH.sub("(a local path)", detail)
+
+
+# ── The reader's regions ──────────────────────────────────────────────────
+
+
+def _region_key(text: Any, confidence: Any) -> tuple[str, float | None]:
+    number = _number(confidence)
+    return str(text), None if number is None else round(number, 6)
+
+
+def _kind(region: Mapping[str, Any]) -> str:
+    if region.get("is_title") is True:
+        return "Title"
+    category = _text(region.get("category"))
+    if category is None:
+        return "Other text"
+    return _KINDS.get(category, category.replace("_", " ").capitalize())
+
+
+def _note(region: Mapping[str, Any], counted: bool | None) -> str | None:
+    if region.get("is_second_read") is True:
+        return "A second read of the title, set aside"
+    if region.get("is_title_piece") is True:
+        return "Taken as a piece of the title"
+    if region.get("is_title") is True:
+        return None
+    if counted is False:
+        return "Did not count"
+    return None
+
+
+def regions_of(row: Mapping[str, Any]) -> tuple[list[Region], list[Point] | None, bool]:
+    """The reader's regions of one row, the title's area, and whether the row said how each
+    region was classified (``False``: only the leftover boxes were kept)."""
+    title_area = _polygon(row.get("ocr_title_bbox"))
+    residual = row.get("ocr_residual_boxes")
+    polygons: dict[tuple[str, float | None], list[list[Point]]] = {}
+    leftovers: list[Mapping[str, Any]] = []
+    for box in residual if isinstance(residual, list) else []:
+        if not isinstance(box, Mapping):
+            continue
+        leftovers.append(box)
+        polygon = _polygon(box.get("bbox")) if box.get("geometry_valid") is not False else None
+        if polygon is not None:
+            polygons.setdefault(_region_key(box.get("text"), box.get("confidence")), []).append(
+                polygon
+            )
+    display = row.get("ocr_display_regions")
+    if isinstance(display, list):
+        regions: list[Region] = []
+        for item in display:
+            if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
+                continue
+            counted = item.get("counts_toward_rejection")
+            counted = counted if isinstance(counted, bool) else None
+            found = polygons.get(_region_key(item.get("text"), item.get("confidence")))
+            regions.append(
+                Region(
+                    text=item["text"],
+                    confidence=_number(item.get("confidence")),
+                    kind=_kind(item),
+                    counted=counted,
+                    note=_note(item, counted),
+                    polygon=found.pop(0) if found else None,
+                )
+            )
+        return regions, title_area, True
+    regions = []
+    for box in leftovers:
+        if not isinstance(box.get("text"), str):
+            continue
+        found = polygons.get(_region_key(box.get("text"), box.get("confidence")))
+        regions.append(
+            Region(
+                text=box["text"],
+                confidence=_number(box.get("confidence")),
+                kind="Other text",
+                counted=None,
+                note=None,
+                polygon=found.pop(0) if found else None,
+            )
+        )
+    return regions, title_area, False
+
+
+# ── The explanation ───────────────────────────────────────────────────────
+
+
+def _reached_reader(row: Mapping[str, Any]) -> bool:
+    return any(
+        row.get(name) is not None
+        for name in ("ocr_detected_text", "ocr_residual_boxes", "ocr_display_regions")
+    )
+
+
+def _profile(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    profile = _mapping(row.get("ocr_text_profile"))
+    return _text(profile.get("id")), _text(profile.get("name"))
+
+
+def explain(
+    row: Mapping[str, Any], config: Mapping[str, Any] | None, *, mode: str | None = None
+) -> Explanation:
+    """One ledger row of a run's archive, explained. ``mode`` is the archive's
+    ``personalization_mode``. Never raises on a row of the wrong shape; what the row does
+    not hold is listed in ``missing``."""
+    row = _mapping(row)
+    config = _mapping(config)
+    rank = row.get("rank")
+    rank = int(rank) if isinstance(rank, int) and not isinstance(rank, bool) else None
+    reason = _text(row.get("rejection_reason"))
+    group, tag = classify(reason, rank)
+    builder = _Builder(row, config, group, tag, personalized=mode in (None, "personalized"))
+    if group == RANKED and rank is not None:
+        builder.ranked(rank)
+    else:
+        builder.removed(reason)
+    return builder.done()
+
+
+class _Builder:
+    def __init__(
+        self,
+        row: Mapping[str, Any],
+        config: Mapping[str, Any],
+        group: str,
+        tag: str | None,
+        *,
+        personalized: bool,
+    ) -> None:
+        self.row = row
+        self.personalized = personalized
+        self.config = config
+        self.group = group
+        self.tag = tag
+        self.sentence: str | None = None
+        self.lines: list[Line] = []
+        self.missing: list[str] = []
+        self.same_as: str | None = None
+        self.shown: dict[str, str] = {}
+        """A value as a sentence wrote it, so its line reads the same."""
+        self.raw = _mapping(row.get("raw_features"))
+        self.gates = _mapping(config.get("gates"))
+        self.ocr = _mapping(config.get("ocr"))
+        self.regions, self.title_area, self.classified = regions_of(row)
+        self.read = _reached_reader(row)
+
+    # Values the record holds.
+
+    def gate(self, name: str) -> float | None:
+        return _number(self.gates.get(name))
+
+    def feature(self, name: str) -> float | None:
+        return _number(self.raw.get(name))
+
+    def line(self, label: str, value: str | None) -> None:
+        if value is not None:
+            self.lines.append(Line(label, value))
+
+    def lack(self, what: str) -> None:
+        if what not in self.missing:
+            self.missing.append(what)
+
+    def text_lines(self) -> None:
+        if not self.read:
+            return
+        detected = _text(self.row.get("ocr_detected_text"))
+        self.line("Read", detected.strip() if detected and detected.strip() else "Nothing")
+        profile_id, name = _profile(self.row)
+        self.line("Text profile", name or profile_id)
+
+    def quality_lines(self) -> None:
+        aesthetic = self.feature("aesthetic")
+        knn = self.feature("knn_sim")
+        self.line(
+            "Quality score",
+            self.shown.get("aesthetic")
+            or (_fixed(aesthetic, 2) if aesthetic is not None else None),
+        )
+        self.line(
+            "Taste match",
+            self.shown.get("knn_sim") or (_fixed(knn, 3) if knn is not None else None),
+        )
+
+    def ocr_limit(self, name: str) -> float | None:
+        """A text-gate limit, only when this row's profile takes it from ``config.ocr``."""
+        profile_id, _ = _profile(self.row)
+        if profile_id not in _BUILTIN_PROFILES:
+            return None
+        return _number(self.ocr.get(name))
+
+    # Ranked.
+
+    def ranked(self, rank: int) -> None:
+        self.sentence = (
+            "It passed every gate and is the run's top pick."
+            if rank == 1
+            else f"It passed every gate and ranked {rank}."
+        )
+        score = _number(self.row.get("final_score"))
+        self.line("Final score", _fixed(score, 3) if score is not None else None)
+        stack_rank = self.row.get("stack_rank")
+        size = self.row.get("stack_size")
+        label = _text(self.row.get("stack_label")) or ""
+        if isinstance(stack_rank, int) and not isinstance(stack_rank, bool):
+            design = f"{stack_rank}{label}"
+            if isinstance(size, int) and not isinstance(size, bool) and size > 1:
+                design += f", one of {size} variants"
+            self.line("Design", design)
+        self.quality_lines()
+        self.text_lines()
+        if not self.raw:
+            self.lack("The values it was measured on")
+
+    # Removed.
+
+    def removed(self, reason: str | None) -> None:
+        code, detail = split_reason(reason) if reason else ("", None)
+        handler = getattr(self, f"_{code}", None) if code in _CODES else None
+        if handler is not None:
+            handler(detail)
+        elif not reason:
+            self.sentence = "The record gives no reason it was removed."
+        else:
+            self.sentence = "The engine removed it for a reason this page does not know."
+            self.line("Engine's code", code)
+            if detail:
+                self.line("Detail", _scrub(detail))
+        if self.group in {"quality_floor", "off_style"}:
+            self.quality_lines()
+            if not self.raw:
+                self.lack("The values it was measured on")
+        self.text_lines()
+
+    def _dedup_sha256(self, _detail: str | None) -> None:
+        self.duplicate("It is byte for byte the same file as another poster of this run")
+
+    def _dedup_phash(self, _detail: str | None) -> None:
+        self.duplicate("It looks the same as another poster of this run")
+
+    def duplicate(self, start: str) -> None:
+        kept = _text(self.row.get("dedup_kept"))
+        if kept:
+            self.same_as = kept
+            self.sentence = f"{start}, which was kept."
+            self.line("Same as", kept)
+        else:
+            self.sentence = f"{start}."
+            self.lack("Which poster was kept in its place")
+
+    def _dedup_min_width(self, _detail: str | None) -> None:
+        width = _number(self.config.get("dedup_min_poster_width"))
+        self.sentence = (
+            f"Its file is narrower than this run's minimum of {_fmt(width, 0)} px."
+            if width is not None
+            else "Its file is narrower than this run accepts."
+        )
+        self.lack("The file's width")
+
+    def _resolution_floor(self, _detail: str | None) -> None:
+        width = self.gate("min_width")
+        self.sentence = (
+            f"TMDB's file is narrower than this run's minimum of {_fmt(width, 0)} px, "
+            "so it was never downloaded."
+            if width is not None
+            else "TMDB's file is narrower than this run accepts, so it was never downloaded."
+        )
+        self.lack("The file's width")
+
+    def _off_style_floor(self, _detail: str | None) -> None:
+        knn = self.feature("knn_sim")
+        floor = self.gate("min_knn_sim")
+        if knn is not None and floor is not None:
+            shown, bound = _apart(knn, floor, 3)
+            self.shown["knn_sim"] = shown
+            self.sentence = f"Its taste match is {shown}, under this run's floor of {bound}."
+        elif floor is not None:
+            self.sentence = f"Its taste match is under this run's floor of {_fmt(floor, 3)}."
+        else:
+            self.sentence = "Its taste match is under this run's floor."
+        self.line("Taste floor", _fmt(floor, 3) if floor is not None else None)
+
+    def _aesthetic_floor(self, _detail: str | None) -> None:
+        aesthetic = self.feature("aesthetic")
+        floor = self.gate("min_aesthetic")
+        if aesthetic is not None and floor is not None:
+            shown, bound = _apart(aesthetic, floor, 2)
+            self.shown["aesthetic"] = shown
+            start = f"Its quality score is {shown}, under this run's floor of {bound}"
+        else:
+            start = "Its quality score is under this run's floor"
+        if self.personalized:
+            self.sentence = f"{start}, and its taste match was not close enough to let it through."
+            self.lack("The taste match that lets a poster through under the floor")
+        else:
+            self.sentence = f"{start}."
+        self.line("Quality floor", _fmt(floor) if floor is not None else None)
+
+    def _fan_junk_combo(self, _detail: str | None) -> None:
+        limits = [
+            self.gate(name)
+            for name in (
+                "fan_junk_max_aesthetic",
+                "fan_junk_max_provenance",
+                "fan_junk_max_resolution_mp",
+            )
+        ]
+        self.sentence = (
+            "Its quality score, its source, and its size were all under this run's limits."
+        )
+        for label, feature, limit in zip(
+            ("Source", "Size (megapixels)"),
+            ("provenance", "resolution"),
+            limits[1:],
+            strict=True,
+        ):
+            value = self.feature(feature)
+            if value is not None:
+                self.line(
+                    label,
+                    _fmt(value) + (f" (limit {_fmt(limit)})" if limit is not None else ""),
+                )
+        if limits[0] is not None:
+            self.line("Quality limit", _fmt(limits[0]))
+
+    def _no_text(self, _detail: str | None) -> None:
+        _, name = _profile(self.row)
+        unsure = [region for region in self.regions if region.text.strip()]
+        self.sentence = "The reader found no text it was sure of on it" + (
+            f", and this run's text profile ({name}) needs a title." if name else "."
+        )
+        if unsure:
+            self.line("Unsure reads", str(len(unsure)))
+
+    def _no_title(self, _detail: str | None) -> None:
+        self.sentence = "Text was read on it, but none of it matched the movie's title."
+
+    def _text_heavy(self, _detail: str | None) -> None:
+        if not self.classified:
+            others = len(self.regions)
+            self.sentence = (
+                f"Text besides the title was read on it: {_plural(others, 'piece')}."
+                if others
+                else "Text besides the title counted against it."
+            )
+            self.lack("Which pieces of text counted against it")
+            return
+        counted = sum(1 for region in self.regions if region.counted is True)
+        most = self.ocr_limit("max_residual_boxes")
+        share = self.ocr_limit("max_residual_area_fraction")
+        pieces = _plural(counted, "piece") + " of text besides the title"
+        verb = "counts" if counted == 1 else "count"
+        if most is not None and counted > most:
+            self.sentence = f"{pieces} {verb} against it; this run allows {_fmt(most, 0)}."
+        elif share is not None:
+            self.sentence = (
+                f"{pieces} {verb} against it. This run limits how much of the poster such "
+                f"text may cover to {_fmt(share * 100, 1)}%."
+            )
+            self.lack("How much of the poster that text covers")
+        else:
+            self.sentence = f"{pieces} {verb} against it."
+        self.line("Counted against it", str(counted))
+        if most is not None:
+            self.line("Allowed", _fmt(most, 0))
+
+    def _format_blocklist(self, _detail: str | None) -> None:
+        self.sentence = "The text read on it includes a format mark, such as 4K, IMAX, or Blu-ray."
+
+    def _has_title(self, _detail: str | None) -> None:
+        _, name = _profile(self.row)
+        self.sentence = (
+            f"This run's text profile ({name}) wants no title, and a title was read on it."
+            if name
+            else "This run's text profile wants no title, and a title was read on it."
+        )
+
+    def _download_error(self, detail: str | None) -> None:
+        self.sentence = "The download from TMDB failed."
+        self.line("Error", _scrub(detail) if detail else None)
+
+    def _feature_error(self, detail: str | None) -> None:
+        self.sentence = "A step that measures the poster failed on it."
+        self.line("Error", _scrub(detail) if detail else None)
+
+    def _ocr_error(self, detail: str | None) -> None:
+        self.sentence = "The reader failed on it."
+        self.line("Error", _scrub(detail) if detail else None)
+
+    def _ocr_rejected(self, _detail: str | None) -> None:
+        self.sentence = "The text gate removed it without giving a reason."
+
+    # The end.
+
+    def done(self) -> Explanation:
+        drawable = (
+            "document_preprocessor" in self.ocr and self.ocr.get("document_preprocessor") is False
+        )
+        has_boxes = self.title_area is not None or any(r.polygon for r in self.regions)
+        if self.read and not self.classified and self.regions and self.group != RANKED:
+            self.lack("How the reader classified each piece of text")
+        regions, title_area = self.regions, self.title_area
+        if not drawable:
+            # The older reader's boxes are in a turned frame: never handed out to be drawn.
+            regions = [replace(region, polygon=None) for region in regions]
+            title_area = None
+        return Explanation(
+            group=self.group,
+            heading=heading(self.group),
+            tag=self.tag,
+            sentence=self.sentence,
+            lines=self.lines,
+            regions=regions,
+            title_area=title_area,
+            drawable=drawable,
+            drawable_note=None if drawable or not has_boxes else OLD_READER_NOTE,
+            missing=self.missing,
+            same_as=self.same_as,
+        )
+
+
+def unreadable(reason: str | None, rank: int | None, why: str) -> Explanation:
+    """What the row in the database alone says, when the run's record cannot be read."""
+    group, tag = classify(reason, rank)
+    return Explanation(
+        group=group,
+        heading=heading(group),
+        tag=tag,
+        sentence=None,
+        drawable=False,
+        missing=[why],
+    )
+
+
+def find_row(payload: Any, source_file: str) -> Mapping[str, Any] | None:
+    """The ledger row of the candidate whose TMDB file name is ``source_file``."""
+    ledger = _mapping(_mapping(payload).get("diagnostic_ledger"))
+    rows = ledger.get("candidates")
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, Mapping) and row.get("orig_filename") == source_file:
+            return row
+    return None
