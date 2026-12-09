@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { MapGroup, MapPoint } from '#lib/api/types.ts';
-	import { landingKey, OUTCOMES } from '#lib/features/taste/evaluation.ts';
 	import { exemplarSentence } from '#lib/features/taste/taste.ts';
 	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import { landingText } from './landing';
 
 	/** What the selected poster is, and the posters nearest it. */
 	let {
@@ -28,13 +28,6 @@
 		{ key: 'aesthetic', label: 'Aesthetic', term: 'aesthetic', digits: 2 },
 		{ key: 'face_count', label: 'Faces', term: 'face count', digits: 0 }
 	];
-
-	function landing(p: MapPoint): string {
-		const key = landingKey(p.landing);
-		if (!key) return 'Not evaluated';
-		const label = OUTCOMES.find((o) => o.key === key)?.label ?? key;
-		return p.landing?.card && key !== 'top' ? `${label} (card ${p.landing.card})` : label;
-	}
 
 	const group = $derived(
 		point && point.group !== null ? groups.find((g) => g.id === point.group) : undefined
@@ -73,7 +66,7 @@
 		<dl>
 			<div>
 				<dt><LabelTerm label="Where it landed" term="blind evaluation" size="sm" /></dt>
-				<dd data-testid="detail-landing">{landing(point)}</dd>
+				<dd data-testid="detail-landing">{landingText(point.landing)}</dd>
 			</div>
 			<div>
 				<dt><LabelTerm label="Group" term="cluster" size="sm" /></dt>

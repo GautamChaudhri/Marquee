@@ -320,6 +320,26 @@ test.describe('the taste map', () => {
 		await expect(page.getByTestId('detail-title')).toHaveText(target.title);
 	});
 
+	test('the panel says where a poster landed as its rank, or Top pick', async ({ page }) => {
+		await open(page);
+		const landed = page.getByTestId('detail-landing');
+		for (const [title, words] of [
+			['Poster 0001', 'Rank 2'],
+			['Poster 0002', 'Rank 4'],
+			['Poster 0006', 'Top pick'],
+			['Poster 0004', 'Removed by a gate'],
+			['Poster 0003', 'Not evaluated']
+		]) {
+			await page.getByTestId('find-poster').fill(title);
+			await page.getByTestId('find-poster').press('Enter');
+			await expect(page.getByTestId('detail-title')).toHaveText(title);
+			await expect(landed).toHaveText(words);
+		}
+		// The legend keeps its ranges.
+		await page.getByTestId('colour-by').selectOption('landing');
+		await expect(page.getByTestId('map-legend')).toContainText('Cards 2–3');
+	});
+
 	test('a nearest poster in the panel is selected and centred', async ({ page }) => {
 		const points = await fakePoints();
 		await open(page);
