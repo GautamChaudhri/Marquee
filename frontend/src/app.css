@@ -83,6 +83,11 @@
 	--land-gated: #fbbf24;
 	--land-none: #676d7d;
 	--land-failed: #f87171;
+	/* The reader's boxes drawn over a poster on the review page: what it took for the title,
+	   and other text. Each is drawn over a dark halo, so it shows on any picture. */
+	--ocr-title: #39d5c4;
+	--ocr-other: #fb7185;
+	--ocr-halo: rgba(0, 0, 0, 0.6);
 
 	--font-sans:
 		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -157,6 +162,9 @@
 	--land-gated: #a16c00;
 	--land-none: #8d93a0;
 	--land-failed: #d4453f;
+	--ocr-title: #0e9384;
+	--ocr-other: #e11d48;
+	--ocr-halo: rgba(255, 255, 255, 0.7);
 }
 
 * {
