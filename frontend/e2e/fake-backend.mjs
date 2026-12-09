@@ -105,7 +105,9 @@ function initialState() {
 		is_pick: rank === 1,
 		image_url: `/api/runs/11/candidates/${100 + rank}/image`,
 		large_image_url: null,
-		score_parts: null
+		score_parts: null,
+		group: 'ranked',
+		reason: null
 	}));
 	candidates.push({
 		...candidates[0],
@@ -116,7 +118,9 @@ function initialState() {
 		stack: null,
 		is_pick: false,
 		rejection_reason: 'text_heavy',
-		gate_decision: 'reject'
+		gate_decision: 'reject',
+		group: 'other_text',
+		reason: 'Other text'
 	});
 	const runs = {
 		11: {
@@ -250,30 +254,217 @@ function scoreParts(score) {
 	];
 }
 
+// ── Why a poster was removed: made-up sections and evidence, in the API's shape ──
+
+/** The sections the fake knows, in the API's order: key, heading, hint, and each reason
+ *  code's short tag. Made up for the tests; the web app never sees a code. */
+const SECTIONS = [
+	['duplicate', 'Duplicate', 'The same poster as another one of this run, which was kept.'],
+	['no_title', 'No title found', 'Text was read, but none of it matched the title.'],
+	['other_text', 'Too much other text', 'Text besides the title was read: credits, names.'],
+	['quality_floor', 'Below the quality floor', 'Its quality score was under the floor.'],
+	['not_processed', 'Could not be processed', 'A download or a reading step failed.'],
+	['other', 'Other', 'A reason this page does not know; the engine’s code is shown.']
+];
+const REASONS = {
+	dedup_sha256: ['duplicate', 'Same file'],
+	no_title: ['no_title', 'Title not read'],
+	text_heavy: ['other_text', 'Other text'],
+	aesthetic_floor: ['quality_floor', 'Low quality score'],
+	download_error: ['not_processed', 'Download failed']
+};
+
+function groupOf(rank, reason) {
+	if (rank !== null) return ['ranked', null];
+	const code = (reason ?? '').split(':')[0];
+	return REASONS[code] ?? ['other', code || 'No reason recorded'];
+}
+
+function groupsOf(candidates) {
+	return SECTIONS.map(([key, label, hint]) => ({
+		key,
+		label,
+		hint,
+		count: candidates.filter((c) => c.group === key).length
+	})).filter((g) => g.count > 0);
+}
+
+const BOX = (x, y, w, h) => [
+	[x, y],
+	[x + w, y],
+	[x + w, y + h],
+	[x, y + h]
+];
+const TITLE_AREA = BOX(60, 560, 380, 90);
+
+/** A candidate's evidence, made up from its group. `oldReader`: the run's reader turned
+ *  posters, so nothing is drawable. */
+function evidenceOf(candidate, oldReader) {
+	const base = {
+		candidate_id: candidate.id,
+		group: candidate.group,
+		heading:
+			candidate.group === 'ranked'
+				? 'Ranked'
+				: (SECTIONS.find(([key]) => key === candidate.group)?.[1] ?? 'Other'),
+		reason: candidate.reason,
+		sentence: null,
+		lines: [],
+		regions: [],
+		title_area: null,
+		drawable: !oldReader,
+		drawable_note: null,
+		frame: candidate.sha256 ? { width: 500, height: 750 } : null,
+		same_as: null,
+		missing: []
+	};
+	const title = {
+		text: 'ZEPHYR QUILL',
+		confidence: 0.97,
+		kind: 'Title',
+		counted: false,
+		note: null,
+		polygon: null
+	};
+	const read = (text) => [
+		{ label: 'Read', value: text },
+		{ label: 'Text profile', value: 'Title Only' }
+	];
+	let found;
+	if (candidate.group === 'ranked') {
+		found = {
+			sentence:
+				candidate.rank === 1
+					? 'It passed every gate and is the run’s top pick.'
+					: `It passed every gate and ranked ${candidate.rank}.`,
+			lines: [
+				{ label: 'Final score', value: (candidate.final_score ?? 0).toFixed(3) },
+				...(candidate.stack ? [{ label: 'Design', value: candidate.stack }] : []),
+				{ label: 'Quality score', value: '5.12' },
+				{ label: 'Taste match', value: '0.812' },
+				...read('zephyr quill')
+			],
+			regions: [title],
+			title_area: TITLE_AREA
+		};
+	} else if (candidate.group === 'other_text') {
+		found = {
+			sentence: '2 pieces of text besides the title count against it; this run allows 0.',
+			lines: [
+				{ label: 'Counted against it', value: '2' },
+				{ label: 'Allowed', value: '0' },
+				...read('zephyr quill a brass and copper tale studio mark')
+			],
+			regions: [
+				title,
+				{
+					text: 'a brass and copper tale',
+					confidence: 0.93,
+					kind: 'Tagline',
+					counted: true,
+					note: null,
+					polygon: BOX(70, 60, 360, 40)
+				},
+				{
+					text: 'studio mark',
+					confidence: 0.88,
+					kind: 'Studio',
+					counted: true,
+					note: null,
+					polygon: BOX(180, 690, 140, 28)
+				},
+				{
+					text: 'QUIL',
+					confidence: 0.61,
+					kind: 'Other text',
+					counted: false,
+					note: 'A second read of the title, set aside',
+					polygon: BOX(250, 575, 150, 60)
+				}
+			],
+			title_area: TITLE_AREA
+		};
+	} else if (candidate.group === 'quality_floor') {
+		found = {
+			sentence:
+				'Its quality score is 3.88, under this run’s floor of 4.5, and its taste match was not close enough to let it through.',
+			lines: [
+				{ label: 'Quality floor', value: '4.5' },
+				{ label: 'Quality score', value: '3.88' },
+				{ label: 'Taste match', value: '0.540' }
+			],
+			missing: ['The taste match that lets a poster through under the floor']
+		};
+	} else if (candidate.group === 'no_title') {
+		found = {
+			sentence: 'Text was read on it, but none of it matched the movie’s title.',
+			lines: read('copper'),
+			regions: [
+				{
+					text: 'copper',
+					confidence: 0.9,
+					kind: 'Other text',
+					counted: false,
+					note: 'Did not count',
+					polygon: BOX(100, 100, 120, 30)
+				}
+			]
+		};
+	} else if (candidate.group === 'duplicate') {
+		found = {
+			sentence: 'It is byte for byte the same file as another poster of this run, which was kept.',
+			lines: [{ label: 'Same as', value: 'r12-1201.jpg' }],
+			same_as: 1201
+		};
+	} else if (candidate.group === 'not_processed') {
+		found = {
+			sentence: 'The download from TMDB failed.',
+			lines: [{ label: 'Error', value: 'made-up timeout' }]
+		};
+	} else {
+		found = {
+			sentence: 'The engine removed it for a reason this page does not know.',
+			lines: [{ label: 'Engine’s code', value: candidate.reason }]
+		};
+	}
+	const evidence = { ...base, ...found };
+	if (oldReader) {
+		evidence.regions = evidence.regions.map((r) => ({ ...r, polygon: null }));
+		if (evidence.title_area || found.regions?.some((r) => r.polygon))
+			evidence.drawable_note =
+				'This run was made by the older reader, which turned some posters before reading them, so its boxes cannot be placed on the picture. What it read is listed below.';
+		evidence.title_area = null;
+	}
+	return evidence;
+}
+
 /** `large`: the run kept a large copy of it; `parts`: its archive still says what its score
- *  is made of. */
+ *  is made of; `reason`: why a candidate with no rank was removed. */
 function candidateRow(
 	runId,
 	id,
 	rank,
 	stack,
-	{ sha = true, pick = false, large = false, parts = true } = {}
+	{ sha = true, pick = false, large = false, parts = true, reason = 'text_heavy' } = {}
 ) {
 	const score = rank === null ? null : 0.95 - rank / 50;
+	const [group, short] = groupOf(rank, rank === null ? reason : null);
 	return {
 		id,
 		source_file: `r${runId}-${id}.jpg`,
 		sha256: sha ? String(id).padStart(64, 'c') : null,
 		stage_reached: rank === null ? 'style_gate' : 'ranked',
 		gate_decision: rank === null ? 'reject' : 'pass',
-		rejection_reason: rank === null ? 'text_heavy' : null,
+		rejection_reason: rank === null ? reason : null,
 		rank,
 		final_score: score,
 		stack,
 		is_pick: pick,
 		image_url: sha ? `/api/runs/${runId}/candidates/${id}/image` : null,
 		large_image_url: sha && large ? `/api/runs/${runId}/candidates/${id}/image/large` : null,
-		score_parts: score !== null && parts ? scoreParts(score) : null
+		score_parts: score !== null && parts ? scoreParts(score) : null,
+		group,
+		reason: short
 	};
 }
 
@@ -324,7 +515,14 @@ function reviewRuns() {
 			candidateRow(12, 1207, 7, '5A'),
 			candidateRow(12, 1208, 8, '3B'),
 			candidateRow(12, 1209, 9, null, { parts: false }),
-			candidateRow(12, 1210, null, null)
+			candidateRow(12, 1210, null, null),
+			candidateRow(12, 1211, null, null),
+			candidateRow(12, 1212, null, null, { reason: 'aesthetic_floor' }),
+			candidateRow(12, 1213, null, null, { reason: 'aesthetic_floor' }),
+			candidateRow(12, 1214, null, null, { reason: 'no_title' }),
+			candidateRow(12, 1215, null, null, { reason: 'dedup_sha256' }),
+			candidateRow(12, 1216, null, null, { reason: 'download_error: timed out', sha: false }),
+			candidateRow(12, 1217, null, null, { reason: 'brand_new_gate' })
 		]),
 		13: runRow(
 			13,
@@ -705,7 +903,7 @@ function pendingReviews() {
 }
 
 function publicRun(run) {
-	return { ...run, reviewed: standing(run.id) };
+	return { ...run, reviewed: standing(run.id), groups: groupsOf(run.candidates) };
 }
 
 function feedbackResult(event, created, ended, reactivated, jobs, status) {
@@ -1361,6 +1559,13 @@ function route(req, res, url) {
 		const run = state.runs[Number(m[1])];
 		return run ? send(res, 200, publicRun(run)) : send(res, 404, { detail: 'run not found' });
 	}
+	if ((m = path.match(/^\/api\/runs\/(\d+)\/candidates\/(\d+)\/evidence$/)) && method === 'GET') {
+		const run = state.runs[Number(m[1])];
+		const candidate = run?.candidates.find((c) => c.id === Number(m[2]));
+		return candidate
+			? send(res, 200, evidenceOf(candidate, state.oldReader))
+			: send(res, 404, { detail: 'no such candidate' });
+	}
 	if (path.match(/^\/api\/runs\/\d+\/candidates\/\d+\/image\/large$/) && method === 'GET')
 		return send(res, 200, LARGE_IMAGE);
 	if (path.match(/^\/api\/runs\/\d+\/candidates\/\d+\/image$/) && method === 'GET')
@@ -1590,16 +1795,23 @@ createServer((req, res) => {
 		// its popup can show at once.
 		if (url.searchParams.get('review') === 'many') {
 			const run = state.runs[12];
-			const rejected = run.candidates.pop();
+			const rejected = run.candidates.filter((c) => c.rank === null);
+			run.candidates = run.candidates.filter((c) => c.rank !== null);
 			run.candidates[run.candidates.length - 1].stack = '6A';
 			for (let n = 1; n <= 23; n += 1) {
 				const letter = String.fromCharCode(65 + n);
 				run.candidates.push(candidateRow(12, 1250 + n, 9 + n, `6${letter}`));
 			}
-			run.candidates.push(rejected);
+			run.candidates.push(...rejected);
 			run.ranked_count = run.candidates.filter((c) => c.rank !== null).length;
 			run.candidate_count = run.candidates.length;
 		}
+		if (url.searchParams.get('noPoster') === '1') {
+			const film05 = state.movies.find((m) => m.id === 5);
+			film05.poster = null;
+			film05.poster_origin = null;
+		}
+		state.oldReader = url.searchParams.get('oldReader') === '1';
 		state.systemProblems = url.searchParams.get('problems') === '1';
 		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
 		state.production = url.searchParams.get('production') === '1';

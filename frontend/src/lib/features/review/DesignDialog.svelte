@@ -3,6 +3,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
+	import EvidencePanel from './EvidencePanel.svelte';
 	import { answerable, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBreakdown from './ScoreBreakdown.svelte';
@@ -14,8 +15,10 @@
 	 *  This is the one place a poster is chosen, for a design with many variants and for a lone
 	 *  poster alike: select, then "Use this one".
 	 *
-	 *  Selecting a variant also makes it the one the card shows, so a saved ranking names it. */
+	 *  Selecting a variant also makes it the one the card shows, so a saved ranking names it.
+	 *  Under the score, what the engine read and measured on the selected poster. */
 	let {
+		runId,
 		card,
 		shown,
 		position,
@@ -28,6 +31,7 @@
 		onZoom,
 		onClose
 	}: {
+		runId: number;
 		card: Card;
 		shown: Shown;
 		/** The design's place in the owner's order, or in the hate pile, from 1. */
@@ -118,6 +122,7 @@
 				</div>
 				<ScoreBar parts={selected.score_parts} large />
 				<ScoreBreakdown parts={selected.score_parts} />
+				<EvidencePanel {runId} candidateId={selected.id} />
 			</div>
 		</section>
 

@@ -566,6 +566,9 @@ test('a popup holds the page still, and a long gallery scrolls inside it', async
 	await page.mouse.move(viewport.width / 2, viewport.height / 2);
 	await page.mouse.wheel(0, 200);
 	await expect.poll(scrollY).toBeGreaterThan(0);
+	// The preview stands above the cards: bring the card on screen first, so the click below
+	// does not scroll the page to reach it.
+	await card(page, 's6').getByTestId('open-design').scrollIntoViewIfNeeded();
 	const before = await scrollY();
 
 	await card(page, 's6').getByTestId('open-design').click();

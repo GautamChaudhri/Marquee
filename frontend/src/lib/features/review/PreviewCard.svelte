@@ -1,0 +1,265 @@
+<script lang="ts">
+	import type { Candidate, CandidateEvidence, Poster } from '#lib/api/types.ts';
+	import { thumbnailUrl } from '#lib/features/library/poster.ts';
+	import Button from '#lib/ui/Button.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import EvidenceList from './EvidenceList.svelte';
+	import { boxesOf, loadEvidence } from './evidence';
+	import RegionOverlay from './RegionOverlay.svelte';
+	import { previewCaption, type Frame } from './rejected';
+
+	/** The review page's preview: the poster in the movie's folder (when there is one), a
+	 *  thin line, the previewed poster with the reader's boxes over it, and on the right why
+	 *  it was ranked or removed. On a phone the posters sit side by side above the words. */
+	let {
+		runId,
+		candidate,
+		deployed,
+		onShow
+	}: {
+		runId: number;
+		candidate: Candidate | null;
+		/** The poster in the movie's folder; null when it has none. */
+		deployed: Poster | null;
+		onShow: (candidateId: number) => void;
+	} = $props();
+
+	let evidence = $state<CandidateEvidence | null>(null);
+	let failed = $state<string | null>(null);
+	let boxesOn = $state(true);
+	let deployedBroken = $state(false);
+	let shown = $state<{ id: number; frame: Frame } | null>(null);
+
+	const picture = $derived(candidate ? (candidate.large_image_url ?? candidate.image_url) : null);
+	const caption = $derived(candidate ? previewCaption(candidate) : '');
+	const shownFrame = $derived(candidate && shown?.id === candidate.id ? shown.frame : null);
+
+	async function load(id: number) {
+		evidence = null;
+		failed = null;
+		const result = await loadEvidence(runId, id);
+		if (candidate?.id !== id) return;
+		if (result.ok) evidence = result.data;
+		else failed = result.message;
+	}
+
+	$effect(() => {
+		const id = candidate?.id;
+		if (id === undefined) return;
+		void load(id);
+	});
+
+	$effect(() => {
+		void deployed?.version;
+		deployedBroken = false;
+	});
+
+	function measure(id: number, e: Event) {
+		const image = e.currentTarget as HTMLImageElement;
+		if (image.naturalWidth > 0) {
+			shown = { id, frame: { width: image.naturalWidth, height: image.naturalHeight } };
+		}
+	}
+</script>
+
+<section class="preview" aria-label="Preview" data-testid="preview">
+	<div class="posters" class:pair={deployed !== null}>
+		{#if deployed}
+			<figure class="deployed" data-testid="preview-deployed">
+				{#if !deployedBroken}
+					<img
+						src={thumbnailUrl(deployed, 640)}
+						width="640"
+						height="960"
+						alt="The poster in the movie’s folder"
+						onerror={() => (deployedBroken = true)}
+					/>
+				{:else}
+					<div class="none">Poster unavailable</div>
+				{/if}
+				<figcaption>Deployed</figcaption>
+			</figure>
+			<div class="rule" aria-hidden="true"></div>
+		{/if}
+		<figure class="previewed" data-testid="preview-poster">
+			<div class="frame">
+				{#if candidate && picture}
+					{#key candidate.id}
+						<img
+							src={picture}
+							alt="The previewed poster"
+							width="500"
+							height="750"
+							data-candidate={candidate.id}
+							onload={(e) => candidate && measure(candidate.id, e)}
+						/>
+					{/key}
+					{#if evidence && boxesOn && evidence.candidate_id === candidate.id}
+						<RegionOverlay {evidence} shown={shownFrame} />
+					{/if}
+				{:else}
+					<div class="none" data-testid="preview-no-file">
+						{candidate ? 'Never downloaded: there is no file to show' : 'Nothing to preview'}
+					</div>
+				{/if}
+			</div>
+			<figcaption data-testid="preview-caption">{caption}</figcaption>
+		</figure>
+	</div>
+
+	<div class="details">
+		<p class="sr-only" aria-live="polite" data-testid="preview-announce">
+			{candidate ? `${caption}${candidate.reason ? `: ${candidate.reason}` : ''}` : ''}
+		</p>
+		{#if !candidate}
+			<Notice message="This run has no poster to preview." />
+		{:else if failed}
+			<Notice
+				tone="bad"
+				message="Why this poster stands where it does could not be loaded. {failed}"
+			>
+				{#snippet action()}
+					<Button onclick={() => candidate && load(candidate.id)}>Try again</Button>
+				{/snippet}
+			</Notice>
+		{:else if !evidence}
+			<Notice tone="loading" message="Reading the run’s record…" />
+		{:else}
+			<EvidenceList {evidence} legend={boxesOn} {onShow} />
+			{#if boxesOf(evidence).length > 0}
+				<label class="toggle">
+					<input type="checkbox" bind:checked={boxesOn} data-testid="boxes-toggle" />
+					Show the reader’s boxes
+				</label>
+			{/if}
+		{/if}
+	</div>
+</section>
+
+<style>
+	.preview {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+		gap: 22px;
+		align-items: start;
+		padding: 16px;
+		border-radius: var(--radius);
+		border: 1px solid var(--line);
+		background: var(--panel);
+		scroll-margin-top: calc(var(--header-h) + 12px);
+	}
+	.posters {
+		display: flex;
+		align-items: flex-start;
+		gap: 14px;
+	}
+	figure {
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.deployed {
+		width: 170px;
+	}
+	.previewed {
+		width: 260px;
+	}
+	.deployed img,
+	.deployed .none {
+		width: 100%;
+		height: auto;
+		aspect-ratio: 2 / 3;
+		object-fit: cover;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line);
+		background: var(--panel2);
+	}
+	.rule {
+		align-self: stretch;
+		width: 1px;
+		background: var(--line2);
+	}
+	.frame {
+		position: relative;
+		border-radius: var(--radius-sm);
+		outline: 2px solid var(--gold);
+		outline-offset: 2px;
+		background: var(--panel2);
+		overflow: hidden;
+	}
+	/* The picture keeps its own shape, so the boxes drawn over it land where they were read. */
+	.frame img {
+		display: block;
+		width: 100%;
+		height: auto;
+	}
+	.none {
+		display: grid;
+		place-items: center;
+		aspect-ratio: 2 / 3;
+		padding: 10px;
+		color: var(--faint);
+		font-size: 12px;
+		text-align: center;
+	}
+	figcaption {
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.previewed figcaption {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.details {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		min-width: 0;
+	}
+	.toggle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 12.5px;
+		color: var(--muted);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	@media (max-width: 1000px) {
+		.deployed {
+			width: 130px;
+		}
+		.previewed {
+			width: 200px;
+		}
+	}
+	/* A phone: the posters side by side on one row, the words below. */
+	@media (max-width: 720px) {
+		.preview {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 16px;
+			padding: 12px;
+		}
+		.posters {
+			gap: 10px;
+		}
+		.deployed,
+		.previewed {
+			flex: 1 1 0;
+			width: auto;
+			min-width: 0;
+		}
+		.posters:not(.pair) .previewed {
+			flex: 0 1 60%;
+		}
+	}
+</style>

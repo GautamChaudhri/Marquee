@@ -9,7 +9,6 @@
 		Movie,
 		RunDetail
 	} from '#lib/api/types.ts';
-	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
 	import AnswerResult from '#lib/features/review/AnswerResult.svelte';
 	import EventHistory from '#lib/features/review/EventHistory.svelte';
 	import {
@@ -28,7 +27,17 @@
 		type Ranking,
 		type Shown
 	} from '#lib/features/review/panel.ts';
+	import PreviewCard from '#lib/features/review/PreviewCard.svelte';
 	import RankPanel from '#lib/features/review/RankPanel.svelte';
+	import RejectedSections from '#lib/features/review/RejectedSections.svelte';
+	import {
+		initialPreview,
+		rankedCount,
+		sectionsOf,
+		tabFrom,
+		withTab,
+		type Tab
+	} from '#lib/features/review/rejected.ts';
 	import {
 		nextRun,
 		rankConfirmation,
@@ -43,6 +52,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Tabs from '#lib/ui/Tabs.svelte';
 	import { randomUuid } from '#lib/uuid.ts';
 
 	const runId = $derived(Number(page.params.runId));
@@ -54,12 +64,36 @@
 	let latest = $state<number | null | undefined>(undefined);
 	let events = $state<FeedbackEvent[] | null>(null);
 	let eventsError = $state<string | null>(null);
-	let posterBroken = $state(false);
 
 	const cards = $derived(run ? groupIntoCards(run.candidates) : []);
 	let shown = $state<Shown>({});
 	let ranking = $state<Ranking>({ order: [], hated: [] });
 	let deploy = $state(true);
+
+	// ── The preview and the tabs ─────────────────────────────────────────
+
+	/** The poster the preview shows, by candidate id. */
+	let previewId = $state<number | null>(null);
+	let previewBox = $state<HTMLDivElement | null>(null);
+	const previewed = $derived(run?.candidates.find((c) => c.id === previewId) ?? null);
+	const sections = $derived(run ? sectionsOf(run) : []);
+	const rankedTotal = $derived(run ? rankedCount(run) : 0);
+	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
+	const tab = $derived(tabFrom(page.url.searchParams, run === null || rankedTotal > 0));
+
+	function setTab(next: Tab) {
+		if (next === tab) return;
+		void goto(withTab(page.url, next), { reset: false });
+	}
+
+	/** Preview a poster; a click on a narrow screen brings the preview into view. */
+	function preview(candidateId: number, clicked = false) {
+		previewId = candidateId;
+		if (clicked && previewBox && window.matchMedia('(max-width: 720px)').matches) {
+			const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			previewBox.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+		}
+	}
 
 	const readOnly = $derived.by(() => {
 		if (!run) return null;
@@ -89,6 +123,7 @@
 			return;
 		}
 		run = result.data;
+		previewId = initialPreview(result.data);
 		const fresh = groupIntoCards(result.data.candidates);
 		shown = initialShown(fresh);
 		ranking = initialRanking(fresh);
@@ -100,10 +135,7 @@
 			api.GET('/api/movies/{movie_id}', { params: { path: { movie_id: movieId } } })
 		);
 		if (id !== runId) return;
-		if (result.ok) {
-			movie = result.data;
-			posterBroken = false;
-		}
+		if (result.ok) movie = result.data;
 	}
 
 	async function loadLatest(movieId: number, id: number) {
@@ -129,6 +161,7 @@
 	$effect(() => {
 		const id = runId;
 		run = null;
+		previewId = null;
 		movie = null;
 		latest = undefined;
 		events = null;
@@ -324,124 +357,171 @@
 	<Notice tone="loading" message="Loading the run…" />
 {:else}
 	<section class="head">
-		<div class="poster">
-			{#if movie?.poster && !posterBroken}
-				<img
-					src={thumbnailUrl(movie.poster, 320)}
-					alt="The poster in the folder now"
-					width="320"
-					height="480"
-					onerror={() => (posterBroken = true)}
-				/>
+		<h1>
+			{#if movie}
+				<a href="/movies/{movie.id}">{movie.title}</a>
+				<span class="year">{movie.year ?? ''}</span>
 			{:else}
-				<div class="none">{movie?.poster ? 'Poster unavailable' : 'No poster'}</div>
+				Run {run.id}
 			{/if}
-			<span class="origin" data-testid="review-poster-origin">
-				{movie ? originLabel(movie.poster_origin) : ''}
-			</span>
-		</div>
-		<div class="facts">
-			<h1>
-				{#if movie}
-					<a href="/movies/{movie.id}">{movie.title}</a>
-					<span class="year">{movie.year ?? ''}</span>
-				{:else}
-					Run {run.id}
-				{/if}
-			</h1>
-			<p class="run-meta" data-testid="review-run-meta">
-				Run {run.id} · {formatWhen(run.started_at)} · took {formatDuration(
-					run.started_at,
-					run.finished_at
-				)} · {runSummary(run)} · {blindLabel(run.blind)} · {run.reviewed
-					? 'Reviewed'
-					: 'Not reviewed'}
-			</p>
-		</div>
+		</h1>
+		<p class="run-meta" data-testid="review-run-meta">
+			Run {run.id} · {formatWhen(run.started_at)} · took {formatDuration(
+				run.started_at,
+				run.finished_at
+			)} · {runSummary(run)} · {blindLabel(run.blind)} · {run.reviewed
+				? 'Reviewed'
+				: 'Not reviewed'}
+		</p>
 	</section>
 
-	{#if answer}
-		<AnswerResult
-			result={answer.result}
-			status={answer.status}
-			asked={answer.asked}
-			deployAsked={answer.deployAsked}
-			movieId={run.movie_id}
-			undone={answer.undone}
-			{undoBusy}
-			{undoError}
-			{nextBusy}
-			{nextNote}
-			onUndo={undoAnswer}
-			onNext={goNext}
-		/>
-	{/if}
-
-	{#if eventsError}
-		<Notice tone="bad" message="The earlier answers could not be loaded. {eventsError}" />
-	{:else if events && events.length > 0}
-		<section class="block">
-			<h2>Earlier answers</h2>
-			{#if historyNote}
-				<p class="note" role="status">
-					{historyNote}
-					<a href="/movies/{run.movie_id}">Restore it from the movie’s poster history</a>.
-				</p>
-			{/if}
-			<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
-		</section>
-	{/if}
-
-	<section class="block">
-		{#if readOnly}
+	{#if readOnly}
+		<div class="readonly">
 			<Notice message={readOnly} />
 			{#if latest && latest !== run.id}
 				<p class="note"><a href="/review/{latest}">Review the latest run ({latest})</a></p>
 			{/if}
-			{#if cards.length > 0}<CandidateGrid candidates={run.candidates} />{/if}
-		{:else}
-			<h2>{events && events.length > 0 ? 'Answer again' : 'Your answer'}</h2>
-			<div class="answers" data-testid="answers">
-				<label class="deploy">
-					<input type="checkbox" bind:checked={deploy} data-testid="deploy-checkbox" />
-					Write the chosen poster to the movie’s folder
-				</label>
-				<div class="buttons">
-					<Button
-						variant="primary"
-						busy={sending === 'approval'}
-						disabled={sending !== null || !pickCard}
-						onclick={keepPick}>Keep the top pick</Button
-					>
-					<Button
-						busy={sending === 'rank'}
-						disabled={sending !== null || problem !== null}
-						title={problem ?? undefined}
-						onclick={saveRanking}>Save this ranking</Button
-					>
-					<Button
-						variant="danger"
-						busy={sending === 'reject'}
-						disabled={sending !== null}
-						onclick={noneOfThese}>None of these</Button
-					>
-				</div>
-				{#if problem}<p class="note" data-testid="rank-problem">{problem}</p>{/if}
-				{#if sending === 'override'}<p class="note" role="status">Sending your choice…</p>{/if}
-			</div>
-			{#if failure}
-				<Notice tone="bad" message="Your answer was not recorded. {failure.message}">
-					{#snippet action()}
-						{#if failure?.retry}
-							{@const retry = failure.retry}
-							<Button onclick={() => send(retry, true)}>Try again</Button>
-						{/if}
-					{/snippet}
-				</Notice>
-			{/if}
-			<RankPanel {cards} bind:shown bind:ranking disabled={sending !== null} onUse={useThis} />
+		</div>
+	{/if}
+
+	<div class="preview-box" bind:this={previewBox}>
+		<PreviewCard
+			runId={run.id}
+			candidate={previewed}
+			deployed={movie?.poster ?? null}
+			onShow={(id) => preview(id, true)}
+		/>
+	</div>
+
+	<div class="tabs">
+		<Tabs
+			tabs={[
+				{ key: 'ranked', label: 'Ranked', count: rankedTotal },
+				{ key: 'rejected', label: 'Rejected', count: rejectedTotal }
+			]}
+			active={tab}
+			label="The run’s posters"
+			idPrefix="run-tabs"
+			onChange={setTab}
+		/>
+	</div>
+
+	<div
+		role="tabpanel"
+		id="run-tabs-panel-ranked"
+		aria-labelledby="run-tabs-tab-ranked"
+		hidden={tab !== 'ranked'}
+		data-testid="ranked-panel"
+	>
+		{#if answer}
+			<AnswerResult
+				result={answer.result}
+				status={answer.status}
+				asked={answer.asked}
+				deployAsked={answer.deployAsked}
+				movieId={run.movie_id}
+				undone={answer.undone}
+				{undoBusy}
+				{undoError}
+				{nextBusy}
+				{nextNote}
+				onUndo={undoAnswer}
+				onNext={goNext}
+			/>
 		{/if}
-	</section>
+
+		{#if eventsError}
+			<Notice tone="bad" message="The earlier answers could not be loaded. {eventsError}" />
+		{:else if events && events.length > 0}
+			<section class="block">
+				<h2>Earlier answers</h2>
+				{#if historyNote}
+					<p class="note" role="status">
+						{historyNote}
+						<a href="/movies/{run.movie_id}">Restore it from the movie’s poster history</a>.
+					</p>
+				{/if}
+				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
+			</section>
+		{/if}
+
+		<section class="block">
+			{#if readOnly}
+				{#if cards.length > 0}
+					<CandidateGrid candidates={run.candidates} onSelect={(id) => preview(id)} />
+				{:else}
+					<p class="note">Nothing was ranked in this run.</p>
+				{/if}
+			{:else}
+				<h2>{events && events.length > 0 ? 'Answer again' : 'Your answer'}</h2>
+				<div class="answers" data-testid="answers">
+					<label class="deploy">
+						<input type="checkbox" bind:checked={deploy} data-testid="deploy-checkbox" />
+						Write the chosen poster to the movie’s folder
+					</label>
+					<div class="buttons">
+						<Button
+							variant="primary"
+							busy={sending === 'approval'}
+							disabled={sending !== null || !pickCard}
+							onclick={keepPick}>Keep the top pick</Button
+						>
+						<Button
+							busy={sending === 'rank'}
+							disabled={sending !== null || problem !== null}
+							title={problem ?? undefined}
+							onclick={saveRanking}>Save this ranking</Button
+						>
+						<Button
+							variant="danger"
+							busy={sending === 'reject'}
+							disabled={sending !== null}
+							onclick={noneOfThese}>None of these</Button
+						>
+					</div>
+					{#if problem}<p class="note" data-testid="rank-problem">{problem}</p>{/if}
+					{#if sending === 'override'}<p class="note" role="status">Sending your choice…</p>{/if}
+				</div>
+				{#if failure}
+					<Notice tone="bad" message="Your answer was not recorded. {failure.message}">
+						{#snippet action()}
+							{#if failure?.retry}
+								{@const retry = failure.retry}
+								<Button onclick={() => send(retry, true)}>Try again</Button>
+							{/if}
+						{/snippet}
+					</Notice>
+				{/if}
+				<RankPanel
+					runId={run.id}
+					{cards}
+					bind:shown
+					bind:ranking
+					disabled={sending !== null}
+					onUse={useThis}
+					onPreview={(id) => preview(id)}
+				/>
+			{/if}
+		</section>
+	</div>
+
+	<div
+		role="tabpanel"
+		id="run-tabs-panel-rejected"
+		aria-labelledby="run-tabs-tab-rejected"
+		hidden={tab !== 'rejected'}
+		data-testid="rejected-panel"
+	>
+		{#if sections.length > 0}
+			<RejectedSections
+				{sections}
+				selected={previewId}
+				onSelect={(id, clicked) => preview(id, clicked)}
+			/>
+		{:else}
+			<Notice message="No poster was removed in this run." />
+		{/if}
+	</div>
 {/if}
 
 <ConfirmDialog
@@ -462,37 +542,19 @@
 		font-size: 13px;
 	}
 	.head {
-		display: grid;
-		grid-template-columns: 120px minmax(0, 1fr);
-		gap: 18px;
-		align-items: start;
-		margin-bottom: 18px;
+		margin-bottom: 16px;
 	}
-	.poster {
+	.readonly {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 8px;
+		margin-bottom: 16px;
 	}
-	.poster img,
-	.none {
-		width: 100%;
-		height: auto;
-		aspect-ratio: 2 / 3;
-		object-fit: cover;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line);
-		background: var(--panel2);
+	.tabs {
+		margin: 22px 0 6px;
 	}
-	.none {
-		display: grid;
-		place-items: center;
-		color: var(--faint);
-		font-size: 12px;
-		border-style: dashed;
-	}
-	.origin {
-		font-size: 12px;
-		color: var(--muted);
+	[role='tabpanel'] {
+		min-width: 0;
 	}
 	h1 {
 		margin: 0 0 6px;
@@ -547,11 +609,5 @@
 	}
 	.note a {
 		color: var(--gold-copy);
-	}
-	@media (max-width: 720px) {
-		.head {
-			grid-template-columns: 88px minmax(0, 1fr);
-			gap: 12px;
-		}
 	}
 </style>

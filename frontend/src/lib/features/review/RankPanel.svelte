@@ -16,6 +16,7 @@
 		moveUp,
 		rankingLine,
 		showVariant,
+		shownVariant,
 		type Card,
 		type Ranking,
 		type Shown
@@ -28,17 +29,22 @@
 	 *  A card's poster opens its design in a popup, where a poster is chosen; a magnifier
 	 *  in the popup shows one poster large. */
 	let {
+		runId,
 		cards,
 		shown = $bindable(),
 		ranking = $bindable(),
 		disabled = false,
-		onUse
+		onUse,
+		onPreview
 	}: {
+		runId: number;
 		cards: Card[];
 		shown: Shown;
 		ranking: Ranking;
 		disabled?: boolean;
 		onUse: (candidateId: number) => void;
+		/** The poster the popup showed, once it closes: the page's preview follows it. */
+		onPreview?: (candidateId: number) => void;
 	} = $props();
 
 	type Item = { id: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
@@ -83,6 +89,27 @@
 
 	const openedCard = $derived(opened === null ? undefined : byKey.get(opened));
 	const closeupCard = $derived(closeup === null ? undefined : byKey.get(closeup.key));
+
+	// When a popup closes, the page's preview takes the poster it last showed. Not while it
+	// is open: the preview sits above the cards, and a change in its height would move the
+	// page under the popup.
+	let lastOpened: string | null = null;
+	$effect(() => {
+		const key = opened;
+		untrack(() => {
+			if (key !== null) {
+				lastOpened = key;
+				return;
+			}
+			const card = lastOpened === null ? undefined : byKey.get(lastOpened);
+			lastOpened = null;
+			if (card) onPreview?.(shownVariant(card, shown).id);
+		});
+	});
+
+	function open(card: Card) {
+		opened = card.key;
+	}
 
 	function zoom(card: Card, candidateId: number) {
 		closeup = { key: card.key, id: candidateId };
@@ -148,7 +175,7 @@
 						onDown={() => apply(moveDown(ranking, card.key))}
 						onHate={() => apply(hate(ranking, card.key))}
 						onBringBack={() => apply(bringBack(ranking, card.key))}
-						onOpen={() => (opened = card.key)}
+						onOpen={() => open(card)}
 					/>
 				{/if}
 			</div>
@@ -185,7 +212,7 @@
 						onDown={() => {}}
 						onHate={() => {}}
 						onBringBack={() => apply(bringBack(ranking, card.key))}
-						onOpen={() => (opened = card.key)}
+						onOpen={() => open(card)}
 					/>
 				{/if}
 			</div>
@@ -200,6 +227,7 @@
 	{@const card = openedCard}
 	{@const at = standing(card.key)}
 	<DesignDialog
+		{runId}
 		{card}
 		{shown}
 		position={at.position}
