@@ -204,8 +204,9 @@ describe('what an answer did and changed', () => {
 	it('says what a removal changed', () => {
 		const removed = ex({ source: 'seed', state: 'removed', ended_by_event_id: 7 });
 		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toBe('no longer in the profile');
+		// Undone: the poster is back, and the struck-through row still says what it did.
 		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toBe(
-			'nothing changed in the profile'
+			'no longer in the profile'
 		);
 	});
 });

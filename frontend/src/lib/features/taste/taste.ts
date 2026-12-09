@@ -143,9 +143,8 @@ export function answerChange(
 			? `learns from ${plural(back.length, 'poster')} again`
 			: 'nothing changed in the profile';
 	}
-	if (item.action === 'remove') {
-		return ended.length > 0 ? 'no longer in the profile' : 'nothing changed in the profile';
-	}
+	// A removal always took one poster out; once undone, the row is struck through.
+	if (item.action === 'remove') return 'no longer in the profile';
 	const liked = made.filter((x) => x.polarity === 'positive');
 	const disliked = made.filter((x) => x.polarity === 'negative');
 	const replaced = ended.find((x) => x.polarity === 'positive');
