@@ -751,3 +751,244 @@ async def test_a_residual_ranked_run_without_its_weighted_scores_is_refused(
     await db_session.flush()
     with pytest.raises(feedback.FeedbackRefusedError, match="weighted score"):
         await feedback.record(db_session, run_id=ids["run"], action="approval", idempotency_key="x")
+
+
+# ── Stop learning from this (remove) ──────────────────────────────────────
+
+
+@pytest.fixture
+def few_liked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rebuild needs only one liked poster, so a small set can lose one."""
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 1)
+
+
+async def _other_positive(session: AsyncSession) -> Exemplar:
+    """A liked poster of another movie, so a removal leaves one behind."""
+    other = await _movie(session, 99, "Other")
+    row = await _seed_positive(session, other, "9" * 64)
+    row.staged_name = "Other (2021).png"
+    await session.flush()
+    return row
+
+
+async def _active_ids(session: AsyncSession) -> set[int]:
+    return {row.id for row in await _exemplars(session) if row.state == "active"}
+
+
+async def test_removing_a_seed_poster_ends_it_and_brings_nothing_back(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    before = await exemplars.revision(db_session)
+
+    outcome = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm")
+
+    event = outcome.event
+    assert event.action == "remove" and event.movie_id == movie_id and event.run_id is None
+    assert event.exposed == [] and event.revokes_event_id is None
+    assert event.context == {"exemplar_id": seed.id, "polarity": "positive", "sha256": seed.sha256}
+    assert event.chosen_source_file is None and event.blind is None
+    assert seed.state == "removed" and seed.ended_by_event_id == event.id
+    assert seed.ended_at == event.created_at
+    assert outcome.changes.ended == [seed]
+    assert outcome.changes.created == [] and outcome.changes.reactivated == []
+    assert outcome.revision_before == before and outcome.revision_changed
+    assert await exemplars.active_positive(db_session, movie_id) is None
+    # The kept image's record is unchanged: the file stays where it was.
+    assert seed.file_name == f"{'c' * 64}.png"
+
+
+async def test_removing_a_poster_from_an_answer_leaves_the_one_it_replaced_replaced(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    ids = await _run(db_session, movie_id)
+    chose = await feedback.record(
+        db_session,
+        run_id=ids["run"],
+        action="override",
+        candidate_id=ids["r3.jpg"],
+        idempotency_key="pick",
+    )
+    (made,) = chose.changes.created
+
+    await feedback.remove(db_session, exemplar_id=made.id, idempotency_key="rm")
+
+    assert made.state == "removed" and seed.state == "superseded"
+    assert await exemplars.active_positive(db_session, movie_id) is None
+
+
+async def test_removing_a_disliked_poster_counts_no_liked_ones(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie_id = await _movie(db_session)
+    await _seed_positive(db_session, movie_id)
+    ids = await _run(db_session, movie_id)
+    rejected = await feedback.record(
+        db_session, run_id=ids["run"], action="reject", hated=[ids["r2.jpg"]], idempotency_key="r"
+    )
+    (negative,) = rejected.changes.created
+    # One liked poster against a minimum of 50: a disliked one may still go.
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 50)
+
+    outcome = await feedback.remove(db_session, exemplar_id=negative.id, idempotency_key="rm")
+
+    assert negative.state == "removed" and outcome.event.context["polarity"] == "negative"
+    assert await exemplars.active_negatives(db_session, movie_id) == []
+
+
+async def test_removal_refusals(db_session: AsyncSession, few_liked: None) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    with pytest.raises(feedback.UnknownExemplarError, match="no exemplar 999"):
+        await feedback.remove(db_session, exemplar_id=999, idempotency_key="a")
+    await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="b")
+    with pytest.raises(feedback.FeedbackRefusedError, match="is removed; only a poster"):
+        await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="c")
+    with pytest.raises(feedback.FeedbackRefusedError, match="idempotency key"):
+        await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="")
+    events = await db_session.scalar(select(func.count()).select_from(PreferenceEvent))
+    assert events == 1
+
+
+async def test_a_removal_may_not_leave_fewer_liked_posters_than_a_rebuild_needs(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    other = await _other_positive(db_session)
+    third = await _seed_positive(db_session, await _movie(db_session, 98, "Third"), "8" * 64)
+    third.staged_name = "Third (2021).png"
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 2)
+
+    # Three liked posters, at least two needed: one may go, leaving exactly two.
+    await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="one")
+    with pytest.raises(
+        feedback.FeedbackRefusedError,
+        match="learns from 2 liked posters and needs at least 2 to rebuild",
+    ):
+        await feedback.remove(db_session, exemplar_id=other.id, idempotency_key="two")
+    assert other.state == "active"
+
+
+async def test_the_same_removal_key_returns_the_same_event(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    first = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm")
+
+    again = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm")
+
+    assert again.replayed and again.event is first.event and not again.revision_changed
+    assert [row.id for row in again.changes.ended] == [seed.id]
+    assert await db_session.scalar(select(func.count()).select_from(PreferenceEvent)) == 1
+
+
+async def test_undoing_a_removal_restores_the_active_set_and_revision(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    ids = await _run(db_session, movie_id)
+    await feedback.record(
+        db_session, run_id=ids["run"], action="reject", hated=[ids["r2.jpg"]], idempotency_key="r"
+    )
+    active_before = await _active_ids(db_session)
+    before = await exemplars.revision(db_session)
+    removed = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm")
+
+    undone = await feedback.revoke(db_session, event_id=removed.event.id)
+
+    assert undone.event.action == "revoke" and undone.event.revokes_event_id == removed.event.id
+    assert undone.event.run_id is None
+    assert seed.state == "active" and seed.ended_by_event_id is None and seed.ended_at is None
+    assert undone.changes.reactivated == [seed] and undone.changes.ended == []
+    assert await _active_ids(db_session) == active_before
+    assert undone.revision_after == before and undone.revision_changed
+    replayed = await feedback.revoke(db_session, event_id=removed.event.id)
+    assert replayed.replayed and [r.id for r in replayed.changes.reactivated] == [seed.id]
+    with pytest.raises(feedback.FeedbackRefusedError, match="is a revoke"):
+        await feedback.revoke(db_session, event_id=undone.event.id)
+    with pytest.raises(feedback.FeedbackRefusedError, match="already revoked"):
+        await feedback.revoke(db_session, event_id=removed.event.id, idempotency_key="other")
+    # Removing it again after the undo is a new event.
+    again = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm2")
+    assert again.event.id != removed.event.id and seed.state == "removed"
+
+
+async def test_undoing_a_removal_of_a_disliked_poster_brings_it_back(
+    db_session: AsyncSession,
+) -> None:
+    movie_id = await _movie(db_session)
+    ids = await _run(db_session, movie_id)
+    rejected = await feedback.record(
+        db_session, run_id=ids["run"], action="reject", hated=[ids["r2.jpg"]], idempotency_key="r"
+    )
+    (negative,) = rejected.changes.created
+    removed = await feedback.remove(db_session, exemplar_id=negative.id, idempotency_key="rm")
+
+    undone = await feedback.revoke(db_session, event_id=removed.event.id)
+
+    assert negative.state == "active" and undone.changes.reactivated == [negative]
+
+
+async def test_undoing_a_removal_never_displaces_a_newer_answer(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _other_positive(db_session)
+    removed = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm")
+    ids = await _run(db_session, movie_id)
+    chose = await feedback.record(
+        db_session,
+        run_id=ids["run"],
+        action="override",
+        candidate_id=ids["r4.jpg"],
+        idempotency_key="pick",
+    )
+    (newer,) = chose.changes.created
+
+    undone = await feedback.revoke(db_session, event_id=removed.event.id)
+
+    assert undone.changes.reactivated == []
+    assert newer.state == "active" and seed.state == "removed"
+    assert await exemplars.active_positive(db_session, movie_id) is newer
+    # Undoing the newer answer then brings the seed poster back: its removal is undone.
+    await feedback.revoke(db_session, event_id=chose.event.id)
+    assert seed.state == "active"
+
+
+async def test_a_removal_is_no_review_and_no_training_row(
+    db_session: AsyncSession, few_liked: None
+) -> None:
+    from marquee.taste import agreement
+
+    movie_id = await _movie(db_session)
+    await _profile(db_session, [])
+    ids = await _run(db_session, movie_id)
+    approved = await feedback.record(
+        db_session, run_id=ids["run"], action="approval", idempotency_key="a"
+    )
+    await _other_positive(db_session)
+    counted = await agreement.agreement(db_session)
+    trained = await feedback.residual_events(db_session)
+    (made,) = approved.changes.created
+
+    removed = await feedback.remove(db_session, exemplar_id=made.id, idempotency_key="rm")
+    after = await agreement.agreement(db_session)
+    assert after == counted
+    assert [e.id for e in await feedback.residual_events(db_session)] == [e.id for e in trained]
+    assert await feedback.events_of_run(db_session, ids["run"]) == [approved.event]
+    assert await agreement.run_reviewed(db_session, ids["run"])  # still reviewed
+
+    await feedback.revoke(db_session, event_id=removed.event.id)
+    assert await agreement.agreement(db_session) == counted

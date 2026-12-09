@@ -51,7 +51,7 @@ function tallyLine(t: Tally, what: string): string {
 
 /** Exemplar counts by state, as one line: "Active: 148 liked, 2 disliked · Superseded: 1". */
 export function exemplarCounts(counts: TasteStatus['exemplars']): string {
-	const order = ['active', 'superseded', 'revoked'];
+	const order = ['active', 'superseded', 'revoked', 'removed'];
 	const states = Object.keys(counts).sort((a, b) => order.indexOf(a) - order.indexOf(b));
 	if (states.length === 0) return 'No exemplars yet.';
 	return states
@@ -72,6 +72,7 @@ export function exemplarEnding(
 	exemplar: Pick<Exemplar, 'state' | 'ended_by_event_id'>
 ): string | null {
 	if (exemplar.state === 'active') return null;
+	if (exemplar.state === 'removed') return 'Removed by you';
 	const how = exemplar.state === 'revoked' ? 'Revoked' : 'Replaced';
 	return exemplar.ended_by_event_id
 		? `${how} by answer ${exemplar.ended_by_event_id}`
@@ -98,7 +99,8 @@ export function exemplarSentence(
 
 /** What an answer did, in plain words, without file names. */
 export function answerAction(
-	item: Pick<FeedbackListItem, 'action' | 'context' | 'revokes_event_id'>
+	item: Pick<FeedbackListItem, 'action' | 'context' | 'revokes_event_id'> &
+		Partial<Pick<FeedbackListItem, 'title'>>
 ): string {
 	switch (item.action) {
 		case 'approval':
@@ -114,13 +116,19 @@ export function answerAction(
 			return 'Refused every design';
 		case 'revoke':
 			return `Undid answer ${item.revokes_event_id ?? ''}`.trim();
+		case 'remove': {
+			const whose = item.title ? `${item.title}’s` : 'a';
+			return item.context?.['polarity'] === 'negative'
+				? `Stopped learning from ${whose} disliked poster`
+				: `Stopped learning from ${whose} poster`;
+		}
 	}
 }
 
 /** What an answer changed in the posters the profile learns from, from that movie's
  *  exemplars: those it made (their `event_id` is the answer) and those it ended. */
 export function answerChange(
-	item: Pick<FeedbackListItem, 'id' | 'action'>,
+	item: Pick<FeedbackListItem, 'id' | 'action'> & Partial<Pick<FeedbackListItem, 'context'>>,
 	exemplars: readonly Pick<
 		Exemplar,
 		'polarity' | 'source' | 'event_id' | 'ended_by_event_id' | 'state'
@@ -129,9 +137,14 @@ export function answerChange(
 	const made = exemplars.filter((x) => x.event_id === item.id);
 	const ended = exemplars.filter((x) => x.ended_by_event_id === item.id);
 	if (item.action === 'revoke') {
-		return ended.length > 0
-			? `stopped learning from ${plural(ended.length, 'poster')}`
+		if (ended.length > 0) return `stopped learning from ${plural(ended.length, 'poster')}`;
+		const back = item.context?.['reactivated'];
+		return Array.isArray(back) && back.length > 0
+			? `learns from ${plural(back.length, 'poster')} again`
 			: 'nothing changed in the profile';
+	}
+	if (item.action === 'remove') {
+		return ended.length > 0 ? 'no longer in the profile' : 'nothing changed in the profile';
 	}
 	const liked = made.filter((x) => x.polarity === 'positive');
 	const disliked = made.filter((x) => x.polarity === 'negative');

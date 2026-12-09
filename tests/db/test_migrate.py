@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0007"
+    assert after.current == migrate.head_revision() == "0008"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -161,7 +161,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0007"
+        assert migrate.upgrade(url=empty_database_url).current == "0008"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -212,7 +212,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0007"
+    assert migrate.status(url=empty_database_url).current == "0008"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -228,7 +228,7 @@ def test_the_maintenance_class_migration_widens_one_constraint_and_downgrades(
     try:
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.execute(insert)
-        assert migrate.upgrade(url=empty_database_url).current == "0007"
+        assert migrate.upgrade(url=empty_database_url).current == "0008"
         assert _tables(empty_database_url) == tables
         assert "'maintenance'::text" in _check_definition(empty_database_url, "ck_jobs_job_class")
         with engine.begin() as conn:
@@ -236,13 +236,67 @@ def test_the_maintenance_class_migration_widens_one_constraint_and_downgrades(
         # A maintenance job is kept, so the old constraint cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0006", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0007"
+        assert migrate.status(url=empty_database_url).current == "0008"
         with engine.begin() as conn:
             conn.execute(text("delete from jobs"))
     finally:
         engine.dispose()
     assert migrate.downgrade("0006", url=empty_database_url).current == "0006"
     assert "maintenance" not in _check_definition(empty_database_url, "ck_jobs_job_class")
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_removal_migration_widens_two_constraints_and_downgrades(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0007", url=empty_database_url)
+    tables = _tables(empty_database_url)
+    columns = {name: _columns(empty_database_url, name) for name in TASTE_TABLES}
+    engine = _sync_engine(empty_database_url)
+    movie = text(
+        "insert into movies (radarr_id, title, sort_title, radarr_path, has_file, "
+        "last_seen_at) values (1, 'M', 'm', '/r/M', true, now())"
+    )
+    event = text(
+        "insert into preference_events (movie_id, action, exposed, context, idempotency_key) "
+        "select id, 'remove', '[]', '{}', 'k' from movies"
+    )
+    exemplar = text(
+        "insert into exemplars (movie_id, polarity, weight, source, state, sha256, file_name, "
+        "staged_name, ended_at) select id, 'positive', 1, 'seed', 'removed', :sha, :name, "
+        "'M.png', now() from movies"
+    )
+    values = {"sha": SHA, "name": f"{SHA}.png"}
+    try:
+        with engine.begin() as conn:
+            conn.execute(movie)
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(event)
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(exemplar, values)
+        assert migrate.upgrade(url=empty_database_url).current == "0008"
+        assert _tables(empty_database_url) == tables
+        assert {name: _columns(empty_database_url, name) for name in TASTE_TABLES} == columns
+        assert "'remove'::text" in _check_definition(
+            empty_database_url, "ck_preference_events_action"
+        )
+        assert "'removed'::text" in _check_definition(empty_database_url, "ck_exemplars_state")
+        with engine.begin() as conn:
+            conn.execute(event)
+            conn.execute(exemplar, values)
+        # A remove event and a removed exemplar are kept, so the old constraints cannot come
+        # back; nothing changes.
+        with pytest.raises(IntegrityError):
+            migrate.downgrade("0007", url=empty_database_url)
+        assert migrate.status(url=empty_database_url).current == "0008"
+        with engine.begin() as conn:
+            conn.execute(text("delete from exemplars"))
+            conn.execute(text("delete from preference_events"))
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0007", url=empty_database_url).current == "0007"
+    assert "remove" not in _check_definition(empty_database_url, "ck_preference_events_action")
+    assert "removed" not in _check_definition(empty_database_url, "ck_exemplars_state")
     assert migrate.upgrade(url=empty_database_url).at_head
 
 
@@ -469,7 +523,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0008"
+    assert migrate._next_revision_id() == "0009"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────

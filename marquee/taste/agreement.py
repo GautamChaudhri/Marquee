@@ -31,7 +31,7 @@ from marquee.db.models import (
 )
 from marquee.db.models.deployment import INITIATED_BY_POLICY
 from marquee.db.models.run import RUN_COMPLETED, in_product_loop
-from marquee.db.models.taste import ACTION_REJECT, ACTION_REVOKE
+from marquee.db.models.taste import ACTION_REJECT, ACTION_REMOVE, ACTION_REVOKE
 from marquee.library.queries import posters_of
 from marquee.taste import exemplars, feedback, rebuild
 
@@ -110,11 +110,12 @@ def _count(tally: Tally, event: PreferenceEvent) -> None:
 
 
 def first_reviews(events: list[PreferenceEvent], revoked: set[int]) -> list[PreferenceEvent]:
-    """The first event of each run that is feedback and not revoked, oldest first."""
+    """The first event of each run that is feedback and not revoked, oldest first. A remove
+    is not a review of anything and never counts."""
     seen: set[int] = set()
     out: list[PreferenceEvent] = []
     for event in sorted(events, key=lambda e: e.id):
-        if event.action == ACTION_REVOKE or event.id in revoked:
+        if event.action in (ACTION_REVOKE, ACTION_REMOVE) or event.id in revoked:
             continue
         run = event.run_id if event.run_id is not None else -event.id
         if run in seen:

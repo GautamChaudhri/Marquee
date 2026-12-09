@@ -28,6 +28,7 @@ ROUTES = [
     ("GET", "/api/taste/exemplars/1/image"),
     ("GET", "/api/taste/exemplars?q=alien&source=seed"),
     ("GET", "/api/taste/exemplars/1/image?width=160"),
+    ("POST", "/api/taste/exemplars/1/remove"),
 ]
 
 
@@ -232,6 +233,85 @@ async def test_revoke(
     assert (await client.get("/api/runs/999/feedback", headers=headers)).status_code == 404
     pending = (await client.get("/api/review", headers=headers)).json()["items"]
     assert [p["run_id"] for p in pending] == [ids["run"]]
+
+
+async def test_stop_learning_from_an_exemplar_and_undo_it(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 1)
+    alpha = await _run(db_session, data_dir)
+    beta = await _run(db_session, data_dir, "Beta", 2)
+    for ids in (alpha, beta):
+        made = await client.post(
+            f"/api/runs/{ids['run']}/feedback",
+            headers=headers,
+            json={"action": "approval", "deploy": False, "idempotency_key": f"a{ids['run']}"},
+        )
+        assert made.status_code == 201, made.text
+    exemplar_id = made.json()["exemplars"]["created"][0]["id"]
+    url = f"/api/taste/exemplars/{exemplar_id}/remove"
+
+    first = await client.post(url, headers=headers, json={"idempotency_key": "rm-1"})
+    again = await client.post(url, headers=headers, json={"idempotency_key": "rm-1"})
+
+    assert first.status_code == 201, first.text
+    assert again.status_code == 200
+    # The removal's revision is the one Alpha's answer already queued a rebuild of, so the
+    # queue handed that job back; a replay finds jobs by the event id they carry, and so
+    # names none. Feedback replays have always worked this way.
+    assert {k: v for k, v in again.json().items() if k != "jobs"} == {
+        k: v for k, v in first.json().items() if k != "jobs"
+    }
+    result = first.json()
+    event = result["event"]
+    assert event["action"] == "remove" and event["run_id"] is None and event["exposed"] == []
+    assert event["context"]["exemplar_id"] == exemplar_id
+    assert [(e["id"], e["state"]) for e in result["exemplars"]["ended"]] == [
+        (exemplar_id, "removed")
+    ]
+    assert result["exemplars"]["ended"][0]["ended_by_event_id"] == event["id"]
+    assert result["jobs"]["deploy"] is None and result["jobs"]["rebuild"] is not None
+    listed = (await client.get("/api/taste/exemplars?state=removed", headers=headers)).json()
+    assert [e["id"] for e in listed["items"]] == [exemplar_id]
+    status = (await client.get("/api/taste", headers=headers)).json()
+    assert status["exemplars"]["removed"] == {"positive": 1}
+    feed = (await client.get("/api/feedback", headers=headers)).json()["items"]
+    assert (feed[0]["action"], feed[0]["run_id"], feed[0]["title"]) == ("remove", None, "Beta")
+    # The run's own events and the review queue do not see it.
+    run_events = (await client.get(f"/api/runs/{beta['run']}/feedback", headers=headers)).json()
+    assert [e["action"] for e in run_events["items"]] == ["approval"]
+
+    refused = await client.post(url, headers=headers, json={"idempotency_key": "rm-2"})
+    assert refused.status_code == 409 and "is removed" in refused.json()["detail"]
+    alpha_exemplar = (
+        await client.get(f"/api/taste/exemplars?movie_id={alpha['movie']}", headers=headers)
+    ).json()["items"][0]["id"]
+    too_few = await client.post(
+        f"/api/taste/exemplars/{alpha_exemplar}/remove",
+        headers=headers,
+        json={"idempotency_key": "rm-3"},
+    )
+    assert too_few.status_code == 409
+    assert "learns from 1 liked posters and needs at least 1" in too_few.json()["detail"]
+    missing = await client.post(
+        "/api/taste/exemplars/999/remove", headers=headers, json={"idempotency_key": "rm-4"}
+    )
+    assert missing.status_code == 404
+    no_key = await client.post(url, headers=headers, json={})
+    assert no_key.status_code == 422
+
+    undone = await client.post(f"/api/feedback/{event['id']}/revoke", headers=headers)
+    assert undone.status_code == 201, undone.text
+    assert [e["id"] for e in undone.json()["exemplars"]["reactivated"]] == [exemplar_id]
+    assert undone.json()["jobs"]["rebuild"] is not None
+    feed = (await client.get("/api/feedback", headers=headers)).json()["items"]
+    assert (feed[1]["id"], feed[1]["revoked_by"]) == (event["id"], undone.json()["event"]["id"])
 
 
 async def test_taste_status_and_rebuild(

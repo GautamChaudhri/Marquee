@@ -19,7 +19,9 @@ An override that names the pick is recorded as an approval. A hated candidate wh
 the movie's active positive ends that positive. When one event hates more hard negatives than
 a movie may hold, the best-ranked :data:`~marquee.taste.exemplars.MAX_ACTIVE_NEGATIVES` become
 negatives and the rest make nothing. A revoke brings back what its event ended, as far as the
-rules allow (:func:`marquee.taste.exemplars.revoke_event`). Feedback goes to a movie's latest
+rules allow (:func:`marquee.taste.exemplars.revoke_event`). A ``remove`` (:func:`remove`)
+is not about a run: the owner stops learning from one active exemplar, and its revoke is
+the undo. Feedback goes to a movie's latest
 completed run only. An event keeps its own copy of what was shown, because ``run_candidates`` rows go
 when their run does: each shown candidate by TMDB's file name, with its hash, rank, score,
 stack, and the normalised features from the run's archive.
@@ -50,9 +52,12 @@ from marquee.db.models.taste import (
     ACTION_OVERRIDE,
     ACTION_RANK,
     ACTION_REJECT,
+    ACTION_REMOVE,
     ACTION_REVOKE,
     MAX_EXPOSED,
     MAX_IDEMPOTENCY_KEY,
+    POLARITY_POSITIVE,
+    STATE_ACTIVE,
 )
 from marquee.taste import exemplars, rebuild
 
@@ -76,6 +81,10 @@ class UnknownCandidateError(FeedbackError):
 
 class UnknownEventError(FeedbackError):
     """No such event."""
+
+
+class UnknownExemplarError(FeedbackError):
+    """No such exemplar."""
 
 
 class FeedbackRefusedError(FeedbackError):
@@ -475,6 +484,73 @@ async def revoke(
     return outcome
 
 
+async def remove(session: AsyncSession, *, exemplar_id: int, idempotency_key: str) -> Outcome:
+    """Record a ``remove``: Marquee stops learning from one active exemplar.
+
+    Any active exemplar may go, liked or disliked, from the seed or from an answer, unless
+    it is a liked one and the profile would be left with fewer liked posters than a rebuild
+    needs (``TASTE_SEEDING_MIN_POSTERS``). Nothing comes back in its place, and nothing in
+    the library is touched. A key already used returns the event it made.
+    """
+    check_key(idempotency_key)
+    if (existing := await event_by_key(session, idempotency_key)) is not None:
+        return await replay(session, existing)
+    row = await session.get(Exemplar, exemplar_id)
+    if row is None:
+        raise UnknownExemplarError(f"no exemplar {exemplar_id}")
+    movie = await exemplars.lock_movie(session, row.movie_id)
+    assert movie is not None
+    await session.refresh(row)  # another act on the movie may have ended it meanwhile
+    if row.state != STATE_ACTIVE:
+        raise FeedbackRefusedError(
+            f"exemplar {row.id} of {movie.title} is {row.state}; only a poster Marquee is "
+            "learning from now can be removed"
+        )
+    if row.polarity == POLARITY_POSITIVE:
+        minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
+        liked = await active_positive_count(session)
+        if liked - 1 < minimum:
+            raise FeedbackRefusedError(
+                f"Marquee learns from {liked} liked posters and needs at least {minimum} to "
+                f"rebuild its taste profile, so it cannot stop learning from {movie.title}'s"
+            )
+    now = datetime.now(UTC)
+    revision_before = await exemplars.revision(session)
+    event = PreferenceEvent(
+        movie_id=movie.id,
+        run_id=None,
+        action=ACTION_REMOVE,
+        exposed=[],
+        context={"exemplar_id": row.id, "polarity": row.polarity, "sha256": row.sha256},
+        idempotency_key=idempotency_key,
+        created_at=now,
+    )
+    session.add(event)
+    await session.flush()
+    outcome = Outcome(event=event, revision_before=revision_before)
+    exemplars.remove(row, outcome.changes, event_id=event.id, now=now)
+    await session.flush()
+    outcome.revision_after = await exemplars.revision(session)
+    logger.info(
+        "FEEDBACK | event %d: remove of %s exemplar %d of movie %d",
+        event.id,
+        row.polarity,
+        row.id,
+        movie.id,
+    )
+    return outcome
+
+
+async def active_positive_count(session: AsyncSession) -> int:
+    """How many liked posters the profile learns from now."""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Exemplar)
+        .where(Exemplar.state == STATE_ACTIVE, Exemplar.polarity == POLARITY_POSITIVE)
+    )
+    return int(count or 0)
+
+
 async def replay(session: AsyncSession, event: PreferenceEvent) -> Outcome:
     """The outcome of an event recorded earlier, rebuilt from the records; nothing changes.
 
@@ -497,6 +573,9 @@ async def replay(session: AsyncSession, event: PreferenceEvent) -> Outcome:
                     select(Exemplar).where(Exemplar.id.in_(reactivated)).order_by(Exemplar.id)
                 )
             )
+    elif event.action == ACTION_REMOVE:
+        removed = await session.get(Exemplar, int(event.context.get("exemplar_id") or 0))
+        changes.ended = [removed] if removed is not None else []
     else:
         changes.created = list(
             await session.scalars(
@@ -581,7 +660,12 @@ def residual_event(event: PreferenceEvent, revoked_by: int | None) -> ResidualEv
 
 
 async def residual_events(session: AsyncSession) -> list[ResidualEvent]:
-    """Every event, oldest first, in the shape the residual reads."""
+    """Every event, oldest first, in the shape the residual reads. A remove showed nothing
+    and is never a training row, so it is left out."""
     revoked = await revoked_ids(session)
-    events = await session.scalars(select(PreferenceEvent).order_by(PreferenceEvent.id))
+    events = await session.scalars(
+        select(PreferenceEvent)
+        .where(PreferenceEvent.action != ACTION_REMOVE)
+        .order_by(PreferenceEvent.id)
+    )
     return [residual_event(event, revoked.get(event.id)) for event in events]

@@ -29,12 +29,16 @@ describe('events', () => {
 		expect(eventLine({ ...base, action: 'revoke', revokes_event_id: 7, context: {} })).toBe(
 			'Undid answer 7'
 		);
+		expect(eventLine({ ...base, action: 'remove', chosen_source_file: null, context: {} })).toBe(
+			'Stopped learning from a poster'
+		);
 	});
 
 	it('undoes only an answer that stands', () => {
 		expect(canUndo({ action: 'approval', revoked_by: null })).toBe(true);
 		expect(canUndo({ action: 'approval', revoked_by: 9 })).toBe(false);
 		expect(canUndo({ action: 'revoke', revoked_by: null })).toBe(false);
+		expect(canUndo({ action: 'remove', revoked_by: null })).toBe(true);
 	});
 
 	it('shows the event the API returned, and a key used before', () => {

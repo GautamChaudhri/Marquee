@@ -32,6 +32,8 @@ export function eventLine(event: EventLike): string {
 			return `Refused every design; ${plural(hated, 'hated design')}`;
 		case 'revoke':
 			return `Undid answer ${event.revokes_event_id ?? ''}`.trim();
+		case 'remove':
+			return 'Stopped learning from a poster';
 	}
 }
 

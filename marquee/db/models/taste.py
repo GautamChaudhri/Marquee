@@ -37,7 +37,16 @@ ACTION_OVERRIDE = "override"
 ACTION_RANK = "rank"
 ACTION_REJECT = "reject"
 ACTION_REVOKE = "revoke"
-ACTIONS = (ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK, ACTION_REJECT, ACTION_REVOKE)
+ACTION_REMOVE = "remove"
+"""The owner stopped learning from one exemplar; no run, nothing shown."""
+ACTIONS = (
+    ACTION_APPROVAL,
+    ACTION_OVERRIDE,
+    ACTION_RANK,
+    ACTION_REJECT,
+    ACTION_REVOKE,
+    ACTION_REMOVE,
+)
 """The names ``marquee.ml.residual.build_residual_pairs`` reads are the first three."""
 
 POLARITY_POSITIVE = "positive"
@@ -49,7 +58,9 @@ EXEMPLAR_SOURCES = (SOURCE_SEED, SOURCE_FEEDBACK)
 STATE_ACTIVE = "active"
 STATE_SUPERSEDED = "superseded"
 STATE_REVOKED = "revoked"
-EXEMPLAR_STATES = (STATE_ACTIVE, STATE_SUPERSEDED, STATE_REVOKED)
+STATE_REMOVED = "removed"
+"""Ended by a ``remove`` event: the owner asked Marquee to stop learning from it."""
+EXEMPLAR_STATES = (STATE_ACTIVE, STATE_SUPERSEDED, STATE_REVOKED, STATE_REMOVED)
 PROFILE_SOURCE_SEED = "seed"
 PROFILE_SOURCE_REBUILD = "rebuild"
 PROFILE_SOURCES = (PROFILE_SOURCE_SEED, PROFILE_SOURCE_REBUILD)

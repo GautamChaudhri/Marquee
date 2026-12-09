@@ -15,7 +15,10 @@ The rules (decisions 3 and 8 of the M5b brief, 7 and 8 of the M6a brief):
 - revoking an event revokes the exemplars it created. Then a superseded exemplar of the
   movie whose ending event is revoked is eligible again: the newest eligible positive
   becomes active if the movie has none, and eligible negatives become active, newest
-  first, up to the limit.
+  first, up to the limit;
+- the owner may stop learning from any active exemplar: a ``remove`` event ends it as
+  ``removed`` and brings nothing back. Revoking that event makes it eligible again, by the
+  same rule as a superseded one.
 
 :func:`revision` is a hash of the active set: what a profile built now would be built from.
 Nothing here commits; the caller owns the transaction.
@@ -44,6 +47,7 @@ from marquee.db.models.taste import (
     POLARITY_POSITIVE,
     SOURCE_FEEDBACK,
     STATE_ACTIVE,
+    STATE_REMOVED,
     STATE_REVOKED,
     STATE_SUPERSEDED,
 )
@@ -310,6 +314,16 @@ async def end_positive_with_image(
     return row
 
 
+def remove(row: Exemplar, changes: Changes, *, event_id: int, now: datetime) -> None:
+    """End an active exemplar because the owner asked Marquee to stop learning from it.
+
+    Nothing comes back in its place: a movie whose liked poster is removed has none."""
+    if row.state != STATE_ACTIVE:
+        raise ValueError(f"exemplar {row.id} is {row.state}, not active")
+    _end(row, STATE_REMOVED, now, event_id)
+    changes.ended.append(row)
+
+
 async def revoke_event(
     session: AsyncSession, changes: Changes, *, event_id: int, now: datetime
 ) -> list[Exemplar]:
@@ -344,7 +358,8 @@ async def revoke_event(
 async def _bring_back_eligible(
     session: AsyncSession, changes: Changes, *, movie_id: int, revoked_id: int
 ) -> None:
-    """A superseded exemplar of the movie whose ending event is revoked is eligible again:
+    """A superseded or removed exemplar of the movie whose ending event is revoked is
+    eligible again:
     the newest eligible positive becomes active if the movie has none, and eligible
     negatives become active, newest first, up to :data:`MAX_ACTIVE_NEGATIVES`."""
     revoked = select(PreferenceEvent.revokes_event_id).where(
@@ -355,7 +370,7 @@ async def _bring_back_eligible(
             select(Exemplar)
             .where(
                 Exemplar.movie_id == movie_id,
-                Exemplar.state == STATE_SUPERSEDED,
+                Exemplar.state.in_((STATE_SUPERSEDED, STATE_REMOVED)),
                 or_(
                     Exemplar.ended_by_event_id == revoked_id,
                     Exemplar.ended_by_event_id.in_(revoked),

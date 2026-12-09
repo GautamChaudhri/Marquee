@@ -3,7 +3,7 @@
 :func:`submit` records the feedback (:func:`marquee.taste.feedback.record`), queues the
 owner's deploy of the chosen candidate when the action deploys and the caller did not say
 otherwise, queues a ``taste_rebuild`` when the exemplar revision changed, and commits once.
-:func:`revoke` likewise. The API and the command line call these; the taste package cannot,
+:func:`revoke` and :func:`remove` likewise, with no deploy. The API and the command line call these; the taste package cannot,
 because queueing a job is above it.
 
 A refused deploy (the movie has no folder to write to) does not undo the feedback: the
@@ -125,6 +125,29 @@ async def revoke(
             return await _replayed(session, outcome)
         result = await _queue(session, outcome, deploy=False)
         await session.commit()
+    except BaseException:
+        await session.rollback()
+        raise
+    return result
+
+
+async def remove(session: AsyncSession, *, exemplar_id: int, idempotency_key: str) -> ReviewResult:
+    """Stop learning from one exemplar, queue the rebuild it calls for, and commit once."""
+    try:
+        outcome = await feedback.remove(
+            session, exemplar_id=exemplar_id, idempotency_key=idempotency_key
+        )
+        if outcome.replayed:
+            return await _replayed(session, outcome)
+        result = await _queue(session, outcome, deploy=False)
+        await session.commit()
+    except IntegrityError:
+        # The same key, sent twice at once: the other request recorded it first.
+        await session.rollback()
+        existing = await feedback.event_by_key(session, idempotency_key)
+        if existing is None:
+            raise
+        return await _replayed(session, await feedback.replay(session, existing))
     except BaseException:
         await session.rollback()
         raise

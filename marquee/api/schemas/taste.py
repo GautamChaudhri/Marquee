@@ -14,8 +14,8 @@ from marquee.db.models import Exemplar, PreferenceEvent
 from marquee.db.models.taste import MAX_EXPOSED, MAX_IDEMPOTENCY_KEY
 
 FeedbackAction = Literal["approval", "override", "rank", "reject"]
-EventAction = Literal["approval", "override", "rank", "reject", "revoke"]
-ExemplarState = Literal["active", "superseded", "revoked"]
+EventAction = Literal["approval", "override", "rank", "reject", "revoke", "remove"]
+ExemplarState = Literal["active", "superseded", "revoked", "removed"]
 Polarity = Literal["positive", "negative"]
 
 
@@ -74,6 +74,16 @@ class RevokeRequest(BaseModel):
     )
 
 
+class RemoveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(
+        min_length=1,
+        max_length=MAX_IDEMPOTENCY_KEY,
+        description="Sent again with the same request, it returns the same event (200)",
+    )
+
+
 class RebuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -96,7 +106,9 @@ class EventItem(BaseModel):
         description="The run's profile had no positive exemplar of the movie; null: unknown"
     )
     exposed: list[dict[str, Any]] = Field(description="Every candidate shown, as it was")
-    context: dict[str, Any] = Field(description="order, hated, selected_candidate")
+    context: dict[str, Any] = Field(
+        description="order, hated, selected_candidate; a remove: exemplar_id, polarity, sha256"
+    )
     revokes_event_id: int | None
     revoked_by: int | None = Field(default=None, description="The revoke that undid this one")
     created_at: datetime
@@ -191,7 +203,9 @@ class FeedbackListItem(BaseModel):
     pick_source_file: str | None
     blind: bool | None
     shown: int = Field(description="How many candidates the owner was shown")
-    context: dict[str, Any] = Field(description="order, hated, selected_candidate")
+    context: dict[str, Any] = Field(
+        description="order, hated, selected_candidate; a remove: exemplar_id, polarity, sha256"
+    )
     revokes_event_id: int | None
     revoked_by: int | None = Field(description="The revoke that undid this one")
     created_at: datetime

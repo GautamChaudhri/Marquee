@@ -1837,6 +1837,76 @@
         }
       }
     },
+    "/api/taste/exemplars/{exemplar_id}/remove": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Remove Exemplar",
+        "description": "Stop learning from one active exemplar: a ``remove`` event ends it, nothing comes back\nin its place, and a rebuild is queued. The library is left alone. Revoking the event\n(``POST /api/feedback/{event_id}/revoke``) is the undo.",
+        "operationId": "remove_exemplar_api_taste_exemplars__exemplar_id__remove_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "exemplar_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Exemplar Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResult"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The key was used before: the same event, and nothing changed"
+          },
+          "404": {
+            "description": "No such exemplar"
+          },
+          "409": {
+            "description": "Refused, with the reason (not active, too few liked posters)"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/taste": {
       "get": {
         "tags": [
@@ -2263,7 +2333,8 @@
                   "enum": [
                     "active",
                     "superseded",
-                    "revoked"
+                    "revoked",
+                    "removed"
                   ],
                   "type": "string"
                 },
@@ -3925,7 +3996,8 @@
               "override",
               "rank",
               "reject",
-              "revoke"
+              "revoke",
+              "remove"
             ],
             "title": "Action"
           },
@@ -4011,7 +4083,7 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Context",
-            "description": "order, hated, selected_candidate"
+            "description": "order, hated, selected_candidate; a remove: exemplar_id, polarity, sha256"
           },
           "revokes_event_id": {
             "anyOf": [
@@ -4172,7 +4244,8 @@
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "removed"
             ],
             "title": "State"
           },
@@ -4416,7 +4489,8 @@
               "override",
               "rank",
               "reject",
-              "revoke"
+              "revoke",
+              "remove"
             ],
             "title": "Action"
           },
@@ -4462,7 +4536,7 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Context",
-            "description": "order, hated, selected_candidate"
+            "description": "order, hated, selected_candidate; a remove: exemplar_id, polarity, sha256"
           },
           "revokes_event_id": {
             "anyOf": [
@@ -5459,7 +5533,8 @@
             "enum": [
               "active",
               "superseded",
-              "revoked"
+              "revoked",
+              "removed"
             ],
             "title": "State"
           },
@@ -6121,6 +6196,23 @@
         "additionalProperties": false,
         "type": "object",
         "title": "RebuildRequest"
+      },
+      "RemoveRequest": {
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "description": "Sent again with the same request, it returns the same event (200)"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "idempotency_key"
+        ],
+        "title": "RemoveRequest"
       },
       "ResidualArtifactItem": {
         "properties": {

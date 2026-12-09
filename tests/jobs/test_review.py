@@ -213,6 +213,65 @@ async def test_a_revoke_queues_a_rebuild(sessions: async_sessionmaker[AsyncSessi
     assert again.rebuild_job.id == undone.rebuild_job.id
 
 
+async def test_a_removal_queues_a_rebuild_and_no_deploy(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 0)
+    ids = await _run(sessions)
+    async with sessions() as session:
+        picked = await review.submit(
+            session,
+            run_id=ids["run"],
+            action="override",
+            candidate_id=ids["r3"],
+            idempotency_key="k",
+            deploy=False,
+        )
+    (made,) = picked.outcome.changes.created
+    async with sessions() as session:
+        removed = await review.remove(session, exemplar_id=made.id, idempotency_key="rm")
+        empty = await exemplars.revision(session)
+    assert removed.created and removed.deploy_job is None and removed.deploy_note is None
+    assert removed.rebuild_job is not None and removed.rebuild_job.payload["revision"] == empty
+    assert removed.rebuild_job.payload["event_id"] == removed.outcome.event.id
+    async with sessions() as session:
+        assert list(await session.scalars(select(Exemplar.state))) == ["removed"]
+    async with sessions() as session:
+        again = await review.remove(session, exemplar_id=made.id, idempotency_key="rm")
+    assert not again.created and again.rebuild_job is not None
+    assert again.rebuild_job.id == removed.rebuild_job.id
+    async with sessions() as session:
+        undone = await review.revoke(session, event_id=removed.outcome.event.id)
+    assert undone.rebuild_job is not None and undone.deploy_job is None
+    async with sessions() as session:
+        assert list(await session.scalars(select(Exemplar.state))) == ["active"]
+    assert await _count(sessions, Deployment) == 0
+
+
+async def test_a_refused_removal_writes_nothing(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    ids = await _run(sessions)
+    async with sessions() as session:
+        picked = await review.submit(
+            session,
+            run_id=ids["run"],
+            action="override",
+            candidate_id=ids["r3"],
+            idempotency_key="k",
+            deploy=False,
+        )
+    jobs = await _count(sessions, Job)
+    (made,) = picked.outcome.changes.created
+    async with sessions() as session:
+        with pytest.raises(feedback.FeedbackRefusedError, match="needs at least 50"):
+            await review.remove(session, exemplar_id=made.id, idempotency_key="rm")
+    assert await _count(sessions, PreferenceEvent) == 1
+    assert await _count(sessions, Job) == jobs
+
+
 # ── Two picks in quick succession ─────────────────────────────────────────
 
 

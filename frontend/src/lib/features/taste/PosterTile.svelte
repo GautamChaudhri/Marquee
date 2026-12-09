@@ -13,9 +13,12 @@
 
 	const marker = $derived(exemplarMarker(exemplar));
 	const ended = $derived(exemplar.state !== 'active');
-	const ending = $derived(
-		exemplar.state === 'superseded' ? ', replaced' : exemplar.state === 'revoked' ? ', revoked' : ''
-	);
+	const ENDINGS: Record<string, string> = {
+		superseded: ', replaced',
+		revoked: ', revoked',
+		removed: ', removed'
+	};
+	const ending = $derived(ENDINGS[exemplar.state] ?? '');
 </script>
 
 <button

@@ -69,6 +69,9 @@ describe('the residual and exemplars', () => {
 			exemplarCounts({ superseded: { positive: 1 }, active: { positive: 148, negative: 2 } })
 		).toBe('Active: 148 liked, 2 disliked · Superseded: 1 liked, 0 disliked');
 		expect(exemplarCounts({})).toBe('No exemplars yet.');
+		expect(exemplarCounts({ removed: { positive: 1 }, active: { positive: 2 } })).toBe(
+			'Active: 2 liked, 0 disliked · Removed: 1 liked, 0 disliked'
+		);
 	});
 
 	it('says where an exemplar came from and what ended it', () => {
@@ -81,6 +84,7 @@ describe('the residual and exemplars', () => {
 		expect(exemplarEnding({ state: 'revoked', ended_by_event_id: null })).toBe(
 			'Revoked (before that was recorded)'
 		);
+		expect(exemplarEnding({ state: 'removed', ended_by_event_id: 9 })).toBe('Removed by you');
 	});
 });
 
@@ -110,6 +114,15 @@ describe('a poster on the page', () => {
 				ended_by_event_id: 4
 			})
 		).toBe('Disliked. From answer 3. Revoked by answer 4.');
+		expect(
+			exemplarSentence({
+				polarity: 'positive',
+				source: 'seed',
+				event_id: null,
+				state: 'removed',
+				ended_by_event_id: 6
+			})
+		).toBe('Liked. From your library. Removed by you.');
 	});
 });
 
@@ -119,7 +132,7 @@ describe('what an answer did and changed', () => {
 		source?: 'seed' | 'feedback';
 		event_id?: number | null;
 		ended_by_event_id?: number | null;
-		state?: 'active' | 'superseded' | 'revoked';
+		state?: 'active' | 'superseded' | 'revoked' | 'removed';
 	}) => ({
 		polarity: 'positive' as const,
 		source: 'feedback' as const,
@@ -138,6 +151,13 @@ describe('what an answer did and changed', () => {
 		);
 		expect(answerAction({ ...item, action: 'reject' })).toBe('Refused every design');
 		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe('Undid answer 2');
+		expect(
+			answerAction({ ...item, action: 'remove', title: 'Alpha', context: { polarity: 'positive' } })
+		).toBe('Stopped learning from Alpha’s poster');
+		expect(
+			answerAction({ ...item, action: 'remove', title: 'Alpha', context: { polarity: 'negative' } })
+		).toBe('Stopped learning from Alpha’s disliked poster');
+		expect(answerAction({ ...item, action: 'remove' })).toBe('Stopped learning from a poster');
 	});
 
 	it('reads what changed from the movie’s exemplars', () => {
@@ -174,6 +194,17 @@ describe('what an answer did and changed', () => {
 			])
 		).toBe('stopped learning from 1 poster');
 		expect(answerChange({ id: 4, action: 'revoke' }, [])).toBe('nothing changed in the profile');
+		expect(answerChange({ id: 8, action: 'revoke', context: { reactivated: [3] } }, [ex({})])).toBe(
+			'learns from 1 poster again'
+		);
+	});
+
+	it('says what a removal changed', () => {
+		const removed = ex({ source: 'seed', state: 'removed', ended_by_event_id: 7 });
+		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toBe('no longer in the profile');
+		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toBe(
+			'nothing changed in the profile'
+		);
 	});
 });
 

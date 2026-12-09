@@ -45,6 +45,7 @@ from marquee.api.schemas.taste import (
     PendingList,
     Polarity,
     RebuildRequest,
+    RemoveRequest,
     RevokeRequest,
     TasteStatus,
 )
@@ -116,7 +117,11 @@ async def _result(session: Session, result: review.ReviewResult) -> FeedbackResu
 
 def _http(exc: feedback.FeedbackError) -> HTTPException:
     if isinstance(
-        exc, feedback.UnknownRunError | feedback.UnknownCandidateError | feedback.UnknownEventError
+        exc,
+        feedback.UnknownRunError
+        | feedback.UnknownCandidateError
+        | feedback.UnknownEventError
+        | feedback.UnknownExemplarError,
     ):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
@@ -225,6 +230,32 @@ async def revoke_feedback(
             session,
             event_id=event_id,
             idempotency_key=request.idempotency_key if request is not None else None,
+        )
+    except feedback.FeedbackError as exc:
+        raise _http(exc) from exc
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return await _result(session, result)
+
+
+@router.post(
+    "/taste/exemplars/{exemplar_id}/remove",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"description": "The key was used before: the same event, and nothing changed"},
+        404: {"description": "No such exemplar"},
+        409: {"description": "Refused, with the reason (not active, too few liked posters)"},
+    },
+)
+async def remove_exemplar(
+    session: Session, exemplar_id: int, request: RemoveRequest, response: Response
+) -> FeedbackResult:
+    """Stop learning from one active exemplar: a ``remove`` event ends it, nothing comes back
+    in its place, and a rebuild is queued. The library is left alone. Revoking the event
+    (``POST /api/feedback/{event_id}/revoke``) is the undo."""
+    try:
+        result = await review.remove(
+            session, exemplar_id=exemplar_id, idempotency_key=request.idempotency_key
         )
     except feedback.FeedbackError as exc:
         raise _http(exc) from exc

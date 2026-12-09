@@ -51,7 +51,7 @@ class MapPoint(BaseModel):
     liked: bool
     source: ExemplarSource
     event_id: int | None = Field(description="The answer it came from (feedback only)")
-    state: Literal["active", "superseded", "revoked"]
+    state: Literal["active", "superseded", "revoked", "removed"]
     ended_by_event_id: int | None
     image_url: str
     pos2: list[float] = Field(min_length=2, max_length=2, description="x, y; four decimals")

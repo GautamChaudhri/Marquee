@@ -1,21 +1,22 @@
 /** The Posters popup's filters: one chip at a time, each a query the exemplar list takes. */
 import type { TasteStatus } from '#lib/api/types.ts';
 
-export type PosterFilter = 'all' | 'feedback' | 'disliked' | 'replaced' | 'revoked';
+export type PosterFilter = 'all' | 'feedback' | 'disliked' | 'replaced' | 'revoked' | 'removed';
 
 export const POSTER_FILTERS: readonly { key: PosterFilter; label: string }[] = [
 	{ key: 'all', label: 'All' },
 	{ key: 'feedback', label: 'From your answers' },
 	{ key: 'disliked', label: 'Disliked' },
 	{ key: 'replaced', label: 'Replaced' },
-	{ key: 'revoked', label: 'Revoked' }
+	{ key: 'revoked', label: 'Revoked' },
+	{ key: 'removed', label: 'Removed' }
 ];
 
 /** The list's query for a chip. */
 export function filterQuery(filter: PosterFilter): {
 	source?: 'feedback';
 	polarity?: 'negative';
-	state?: 'superseded' | 'revoked';
+	state?: 'superseded' | 'revoked' | 'removed';
 } {
 	switch (filter) {
 		case 'feedback':
@@ -26,6 +27,8 @@ export function filterQuery(filter: PosterFilter): {
 			return { state: 'superseded' };
 		case 'revoked':
 			return { state: 'revoked' };
+		case 'removed':
+			return { state: 'removed' };
 		default:
 			return {};
 	}
@@ -45,6 +48,8 @@ export function filterCount(filter: PosterFilter, counts: TasteStatus['exemplars
 			return sum(counts['superseded']);
 		case 'revoked':
 			return sum(counts['revoked']);
+		case 'removed':
+			return sum(counts['removed']);
 		default:
 			return null;
 	}
