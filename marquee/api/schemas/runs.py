@@ -202,7 +202,7 @@ class EvidenceRegion(BaseModel):
         description="It counted against the poster; null when the record does not say"
     )
     note: str | None
-    polygon: list[tuple[float, float]] | None = Field(
+    polygon: list[list[float]] | None = Field(
         description="Its outline in the frame of the 500 px file; null when the record has "
         "none, or the run's reader turned posters (see drawable)"
     )
@@ -226,7 +226,7 @@ class CandidateEvidence(BaseModel):
     )
     lines: list[EvidenceLine] = Field(description="Evidence, line by line")
     regions: list[EvidenceRegion] = Field(description="What the reader read on the poster")
-    title_area: list[tuple[float, float]] | None = Field(
+    title_area: list[list[float]] | None = Field(
         description="Where the reader placed the title, in the frame of the 500 px file"
     )
     drawable: bool = Field(description="The polygons can be drawn on the picture")
