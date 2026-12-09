@@ -8,7 +8,7 @@
 // `reset`.
 import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
-import { fixtureImage, mapAnswer, STALE } from './fake-map.mjs';
+import { fixtureImage, makePoints, mapAnswer, STALE } from './fake-map.mjs';
 
 const PORT = Number(process.env.FAKE_API_PORT ?? 3199);
 const KEY = process.env.FAKE_API_KEY ?? '';
@@ -225,7 +225,11 @@ function initialState() {
 		evaluations: [],
 		evaluationResults: {},
 		residual: 'none',
-		map: { mode: 'ready', count: 60 }
+		map: { mode: 'ready', count: 60 },
+		// How many liked posters a rebuild needs (the real TASTE_SEEDING_MIN_POSTERS), and the
+		// movies of map points the fake library does not have, by id.
+		minLiked: 1,
+		otherMovies: {}
 	};
 	addJob(state, 'poster_run', { movie_id: 1 }, { state: 'succeeded', auto: false, finished: true });
 	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
@@ -833,6 +837,92 @@ function recordFeedback(run, body) {
 	return result;
 }
 
+/** A movie by id: one of the fake library's, or one a map point named. */
+function movieOf(id) {
+	return state.movies.find((m) => m.id === id) ?? state.otherMovies[id];
+}
+
+/** An exemplar by id. A map point that is not among the fake's exemplars becomes one, so
+ *  the map's panel can remove it. */
+function exemplarOf(id) {
+	const found = state.exemplars.find((x) => x.id === id);
+	if (found || state.map.mode !== 'ready') return found;
+	const point = makePoints(state.map.count).find((p) => p.exemplar_id === id);
+	if (!point) return undefined;
+	const movieId = 10_000 + id;
+	state.otherMovies[movieId] = { id: movieId, title: point.title, year: point.year };
+	const row = {
+		id,
+		movie_id: movieId,
+		title: point.title,
+		year: point.year,
+		polarity: point.liked ? 'positive' : 'negative',
+		weight: 1,
+		source: point.source,
+		event_id: point.event_id,
+		state: point.state,
+		sha256: String(id).padStart(64, 'e'),
+		staged_name: point.liked ? point.title : null,
+		source_file: null,
+		replaced_exemplar_id: null,
+		created_at: iso(NOW - 86_400_000),
+		updated_at: iso(NOW - 86_400_000),
+		ended_at: null,
+		ended_by_event_id: null,
+		image_url: point.image_url
+	};
+	state.exemplars.push(row);
+	return row;
+}
+
+/** POST /api/taste/exemplars/{id}/remove: stop learning from one active exemplar. */
+function removeExemplar(row, body) {
+	const used = state.keys[body.idempotency_key];
+	if (used) return { status: 200, body: used };
+	if (row.state !== 'active')
+		return {
+			status: 409,
+			body: {
+				detail: `exemplar ${row.id} of ${row.title} is ${row.state}; only a poster Marquee is learning from now can be removed`
+			}
+		};
+	if (row.polarity === 'positive') {
+		const liked = state.exemplars.filter(
+			(x) => x.polarity === 'positive' && x.state === 'active'
+		).length;
+		if (liked - 1 < state.minLiked)
+			return {
+				status: 409,
+				body: {
+					detail: `Marquee learns from ${liked} liked posters and needs at least ${state.minLiked} to rebuild its taste profile, so it cannot stop learning from ${row.title}'s`
+				}
+			};
+	}
+	const event = {
+		id: state.nextFeedback++,
+		movie_id: row.movie_id,
+		run_id: null,
+		action: 'remove',
+		chosen_source_file: null,
+		chosen_sha256: null,
+		pick_source_file: null,
+		profile_sha256: null,
+		scorer_name: null,
+		blind: null,
+		exposed: [],
+		context: { exemplar_id: row.id, polarity: row.polarity, sha256: row.sha256 },
+		revokes_event_id: null,
+		revoked_by: null,
+		created_at: new Date().toISOString()
+	};
+	state.feedback.push(event);
+	endExemplar(row, 'removed', event.id);
+	const rebuild = addJob(state, 'taste_rebuild', { event_id: event.id }).id;
+	const result = feedbackResult(event, [], [row], [], { deploy: null, rebuild }, 201);
+	state.keys[body.idempotency_key] = result.body;
+	return result;
+}
+
 function revokeFeedback(event) {
 	const key = `revoke:${event.id}`;
 	if (state.keys[key]) return { status: 200, body: state.keys[key] };
@@ -860,9 +950,18 @@ function revokeFeedback(event) {
 	const ended = state.exemplars
 		.filter((x) => x.event_id === event.id && x.state === 'active')
 		.map((x) => endExemplar(x, 'revoked', revoke.id));
+	// What the event ended comes back; a liked poster only while its movie has none active.
 	const reactivated = state.exemplars
-		.filter((x) => x.ended_by_event_id === event.id && x.state === 'superseded')
+		.filter((x) => x.ended_by_event_id === event.id && ['superseded', 'removed'].includes(x.state))
+		.filter(
+			(x) =>
+				x.polarity !== 'positive' ||
+				!state.exemplars.some(
+					(y) => y.movie_id === x.movie_id && y.polarity === 'positive' && y.state === 'active'
+				)
+		)
 		.map((x) => Object.assign(x, { state: 'active', ended_at: null, ended_by_event_id: null }));
+	revoke.context = { reactivated: reactivated.map((x) => x.id) };
 	const rebuild = addJob(state, 'taste_rebuild', {}).id;
 	const result = feedbackResult(revoke, [], ended, reactivated, { deploy: null, rebuild }, 201);
 	state.keys[key] = result.body;
@@ -880,7 +979,8 @@ function tasteStatus() {
 	const notBlind = tally();
 	const seen = new Set();
 	for (const e of state.feedback) {
-		if (e.action === 'revoke' || e.revoked_by !== null || seen.has(e.run_id)) continue;
+		if (['revoke', 'remove'].includes(e.action) || e.revoked_by !== null || seen.has(e.run_id))
+			continue;
 		seen.add(e.run_id);
 		const t = e.blind ? blind : notBlind;
 		t.reviewed += 1;
@@ -934,7 +1034,7 @@ function feedbackList(query) {
 		.filter((e) => movieId === null || e.movie_id === Number(movieId))
 		.sort((a, b) => b.id - a.id)
 		.map((e) => {
-			const movie = state.movies.find((m) => m.id === e.movie_id);
+			const movie = movieOf(e.movie_id);
 			return {
 				id: e.id,
 				movie_id: e.movie_id,
@@ -1353,6 +1453,12 @@ function route(req, res, url) {
 		if (q) items = items.filter((x) => x.title.toLowerCase().includes(q));
 		return send(res, 200, page(items, query));
 	}
+	if ((m = path.match(/^\/api\/taste\/exemplars\/(\d+)\/remove$/)) && method === 'POST') {
+		const row = exemplarOf(Number(m[1]));
+		if (!row) return send(res, 404, { detail: `no exemplar ${m[1]}` });
+		const result = removeExemplar(row, req.body ?? {});
+		return send(res, result.status, result.body);
+	}
 	if ((m = path.match(/^\/api\/taste\/exemplars\/(\d+)\/image$/)) && method === 'GET') {
 		const real = fixtureImage(m[1]);
 		return real ? send(res, 200, real, { 'content-type': 'image/jpeg' }) : send(res, 200, IMAGE);
@@ -1495,6 +1601,7 @@ createServer((req, res) => {
 			run.candidate_count = run.candidates.length;
 		}
 		state.systemProblems = url.searchParams.get('problems') === '1';
+		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
 		state.production = url.searchParams.get('production') === '1';
 		state.holdJobs = url.searchParams.get('hold') === '1';
 		if (url.searchParams.get('maintenance') === '1') {

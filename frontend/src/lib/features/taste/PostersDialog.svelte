@@ -1,13 +1,14 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { Exemplar, TasteStatus } from '#lib/api/types.ts';
+	import type { Exemplar, FeedbackResult, TasteStatus } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import PosterTile from './PosterTile.svelte';
+	import StopLearning from './StopLearning.svelte';
 	import { filterCount, filterQuery, POSTER_FILTERS, type PosterFilter } from './posters';
 	import { exemplarSentence } from './taste';
 
@@ -19,6 +20,7 @@
 		inUse,
 		filter: startFilter = 'all',
 		selected: startSelected = null,
+		onChanged = () => {},
 		onClose
 	}: {
 		counts: TasteStatus['exemplars'];
@@ -27,6 +29,8 @@
 		inUse: number;
 		filter?: PosterFilter;
 		selected?: Exemplar | null;
+		/** A poster was removed: the page reads its counts and poster row again. */
+		onChanged?: () => void;
 		onClose: () => void;
 	} = $props();
 
@@ -126,6 +130,15 @@
 			: null
 	);
 
+	/** A removal was recorded: the panel says so, and the grid and the page read again. */
+	function removed(result: FeedbackResult) {
+		const ended = result.exemplars.ended.find((row) => row.id === picked?.id);
+		if (!ended) return;
+		picked = ended;
+		items = (items ?? []).map((row) => (row.id === ended.id ? ended : row));
+		onChanged();
+	}
+
 	onDestroy(() => clearTimeout(timer));
 </script>
 
@@ -205,6 +218,15 @@
 					{#if picked.year}<span class="year">{picked.year}</span>{/if}
 				</div>
 				<p class="sentence" data-testid="poster-sentence">{exemplarSentence(picked)}</p>
+				<StopLearning
+					exemplar={{
+						id: picked.id,
+						title: picked.title,
+						state: picked.state,
+						liked: picked.polarity === 'positive'
+					}}
+					onRemoved={removed}
+				/>
 				<div class="links">
 					<a class="link" href="/movies/{picked.movie_id}">Open the movie</a>
 					{#if seeAnswer}<a class="link" href={seeAnswer}>See the answer</a>{/if}

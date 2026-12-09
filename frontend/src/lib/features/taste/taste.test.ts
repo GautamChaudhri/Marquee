@@ -11,7 +11,9 @@ import {
 	exemplarMarker,
 	exemplarSentence,
 	exemplarSource,
-	learningFigure
+	learningFigure,
+	removeConfirmation,
+	removedLines
 } from './taste';
 
 const tally = (reviewed: number, agreed: number, top3: number, percent: number | null = null) => ({
@@ -204,6 +206,25 @@ describe('what an answer did and changed', () => {
 		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toBe('no longer in the profile');
 		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toBe(
 			'nothing changed in the profile'
+		);
+	});
+});
+
+describe('stop learning from this', () => {
+	it('asks first in plain words', () => {
+		expect(removeConfirmation('Heat', true)).toBe(
+			'Marquee stops learning from this poster of Heat. The poster in the movie’s folder is not touched. The taste profile is rebuilt without it, and you can undo this from Your answers.'
+		);
+		expect(removeConfirmation('Heat', false)).toContain('this poster of Heat you disliked.');
+	});
+
+	it('says what was recorded, and a key used before', () => {
+		expect(removedLines({ id: 4 }, 'Heat', 201)).toEqual([
+			'Recorded as answer 4: stopped learning from Heat’s poster.',
+			'Nothing is written to the movie’s folder.'
+		]);
+		expect(removedLines({ id: 4 }, 'Heat', 200)).toContain(
+			'This had already been recorded; nothing changed.'
 		);
 	});
 });

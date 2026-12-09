@@ -437,6 +437,34 @@ test.describe('the taste map', () => {
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
 	});
 
+	test('Stop learning from this in the panel: the point stays and says it was removed', async ({
+		page
+	}) => {
+		await open(page);
+		const detail = page.getByTestId('map-detail');
+		await page.getByTestId('find-poster').fill('Poster 0012');
+		await page.getByTestId('find-poster').press('Enter');
+		await expect(page.getByTestId('detail-title')).toHaveText('Poster 0012');
+		await detail.getByTestId('stop-learning').click();
+		const confirm = page.getByRole('dialog', { name: 'Stop learning from this poster?' });
+		await expect(confirm).toContainText('this poster of Poster 0012');
+		await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
+		await expect(detail.getByTestId('removed-result')).toContainText(
+			'stopped learning from Poster 0012’s poster.'
+		);
+		await expect(detail.getByTestId('stop-learning')).toHaveCount(0);
+		await expect(detail).toContainText('Liked. From your library. Removed by you.');
+		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
+		// Another poster still has the button; coming back to this one does not.
+		await page.getByTestId('find-poster').fill('Poster 0013');
+		await page.getByTestId('find-poster').press('Enter');
+		await expect(detail.getByTestId('stop-learning')).toBeVisible();
+		await page.getByTestId('find-poster').fill('Poster 0012');
+		await page.getByTestId('find-poster').press('Enter');
+		await expect(detail).toContainText('Removed by you.');
+		await expect(detail.getByTestId('stop-learning')).toHaveCount(0);
+	});
+
 	test('works at 390 px, with the panel under the legend', async ({ page }) => {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await open(page);

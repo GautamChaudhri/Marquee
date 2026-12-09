@@ -13,7 +13,8 @@ import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
  *  without racing the fake's clock. `map` sets the taste map's state (`ready` by default;
  *  `stale` is an older map with a build running, `stale_failed` one whose new build failed,
  *  `stale_idle` one with no build queued, `running` and `failed` no map with a build running
- *  or failed), and `mapPoints` how many made-up points it has (60 by default). */
+ *  or failed), `mapPoints` how many made-up points it has (60 by default), and `minLiked`
+ *  how many liked posters a removal must leave (1 by default). */
 export async function resetBackend(
 	options: {
 		review?: 'none' | 'many';
@@ -35,6 +36,7 @@ export async function resetBackend(
 			| 'too_few'
 			| 'no_profile';
 		mapPoints?: number;
+		minLiked?: number;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -48,6 +50,7 @@ export async function resetBackend(
 	if (options.residual) params.set('residual', options.residual);
 	if (options.map) params.set('map', options.map);
 	if (options.mapPoints) params.set('mapPoints', String(options.mapPoints));
+	if (options.minLiked) params.set('minLiked', String(options.minLiked));
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { MapGroup, MapPoint } from '#lib/api/types.ts';
+	import type { FeedbackResult, MapGroup, MapPoint } from '#lib/api/types.ts';
+	import StopLearning from '#lib/features/taste/StopLearning.svelte';
 	import { exemplarSentence } from '#lib/features/taste/taste.ts';
 	import LabelTerm from '#lib/ui/LabelTerm.svelte';
 	import { landingText } from './landing';
@@ -9,12 +10,15 @@
 		point,
 		byId,
 		groups,
-		onPick
+		onPick,
+		onRemoved = () => {}
 	}: {
 		point: MapPoint | null;
 		byId: ReadonlyMap<number, MapPoint>;
 		groups: readonly MapGroup[];
 		onPick: (exemplarId: number) => void;
+		/** A removal was recorded; the point stays until the map is rebuilt. */
+		onRemoved?: (result: FeedbackResult) => void;
 	} = $props();
 
 	const MEASURES: {
@@ -63,6 +67,15 @@
 				</p>
 			</div>
 		</div>
+		<StopLearning
+			exemplar={{
+				id: point.exemplar_id,
+				title: point.title,
+				state: point.state,
+				liked: point.liked
+			}}
+			{onRemoved}
+		/>
 		<dl>
 			<div>
 				<dt><LabelTerm label="Where it landed" term="blind evaluation" size="sm" /></dt>

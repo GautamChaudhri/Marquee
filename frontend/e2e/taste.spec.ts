@@ -363,3 +363,99 @@ test('Rebuild follows its job to the end', async ({ page }) => {
 	await expect(page.getByText(/^Rebuild job \d+: Done$/).last()).toBeVisible({ timeout: 10_000 });
 	await expect(page.getByText('A rebuild is already')).toHaveCount(0);
 });
+
+/** Stop learning from Heat (the first poster of the popup) and see what was recorded. */
+async function removeHeat(page: Page): Promise<Locator> {
+	await page.goto('/taste');
+	await page.getByTestId('card-posters').click();
+	const dialog = page.getByTestId('posters-dialog');
+	await dialog.getByTestId('exemplar').first().click();
+	const detail = dialog.getByTestId('poster-detail');
+	await expect(detail).toContainText('Heat');
+	await detail.getByTestId('stop-learning').click();
+	const confirm = page.getByRole('dialog', { name: 'Stop learning from this poster?' });
+	await expect(confirm).toContainText('Marquee stops learning from this poster of Heat.');
+	await expect(confirm).toContainText('The poster in the movie’s folder is not touched.');
+	await expect(confirm).toContainText('you can undo this from Your answers');
+	await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
+	await expect(confirm).toHaveCount(0);
+	return dialog;
+}
+
+test('Stop learning from this: asks first, records it, and Undo brings the poster back', async ({
+	page
+}) => {
+	const dialog = await removeHeat(page);
+	const detail = dialog.getByTestId('poster-detail');
+	const result = detail.getByTestId('removed-result');
+	await expect(result).toContainText('Recorded as answer 1: stopped learning from Heat’s poster.');
+	await expect(result).toContainText('Nothing is written to the movie’s folder.');
+	await expect(result.getByTestId('removed-rebuild')).toContainText(/Taste rebuild job \d+: /);
+	await expect(detail.getByTestId('poster-sentence')).toHaveText(
+		'Liked. From your library. Removed by you.'
+	);
+	await expect(detail.getByTestId('stop-learning')).toHaveCount(0);
+	// The page read its counts again: one poster fewer in use, one removed.
+	await expect(dialog).toContainText('58 in use');
+	await expect(dialog.getByTestId('chip-removed')).toHaveText('Removed1');
+	await expect(dialog.getByTestId('exemplar').first()).toHaveAccessibleName('Heat, removed');
+	await dialog.getByTestId('chip-removed').click();
+	await expect(dialog.getByTestId('exemplar')).toHaveCount(1);
+	await expect(dialog.getByTestId('exemplar').first()).toContainText('Heat');
+	await page.keyboard.press('Escape');
+
+	const rows = page.getByTestId('recent-feedback').getByTestId('answer');
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText(
+		'Stopped learning from Heat’s poster · no longer in the profile'
+	);
+	await rows.first().getByRole('button', { name: 'Undo' }).click();
+	await expect(rows).toHaveCount(2);
+	await expect(rows.first()).toContainText('Undid answer 1 · learns from 1 poster again');
+	await expect(rows.nth(1)).toContainText('Undone by answer 2');
+	await expect(rows.nth(1).getByRole('button', { name: 'Undo' })).toHaveCount(0);
+
+	await page.getByTestId('card-posters').click();
+	await expect(dialog).toContainText('59 in use');
+	await expect(dialog.getByTestId('chip-removed')).toHaveText('Removed0');
+	await dialog.getByTestId('exemplar').first().click();
+	await expect(dialog.getByTestId('poster-sentence')).toHaveText(
+		'Liked. From your library. Still used.'
+	);
+	await expect(dialog.getByTestId('stop-learning')).toBeVisible();
+});
+
+test('Stop learning from this says why when it is refused, and nothing changes', async ({
+	page
+}) => {
+	await resetBackend({ minLiked: 59 });
+	await page.goto('/taste');
+	await page.getByTestId('card-posters').click();
+	const dialog = page.getByTestId('posters-dialog');
+	await dialog.getByTestId('exemplar').first().click();
+	await dialog.getByTestId('stop-learning').click();
+	const confirm = page.getByRole('dialog', { name: 'Stop learning from this poster?' });
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toHaveCount(0);
+	await dialog.getByTestId('stop-learning').click();
+	await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
+	await expect(dialog.getByTestId('poster-detail')).toContainText(
+		'Marquee did not stop learning from it. Marquee learns from 59 liked posters and needs at least 59 to rebuild its taste profile'
+	);
+	await expect(dialog.getByTestId('poster-sentence')).toHaveText(
+		'Liked. From your library. Still used.'
+	);
+	await expect(dialog).toContainText('59 in use');
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('recent-feedback').getByTestId('answer')).toHaveCount(0);
+});
+
+test('Stop learning from this works at 390 px', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const dialog = await removeHeat(page);
+	const detail = dialog.getByTestId('poster-detail');
+	await expect(detail.getByTestId('removed-result')).toBeVisible();
+	const box = (await detail.boundingBox())!;
+	expect(box.x + box.width).toBeLessThanOrEqual(391);
+	await expect(dialog.getByTestId('chip-removed')).toHaveText('Removed1');
+});

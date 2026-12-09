@@ -206,3 +206,21 @@ export function agreementRows(
 		.sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
 		.map(([key, t]) => ({ key, reviewed: t.reviewed, agreed: t.agreed, top3: t.top3 }));
 }
+
+/** The confirmation for "Stop learning from this". */
+export function removeConfirmation(title: string, liked: boolean): string {
+	const which = liked ? `this poster of ${title}` : `this poster of ${title} you disliked`;
+	return `Marquee stops learning from ${which}. The poster in the movie’s folder is not touched. The taste profile is rebuilt without it, and you can undo this from Your answers.`;
+}
+
+/** What the page says once a removal was recorded. */
+export function removedLines(
+	event: Pick<FeedbackListItem, 'id'>,
+	title: string,
+	status: number
+): string[] {
+	const lines = [`Recorded as answer ${event.id}: stopped learning from ${title}’s poster.`];
+	if (status === 200) lines.push('This had already been recorded; nothing changed.');
+	lines.push('Nothing is written to the movie’s folder.');
+	return lines;
+}

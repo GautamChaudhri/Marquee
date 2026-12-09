@@ -317,6 +317,7 @@
 			counts={status.exemplars}
 			inUse={liked + disliked}
 			selected={postersAt}
+			onChanged={changed}
 			onClose={() => (popup = null)}
 		/>
 	{:else if popup === 'learning'}

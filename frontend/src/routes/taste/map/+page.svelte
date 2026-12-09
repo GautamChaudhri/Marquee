@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { Job, MapPoint, TasteMap } from '#lib/api/types.ts';
+	import type { FeedbackResult, Job, MapPoint, TasteMap } from '#lib/api/types.ts';
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		colourise,
@@ -71,6 +71,19 @@
 		const read = readPalette();
 		palette = read.palette;
 		ink = read.ink;
+	}
+
+	/** A poster was removed from the panel: its point stays until the map is rebuilt for the
+	 *  new profile, and says it was removed. */
+	function removed(result: FeedbackResult) {
+		if (answer?.state !== 'ready') return;
+		for (const ended of result.exemplars.ended) {
+			const point = answer.points.find((p) => p.exemplar_id === ended.id);
+			if (point) {
+				point.state = ended.state;
+				point.ended_by_event_id = ended.ended_by_event_id;
+			}
+		}
 	}
 
 	async function load() {
@@ -330,7 +343,7 @@
 					onShowAll={() => (litKeys = null)}
 				/>
 			</div>
-			<MapDetail point={selectedPoint} {byId} {groups} onPick={goTo} />
+			<MapDetail point={selectedPoint} {byId} {groups} onPick={goTo} onRemoved={removed} />
 		</div>
 	{/if}
 </div>
