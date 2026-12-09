@@ -40,7 +40,9 @@ function candidate(id: number, rank: number | null, stack: string | null, sha = 
 		is_pick: rank === 1,
 		image_url: sha ? `/api/runs/1/candidates/${id}/image` : null,
 		large_image_url: null,
-		score_parts: null
+		score_parts: null,
+		group: rank === null ? 'other_text' : 'ranked',
+		reason: rank === null ? 'Other text' : null
 	};
 }
 

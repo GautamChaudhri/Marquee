@@ -25,7 +25,7 @@ async def test_every_api_route_requires_the_key(
 ) -> None:
     monkeypatch.setattr(settings, "MARQUEE_ENVIRONMENT", "development")
     schema = create_app(database_url="postgresql+psycopg://u:p@127.0.0.1:1/x").openapi()
-    # 37 requests without a key from one address: a limiter that never slows them, so each
+    # 38 requests without a key from one address: a limiter that never slows them, so each
     # route's own answer is seen (the limiter has its own tests in test_auth.py).
     app = create_app(
         database_url="postgresql+psycopg://u:p@127.0.0.1:1/x",
@@ -41,9 +41,9 @@ async def test_every_api_route_requires_the_key(
 
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    assert len(api_paths) == 34
+    assert len(api_paths) == 35
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 37
+    assert len(operations) == 38
     for method, path in operations:
         operation = schema["paths"][path][method]
         assert {name for req in operation["security"] for name in req} == {

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +27,7 @@ ROUTES = [
     ("GET", "/api/runs/1"),
     ("GET", "/api/runs/1/candidates/1/image"),
     ("GET", "/api/runs/1/candidates/1/image/large"),
+    ("GET", "/api/runs/1/candidates/1/evidence"),
     ("POST", "/api/runs/1/deploy"),
     ("GET", "/api/deployments"),
     ("POST", "/api/deployments/1/restore"),
@@ -254,6 +257,187 @@ async def test_a_run_says_what_each_ranked_score_is_made_of(
     ]
     assert other["score_parts"] == [{"feature": "knn_sim", "contribution": 0.5, "value": None}]
     assert never["score_parts"] is None
+
+
+async def test_candidates_carry_their_group_and_the_run_its_sections(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    ids = await _run(db_session, runs_dir)
+    db_session.add_all(
+        [
+            RunCandidate(run_id=ids["run"], source_file=name, rejection_reason=reason)
+            for name, reason in (
+                ("t1.jpg", "text_heavy"),
+                ("t2.jpg", "text_heavy"),
+                ("d1.jpg", "dedup_sha256"),
+                ("e1.jpg", "download_error: timed out"),
+            )
+        ]
+    )
+    await db_session.commit()
+    # The run's folder holds no archive: the groups come from the rows alone.
+    detail = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
+
+    by_file = {c["source_file"]: (c["group"], c["reason"]) for c in detail["candidates"]}
+    assert by_file == {
+        "pick.jpg": ("ranked", None),
+        "other.png": ("ranked", None),
+        "never.jpg": ("other", "resolution"),
+        "t1.jpg": ("other_text", "Other text"),
+        "t2.jpg": ("other_text", "Other text"),
+        "d1.jpg": ("duplicate", "Same file"),
+        "e1.jpg": ("not_processed", "Download failed"),
+    }
+    assert [(g["key"], g["label"], g["count"]) for g in detail["groups"]] == [
+        ("duplicate", "Duplicate", 1),
+        ("other_text", "Too much other text", 2),
+        ("not_processed", "Could not be processed", 1),
+        ("other", "Other", 1),
+    ]
+    assert all(g["hint"] for g in detail["groups"])
+
+
+def _png(width: int, height: int) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (40, 40, 40)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+async def test_a_candidates_evidence_comes_from_its_runs_record(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    ids = await _run(db_session, runs_dir)
+    folder = runs_dir / "00000001-alpha"
+    (folder / "other.png").write_bytes(_png(50, 75))
+    removed = RunCandidate(
+        run_id=ids["run"],
+        source_file="removed.png",
+        sha256="f" * 64,
+        rejection_reason="text_heavy",
+    )
+    twin = RunCandidate(run_id=ids["run"], source_file="twin.png", rejection_reason="dedup_sha256")
+    db_session.add_all([removed, twin])
+    await db_session.commit()
+    (folder / "removed.png").write_bytes(_png(40, 60))
+    box = [[1.0, 2.0], [30.0, 2.0], [30.0, 9.0], [1.0, 9.0]]
+    payload = {
+        "config": {"ocr": {"max_residual_boxes": 0, "document_preprocessor": False}},
+        "diagnostic_ledger": {
+            "candidates": [
+                {
+                    "orig_filename": "removed.png",
+                    "image_path": str(folder / "2-ocr-rejected" / "text_heavy__removed.png"),
+                    "rejection_reason": "text_heavy",
+                    "ocr_detected_text": "quill credits",
+                    "ocr_title_bbox": box,
+                    "ocr_residual_boxes": [
+                        {"text": "credits", "confidence": 0.9, "bbox": box, "geometry_valid": True}
+                    ],
+                    "ocr_display_regions": [
+                        {
+                            "text": "credits",
+                            "confidence": 0.9,
+                            "category": "billing",
+                            "counts_toward_rejection": True,
+                        }
+                    ],
+                    "ocr_text_profile": {"id": "title_only", "name": "Title Only"},
+                },
+                {
+                    "orig_filename": "twin.png",
+                    "rejection_reason": "dedup_sha256",
+                    "dedup_kept": "pick.jpg",
+                },
+                {"orig_filename": "other.png", "rank": 2, "final_score": 0.5},
+            ]
+        },
+    }
+    (folder / "pipeline_run.json").write_text(json.dumps(payload))
+    base = f"/api/runs/{ids['run']}/candidates"
+
+    answer = await client.get(f"{base}/{removed.id}/evidence", headers=headers)
+    assert answer.status_code == 200
+    body = answer.json()
+    assert (body["candidate_id"], body["group"], body["heading"], body["reason"]) == (
+        removed.id,
+        "other_text",
+        "Too much other text",
+        "Other text",
+    )
+    assert body["sentence"] == (
+        "1 piece of text besides the title counts against it; this run allows 0."
+    )
+    assert body["frame"] == {"width": 40, "height": 60}
+    assert body["drawable"] is True
+    assert body["regions"] == [
+        {
+            "text": "credits",
+            "confidence": 0.9,
+            "kind": "Billing",
+            "counted": True,
+            "note": None,
+            "polygon": box,
+        }
+    ]
+    assert body["title_area"] == box
+    # No local path or folder name, and not the record's image_path.
+    assert str(runs_dir) not in answer.text and "00000001-alpha" not in answer.text
+    assert "2-ocr-rejected" not in answer.text
+
+    twin_body = (await client.get(f"{base}/{twin.id}/evidence", headers=headers)).json()
+    assert (twin_body["group"], twin_body["same_as"], twin_body["frame"]) == (
+        "duplicate",
+        ids["pick"],
+        None,
+    )
+    ranked = (await client.get(f"{base}/{ids['other']}/evidence", headers=headers)).json()
+    assert (ranked["group"], ranked["reason"], ranked["frame"]) == (
+        "ranked",
+        None,
+        {"width": 50, "height": 75},
+    )
+    # In the database but not in the record.
+    never = (await client.get(f"{base}/{ids['never']}/evidence", headers=headers)).json()
+    assert never["sentence"] is None and never["missing"]
+
+
+async def test_evidence_404s_and_a_damaged_record(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    ids = await _run(db_session, runs_dir)
+    other_movie = _movie(2, "Bravo")
+    db_session.add(other_movie)
+    await db_session.flush()
+    other_run = PosterRun(
+        movie_id=other_movie.id, state="completed", run_folder="00000002-bravo", started_at=NOW
+    )
+    db_session.add(other_run)
+    await db_session.flush()
+    stranger = RunCandidate(run_id=other_run.id, source_file="s.jpg", rank=1)
+    db_session.add(stranger)
+    await db_session.commit()
+    base = f"/api/runs/{ids['run']}/candidates"
+
+    assert (
+        await client.get(f"/api/runs/999/candidates/{ids['pick']}/evidence", headers=headers)
+    ).status_code == 404
+    assert (await client.get(f"{base}/999999/evidence", headers=headers)).status_code == 404
+    assert (await client.get(f"{base}/{stranger.id}/evidence", headers=headers)).status_code == 404
+
+    # No archive at all, then a damaged one: the row's own group and reason, never a 500.
+    gone = await client.get(f"{base}/{ids['never']}/evidence", headers=headers)
+    assert gone.status_code == 200
+    assert (gone.json()["group"], gone.json()["reason"]) == ("other", "resolution")
+    assert gone.json()["missing"] == [
+        "The run's record could not be read, so only its reason is shown."
+    ]
+    for damage in (b"{not json", b'{"diagnostic_ledger": 5}', b"[]", b"\xff\xfe"):
+        (runs_dir / "00000001-alpha" / "pipeline_run.json").write_bytes(damage)
+        answer = await client.get(f"{base}/{ids['pick']}/evidence", headers=headers)
+        assert answer.status_code == 200, damage
+        assert (answer.json()["group"], answer.json()["sentence"]) == ("ranked", None)
+    # The pick's file is not a picture: no frame, still an answer.
+    assert answer.json()["frame"] is None
 
 
 async def test_a_large_copy_is_served_when_the_run_kept_one(

@@ -1227,6 +1227,69 @@
         }
       }
     },
+    "/api/runs/{run_id}/candidates/{candidate_id}/evidence": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get Candidate Evidence",
+        "description": "Why one candidate was ranked or removed, from its run's record: the reason, the\nrun's own numbers, and what the reader read where. A record that cannot be read gives\nthe reason alone, never an error.",
+        "operationId": "get_candidate_evidence_api_runs__run_id__candidates__candidate_id__evidence_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "candidate_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Candidate Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateEvidence"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run, or the candidate is not one of its candidates"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs/{run_id}/candidates/{candidate_id}/image/large": {
       "get": {
         "tags": [
@@ -2894,6 +2957,155 @@
         "type": "object",
         "title": "BatchRequest"
       },
+      "CandidateEvidence": {
+        "properties": {
+          "candidate_id": {
+            "type": "integer",
+            "title": "Candidate Id"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group",
+            "description": "ranked, or the key of a removed candidate's section"
+          },
+          "heading": {
+            "type": "string",
+            "title": "Heading",
+            "description": "The group's heading"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "The short reason; null when ranked"
+          },
+          "sentence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sentence",
+            "description": "The specific reason, with the run's own numbers; null when the run's record could not be read"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceLine"
+            },
+            "type": "array",
+            "title": "Lines",
+            "description": "Evidence, line by line"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceRegion"
+            },
+            "type": "array",
+            "title": "Regions",
+            "description": "What the reader read on the poster"
+          },
+          "title_area": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Area",
+            "description": "Where the reader placed the title, in the frame of the 500 px file"
+          },
+          "drawable": {
+            "type": "boolean",
+            "title": "Drawable",
+            "description": "The polygons can be drawn on the picture"
+          },
+          "drawable_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drawable Note",
+            "description": "Why the reader's boxes are not drawn"
+          },
+          "frame": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Frame"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 500 px file's size, the frame polygons are in; null when it is gone"
+          },
+          "same_as": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same As",
+            "description": "For a duplicate: the candidate kept in its place, when it is known"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "What the run's record did not keep"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidate_id",
+          "group",
+          "heading",
+          "reason",
+          "sentence",
+          "lines",
+          "regions",
+          "title_area",
+          "drawable",
+          "drawable_note",
+          "frame",
+          "same_as",
+          "missing"
+        ],
+        "title": "CandidateEvidence",
+        "description": "Why one candidate stands where it does, from its run's record."
+      },
       "CandidateItem": {
         "properties": {
           "id": {
@@ -3027,6 +3239,23 @@
             ],
             "title": "Score Parts",
             "description": "What a ranked candidate's score is made of, from the run archive; null when it is not ranked or the archive is gone"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group",
+            "description": "ranked, or the key of the section a removed candidate belongs to (one of the run's groups)"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "A removed candidate's short reason, in plain words; null when ranked"
           }
         },
         "type": "object",
@@ -3043,7 +3272,9 @@
           "is_pick",
           "image_url",
           "large_image_url",
-          "score_parts"
+          "score_parts",
+          "group",
+          "reason"
         ],
         "title": "CandidateItem"
       },
@@ -4149,6 +4380,108 @@
         ],
         "title": "EventList"
       },
+      "EvidenceLine": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "EvidenceLine"
+      },
+      "EvidenceRegion": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "What the reader read"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "The reader's confidence, from 0 to 1"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "What the text gate took it for, in plain words"
+          },
+          "counted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted",
+            "description": "It counted against the poster; null when the record does not say"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "polygon": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polygon",
+            "description": "Its outline in the frame of the 500 px file; null when the record has none, or the run's reader turned posters (see drawable)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "confidence",
+          "kind",
+          "counted",
+          "note",
+          "polygon"
+        ],
+        "title": "EvidenceRegion"
+      },
       "ExemplarChanges": {
         "properties": {
           "created": {
@@ -4714,6 +5047,55 @@
           "deploy_note"
         ],
         "title": "FeedbackResult"
+      },
+      "Frame": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "Frame"
+      },
+      "GroupItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "The section's key, as a candidate's group names it"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Its heading"
+          },
+          "hint": {
+            "type": "string",
+            "title": "Hint",
+            "description": "One line saying what it means"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "hint",
+          "count"
+        ],
+        "title": "GroupItem"
       },
       "HTTPValidationError": {
         "properties": {
@@ -6784,6 +7166,14 @@
             },
             "type": "array",
             "title": "Candidates"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/GroupItem"
+            },
+            "type": "array",
+            "title": "Groups",
+            "description": "The sections of the removed candidates present, in order, with counts; ranked candidates are not among them"
           }
         },
         "type": "object",
@@ -6809,7 +7199,8 @@
           "residual_id",
           "blind",
           "reviewed",
-          "candidates"
+          "candidates",
+          "groups"
         ],
         "title": "RunDetail"
       },

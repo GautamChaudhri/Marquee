@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
+import os
 from pathlib import PurePosixPath
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from fastapi.responses import Response as FileResponse
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
 from marquee.api.files import file_response
@@ -19,6 +22,7 @@ from marquee.api.schemas.jobs import JobItem
 from marquee.api.schemas.runs import (
     BatchQueued,
     BatchRequest,
+    CandidateEvidence,
     DeployRequest,
     MaskedFilter,
     RunDetail,
@@ -27,9 +31,9 @@ from marquee.api.schemas.runs import (
     RunState,
 )
 from marquee.api.sessions import Session
-from marquee.artwork import large, runs
+from marquee.artwork import evidence, large, runs
 from marquee.config import settings
-from marquee.db.models import Movie
+from marquee.db.models import Movie, RunCandidate
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
 from marquee.jobs.handlers.poster_run import enqueue_run, enqueue_runs, enqueue_scope
 from marquee.jobs.handlers.poster_write import WriteRefusedError, enqueue_deploy
@@ -229,6 +233,90 @@ async def get_candidate_image(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="the image is gone or changed"
         ) from exc
+
+
+_UNREADABLE = "The run's record could not be read, so only its reason is shown."
+_NOT_IN_RECORD = "The run's record has no row for this poster, so only its reason is shown."
+
+
+def _explain(
+    run_folder: str, source_file: str, reason: str | None, rank: int | None
+) -> evidence.Explanation:
+    """Blocking: one candidate explained from its run's archive. An archive that is gone,
+    damaged, or without the candidate's row gives what the database row alone says."""
+    try:
+        payload = json.loads(
+            (runs.run_dir(run_folder) / runs.RUN_ARCHIVE).read_text(encoding="utf-8")
+        )
+    except (runs.RunRecordError, OSError, ValueError) as exc:
+        logger.info("API | run archive %s unreadable: %s", run_folder, type(exc).__name__)
+        return evidence.unreadable(reason, rank, _UNREADABLE)
+    row = evidence.find_row(payload, source_file)
+    if row is None:
+        return evidence.unreadable(reason, rank, _NOT_IN_RECORD)
+    config = payload.get("config") if isinstance(payload, dict) else None
+    mode = payload.get("personalization_mode") if isinstance(payload, dict) else None
+    return evidence.explain(
+        row,
+        config if isinstance(config, dict) else None,
+        mode=mode if isinstance(mode, str) else None,
+    )
+
+
+def _frame(run_folder: str, source_file: str) -> tuple[int, int] | None:
+    """Blocking: the width and height of a candidate's 500 px file, from its header, read
+    inside the runs directory; ``None`` when it is gone or is not a picture."""
+    root = settings.runs_dir
+    try:
+        boundary = boundary_for_roots({"runs": root}, access="read", purpose="runs")
+        classified = boundary.classify(
+            runs.run_dir(run_folder, root) / source_file, require_file=True
+        )
+        if len(classified.key.parts) != 2:
+            return None
+        with os.fdopen(boundary.open_read(classified), "rb") as handle, Image.open(handle) as image:
+            width, height = image.size
+    except (
+        runs.RunRecordError,
+        FilesystemBoundaryError,
+        OSError,
+        UnidentifiedImageError,
+        ValueError,
+    ):
+        return None
+    return (width, height) if width > 0 and height > 0 else None
+
+
+@router.get(
+    "/runs/{run_id}/candidates/{candidate_id}/evidence",
+    responses={404: {"description": "No such run, or the candidate is not one of its candidates"}},
+)
+async def get_candidate_evidence(
+    session: Session, run_id: int, candidate_id: int
+) -> CandidateEvidence:
+    """Why one candidate was ranked or removed, from its run's record: the reason, the
+    run's own numbers, and what the reader read where. A record that cannot be read gives
+    the reason alone, never an error."""
+    run = await runs.get_run(session, run_id)
+    candidate = await runs.get_candidate(session, run_id, candidate_id) if run else None
+    if run is None or candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such candidate")
+    found = await asyncio.to_thread(
+        _explain, run.run_folder, candidate.source_file, candidate.rejection_reason, candidate.rank
+    )
+    frame = (
+        await asyncio.to_thread(_frame, run.run_folder, candidate.source_file)
+        if candidate.sha256 is not None
+        else None
+    )
+    same_as = None
+    if found.same_as is not None:
+        same_as = await session.scalar(
+            select(RunCandidate.id).where(
+                RunCandidate.run_id == run_id, RunCandidate.source_file == found.same_as
+            )
+        )
+    return CandidateEvidence.build(candidate_id, found, frame=frame, same_as=same_as)
 
 
 def _large_response(run_folder: str, source_file: str, if_none_match: str | None) -> FileResponse:

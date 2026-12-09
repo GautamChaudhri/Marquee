@@ -8,6 +8,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from marquee.api.schemas.jobs import JobItem
+from marquee.artwork import evidence
 from marquee.artwork.runs import ScorePart
 from marquee.db.models import Deployment, PosterRun, RunCandidate
 
@@ -83,6 +84,13 @@ class CandidateItem(BaseModel):
         description="What a ranked candidate's score is made of, from the run archive; "
         "null when it is not ranked or the archive is gone"
     )
+    group: str = Field(
+        description="ranked, or the key of the section a removed candidate belongs to "
+        "(one of the run's groups)"
+    )
+    reason: str | None = Field(
+        description="A removed candidate's short reason, in plain words; null when ranked"
+    )
 
     @classmethod
     def build(
@@ -98,6 +106,7 @@ class CandidateItem(BaseModel):
             if row.stack_rank is not None
             else row.stack_label
         )
+        group, reason = evidence.classify(row.rejection_reason, row.rank)
         return cls(
             id=row.id,
             source_file=row.source_file,
@@ -116,7 +125,18 @@ class CandidateItem(BaseModel):
                 f"/api/runs/{run_id}/candidates/{row.id}/image/large" if large else None
             ),
             score_parts=([ScorePartItem.model_validate(part) for part in parts] if parts else None),
+            group=group,
+            reason=reason,
         )
+
+
+class GroupItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    key: str = Field(description="The section's key, as a candidate's group names it")
+    label: str = Field(description="Its heading")
+    hint: str = Field(description="One line saying what it means")
+    count: int
 
 
 class RunDetail(RunItem):
@@ -125,6 +145,10 @@ class RunDetail(RunItem):
     )
     reviewed: bool = Field(description="The run has feedback that is not revoked")
     candidates: list[CandidateItem]
+    groups: list[GroupItem] = Field(
+        description="The sections of the removed candidates present, in order, with counts; "
+        "ranked candidates are not among them"
+    )
 
     @classmethod
     def build(
@@ -140,19 +164,104 @@ class RunDetail(RunItem):
         """``parts`` is by TMDB file name; ``large`` holds the ids of the candidates whose
         large copy is in the run's folder."""
         base = RunItem.model_validate(run).model_dump()
+        items = [
+            CandidateItem.build(
+                run.id,
+                c,
+                parts=(parts or {}).get(c.source_file) if c.rank is not None else None,
+                large=c.id in large,
+            )
+            for c in candidates
+        ]
         return cls(
             **base,
             blind=blind,
             reviewed=reviewed,
-            candidates=[
-                CandidateItem.build(
-                    run.id,
-                    c,
-                    parts=(parts or {}).get(c.source_file) if c.rank is not None else None,
-                    large=c.id in large,
-                )
-                for c in candidates
+            candidates=items,
+            groups=[
+                GroupItem.model_validate(group)
+                for group in evidence.group_counts(item.group for item in items)
             ],
+        )
+
+
+class EvidenceLine(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    label: str
+    value: str
+
+
+class EvidenceRegion(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    text: str = Field(description="What the reader read")
+    confidence: float | None = Field(description="The reader's confidence, from 0 to 1")
+    kind: str = Field(description="What the text gate took it for, in plain words")
+    counted: bool | None = Field(
+        description="It counted against the poster; null when the record does not say"
+    )
+    note: str | None
+    polygon: list[tuple[float, float]] | None = Field(
+        description="Its outline in the frame of the 500 px file; null when the record has "
+        "none, or the run's reader turned posters (see drawable)"
+    )
+
+
+class Frame(BaseModel):
+    width: int
+    height: int
+
+
+class CandidateEvidence(BaseModel):
+    """Why one candidate stands where it does, from its run's record."""
+
+    candidate_id: int
+    group: str = Field(description="ranked, or the key of a removed candidate's section")
+    heading: str = Field(description="The group's heading")
+    reason: str | None = Field(description="The short reason; null when ranked")
+    sentence: str | None = Field(
+        description="The specific reason, with the run's own numbers; null when the run's "
+        "record could not be read"
+    )
+    lines: list[EvidenceLine] = Field(description="Evidence, line by line")
+    regions: list[EvidenceRegion] = Field(description="What the reader read on the poster")
+    title_area: list[tuple[float, float]] | None = Field(
+        description="Where the reader placed the title, in the frame of the 500 px file"
+    )
+    drawable: bool = Field(description="The polygons can be drawn on the picture")
+    drawable_note: str | None = Field(description="Why the reader's boxes are not drawn")
+    frame: Frame | None = Field(
+        description="The 500 px file's size, the frame polygons are in; null when it is gone"
+    )
+    same_as: int | None = Field(
+        description="For a duplicate: the candidate kept in its place, when it is known"
+    )
+    missing: list[str] = Field(description="What the run's record did not keep")
+
+    @classmethod
+    def build(
+        cls,
+        candidate_id: int,
+        found: evidence.Explanation,
+        *,
+        frame: tuple[int, int] | None,
+        same_as: int | None,
+    ) -> Self:
+        return cls(
+            candidate_id=candidate_id,
+            group=found.group,
+            heading=found.heading,
+            reason=found.tag,
+            sentence=found.sentence,
+            lines=[EvidenceLine.model_validate(line) for line in found.lines],
+            regions=[EvidenceRegion.model_validate(region) for region in found.regions],
+            title_area=found.title_area,
+            drawable=found.drawable,
+            drawable_note=found.drawable_note,
+            frame=Frame(width=frame[0], height=frame[1]) if frame else None,
+            same_as=same_as,
+            missing=found.missing,
         )
 
 
