@@ -10,7 +10,8 @@
 		children,
 		...rest
 	}: HTMLButtonAttributes & {
-		variant?: 'primary' | 'secondary' | 'danger';
+		/** `good`: the act that chooses (green); `primary`: the gold one; `danger`: refuses. */
+		variant?: 'primary' | 'secondary' | 'danger' | 'good';
 		busy?: boolean;
 		children: Snippet;
 	} = $props();
@@ -49,6 +50,12 @@
 		border-color: var(--gold-deep);
 		background: linear-gradient(180deg, var(--gold), var(--gold-deep));
 		color: var(--on-gold);
+		font-weight: 600;
+	}
+	.good {
+		border-color: color-mix(in srgb, var(--good) 70%, var(--ink));
+		background: var(--good);
+		color: var(--on-good);
 		font-weight: 600;
 	}
 	.danger {
