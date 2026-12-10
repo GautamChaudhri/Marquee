@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candidate, RunDetail } from '#lib/api/types.ts';
 import {
-	drawnKinds,
 	initialPreview,
 	moveSelection,
 	pointsAttr,
@@ -98,9 +97,9 @@ describe('the preview', () => {
 	});
 
 	it('says what it shows', () => {
-		expect(previewCaption(candidate(1, 'ranked', 1))).toBe('Previewing · top pick');
-		expect(previewCaption(candidate(3, 'ranked', 4))).toBe('Previewing · rank 4');
-		expect(previewCaption(candidate(2, 'other_text'))).toBe('Previewing · rejected');
+		expect(previewCaption(candidate(1, 'ranked', 1))).toBe('Previewing · Top pick');
+		expect(previewCaption(candidate(3, 'ranked', 4))).toBe('Previewing · Rank 4');
+		expect(previewCaption(candidate(2, 'other_text'))).toBe('Previewing · Rejected');
 	});
 });
 
@@ -174,7 +173,7 @@ describe('the tab in the address', () => {
 	});
 });
 
-describe('what a section and the legend show', () => {
+describe('what a section shows', () => {
 	it('labels posters only where the reason tells them apart or names an unknown one', () => {
 		const one = { key: 'other_text', label: 'Too much other text', hint: '', candidates: [] };
 		const same = [candidate(1, 'other_text'), candidate(2, 'other_text')].map((c) => ({
@@ -188,15 +187,5 @@ describe('what a section and the legend show', () => {
 		];
 		expect(showsReasons({ ...one, key: 'duplicate', candidates: mixed })).toBe(true);
 		expect(showsReasons({ ...one, key: 'other', candidates: [candidate(5, 'other')] })).toBe(true);
-	});
-
-	it('keys only the kinds of box drawn', () => {
-		expect(drawnKinds([{ kind: 'title' }, { kind: 'uncounted' }])).toEqual({
-			title: true,
-			counted: false,
-			uncounted: true,
-			text: false
-		});
-		expect(drawnKinds([{ kind: 'text' }]).text).toBe(true);
 	});
 });

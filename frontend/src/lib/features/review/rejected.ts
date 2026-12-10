@@ -59,13 +59,13 @@ export function initialPreview(run: Pick<RunDetail, 'groups' | 'candidates'>): n
 	return rejectedInOrder(sectionsOf(run))[0]?.id ?? null;
 }
 
-/** "Previewing · top pick", "Previewing · rank 4", or "Previewing · rejected". */
+/** "Previewing · Top pick", "Previewing · Rank 4", or "Previewing · Rejected". */
 export function previewCaption(candidate: Pick<Candidate, 'is_pick' | 'rank' | 'group'>): string {
-	if (candidate.group !== 'ranked') return 'Previewing · rejected';
-	if (candidate.is_pick || candidate.rank === 1) return 'Previewing · top pick';
+	if (candidate.group !== 'ranked') return 'Previewing · Rejected';
+	if (candidate.is_pick || candidate.rank === 1) return 'Previewing · Top pick';
 	return candidate.rank === null || candidate.rank === undefined
 		? 'Previewing'
-		: `Previewing · rank ${candidate.rank}`;
+		: `Previewing · Rank ${candidate.rank}`;
 }
 
 /** Whether a section's grid labels each poster with its reason: only where the label
@@ -74,17 +74,6 @@ export function previewCaption(candidate: Pick<Candidate, 'is_pick' | 'rank' | '
 export function showsReasons(section: Section): boolean {
 	if (section.key === 'other' || section.key === 'unlisted') return true;
 	return new Set(section.candidates.map((c) => c.reason)).size > 1;
-}
-
-/** Which kinds of box a picture carries, for the legend: the title's area, other text that
- *  counted against it, other text that did not, and other text with no count given. */
-export function drawnKinds(boxes: { kind: 'title' | 'counted' | 'uncounted' | 'text' }[]) {
-	return {
-		title: boxes.some((b) => b.kind === 'title'),
-		counted: boxes.some((b) => b.kind === 'counted'),
-		uncounted: boxes.some((b) => b.kind === 'uncounted'),
-		text: boxes.some((b) => b.kind === 'text')
-	};
 }
 
 /** A grid poster's accessible name: its section, its place in it, and its reason. */

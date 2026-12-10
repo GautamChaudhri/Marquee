@@ -369,9 +369,9 @@
 			Run {run.id} · {formatWhen(run.started_at)} · took {formatDuration(
 				run.started_at,
 				run.finished_at
-			)} · {runSummary(run)} · {blindLabel(run.blind)} · {run.reviewed
-				? 'Reviewed'
-				: 'Not reviewed'}
+			)} · {runSummary(run)}{run.text_profile ? ` · Text profile: ${run.text_profile}` : ''} · {blindLabel(
+				run.blind
+			)} · {run.reviewed ? 'Reviewed' : 'Not reviewed'}
 		</p>
 	</section>
 

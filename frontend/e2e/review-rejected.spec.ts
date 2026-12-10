@@ -33,16 +33,24 @@ async function noSidewaysScroll(page: Page) {
 test('opening a run previews its top pick beside the poster in the folder', async ({ page }) => {
 	await page.goto('/review/12');
 	const box = preview(page);
-	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · top pick');
+	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 	await expect(box.getByAltText('The previewed poster')).toHaveAttribute(
 		'src',
 		'/api/runs/12/candidates/1201/image/large'
 	);
 	await expect(box.getByTestId('preview-deployed')).toContainText('Deployed');
-	await expect(box.getByTestId('evidence-tag')).toHaveText('Ranked');
-	await expect(box.getByTestId('evidence-sentence')).toHaveText(
-		'It passed every gate and is the run’s top pick.'
-	);
+	// A ranked poster shows its score, large, its bar and parts, then what was read and one
+	// line of what was measured: no tag and no sentence.
+	await expect(box.getByTestId('preview-score')).toContainText('0.930');
+	await expect(box.getByTestId('preview-score').getByTestId('score-bar')).toBeVisible();
+	await expect(box.getByTestId('preview-score').getByTestId('score-breakdown')).toBeVisible();
+	await expect(box.getByTestId('evidence-tag')).toHaveCount(0);
+	await expect(box.getByTestId('evidence-sentence')).toHaveCount(0);
+	await expect(box.getByTestId('evidence-lines')).toHaveText('Quality 5.12 · Taste match 0.812');
+	await expect(box.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
+	// The run's text profile is in the header, once for the run, not beside each poster.
+	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title Only');
+	await expect(box).not.toContainText('Text profile');
 	// The header no longer carries the folder's poster: the preview does.
 	await expect(page.getByTestId('review-poster-origin')).toHaveCount(0);
 	// Ranked is the tab open, with its count; the answers are there as before.
@@ -96,7 +104,7 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await page.goto('/review/12?tab=rejected');
 	await grid(page, 1211).click();
 	const box = preview(page);
-	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · rejected');
+	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · Rejected');
 	await expect(box.getByAltText('The previewed poster')).toHaveAttribute(
 		'src',
 		'/api/runs/12/candidates/1211/image'
@@ -118,16 +126,20 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(boxes.locator('polygon[data-kind="title"]')).toHaveCount(1);
 	await expect(boxes.locator('polygon[data-kind="counted"]')).toHaveCount(2);
 	await expect(boxes.locator('polygon[data-kind="uncounted"]')).toHaveCount(1);
-	await expect(box.getByTestId('evidence-legend')).toContainText('Other text, not counted');
-	await expect(box.getByTestId('evidence-legend')).toContainText('Title');
-	await box.getByTestId('boxes-toggle').uncheck();
-	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
+	// No legend: the swatch beside each piece of text is the key.
 	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
-	await box.getByTestId('boxes-toggle').check();
+	await expect(box.getByTestId('evidence-lines')).toContainText('Quality 4.90 · Taste match 0.640');
+	// The switch hides the boxes and shows them again.
+	const boxesSwitch = box.getByRole('switch', { name: 'Show text boxes on the poster' });
+	await expect(boxesSwitch).toHaveAttribute('aria-checked', 'true');
+	await boxesSwitch.click();
+	await expect(boxesSwitch).toHaveAttribute('aria-checked', 'false');
+	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
+	await boxesSwitch.click();
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(1);
 	// The change is said politely to a screen reader.
 	await expect(box.getByTestId('preview-announce')).toHaveAttribute('aria-live', 'polite');
-	await expect(box.getByTestId('preview-announce')).toHaveText('Previewing · rejected: Other text');
+	await expect(box.getByTestId('preview-announce')).toHaveText('Previewing · Rejected: Other text');
 
 	await grid(page, 1212).click();
 	await expect(box.getByTestId('evidence-tag')).toHaveText('Low quality score');
@@ -149,12 +161,12 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(box.getByTestId('evidence-regions')).not.toContainText('Did not count');
 	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted against it');
 	await expect(box.getByTestId('reader-boxes').locator('polygon[data-kind="text"]')).toHaveCount(1);
-	await expect(box.getByTestId('evidence-legend')).toHaveText('Other text');
+	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
 
 	// A duplicate can show the poster that was kept.
 	await grid(page, 1215).click();
 	await box.getByRole('button', { name: 'Show the poster kept' }).click();
-	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · top pick');
+	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 
 	// A poster never downloaded has no picture to show.
 	await grid(page, 1216).click();
@@ -187,7 +199,7 @@ test('the arrow keys move through the rejected posters in reading order', async 
 
 test('one poster’s evidence failing leaves the grid usable', async ({ page }) => {
 	await page.goto('/review/12?tab=rejected');
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Ranked');
+	await expect(preview(page).getByTestId('preview-score')).toContainText('0.930');
 	await failNext('/api/runs/12/candidates/1213/evidence', 500, 'GET');
 	await grid(page, 1213).click();
 	await expect(preview(page).getByRole('alert')).toContainText('could not be loaded');
@@ -201,7 +213,7 @@ test('a movie with no poster in its folder shows the previewed poster alone', as
 	await resetBackend({ noPoster: true });
 	await page.goto('/review/12');
 	await expect(page.getByRole('heading', { name: /Film 05/ })).toBeVisible();
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · top pick');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 	await expect(preview(page).getByTestId('preview-deployed')).toHaveCount(0);
 	await expect(preview(page).locator('.rule')).toHaveCount(0);
 });
@@ -215,7 +227,7 @@ test('a run that ranked nothing opens on Rejected, previewing its first removed 
 		'aria-selected',
 		'true'
 	);
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · rejected');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rejected');
 	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other text');
 	await expect(grid(page, 1701)).toHaveAttribute('aria-pressed', 'true');
 });
@@ -232,14 +244,15 @@ test('the design popup shows the evidence, and an answer is made exactly as befo
 		.click();
 	const dialog = page.getByTestId('design-dialog');
 	const why = dialog.getByTestId('design-evidence');
-	await expect(why.getByTestId('evidence-sentence')).toHaveText(
-		'It passed every gate and ranked 2.'
-	);
+	// What the reader read on the variant shown, and its one measured line.
 	await expect(why.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
-	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
-	await expect(why.getByTestId('evidence-sentence')).toHaveText(
-		'It passed every gate and ranked 5.'
+	await expect(why.getByTestId('evidence-lines')).toHaveText('Quality 5.12 · Taste match 0.812');
+	const second = page.waitForResponse((r) =>
+		r.url().endsWith('/api/runs/12/candidates/1205/evidence')
 	);
+	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
+	await second;
+	await expect(why.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
 	await dialog.getByRole('button', { name: 'Select variant 1' }).click();
 	await dialog.getByTestId('use-this-one').click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -252,7 +265,7 @@ test('the design popup shows the evidence, and an answer is made exactly as befo
 		idempotency_key: expect.stringMatching(UUID)
 	});
 	// Once the popup is closed, the preview shows the design it last showed.
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · rank 2');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rank 2');
 });
 
 test('an older reader’s run lists what it read and draws no boxes', async ({ page }) => {
@@ -271,7 +284,7 @@ test('an older reader’s run lists what it read and draws no boxes', async ({ p
 test('at 390 px the preview stacks and nothing scrolls sideways', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/review/12');
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Ranked');
+	await expect(preview(page).getByTestId('preview-score')).toContainText('0.930');
 	// The two posters share one row, the words below them.
 	const deployed = (await preview(page).getByTestId('preview-deployed').boundingBox())!;
 	const previewed = (await preview(page).getByTestId('preview-poster').boundingBox())!;
@@ -300,7 +313,7 @@ test('the poster in the folder and the previewed one are the same height at ever
 	] as const) {
 		await page.setViewportSize({ width, height });
 		await page.goto('/review/12?tab=rejected');
-		await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Ranked');
+		await expect(preview(page).getByTestId('preview-score')).toContainText('0.930');
 		const deployed = (await preview(page)
 			.getByTestId('preview-deployed')
 			.locator('img')
@@ -321,10 +334,10 @@ test('the poster in the folder and the previewed one are the same height at ever
 test('a masked run shows the preview and both tabs, read-only', async ({ page }) => {
 	await page.goto('/review/20');
 	await expect(page.getByText(/masked run of a blind evaluation/)).toBeVisible();
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · top pick');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
 	// Its ranked posters preview from the read-only grid.
 	await page.getByRole('button', { name: 'Preview the candidate ranked 2' }).click();
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · rank 2');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rank 2');
 });

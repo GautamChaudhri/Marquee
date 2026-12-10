@@ -1,38 +1,26 @@
 <script lang="ts">
 	import type { CandidateEvidence } from '#lib/api/types.ts';
-	import { boxesOf, regionKind } from './evidence';
-	import { drawnKinds } from './rejected';
+	import { regionKind } from './evidence';
 
-	/** One candidate's evidence in words: the short reason, the sentence, the lines, what the
-	 *  reader read, and what the run's record did not keep. Everything shown comes from the
-	 *  API's answer. `legend` adds the key to the boxes drawn over the picture. */
+	/** One candidate's evidence in words. For a removed poster: the short reason, the
+	 *  sentence, the lines, then what the reader read. For a ranked poster, whose score the
+	 *  page shows beside it: what the reader read, then the one line of what was measured.
+	 *  Then what the run's record did not keep. Everything shown comes from the API's answer;
+	 *  the swatch beside each piece of text is the key to the boxes drawn over the picture. */
 	let {
 		evidence,
-		legend = false,
 		onShow
 	}: {
 		evidence: CandidateEvidence;
-		legend?: boolean;
 		/** Preview another candidate of the run: the one a duplicate was the same as. */
 		onShow?: (candidateId: number) => void;
 	} = $props();
 
 	const percent = (value: number | null) => (value === null ? '' : `${Math.round(value * 100)}%`);
-	const kinds = $derived(drawnKinds(boxesOf(evidence)));
-	const boxed = $derived(kinds.title || kinds.counted || kinds.uncounted || kinds.text);
+	const ranked = $derived(evidence.group === 'ranked');
 </script>
 
-<div class="evidence" data-testid="evidence">
-	<div class="tagline">
-		<span class="tag" data-testid="evidence-tag">{evidence.reason ?? evidence.heading}</span>
-		{#if evidence.reason && evidence.reason !== evidence.heading}
-			<span class="section">{evidence.heading}</span>
-		{/if}
-	</div>
-	{#if evidence.sentence}
-		<p class="sentence" data-testid="evidence-sentence">{evidence.sentence}</p>
-	{/if}
-
+{#snippet lines()}
 	{#if evidence.lines.length > 0}
 		<dl class="lines" data-testid="evidence-lines">
 			{#each evidence.lines as line, i (i)}
@@ -43,53 +31,50 @@
 			{/each}
 		</dl>
 	{/if}
+{/snippet}
 
-	{#if evidence.same_as !== null && onShow}
-		{@const same = evidence.same_as}
-		<button class="link" type="button" onclick={() => onShow(same)}>Show the poster kept</button>
-	{/if}
-
+{#snippet regions()}
 	{#if evidence.regions.length > 0}
-		<div class="read">
-			<p class="subhead">What the reader read</p>
-			<ul data-testid="evidence-regions">
-				{#each evidence.regions as region, i (i)}
-					{@const kind = regionKind(region)}
-					<li class={kind}>
-						<span class="swatch" aria-hidden="true"></span>
-						<span class="text">“{region.text}”</span>
-						<span class="kind">{region.kind}</span>
-						{#if region.confidence !== null}
-							<span class="conf" title="How sure the reader was">{percent(region.confidence)}</span>
-						{/if}
-						{#if region.counted}<span class="counts">Counted against it</span>{/if}
-						{#if region.note}<span class="note">{region.note}</span>{/if}
-					</li>
-				{/each}
-			</ul>
+		<ul class="read" aria-label="What the reader read" data-testid="evidence-regions">
+			{#each evidence.regions as region, i (i)}
+				{@const kind = regionKind(region)}
+				<li class={kind}>
+					<span class="swatch" aria-hidden="true"></span>
+					<span class="text">“{region.text}”</span>
+					<span class="kind">{region.kind}</span>
+					{#if region.confidence !== null}
+						<span class="conf" title="How sure the reader was">{percent(region.confidence)}</span>
+					{/if}
+					{#if region.counted}<span class="counts">Counted against it</span>{/if}
+					{#if region.note}<span class="note">{region.note}</span>{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+{/snippet}
+
+<div class="evidence" data-testid="evidence">
+	{#if ranked}
+		{@render regions()}
+		{@render lines()}
+	{:else}
+		<div class="tagline">
+			<span class="tag" data-testid="evidence-tag">{evidence.reason ?? evidence.heading}</span>
+			{#if evidence.reason && evidence.reason !== evidence.heading}
+				<span class="section">{evidence.heading}</span>
+			{/if}
 		</div>
+		{#if evidence.sentence}
+			<p class="sentence" data-testid="evidence-sentence">{evidence.sentence}</p>
+		{/if}
+		{@render lines()}
+		{#if evidence.same_as !== null && onShow}
+			{@const same = evidence.same_as}
+			<button class="link" type="button" onclick={() => onShow(same)}>Show the poster kept</button>
+		{/if}
+		{@render regions()}
 	{/if}
 
-	{#if legend && boxed}
-		<p class="legend" data-testid="evidence-legend">
-			{#if kinds.title}
-				<span class="key title"><span class="swatch" aria-hidden="true"></span>Title</span>
-			{/if}
-			{#if kinds.counted}
-				<span class="key counted"
-					><span class="swatch" aria-hidden="true"></span>Other text, counted against it</span
-				>
-			{/if}
-			{#if kinds.uncounted}
-				<span class="key uncounted"
-					><span class="swatch" aria-hidden="true"></span>Other text, not counted</span
-				>
-			{/if}
-			{#if kinds.text}
-				<span class="key text"><span class="swatch" aria-hidden="true"></span>Other text</span>
-			{/if}
-		</p>
-	{/if}
 	{#if evidence.drawable_note}
 		<p class="muted" data-testid="evidence-undrawable">{evidence.drawable_note}</p>
 	{/if}
@@ -160,7 +145,7 @@
 		color: var(--muted);
 		font-weight: 600;
 	}
-	.read ul,
+	.read,
 	.missing ul {
 		list-style: none;
 		margin: 0;
@@ -209,19 +194,6 @@
 	}
 	.uncounted .swatch {
 		border-style: dashed;
-	}
-	.legend {
-		margin: 0;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px 14px;
-		color: var(--muted);
-		font-size: 12px;
-	}
-	.key {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
 	}
 	.muted {
 		margin: 0;

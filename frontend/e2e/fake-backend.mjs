@@ -326,10 +326,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		note: null,
 		polygon: null
 	};
-	const read = (text) => [
-		{ label: 'Read', value: text },
-		{ label: 'Text profile', value: 'Title Only' }
-	];
+	const read = (text) => [{ label: 'Read', value: text }];
 	let found;
 	if (candidate.group === 'ranked') {
 		found = {
@@ -337,13 +334,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 				candidate.rank === 1
 					? 'It passed every gate and is the run’s top pick.'
 					: `It passed every gate and ranked ${candidate.rank}.`,
-			lines: [
-				{ label: 'Final score', value: (candidate.final_score ?? 0).toFixed(3) },
-				...(candidate.stack ? [{ label: 'Design', value: candidate.stack }] : []),
-				{ label: 'Quality score', value: '5.12' },
-				{ label: 'Taste match', value: '0.812' },
-				...read('zephyr quill')
-			],
+			lines: [{ label: 'Quality', value: '5.12 · Taste match 0.812' }],
 			regions: [title],
 			title_area: TITLE_AREA
 		};
@@ -353,7 +344,8 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 			lines: [
 				{ label: 'Counted against it', value: '2' },
 				{ label: 'Allowed', value: '0' },
-				...read('zephyr quill a brass and copper tale studio mark')
+				...read('zephyr quill a brass and copper tale studio mark'),
+				{ label: 'Quality', value: '4.90 · Taste match 0.640' }
 			],
 			regions: [
 				title,
@@ -390,8 +382,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 				'Its quality score is 3.88, under this run’s floor of 4.5, and its taste match was not close enough to let it through.',
 			lines: [
 				{ label: 'Quality floor', value: '4.5' },
-				{ label: 'Quality score', value: '3.88' },
-				{ label: 'Taste match', value: '0.540' }
+				{ label: 'Quality', value: '3.88 · Taste match 0.540' }
 			],
 			missing: ['The taste match that lets a poster through under the floor']
 		};
@@ -903,7 +894,12 @@ function pendingReviews() {
 }
 
 function publicRun(run) {
-	return { ...run, reviewed: standing(run.id), groups: groupsOf(run.candidates) };
+	return {
+		text_profile: run.candidates.length > 0 ? 'Title Only' : null,
+		...run,
+		reviewed: standing(run.id),
+		groups: groupsOf(run.candidates)
+	};
 }
 
 function feedbackResult(event, created, ended, reactivated, jobs, status) {

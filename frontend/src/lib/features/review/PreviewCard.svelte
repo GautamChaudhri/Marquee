@@ -1,27 +1,36 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { Candidate, CandidateEvidence, Poster } from '#lib/api/types.ts';
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
+	import { formatScore } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
 	import EvidenceList from './EvidenceList.svelte';
 	import { boxesOf, loadEvidence } from './evidence';
 	import RegionOverlay from './RegionOverlay.svelte';
 	import { previewCaption, type Frame } from './rejected';
+	import ScoreBar from './ScoreBar.svelte';
+	import ScoreBreakdown from './ScoreBreakdown.svelte';
 
 	/** The review page's preview: the poster in the movie's folder (when there is one), a
-	 *  thin line, the previewed poster with the reader's boxes over it, and on the right why
-	 *  it was ranked or removed. On a phone the posters sit side by side above the words. */
+	 *  thin line, the previewed poster with the reader's boxes over it, and on the right its
+	 *  score (a ranked poster) or why it was removed, then what the reader read. `actions`
+	 *  is the row of buttons under it, where a poster is chosen. On a phone the posters sit
+	 *  side by side above the words. */
 	let {
 		runId,
 		candidate,
 		deployed,
-		onShow
+		onShow,
+		actions
 	}: {
 		runId: number;
 		candidate: Candidate | null;
 		/** The poster in the movie's folder; null when it has none. */
 		deployed: Poster | null;
 		onShow: (candidateId: number) => void;
+		actions?: Snippet;
 	} = $props();
 
 	let evidence = $state<CandidateEvidence | null>(null);
@@ -32,6 +41,7 @@
 
 	const picture = $derived(candidate ? (candidate.large_image_url ?? candidate.image_url) : null);
 	const caption = $derived(candidate ? previewCaption(candidate) : '');
+	const ranked = $derived(candidate?.group === 'ranked');
 	const shownFrame = $derived(candidate && shown?.id === candidate.id ? shown.frame : null);
 
 	async function load(id: number) {
@@ -111,6 +121,13 @@
 		<p class="sr-only" aria-live="polite" data-testid="preview-announce">
 			{candidate ? `${caption}${candidate.reason ? `: ${candidate.reason}` : ''}` : ''}
 		</p>
+		{#if candidate && ranked}
+			<div class="score" data-testid="preview-score">
+				<div class="big">{formatScore(candidate.final_score)}</div>
+				<ScoreBar parts={candidate.score_parts} large />
+				<ScoreBreakdown parts={candidate.score_parts} />
+			</div>
+		{/if}
 		{#if !candidate}
 			<Notice message="This run has no poster to preview." />
 		{:else if failed}
@@ -125,15 +142,19 @@
 		{:else if !evidence}
 			<Notice tone="loading" message="Reading the run’s record…" />
 		{:else}
-			<EvidenceList {evidence} legend={boxesOn} {onShow} />
+			<EvidenceList {evidence} {onShow} />
 			{#if boxesOf(evidence).length > 0}
-				<label class="toggle">
-					<input type="checkbox" bind:checked={boxesOn} data-testid="boxes-toggle" />
-					Show the reader’s boxes
-				</label>
+				<Switch
+					bind:checked={boxesOn}
+					label="Show text boxes on the poster"
+					testid="boxes-toggle"
+				/>
 			{/if}
 		{/if}
 	</div>
+	{#if actions}
+		<div class="actions" data-testid="preview-actions">{@render actions()}</div>
+	{/if}
 </section>
 
 <style>
@@ -221,12 +242,27 @@
 		gap: 12px;
 		min-width: 0;
 	}
-	.toggle {
+	.score {
 		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-size: 12.5px;
-		color: var(--muted);
+		flex-direction: column;
+		gap: 10px;
+		padding-bottom: 12px;
+		border-bottom: 1px solid var(--line);
+	}
+	.big {
+		font-size: 26px;
+		font-weight: 700;
+		line-height: 1.1;
+		font-variant-numeric: tabular-nums;
+	}
+	.details :global([role='switch']) {
+		align-self: flex-start;
+	}
+	/* The row of buttons spans the card under the posters and the words. */
+	.actions {
+		grid-column: 1 / -1;
+		padding-top: 14px;
+		border-top: 1px solid var(--line);
 	}
 	.sr-only {
 		position: absolute;
