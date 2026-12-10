@@ -370,18 +370,30 @@ def _profile(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
 
 
 def explain(
-    row: Mapping[str, Any], config: Mapping[str, Any] | None, *, mode: str | None = None
+    row: Mapping[str, Any],
+    config: Mapping[str, Any] | None,
+    *,
+    mode: str | None = None,
+    title: str | None = None,
 ) -> Explanation:
     """One ledger row of a run's archive, explained. ``mode`` is the archive's
-    ``personalization_mode``. Never raises on a row of the wrong shape; what the row does
-    not hold is listed in ``missing``."""
+    ``personalization_mode``; ``title`` the title its text gate looked for, as the archive
+    holds it (:func:`gate_title`). Never raises on a row of the wrong shape; what the row
+    does not hold is listed in ``missing``."""
     row = _mapping(row)
     config = _mapping(config)
     rank = row.get("rank")
     rank = int(rank) if isinstance(rank, int) and not isinstance(rank, bool) else None
     reason = _text(row.get("rejection_reason"))
     group, tag = classify(reason, rank)
-    builder = _Builder(row, config, group, tag, personalized=mode in (None, "personalized"))
+    builder = _Builder(
+        row,
+        config,
+        group,
+        tag,
+        personalized=mode in (None, "personalized"),
+        title=title if isinstance(title, str) and title.strip() else None,
+    )
     if group == RANKED and rank is not None:
         builder.ranked(rank)
     else:
@@ -398,9 +410,11 @@ class _Builder:
         tag: str | None,
         *,
         personalized: bool,
+        title: str | None,
     ) -> None:
         self.row = row
         self.personalized = personalized
+        self.title = title
         self.config = config
         self.group = group
         self.tag = tag
@@ -607,6 +621,7 @@ class _Builder:
 
     def _no_title(self, _detail: str | None) -> None:
         self.sentence = "Text was read on it, but none of it matched the movie's title."
+        self.line("Title it looked for", self.title)
 
     def _text_heavy(self, _detail: str | None) -> None:
         if not self.classified:
@@ -703,6 +718,21 @@ def unreadable(reason: str | None, rank: int | None, why: str) -> Explanation:
         drawable=False,
         missing=[why],
     )
+
+
+def gate_title(payload: Any) -> str | None:
+    """The title a run's text gate looked for, from the run's archive alone.
+
+    The gate matches a movie against the subject's title, which the archive keeps as its
+    ``title``; another title (``ocr_title``) is passed only for a season's poster, and the
+    archive does not keep it. So the archive's ``title`` is given for a movie's run and for
+    no other kind.
+    """
+    archive = _mapping(payload)
+    title = archive.get("title")
+    if archive.get("media_type") != "movie" or not isinstance(title, str) or not title.strip():
+        return None
+    return title
 
 
 def find_row(payload: Any, source_file: str) -> Mapping[str, Any] | None:

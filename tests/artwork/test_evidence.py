@@ -373,3 +373,18 @@ def test_other_text_and_ranked_posters_keep_whether_each_region_counted() -> Non
     ranked = evidence.explain(row, CONFIG)
     assert [r.counted for r in ranked.regions] == [False, False, False]
     assert ranked.regions[1].note == "Did not count"
+
+
+def test_no_title_names_the_title_the_gate_looked_for_from_the_record() -> None:
+    payload = {"title": "Zephyr Quill", "media_type": "movie"}
+    found = evidence.explain(_ocr_row("no_title"), CONFIG, title=evidence.gate_title(payload))
+    assert ("Title it looked for", "Zephyr Quill") in [(x.label, x.value) for x in found.lines]
+
+    # No title in the record, or a kind whose gate may look for another title: no line.
+    for record in ({"media_type": "movie"}, {"title": "Zephyr Quill", "media_type": "show"}, {}):
+        assert evidence.gate_title(record) is None
+        found = evidence.explain(_ocr_row("no_title"), CONFIG, title=evidence.gate_title(record))
+        assert "Title it looked for" not in [line.label for line in found.lines]
+    # Other sections do not name it.
+    other = evidence.explain(_ocr_row("text_heavy"), CONFIG, title="Zephyr Quill")
+    assert "Title it looked for" not in [line.label for line in other.lines]

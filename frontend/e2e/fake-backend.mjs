@@ -298,8 +298,8 @@ const BOX = (x, y, w, h) => [
 const TITLE_AREA = BOX(60, 560, 380, 90);
 
 /** A candidate's evidence, made up from its group. `oldReader`: the run's reader turned
- *  posters, so nothing is drawable. */
-function evidenceOf(candidate, oldReader) {
+ *  posters, so nothing is drawable; `lookedFor`: the title the run's text gate looked for. */
+function evidenceOf(candidate, oldReader, lookedFor) {
 	const base = {
 		candidate_id: candidate.id,
 		group: candidate.group,
@@ -398,7 +398,7 @@ function evidenceOf(candidate, oldReader) {
 	} else if (candidate.group === 'no_title') {
 		found = {
 			sentence: 'Text was read on it, but none of it matched the movie’s title.',
-			lines: read('copper'),
+			lines: [{ label: 'Title it looked for', value: lookedFor }, ...read('copper')],
 			regions: [
 				{
 					text: 'copper',
@@ -1562,8 +1562,9 @@ function route(req, res, url) {
 	if ((m = path.match(/^\/api\/runs\/(\d+)\/candidates\/(\d+)\/evidence$/)) && method === 'GET') {
 		const run = state.runs[Number(m[1])];
 		const candidate = run?.candidates.find((c) => c.id === Number(m[2]));
+		const movie = run && state.movies.find((m) => m.id === run.movie_id);
 		return candidate
-			? send(res, 200, evidenceOf(candidate, state.oldReader))
+			? send(res, 200, evidenceOf(candidate, state.oldReader, movie?.title ?? ''))
 			: send(res, 404, { detail: 'no such candidate' });
 	}
 	if (path.match(/^\/api\/runs\/\d+\/candidates\/\d+\/image\/large$/) && method === 'GET')

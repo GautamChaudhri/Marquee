@@ -143,6 +143,8 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	// plain, and never "Did not count".
 	await grid(page, 1214).click();
 	await expect(box.getByTestId('evidence-tag')).toHaveText('Title not read');
+	// It names the title the run was looking for.
+	await expect(box.getByTestId('evidence-lines')).toContainText('Title it looked for Film 05');
 	await expect(box.getByTestId('evidence-regions')).toContainText('copper');
 	await expect(box.getByTestId('evidence-regions')).not.toContainText('Did not count');
 	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted against it');

@@ -260,6 +260,7 @@ def _explain(
         row,
         config if isinstance(config, dict) else None,
         mode=mode if isinstance(mode, str) else None,
+        title=evidence.gate_title(payload),
     )
 
 

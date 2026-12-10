@@ -321,6 +321,8 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
     (folder / "removed.png").write_bytes(_png(40, 60))
     box = [[1.0, 2.0], [30.0, 2.0], [30.0, 9.0], [1.0, 9.0]]
     payload = {
+        "title": "Alpha",
+        "media_type": "movie",
         "config": {"ocr": {"max_residual_boxes": 0, "document_preprocessor": False}},
         "diagnostic_ledger": {
             "candidates": [
@@ -349,6 +351,14 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
                     "dedup_kept": "pick.jpg",
                 },
                 {"orig_filename": "other.png", "rank": 2, "final_score": 0.5},
+                {
+                    "orig_filename": "untitled.png",
+                    "rejection_reason": "no_title",
+                    "ocr_detected_text": "credits",
+                    "ocr_display_regions": [
+                        {"text": "credits", "confidence": 0.9, "counts_toward_rejection": False}
+                    ],
+                },
             ]
         },
     }
@@ -396,6 +406,16 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
         None,
         {"width": 50, "height": 75},
     )
+    # No title found: the title the run looked for, from its record; no count on a region.
+    untitled = RunCandidate(
+        run_id=ids["run"], source_file="untitled.png", rejection_reason="no_title"
+    )
+    db_session.add(untitled)
+    await db_session.commit()
+    untitled_body = (await client.get(f"{base}/{untitled.id}/evidence", headers=headers)).json()
+    assert {"label": "Title it looked for", "value": "Alpha"} in untitled_body["lines"]
+    assert [(r["counted"], r["note"]) for r in untitled_body["regions"]] == [(None, None)]
+
     # In the database but not in the record.
     never = (await client.get(f"{base}/{ids['never']}/evidence", headers=headers)).json()
     assert never["sentence"] is None and never["missing"]
