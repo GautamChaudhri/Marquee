@@ -101,7 +101,7 @@ _BUILTIN_PROFILES = frozenset({"title_only", "textless"})
 
 OLD_READER_NOTE = (
     "This run was made by the older reader, which turned some posters before reading them, "
-    "so its boxes cannot be placed on the picture. What it read is listed below."
+    "so where it read each piece of text cannot be shown on the picture."
 )
 
 COUNTING_GROUPS = frozenset({"other_text", RANKED})

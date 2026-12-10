@@ -388,3 +388,9 @@ def test_no_title_names_the_title_the_gate_looked_for_from_the_record() -> None:
     # Other sections do not name it.
     other = evidence.explain(_ocr_row("text_heavy"), CONFIG, title="Zephyr Quill")
     assert "Title it looked for" not in [line.label for line in other.lines]
+
+
+def test_the_older_readers_note_does_not_point_at_where_the_list_stands() -> None:
+    note = evidence.explain(_ocr_row("text_heavy"), OLD_CONFIG).drawable_note
+    assert note == evidence.OLD_READER_NOTE
+    assert "below" not in note and "above" not in note

@@ -432,7 +432,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		evidence.regions = evidence.regions.map((r) => ({ ...r, polygon: null }));
 		if (evidence.title_area || found.regions?.some((r) => r.polygon))
 			evidence.drawable_note =
-				'This run was made by the older reader, which turned some posters before reading them, so its boxes cannot be placed on the picture. What it read is listed below.';
+				'This run was made by the older reader, which turned some posters before reading them, so where it read each piece of text cannot be shown on the picture.';
 		evidence.title_area = null;
 	}
 	return evidence;

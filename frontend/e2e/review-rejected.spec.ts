@@ -263,7 +263,9 @@ test('an older reader’s run lists what it read and draws no boxes', async ({ p
 	await expect(box.getByTestId('evidence-regions').locator('li')).toHaveCount(4);
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
 	await expect(box.getByTestId('boxes-toggle')).toHaveCount(0);
-	await expect(box.getByTestId('evidence-undrawable')).toContainText('older reader');
+	await expect(box.getByTestId('evidence-undrawable')).toHaveText(
+		'This run was made by the older reader, which turned some posters before reading them, so where it read each piece of text cannot be shown on the picture.'
+	);
 });
 
 test('at 390 px the preview stacks and nothing scrolls sideways', async ({ page }) => {
