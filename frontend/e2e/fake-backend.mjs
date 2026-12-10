@@ -404,8 +404,8 @@ function evidenceOf(candidate, oldReader) {
 					text: 'copper',
 					confidence: 0.9,
 					kind: 'Other text',
-					counted: false,
-					note: 'Did not count',
+					counted: null,
+					note: null,
 					polygon: BOX(100, 100, 120, 30)
 				}
 			]

@@ -26,7 +26,17 @@ export async function loadEvidence(
 	return result;
 }
 
-export type BoxKind = 'title' | 'counted' | 'other';
+/** How a region is drawn and keyed: the title; other text that counted against the poster;
+ *  other text that did not; other text whose count the API leaves out, which it does
+ *  wherever counting is not why the poster stands where it does. */
+export type BoxKind = 'title' | 'counted' | 'uncounted' | 'text';
+
+export function regionKind(region: CandidateEvidence['regions'][number]): BoxKind {
+	if (region.kind === 'Title') return 'title';
+	if (region.counted === true) return 'counted';
+	if (region.counted === false) return 'uncounted';
+	return 'text';
+}
 
 /** The boxes drawn over a poster, in the frame of its 500 px file: the title's area, then
  *  each region with an outline. None for a run whose reader turned posters, or a poster
@@ -39,10 +49,7 @@ export function boxesOf(evidence: CandidateEvidence): { polygon: Polygon; kind: 
 	}
 	for (const region of evidence.regions) {
 		if (!region.polygon || region.polygon.length < 3) continue;
-		boxes.push({
-			polygon: region.polygon,
-			kind: region.kind === 'Title' ? 'title' : region.counted ? 'counted' : 'other'
-		});
+		boxes.push({ polygon: region.polygon, kind: regionKind(region) });
 	}
 	return boxes;
 }

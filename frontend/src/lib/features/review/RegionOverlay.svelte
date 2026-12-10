@@ -4,8 +4,9 @@
 	import { pointsAttr, scalePolygon, type Frame } from './rejected';
 
 	/** The reader's boxes, drawn over the picture they were read on: the title's area in one
-	 *  colour, other text in another (solid where it counted against the poster, dashed where
-	 *  it did not). Decorative: the same text is listed beside the picture.
+	 *  colour, other text in another (filled where it counted against the poster, dashed where
+	 *  it did not, a plain line where its count is not the point). Decorative: the same text
+	 *  is listed beside the picture.
 	 *
 	 *  The record's polygons are in the frame of the 500 px file; `shown` is the size of the
 	 *  copy on screen (the large one when the run kept it), and the boxes are scaled to it. */
@@ -64,9 +65,13 @@
 		stroke-width: 2;
 		fill: color-mix(in srgb, var(--ocr-other) 14%, transparent);
 	}
-	.other {
+	.uncounted {
 		stroke: var(--ocr-other);
 		stroke-width: 1.5;
 		stroke-dasharray: 4 3;
+	}
+	.text {
+		stroke: var(--ocr-other);
+		stroke-width: 1.5;
 	}
 </style>

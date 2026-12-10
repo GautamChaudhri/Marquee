@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { CandidateEvidence } from '#lib/api/types.ts';
-	import { boxesOf } from './evidence';
+	import { boxesOf, regionKind } from './evidence';
 	import { drawnKinds } from './rejected';
 
 	/** One candidate's evidence in words: the short reason, the sentence, the lines, what the
@@ -19,7 +19,7 @@
 
 	const percent = (value: number | null) => (value === null ? '' : `${Math.round(value * 100)}%`);
 	const kinds = $derived(drawnKinds(boxesOf(evidence)));
-	const boxed = $derived(kinds.title || kinds.counted || kinds.other);
+	const boxed = $derived(kinds.title || kinds.counted || kinds.uncounted || kinds.text);
 </script>
 
 <div class="evidence" data-testid="evidence">
@@ -54,7 +54,7 @@
 			<p class="subhead">What the reader read</p>
 			<ul data-testid="evidence-regions">
 				{#each evidence.regions as region, i (i)}
-					{@const kind = region.kind === 'Title' ? 'title' : region.counted ? 'counted' : 'other'}
+					{@const kind = regionKind(region)}
 					<li class={kind}>
 						<span class="swatch" aria-hidden="true"></span>
 						<span class="text">“{region.text}”</span>
@@ -80,10 +80,13 @@
 					><span class="swatch" aria-hidden="true"></span>Other text, counted against it</span
 				>
 			{/if}
-			{#if kinds.other}
-				<span class="key other"
+			{#if kinds.uncounted}
+				<span class="key uncounted"
 					><span class="swatch" aria-hidden="true"></span>Other text, not counted</span
 				>
+			{/if}
+			{#if kinds.text}
+				<span class="key text"><span class="swatch" aria-hidden="true"></span>Other text</span>
 			{/if}
 		</p>
 	{/if}
@@ -204,7 +207,7 @@
 	.counted .swatch {
 		background: color-mix(in srgb, var(--ocr-other) 30%, transparent);
 	}
-	.other .swatch {
+	.uncounted .swatch {
 		border-style: dashed;
 	}
 	.legend {

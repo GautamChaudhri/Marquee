@@ -352,3 +352,24 @@ def test_find_row_by_file_name() -> None:
     assert evidence.find_row(payload, "a.jpg") == {"orig_filename": "a.jpg"}
     assert evidence.find_row(payload, "b.jpg") is None
     assert evidence.find_row(["not", "a", "dict"], "a.jpg") is None
+
+
+@pytest.mark.parametrize("reason", ["format_blocklist", "no_title", "no_text", "has_title"])
+def test_outside_other_text_a_region_never_says_whether_it_counted(reason: str) -> None:
+    found = evidence.explain(_ocr_row(reason), CONFIG)
+
+    assert [r.counted for r in found.regions] == [None, None, None]
+    assert all(r.note != "Did not count" for r in found.regions)
+    # A note that says what the reader did with a piece stays.
+    assert found.regions[2].note == "A second read of the title, set aside"
+
+
+def test_other_text_and_ranked_posters_keep_whether_each_region_counted() -> None:
+    removed = evidence.explain(_ocr_row("text_heavy"), CONFIG)
+    assert [r.counted for r in removed.regions] == [False, True, False]
+
+    row = _ocr_row(None, rank=2, stage_reached="ranked")
+    row["ocr_display_regions"][1]["counts_toward_rejection"] = False
+    ranked = evidence.explain(row, CONFIG)
+    assert [r.counted for r in ranked.regions] == [False, False, False]
+    assert ranked.regions[1].note == "Did not count"

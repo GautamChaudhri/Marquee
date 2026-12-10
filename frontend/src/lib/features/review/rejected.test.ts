@@ -191,10 +191,12 @@ describe('what a section and the legend show', () => {
 	});
 
 	it('keys only the kinds of box drawn', () => {
-		expect(drawnKinds([{ kind: 'title' }, { kind: 'other' }])).toEqual({
+		expect(drawnKinds([{ kind: 'title' }, { kind: 'uncounted' }])).toEqual({
 			title: true,
 			counted: false,
-			other: true
+			uncounted: true,
+			text: false
 		});
+		expect(drawnKinds([{ kind: 'text' }]).text).toBe(true);
 	});
 });

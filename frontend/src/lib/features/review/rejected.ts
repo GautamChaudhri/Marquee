@@ -77,12 +77,13 @@ export function showsReasons(section: Section): boolean {
 }
 
 /** Which kinds of box a picture carries, for the legend: the title's area, other text that
- *  counted against it, and other text that did not. */
-export function drawnKinds(boxes: { kind: 'title' | 'counted' | 'other' }[]) {
+ *  counted against it, other text that did not, and other text with no count given. */
+export function drawnKinds(boxes: { kind: 'title' | 'counted' | 'uncounted' | 'text' }[]) {
 	return {
 		title: boxes.some((b) => b.kind === 'title'),
 		counted: boxes.some((b) => b.kind === 'counted'),
-		other: boxes.some((b) => b.kind === 'other')
+		uncounted: boxes.some((b) => b.kind === 'uncounted'),
+		text: boxes.some((b) => b.kind === 'text')
 	};
 }
 

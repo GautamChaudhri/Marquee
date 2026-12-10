@@ -104,6 +104,12 @@ OLD_READER_NOTE = (
     "so its boxes cannot be placed on the picture. What it read is listed below."
 )
 
+COUNTING_GROUPS = frozenset({"other_text", RANKED})
+"""The groups where whether a piece of text counted against the poster is the point: a poster
+removed for other text, and a ranked one (which passed with it). Elsewhere a region's count
+is left out: on a poster removed for a format badge, "Did not count" would read as the
+opposite of why it was removed."""
+
 
 # ── Shapes ────────────────────────────────────────────────────────────────
 
@@ -291,9 +297,12 @@ def _note(region: Mapping[str, Any], counted: bool | None) -> str | None:
     return None
 
 
-def regions_of(row: Mapping[str, Any]) -> tuple[list[Region], list[Point] | None, bool]:
+def regions_of(
+    row: Mapping[str, Any], *, counts: bool = True
+) -> tuple[list[Region], list[Point] | None, bool]:
     """The reader's regions of one row, the title's area, and whether the row said how each
-    region was classified (``False``: only the leftover boxes were kept)."""
+    region was classified (``False``: only the leftover boxes were kept). Without ``counts``
+    no region says whether it counted against the poster."""
     title_area = _polygon(row.get("ocr_title_bbox"))
     residual = row.get("ocr_residual_boxes")
     polygons: dict[tuple[str, float | None], list[list[Point]]] = {}
@@ -314,7 +323,7 @@ def regions_of(row: Mapping[str, Any]) -> tuple[list[Region], list[Point] | None
             if not isinstance(item, Mapping) or not isinstance(item.get("text"), str):
                 continue
             counted = item.get("counts_toward_rejection")
-            counted = counted if isinstance(counted, bool) else None
+            counted = counted if counts and isinstance(counted, bool) else None
             found = polygons.get(_region_key(item.get("text"), item.get("confidence")))
             regions.append(
                 Region(
@@ -404,7 +413,9 @@ class _Builder:
         self.raw = _mapping(row.get("raw_features"))
         self.gates = _mapping(config.get("gates"))
         self.ocr = _mapping(config.get("ocr"))
-        self.regions, self.title_area, self.classified = regions_of(row)
+        self.regions, self.title_area, self.classified = regions_of(
+            row, counts=group in COUNTING_GROUPS
+        )
         self.read = _reached_reader(row)
 
     # Values the record holds.

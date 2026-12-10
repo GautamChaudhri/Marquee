@@ -117,7 +117,8 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(boxes).toHaveAttribute('aria-hidden', 'true');
 	await expect(boxes.locator('polygon[data-kind="title"]')).toHaveCount(1);
 	await expect(boxes.locator('polygon[data-kind="counted"]')).toHaveCount(2);
-	await expect(boxes.locator('polygon[data-kind="other"]')).toHaveCount(1);
+	await expect(boxes.locator('polygon[data-kind="uncounted"]')).toHaveCount(1);
+	await expect(box.getByTestId('evidence-legend')).toContainText('Other text, not counted');
 	await expect(box.getByTestId('evidence-legend')).toContainText('Title');
 	await box.getByTestId('boxes-toggle').uncheck();
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
@@ -137,6 +138,16 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 		'The taste match that lets a poster through under the floor'
 	);
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
+
+	// Outside the other-text section no piece says whether it counted: drawn plain, keyed
+	// plain, and never "Did not count".
+	await grid(page, 1214).click();
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Title not read');
+	await expect(box.getByTestId('evidence-regions')).toContainText('copper');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Did not count');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted against it');
+	await expect(box.getByTestId('reader-boxes').locator('polygon[data-kind="text"]')).toHaveCount(1);
+	await expect(box.getByTestId('evidence-legend')).toHaveText('Other text');
 
 	// A duplicate can show the poster that was kept.
 	await grid(page, 1215).click();

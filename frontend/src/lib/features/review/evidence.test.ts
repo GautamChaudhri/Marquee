@@ -35,7 +35,22 @@ function evidence(values: Partial<CandidateEvidence> = {}): CandidateEvidence {
 
 describe('the boxes drawn over a poster', () => {
 	it('are the title’s area, then each region with an outline, by kind', () => {
-		expect(boxesOf(evidence()).map((b) => b.kind)).toEqual(['title', 'title', 'counted', 'other']);
+		expect(boxesOf(evidence()).map((b) => b.kind)).toEqual([
+			'title',
+			'title',
+			'counted',
+			'uncounted'
+		]);
+	});
+
+	it('are drawn plain where the API leaves the count out', () => {
+		const plain = evidence({
+			title_area: null,
+			regions: [
+				{ text: 'IMAX', confidence: 0.9, kind: 'Tagline', counted: null, note: null, polygon: box }
+			]
+		});
+		expect(boxesOf(plain).map((b) => b.kind)).toEqual(['text']);
 	});
 
 	it('are none for an older reader’s run or a poster whose file is gone', () => {
