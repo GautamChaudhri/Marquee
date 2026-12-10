@@ -148,27 +148,28 @@
 		background: var(--panel);
 		scroll-margin-top: calc(var(--header-h) + 12px);
 	}
+	/* The two posters are one height (--poster-h), whatever the window; each is as wide as
+	   its own shape makes it. */
 	.posters {
+		--poster-h: 390px;
 		display: flex;
 		align-items: flex-start;
 		gap: 14px;
 	}
 	figure {
+		flex: none;
+		/* As wide as the picture: a caption wider than it wraps instead of widening it. */
+		width: min-content;
 		margin: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
 	}
-	.deployed {
-		width: 170px;
-	}
-	.previewed {
-		width: 260px;
-	}
 	.deployed img,
 	.deployed .none {
-		width: 100%;
-		height: auto;
+		height: var(--poster-h);
+		width: auto;
+		max-width: none;
 		aspect-ratio: 2 / 3;
 		object-fit: cover;
 		border-radius: var(--radius-sm);
@@ -191,12 +192,15 @@
 	/* The picture keeps its own shape, so the boxes drawn over it land where they were read. */
 	.frame img {
 		display: block;
-		width: 100%;
-		height: auto;
+		height: var(--poster-h);
+		width: auto;
+		max-width: none;
 	}
 	.none {
 		display: grid;
 		place-items: center;
+		height: var(--poster-h);
+		width: auto;
 		aspect-ratio: 2 / 3;
 		padding: 10px;
 		color: var(--faint);
@@ -235,11 +239,8 @@
 		white-space: nowrap;
 	}
 	@media (max-width: 1000px) {
-		.deployed {
-			width: 130px;
-		}
-		.previewed {
-			width: 200px;
+		.posters {
+			--poster-h: 300px;
 		}
 	}
 	/* A phone: the posters side by side on one row, the words below. */
@@ -249,17 +250,10 @@
 			gap: 16px;
 			padding: 12px;
 		}
+		/* Two posters and the line between them fit across the card. */
 		.posters {
+			--poster-h: min(300px, calc((100vw - 96px) * 0.72));
 			gap: 10px;
-		}
-		.deployed,
-		.previewed {
-			flex: 1 1 0;
-			width: auto;
-			min-width: 0;
-		}
-		.posters:not(.pair) .previewed {
-			flex: 0 1 60%;
 		}
 	}
 </style>

@@ -290,6 +290,34 @@ test('at 390 px the preview stacks and nothing scrolls sideways', async ({ page 
 	await noSidewaysScroll(page);
 });
 
+test('the poster in the folder and the previewed one are the same height at every width', async ({
+	page
+}) => {
+	for (const [width, height] of [
+		[1440, 900],
+		[900, 900],
+		[390, 844]
+	] as const) {
+		await page.setViewportSize({ width, height });
+		await page.goto('/review/12?tab=rejected');
+		await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Ranked');
+		const deployed = (await preview(page)
+			.getByTestId('preview-deployed')
+			.locator('img')
+			.boundingBox())!;
+		const shown = (await preview(page).getByAltText('The previewed poster').boundingBox())!;
+		expect(Math.abs(deployed.height - shown.height), `at ${width} px`).toBeLessThan(1);
+		expect(Math.abs(deployed.y - shown.y), `at ${width} px`).toBeLessThan(1);
+		// The previewed one is still the one marked.
+		await expect(preview(page).locator('.frame')).toHaveCSS('outline-style', 'solid');
+		// A poster never downloaded keeps the same height.
+		await grid(page, 1216).click();
+		const none = (await preview(page).getByTestId('preview-no-file').boundingBox())!;
+		expect(Math.abs(none.height - deployed.height), `at ${width} px`).toBeLessThan(3);
+		await noSidewaysScroll(page);
+	}
+});
+
 test('a masked run shows the preview and both tabs, read-only', async ({ page }) => {
 	await page.goto('/review/20');
 	await expect(page.getByText(/masked run of a blind evaluation/)).toBeVisible();
