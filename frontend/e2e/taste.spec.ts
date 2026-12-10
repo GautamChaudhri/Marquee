@@ -7,25 +7,32 @@ test.beforeEach(async ({ page }) => {
 	await signIn(page);
 });
 
-/** Answer a run on the scratch-free fake: keep its pick without writing to the folder. */
-async function keepPick(page: Page, runId: number) {
-	await page.goto(`/review/${runId}`);
-	await page.getByTestId('deploy-checkbox').uncheck();
-	await page.getByRole('button', { name: 'Keep the top pick' }).click();
-	await expect(page.getByTestId('answer-result')).toBeVisible();
+/** Say yes when using a poster asks before replacing the owner's own, then see the answer. */
+async function answered(page: Page) {
+	const ask = page.getByRole('dialog', { name: 'Replace your own poster?' });
+	const result = page.getByTestId('answer-result');
+	await expect(result.or(ask)).toBeVisible();
+	if (await ask.isVisible()) await ask.getByRole('button', { name: 'Use this poster' }).click();
+	await expect(result).toBeVisible();
 }
 
-/** Choose design 2 of run 12 (Film 05) in place of its top pick, without writing. */
+/** Answer a run on the scratch-free fake: use its top pick from the preview. */
+async function keepPick(page: Page, runId: number) {
+	await page.goto(`/review/${runId}`);
+	await page.getByTestId('preview').getByTestId('use-poster').click();
+	await answered(page);
+}
+
+/** Choose design 2 of run 12 (Film 05) in place of its top pick, from its popup. */
 async function chooseAnother(page: Page) {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
 	await page
 		.getByTestId('order-list')
 		.locator('[data-key="s2"]')
 		.getByTestId('open-design')
 		.click();
 	await page.getByTestId('design-dialog').getByTestId('use-this-one').click();
-	await expect(page.getByTestId('answer-result')).toBeVisible();
+	await answered(page);
 }
 
 /** Open a popup from `opener`, run `check` on it, close it with Escape, and see focus go back. */

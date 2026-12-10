@@ -48,7 +48,7 @@ for (const width of [390, 1440]) {
 
 		await page.goto('/review/12');
 		await expect(page.getByTestId('review-card').first()).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Keep the top pick' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Use this poster' })).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 		const cardColumns = await page
 			.getByTestId('order-list')
@@ -63,19 +63,18 @@ for (const width of [390, 1440]) {
 		expect(panel.x).toBeGreaterThanOrEqual(0);
 		expect(panel.x + panel.width).toBeLessThanOrEqual(width);
 		expect(panel.y + panel.height).toBeLessThanOrEqual(page.viewportSize()!.height);
-		// Nothing in the popup is squeezed over anything else: the score details begin where
-		// the posters end (below them on a phone, beside them on a desk).
+		// Nothing in the popup is squeezed over anything else: the score details beside the
+		// poster on a desk and below it on a phone, the row of variants under both.
 		const variants = (await dialog.getByTestId('variants').boundingBox())!;
 		const selected = (await dialog.getByTestId('selected-poster').boundingBox())!;
 		const scores = (await dialog.getByTestId('design-scores').boundingBox())!;
 		if (width < 500) {
-			expect(selected.y + selected.height).toBeLessThanOrEqual(variants.y);
-			expect(scores.y).toBeGreaterThanOrEqual(variants.y + variants.height);
-		} else {
-			expect(selected.x + selected.width).toBeLessThanOrEqual(variants.x);
-			expect(scores.x + scores.width).toBeLessThanOrEqual(variants.x);
 			expect(scores.y).toBeGreaterThanOrEqual(selected.y + selected.height);
+		} else {
+			expect(scores.x).toBeGreaterThanOrEqual(selected.x + selected.width);
 		}
+		expect(variants.y).toBeGreaterThanOrEqual(selected.y + selected.height);
+		expect(variants.y).toBeGreaterThanOrEqual(scores.y);
 		await dialog.getByRole('button', { name: 'Look closer at variant 1', exact: true }).click();
 		// The large copy (1000 by 1500 px) is whole, in a poster's shape, inside the window.
 		const picture = page.getByTestId('lightbox-image');
@@ -92,8 +91,11 @@ for (const width of [390, 1440]) {
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('Escape');
 		await expect(dialog).toHaveCount(0);
-		await page.getByTestId('deploy-checkbox').uncheck();
-		await page.getByRole('button', { name: 'Keep the top pick' }).click();
+		await page.getByTestId('preview').getByTestId('use-poster').click();
+		await page
+			.getByRole('dialog', { name: 'Replace your own poster?' })
+			.getByRole('button', { name: 'Use this poster' })
+			.click();
 		await expect(page.getByTestId('answer-result')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 
