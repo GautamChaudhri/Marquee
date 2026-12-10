@@ -8,15 +8,14 @@
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBreakdown from './ScoreBreakdown.svelte';
 
-	/** One design, opened. On the left the selected poster, larger, with its file's size under
-	 *  it and its score laid out part by part; on the right a gallery of the design's variants,
-	 *  numbered within the design. A design with more variants than fit scrolls its gallery;
-	 *  the rest of the popup stays put. A lone poster has no gallery: its score sits beside it.
-	 *  This is the one place a poster is chosen, for a design with many variants and for a lone
-	 *  poster alike: select, then "Use this one".
+	/** A design with variants, opened. On top the selected variant, larger, with its file's
+	 *  size under it, and beside it its score, part by part, and what the reader read; along
+	 *  the bottom a row of the design's variants, numbered within the design (a long row
+	 *  scrolls sideways). Selecting a variant makes it the one the card shows, so a saved
+	 *  ranking names it.
 	 *
-	 *  Selecting a variant also makes it the one the card shows, so a saved ranking names it.
-	 *  Under the score, what the engine read and measured on the selected poster. */
+	 *  Its buttons: Hate (or Bring back), Select (puts the variant in the page's preview and
+	 *  records nothing), and Use this poster (the preview's own act, for this variant). */
 	let {
 		runId,
 		card,
@@ -24,7 +23,9 @@
 		position,
 		hated = false,
 		disabled = false,
+		canUse = true,
 		onSelect,
+		onPreview,
 		onUse,
 		onHate,
 		onBringBack,
@@ -37,8 +38,12 @@
 		/** The design's place in the owner's order, or in the hate pile, from 1. */
 		position: number;
 		hated?: boolean;
+		/** Moves are off: an answer is being sent, or the ranking is saved. */
 		disabled?: boolean;
+		/** The run can be answered and nothing is being sent. */
+		canUse?: boolean;
 		onSelect: (candidateId: number) => void;
+		onPreview: (candidateId: number) => void;
 		onUse: (candidateId: number) => void;
 		onHate: () => void;
 		onBringBack: () => void;
@@ -68,17 +73,16 @@
 	}
 </script>
 
-<Modal label={title} {onClose} maxWidth={many ? '1040px' : '760px'} testid="design-dialog">
+<Modal label={title} {onClose} maxWidth="860px" testid="design-dialog">
 	<header class="head">
 		<h2>{title}</h2>
 		<span class="sub">{many ? `${card.variants.length} variants, best first` : '1 poster'}</span>
 		<button class="close" onclick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
 	</header>
 
-	<div class="body" class:many>
+	<div class="body">
 		<section
 			class="detail"
-			class:many
 			aria-label="The selected poster and its score"
 			data-testid="design-detail"
 		>
@@ -90,6 +94,8 @@
 								class="poster"
 								src={picture}
 								alt="{title}{many ? `, variant ${place}` : ''}"
+								width="500"
+								height="750"
 								data-testid="selected-poster"
 								data-candidate={selected.id}
 								onload={(e) => measure(selected.id, e)}
@@ -137,7 +143,6 @@
 								aria-pressed={on}
 								aria-label="Select variant {i + 1}"
 								onclick={() => onSelect(variant.id)}
-								{disabled}
 							>
 								{#if variant.image_url}
 									<img
@@ -187,14 +192,24 @@
 		{#if hated}
 			<Button onclick={onBringBack} {disabled}>Bring back</Button>
 		{:else}
-			<Button variant="danger" onclick={onHate} disabled={disabled || !ok}>Hate this design</Button>
+			<Button
+				variant="danger"
+				onclick={onHate}
+				disabled={disabled || !ok}
+				aria-label="Hate this design">Hate</Button
+			>
 		{/if}
-		<Button
-			variant="primary"
-			onclick={() => onUse(selected.id)}
-			disabled={disabled || !ok}
-			data-testid="use-this-one">Use this one</Button
+		<Button variant="primary" onclick={() => onPreview(selected.id)} data-testid="select-variant"
+			>Select</Button
 		>
+		{#if canUse}
+			<Button
+				variant="good"
+				onclick={() => onUse(selected.id)}
+				disabled={!ok}
+				data-testid="use-this-one">Use this poster</Button
+			>
+		{/if}
 	</footer>
 </Modal>
 
@@ -231,41 +246,29 @@
 		background: var(--panel2);
 		color: var(--text);
 	}
-	/* The body is as tall as the popup leaves it and no taller; what does not fit scrolls
-	   inside the gallery (or, for a long breakdown, inside the left column). */
+	/* The selected poster and its details on top, the variants in a row along the bottom.
+	   What does not fit scrolls: the details beside the poster downwards, the row sideways,
+	   and on a short window the body as a whole. */
 	.body {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr);
-		gap: 20px;
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
 		padding: 15px;
 		min-height: 0;
-		overflow: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
-	.body.many {
-		grid-template-columns: 280px minmax(0, 1fr);
-	}
-	/* A lone poster: the picture, and its score beside it. With variants: one column, the
-	   picture over its score. The picture is the same size either way. */
 	.detail {
+		--hero-w: 200px;
 		display: flex;
 		align-items: flex-start;
 		gap: 20px;
 		min-width: 0;
-		min-height: 0;
 		padding: 3px;
-		overflow-y: auto;
-		overscroll-behavior: contain;
-	}
-	.detail.many {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 12px;
 	}
 	.hero {
 		flex: none;
-		width: 274px;
-		max-width: 100%;
+		width: var(--hero-w);
 	}
 	.scores {
 		flex: 1 1 0;
@@ -273,9 +276,11 @@
 		flex-direction: column;
 		gap: 12px;
 		min-width: 0;
-	}
-	.detail.many .scores {
-		flex: none;
+		/* As tall as the poster beside it; a long breakdown scrolls inside. */
+		max-height: calc(var(--hero-w) * 1.5 + 24px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding-right: 4px;
 	}
 	.resolution {
 		margin: 6px 0 0;
@@ -287,16 +292,17 @@
 		list-style: none;
 		margin: 0;
 		/* Room for the selected poster's ring, which the scroll box would cut off. */
-		padding: 3px;
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
-		gap: 14px 12px;
-		align-content: start;
-		min-height: 0;
-		overflow-y: auto;
+		padding: 3px 3px 6px;
+		display: flex;
+		gap: 12px;
+		flex: none;
+		min-width: 0;
+		overflow-x: auto;
 		overscroll-behavior: contain;
 	}
 	.tile {
+		flex: none;
+		width: 96px;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -373,8 +379,7 @@
 		border-color: var(--gold-deep);
 		color: var(--gold-copy);
 	}
-	.zoom:disabled,
-	.choose:disabled {
+	.zoom:disabled {
 		opacity: 0.45;
 		cursor: not-allowed;
 	}
@@ -426,35 +431,24 @@
 		color: var(--muted);
 		font-size: 12.5px;
 	}
-	/* On a phone the whole body scrolls as one: the picture, the variants, then the score. */
+	/* On a phone the poster stands over its details, the row of variants under them. */
 	@media (max-width: 760px) {
-		.body,
-		.body.many {
-			display: flex;
-			flex-direction: column;
+		.body {
 			padding: 11px;
-			overflow-y: auto;
-			overscroll-behavior: contain;
 		}
-		.detail,
-		.detail.many {
-			display: contents;
+		.detail {
+			flex-direction: column;
+			align-items: stretch;
 		}
 		.hero {
-			order: 1;
-			width: 200px;
 			align-self: center;
 		}
-		.gallery {
-			order: 2;
-			flex: none;
+		.scores {
+			max-height: none;
 			overflow: visible;
-			grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
 		}
-		.scores,
-		.detail.many .scores {
-			order: 3;
-			flex: none;
+		.tile {
+			width: 84px;
 		}
 	}
 </style>

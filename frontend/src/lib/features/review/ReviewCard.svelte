@@ -9,13 +9,15 @@
 	 *  so every card is the same height: the poster, the design's place and score, what the
 	 *  score is made of, and the buttons that move, hate, or bring it back.
 	 *
-	 *  The poster opens the design (its variants, its score, a larger view, and the button
-	 *  that chooses it). Dragging uses the handle; every move also has a button. */
+	 *  The poster puts a lone poster in the page's preview, where it is chosen, or opens a
+	 *  design with variants in a popup. The card in the preview is marked. Dragging uses the
+	 *  handle; every move also has a button. */
 	let {
 		card,
 		shown,
 		position,
 		hated = false,
+		selected = false,
 		first = false,
 		last = false,
 		disabled = false,
@@ -30,6 +32,8 @@
 		/** Its place in the owner's order, or in the hate pile, from 1. */
 		position: number;
 		hated?: boolean;
+		/** One of its posters is in the page's preview. */
+		selected?: boolean;
 		first?: boolean;
 		last?: boolean;
 		disabled?: boolean;
@@ -44,12 +48,15 @@
 	const ok = $derived(answerable(variant));
 	const name = $derived(hated ? `hated design ${position}` : `design ${position}`);
 	const never = 'Never downloaded: it cannot be chosen or hated.';
+	const many = $derived(card.variants.length > 1);
 </script>
 
 <article
 	class="card"
 	class:pick={variant.is_pick}
 	class:hated
+	class:selected
+	aria-current={selected || undefined}
 	aria-label={hated ? `Hated design ${position}` : `Design ${position}`}
 	data-testid="review-card"
 	data-key={card.key}
@@ -59,9 +66,9 @@
 		<button
 			class="open"
 			onclick={onOpen}
-			aria-label="Open {name}"
-			aria-haspopup="dialog"
-			title={card.variants.length > 1 ? 'See its variants and choose one' : 'See it and choose it'}
+			aria-label={many ? `Open ${name}` : `Preview ${name}`}
+			aria-haspopup={many ? 'dialog' : undefined}
+			title={many ? 'See its variants' : 'Show it in the preview'}
 			data-testid="open-design"
 		>
 			{#if variant.image_url}
@@ -141,6 +148,12 @@
 	}
 	.card.pick {
 		border-color: var(--gold-deep);
+	}
+	/* The card in the preview: a blue ring outside the border, so it never reads as the top
+	   pick's gold. */
+	.card.selected {
+		outline: 2px solid var(--info);
+		outline-offset: 2px;
 	}
 	.card.hated {
 		opacity: 0.85;

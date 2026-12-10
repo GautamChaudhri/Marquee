@@ -11,19 +11,21 @@
 	} from '#lib/api/types.ts';
 	import AnswerResult from '#lib/features/review/AnswerResult.svelte';
 	import EventHistory from '#lib/features/review/EventHistory.svelte';
+	import Lightbox from '#lib/features/review/Lightbox.svelte';
 	import {
 		AnswerKeys,
-		approvalAnswer,
+		answerable,
+		closeups,
+		differsFromEngine,
 		groupIntoCards,
 		initialRanking,
 		initialShown,
-		overrideAnswer,
-		rankAnswer,
-		rankProblem,
 		rejectAnswer,
+		useAnswer,
 		withKey,
 		worthRetrying,
 		type Answer,
+		type Closeup,
 		type Ranking,
 		type Shown
 	} from '#lib/features/review/panel.ts';
@@ -68,7 +70,12 @@
 	const cards = $derived(run ? groupIntoCards(run.candidates) : []);
 	let shown = $state<Shown>({});
 	let ranking = $state<Ranking>({ order: [], hated: [] });
-	let deploy = $state(true);
+	/** The owner saved their ranking: it is locked, and sent with the poster they use. */
+	let rankingSaved = $state(false);
+	/** The design open in the popup, by its card's key. */
+	let opened = $state<string | null>(null);
+	/** A poster shown large from the preview. */
+	let closeup = $state<{ items: Closeup[]; start: number; title: string } | null>(null);
 
 	// ── The preview and the tabs ─────────────────────────────────────────
 
@@ -76,6 +83,10 @@
 	let previewId = $state<number | null>(null);
 	let previewBox = $state<HTMLDivElement | null>(null);
 	const previewed = $derived(run?.candidates.find((c) => c.id === previewId) ?? null);
+	const previewedCard = $derived(
+		previewId === null ? undefined : cards.find((c) => c.variants.some((v) => v.id === previewId))
+	);
+	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
 	const sections = $derived(run ? sectionsOf(run) : []);
 	const rankedTotal = $derived(run ? rankedCount(run) : 0);
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
@@ -127,6 +138,8 @@
 		const fresh = groupIntoCards(result.data.candidates);
 		shown = initialShown(fresh);
 		ranking = initialRanking(fresh);
+		rankingSaved = false;
+		opened = null;
 		await Promise.all([loadMovie(result.data.movie_id, id), loadLatest(result.data.movie_id, id)]);
 	}
 
@@ -210,6 +223,7 @@
 		sending = null;
 		if (result.ok) {
 			keys.settled();
+			rankingSaved = false;
 			answer = {
 				result: result.data,
 				status: result.status,
@@ -241,44 +255,68 @@
 		confirming = { tone: 'gold', ...confirmation, answer: next };
 	}
 
-	const pickCard = $derived(cards.find((card) => card.variants.some((v) => v.is_pick)));
-	const problem = $derived(rankProblem(cards, shown, ranking));
-
-	function keepPick() {
-		const message = replaceConfirmation('the top pick', deploy, movie?.poster_origin);
-		ask(
-			approvalAnswer(cards, shown, deploy),
-			message ? { title: 'Replace your own poster?', message, label: 'Keep the top pick' } : null
-		);
-	}
-
+	/** "Use this poster", from the preview or from a design's popup: the plain choice, or
+	 *  with a saved ranking that ranking with the chosen poster first. */
 	function useThis(candidateId: number) {
-		const message = replaceConfirmation('the poster you chose', deploy, movie?.poster_origin);
+		const used = useAnswer(cards, shown, candidateId, rankingSaved ? ranking : null);
+		shown = used.shown;
+		previewId = candidateId;
+		if (used.answer.action === 'rank') {
+			const message = rankConfirmation(
+				'The poster you chose',
+				used.answer.hated?.length ?? 0,
+				true
+			);
+			ask(used.answer, {
+				title: 'Use this poster with your ranking?',
+				message: used.moved ? `${message} It goes to the top of your saved order.` : message,
+				label: 'Use this poster'
+			});
+			return;
+		}
+		const message = replaceConfirmation(
+			used.answer.action === 'approval' ? 'the top pick' : 'the poster you chose',
+			true,
+			movie?.poster_origin
+		);
 		ask(
-			overrideAnswer(cards, shown, candidateId, deploy),
-			message ? { title: 'Replace your own poster?', message, label: 'Use this one' } : null
+			used.answer,
+			message ? { title: 'Replace your own poster?', message, label: 'Use this poster' } : null
 		);
 	}
 
-	function saveRanking() {
-		ask(rankAnswer(cards, shown, ranking, deploy), {
-			title: 'Save this ranking?',
-			message: rankConfirmation(
-				'The design at the top of your order',
-				ranking.hated.length,
-				deploy
-			),
-			label: 'Save this ranking'
-		});
-	}
-
-	function noneOfThese() {
+	function rejectAll() {
 		ask(rejectAnswer(cards, shown), {
-			title: 'None of these?',
+			title: 'Reject all?',
 			message: rejectConfirmation(cards.length),
-			label: 'None of these',
+			label: 'Reject all',
 			tone: 'bad'
 		});
+	}
+
+	/** Where a card stands in the owner's order or hate pile, as its title says it. */
+	function designTitle(key: string): string {
+		const hatedAt = ranking.hated.indexOf(key);
+		return hatedAt >= 0
+			? `Hated design ${hatedAt + 1}`
+			: `Design ${ranking.order.indexOf(key) + 1}`;
+	}
+
+	/** The magnifier on the preview: the poster's design, or the one removed poster. */
+	function zoom(candidateId: number) {
+		const card = cards.find((c) => c.variants.some((v) => v.id === candidateId));
+		if (card) {
+			closeup = { items: closeups(card), start: candidateId, title: designTitle(card.key) };
+			return;
+		}
+		const one = run?.candidates.find((c) => c.id === candidateId);
+		const src = one ? (one.large_image_url ?? one.image_url) : null;
+		if (!one || !src) return;
+		closeup = {
+			items: [{ id: one.id, src, score: one.final_score ?? null, place: 1, of: 1 }],
+			start: one.id,
+			title: 'Rejected poster'
+		};
 	}
 
 	// ── Undo and Next ────────────────────────────────────────────────────
@@ -390,8 +428,39 @@
 			candidate={previewed}
 			deployed={movie?.poster ?? null}
 			onShow={(id) => preview(id, true)}
+			onZoom={zoom}
+			actions={readOnly ? undefined : actionRow}
 		/>
 	</div>
+
+	{#if failure}
+		<Notice tone="bad" message="Your answer was not recorded. {failure.message}">
+			{#snippet action()}
+				{#if failure?.retry}
+					{@const retry = failure.retry}
+					<Button onclick={() => send(retry, true)}>Try again</Button>
+				{/if}
+			{/snippet}
+		</Notice>
+	{/if}
+	{#if answer}
+		<div class="answered">
+			<AnswerResult
+				result={answer.result}
+				status={answer.status}
+				asked={answer.asked}
+				deployAsked={answer.deployAsked}
+				movieId={run.movie_id}
+				undone={answer.undone}
+				{undoBusy}
+				{undoError}
+				{nextBusy}
+				{nextNote}
+				onUndo={undoAnswer}
+				onNext={goNext}
+			/>
+		</div>
+	{/if}
 
 	<div class="tabs">
 		<Tabs
@@ -413,23 +482,6 @@
 		hidden={tab !== 'ranked'}
 		data-testid="ranked-panel"
 	>
-		{#if answer}
-			<AnswerResult
-				result={answer.result}
-				status={answer.status}
-				asked={answer.asked}
-				deployAsked={answer.deployAsked}
-				movieId={run.movie_id}
-				undone={answer.undone}
-				{undoBusy}
-				{undoError}
-				{nextBusy}
-				{nextNote}
-				onUndo={undoAnswer}
-				onNext={goNext}
-			/>
-		{/if}
-
 		{#if eventsError}
 			<Notice tone="bad" message="The earlier answers could not be loaded. {eventsError}" />
 		{:else if events && events.length > 0}
@@ -453,53 +505,19 @@
 					<p class="note">Nothing was ranked in this run.</p>
 				{/if}
 			{:else}
-				<h2>{events && events.length > 0 ? 'Answer again' : 'Your answer'}</h2>
-				<div class="answers" data-testid="answers">
-					<label class="deploy">
-						<input type="checkbox" bind:checked={deploy} data-testid="deploy-checkbox" />
-						Write the chosen poster to the movie’s folder
-					</label>
-					<div class="buttons">
-						<Button
-							variant="primary"
-							busy={sending === 'approval'}
-							disabled={sending !== null || !pickCard}
-							onclick={keepPick}>Keep the top pick</Button
-						>
-						<Button
-							busy={sending === 'rank'}
-							disabled={sending !== null || problem !== null}
-							title={problem ?? undefined}
-							onclick={saveRanking}>Save this ranking</Button
-						>
-						<Button
-							variant="danger"
-							busy={sending === 'reject'}
-							disabled={sending !== null}
-							onclick={noneOfThese}>None of these</Button
-						>
-					</div>
-					{#if problem}<p class="note" data-testid="rank-problem">{problem}</p>{/if}
-					{#if sending === 'override'}<p class="note" role="status">Sending your choice…</p>{/if}
-				</div>
-				{#if failure}
-					<Notice tone="bad" message="Your answer was not recorded. {failure.message}">
-						{#snippet action()}
-							{#if failure?.retry}
-								{@const retry = failure.retry}
-								<Button onclick={() => send(retry, true)}>Try again</Button>
-							{/if}
-						{/snippet}
-					</Notice>
-				{/if}
 				<RankPanel
 					runId={run.id}
 					{cards}
 					bind:shown
 					bind:ranking
+					bind:opened
 					disabled={sending !== null}
+					saved={rankingSaved}
+					previewed={previewId}
 					onUse={useThis}
-					onPreview={(id) => preview(id)}
+					onPreview={(id) => preview(id, true)}
+					onSave={() => (rankingSaved = true)}
+					onEdit={() => (rankingSaved = false)}
 				/>
 			{/if}
 		</section>
@@ -522,6 +540,56 @@
 			<Notice message="No poster was removed in this run." />
 		{/if}
 	</div>
+{/if}
+
+{#snippet actionRow()}
+	{@const canUse = previewed?.group === 'ranked'}
+	<div class="act">
+		{#if previewed && canUse}
+			{@const chosenId = previewed.id}
+			<Button
+				variant="good"
+				busy={sending !== null && sending !== 'reject'}
+				disabled={sending !== null || !answerable(previewed)}
+				title={answerable(previewed) ? undefined : 'Never downloaded: it cannot be chosen.'}
+				onclick={() => useThis(chosenId)}
+				data-testid="use-poster">Use this poster</Button
+			>
+		{/if}
+		{#if previewedCard && previewedCard.variants.length > 1}
+			{@const key = previewedCard.key}
+			<Button onclick={() => (opened = key)} data-testid="see-variants"
+				>See its {previewedCard.variants.length} variants</Button
+			>
+		{/if}
+		<span class="end">
+			<Button
+				variant="danger"
+				busy={sending === 'reject'}
+				disabled={sending !== null || cards.length === 0}
+				onclick={rejectAll}>Reject all</Button
+			>
+		</span>
+	</div>
+	{#if rankingSaved}
+		<p class="note" data-testid="ranking-note">
+			Your saved ranking is sent with the poster you use.
+		</p>
+	{:else if unsaved}
+		<p class="note" data-testid="ranking-note">
+			Your changed order is not saved, so it is not sent. Save it beside “Your order” to send it
+			with the poster you use.
+		</p>
+	{/if}
+{/snippet}
+
+{#if closeup}
+	<Lightbox
+		items={closeup.items}
+		start={closeup.start}
+		title={closeup.title}
+		onClose={() => (closeup = null)}
+	/>
 {/if}
 
 <ConfirmDialog
@@ -582,25 +650,20 @@
 		margin: 0;
 		font-size: 15px;
 	}
-	.answers {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding: 12px 14px;
-		border-radius: var(--radius);
-		border: 1px solid var(--line);
-		background: var(--panel);
-	}
-	.deploy {
+	.act {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		font-size: 13px;
-	}
-	.buttons {
-		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
+	}
+	.act .end {
+		margin-left: auto;
+	}
+	.act + .note {
+		margin-top: 8px;
+	}
+	.answered {
+		margin-top: 14px;
 	}
 	.note {
 		margin: 0;

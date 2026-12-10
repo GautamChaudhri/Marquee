@@ -6,11 +6,14 @@
 		dragHandleZone,
 		type DndEvent
 	} from 'svelte-dnd-action';
+	import Button from '#lib/ui/Button.svelte';
+	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import DesignDialog from './DesignDialog.svelte';
 	import Lightbox from './Lightbox.svelte';
 	import {
 		bringBack,
 		closeups,
+		differsFromEngine,
 		hate,
 		moveDown,
 		moveUp,
@@ -26,26 +29,54 @@
 	/** The rank panel: the designs in the owner's order, and the hate pile. Every move has a
 	 *  button; dragging a card by its handle (pointer, touch, or keyboard) does the same.
 	 *
-	 *  A card's poster opens its design in a popup, where a poster is chosen; a magnifier
-	 *  in the popup shows one poster large. */
+	 *  A lone poster's card puts it in the page's preview, where a poster is chosen; a design
+	 *  with variants opens in a popup (its Select puts a variant in the preview). A magnifier
+	 *  in the popup shows one poster large.
+	 *
+	 *  Once the order or the hate pile differs from the engine's, "Save customised ranking"
+	 *  appears beside the heading; saved, the ranking is locked until "Edit" and is sent with
+	 *  the poster the owner uses. */
 	let {
 		runId,
 		cards,
 		shown = $bindable(),
 		ranking = $bindable(),
+		opened = $bindable(null),
 		disabled = false,
+		canUse = true,
+		saved = false,
+		previewed = null,
 		onUse,
-		onPreview
+		onPreview,
+		onSave,
+		onEdit
 	}: {
 		runId: number;
 		cards: Card[];
 		shown: Shown;
 		ranking: Ranking;
+		/** The design open in the popup, by its card's key. */
+		opened?: string | null;
+		/** An answer is being sent. */
 		disabled?: boolean;
+		/** The run can be answered: the popup offers "Use this poster". */
+		canUse?: boolean;
+		/** The owner saved this ranking; moves are locked until they edit it. */
+		saved?: boolean;
+		/** The candidate in the page's preview: its card is marked. */
+		previewed?: number | null;
 		onUse: (candidateId: number) => void;
-		/** The poster the popup showed, once it closes: the page's preview follows it. */
-		onPreview?: (candidateId: number) => void;
+		/** Put a poster in the page's preview. */
+		onPreview: (candidateId: number) => void;
+		onSave: () => void;
+		onEdit: () => void;
 	} = $props();
+
+	/** Moves are off while an answer is sent and while the ranking is saved. */
+	const locked = $derived(disabled || saved);
+	const changed = $derived(differsFromEngine(ranking, cards));
+	const SAVE_TIP =
+		'Your order and the designs you hated stay on this page and are sent with the poster you use, which goes to the top of your order if it is not there already. Marquee learns from the poster you use as one you like, and from the hated designs ranked 10 or better as ones you do not want (at most 8 for a movie). Your whole order is recorded with the answer. Nothing is sent until you use a poster.';
 
 	type Item = { id: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 	const FLIP_MS = 150;
@@ -71,8 +102,7 @@
 		ranking = next;
 	}
 
-	// The design open in the popup, and the poster shown large, each by its card's key.
-	let opened = $state<string | null>(null);
+	// The poster shown large, by its card's key.
 	let closeup = $state<{ key: string; id: number } | null>(null);
 
 	/** Where a card stands: its place in the order, or in the hate pile, from 1. */
@@ -90,25 +120,10 @@
 	const openedCard = $derived(opened === null ? undefined : byKey.get(opened));
 	const closeupCard = $derived(closeup === null ? undefined : byKey.get(closeup.key));
 
-	// When a popup closes, the page's preview takes the poster it last showed. Not while it
-	// is open: the preview sits above the cards, and a change in its height would move the
-	// page under the popup.
-	let lastOpened: string | null = null;
-	$effect(() => {
-		const key = opened;
-		untrack(() => {
-			if (key !== null) {
-				lastOpened = key;
-				return;
-			}
-			const card = lastOpened === null ? undefined : byKey.get(lastOpened);
-			lastOpened = null;
-			if (card) onPreview?.(shownVariant(card, shown).id);
-		});
-	});
-
+	/** A card's poster: a lone poster goes to the preview; a design with variants opens. */
 	function open(card: Card) {
-		opened = card.key;
+		if (card.variants.length > 1) opened = card.key;
+		else onPreview(shownVariant(card, shown).id);
 	}
 
 	function zoom(card: Card, candidateId: number) {
@@ -134,7 +149,7 @@
 		items,
 		flipDurationMs: FLIP_MS,
 		type: 'design',
-		dragDisabled: disabled,
+		dragDisabled: locked,
 		dropTargetStyle: {},
 		dropTargetClasses: ['drop-target'],
 		// The handle sits in a corner of a tall card. Without this the card's middle decides
@@ -147,7 +162,19 @@
 <div class="panel">
 	<p class="line" role="status" data-testid="ranking-line">{line}</p>
 
-	<h3 id="order-heading">Your order <span class="hint">best first</span></h3>
+	<div class="order-head">
+		<h3 id="order-heading">Your order <span class="hint">best first</span></h3>
+		{#if saved}
+			<span class="saved" role="status" data-testid="ranking-saved">Ranking saved</span>
+			<Button onclick={onEdit} {disabled}>Edit</Button>
+			<InfoTip label="About a saved ranking" text={SAVE_TIP} />
+		{:else if changed}
+			<Button variant="primary" onclick={onSave} {disabled} data-testid="save-ranking"
+				>Save customised ranking</Button
+			>
+			<InfoTip label="About saving a ranking" text={SAVE_TIP} testid="save-ranking-tip" />
+		{/if}
+	</div>
 	<div
 		class="zone order"
 		aria-labelledby="order-heading"
@@ -170,7 +197,8 @@
 						position={i + 1}
 						first={i === 0}
 						last={i === orderItems.length - 1}
-						{disabled}
+						selected={card.variants.some((v) => v.id === previewed)}
+						disabled={locked}
 						onUp={() => apply(moveUp(ranking, card.key))}
 						onDown={() => apply(moveDown(ranking, card.key))}
 						onHate={() => apply(hate(ranking, card.key))}
@@ -207,7 +235,8 @@
 						{shown}
 						position={i + 1}
 						hated
-						{disabled}
+						selected={card.variants.some((v) => v.id === previewed)}
+						disabled={locked}
 						onUp={() => {}}
 						onDown={() => {}}
 						onHate={() => {}}
@@ -232,8 +261,14 @@
 		{shown}
 		position={at.position}
 		hated={at.hated}
-		{disabled}
+		disabled={locked}
+		canUse={canUse && !disabled}
 		onSelect={(id) => (shown = showVariant(shown, card, id))}
+		onPreview={(id) => {
+			shown = showVariant(shown, card, id);
+			opened = null;
+			onPreview(id);
+		}}
 		onUse={(id) => {
 			opened = null;
 			onUse(id);
@@ -275,6 +310,21 @@
 	h3 {
 		margin: 8px 0 0;
 		font-size: 14px;
+	}
+	.order-head {
+		margin-top: 8px;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px 10px;
+	}
+	.order-head h3 {
+		margin: 0;
+	}
+	.saved {
+		color: var(--good);
+		font-size: 12.5px;
+		font-weight: 600;
 	}
 	.hint {
 		margin-left: 6px;

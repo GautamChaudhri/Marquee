@@ -19,10 +19,28 @@ function card(page: Page, key: string): Locator {
 	return page.getByTestId('order-list').locator(`[data-key="${key}"]`);
 }
 
-/** Choose a design the one way there is: open it from its card, then "Use this one". */
+/** Film 05's poster is the owner's own, so using another asks first: say yes. */
+async function confirmReplace(page: Page) {
+	await page
+		.getByRole('dialog', { name: 'Replace your own poster?' })
+		.getByRole('button', { name: 'Use this poster' })
+		.click();
+}
+
+/** Choose a design the way the page offers it, then say yes to replacing the owner's poster:
+ *  a lone poster from the preview its card puts it in, a design with variants from its popup. */
 async function useDesign(page: Page, key: string) {
+	await card(page, key).getByTestId('open-design').waitFor();
+	const many = (await card(page, key).getByTestId('variant-count').count()) > 0;
 	await card(page, key).getByTestId('open-design').click();
-	await page.getByTestId('design-dialog').getByTestId('use-this-one').click();
+	if (many) await page.getByTestId('design-dialog').getByTestId('use-this-one').click();
+	else await page.getByTestId('preview').getByTestId('use-poster').click();
+	await confirmReplace(page);
+}
+
+/** "Use this poster" on whatever the preview shows. */
+async function usePreviewed(page: Page) {
+	await page.getByTestId('preview').getByTestId('use-poster').click();
 }
 
 /** A popup rises into place as it opens; wait until it has settled before measuring it. */
@@ -325,14 +343,18 @@ test('every card is the same height and carries its score as a bar', async ({ pa
 	await expect(card(page, 'c1209').getByTestId('score-bar').locator('span')).toHaveCount(0);
 });
 
-test('Keep the top pick asks before replacing the owner’s poster, then says what happened', async ({
+test('Use this poster on the top pick asks before replacing the owner’s poster, then says what happened', async ({
 	page
 }) => {
 	await page.goto('/review/12');
-	await page.getByRole('button', { name: 'Keep the top pick' }).click();
-	const dialog = page.getByRole('dialog');
+	// The preview opens on the top pick; the old answer block is gone.
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
+	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
+	await expect(page.getByTestId('deploy-checkbox')).toHaveCount(0);
+	await usePreviewed(page);
+	const dialog = page.getByRole('dialog', { name: 'Replace your own poster?' });
 	await expect(dialog).toContainText('over your own poster');
-	await dialog.getByRole('button', { name: 'Keep the top pick' }).click();
+	await dialog.getByRole('button', { name: 'Use this poster' }).click();
 
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Recorded as answer 1: Kept the top pick');
@@ -351,18 +373,16 @@ test('Keep the top pick asks before replacing the owner’s poster, then says wh
 	await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('3');
 });
 
-test('Use this one sends that design; with the deploy off it does not ask', async ({ page }) => {
+test('Use this poster on another design sends that design, and always writes it', async ({
+	page
+}) => {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
 	await useDesign(page, 's2');
-	// The popup closes with the choice, and with the deploy off nothing asks.
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(page.getByTestId('answer-result')).toContainText('Chose r12-1202.jpg');
-	await expect(page.getByTestId('answer-folder')).toHaveText(
-		'Nothing is written to the movie’s folder: you chose not to.'
-	);
+	// The popup closes with the choice.
+	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
 	const result = page.getByTestId('answer-result');
-	await expect(result.getByTestId('deploy-job')).toHaveCount(0);
+	await expect(result).toContainText('Chose r12-1202.jpg');
+	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
 	await expect(result.getByTestId('rebuild-job')).toContainText('Done', { timeout: 10_000 });
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Made');
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Ended');
@@ -370,7 +390,7 @@ test('Use this one sends that design; with the deploy off it does not ask', asyn
 		action: 'override',
 		candidate_id: 1202,
 		shown: RUN12_SHOWN,
-		deploy: false,
+		deploy: true,
 		idempotency_key: expect.stringMatching(UUID)
 	});
 });
@@ -378,7 +398,6 @@ test('Use this one sends that design; with the deploy off it does not ask', asyn
 test('another variant of a stack can be the one its card shows and sends', async ({ page }) => {
 	await page.goto('/review/12');
 	const first = card(page, 's1');
-	await page.getByTestId('deploy-checkbox').uncheck();
 	await first.getByTestId('open-design').click();
 	const dialog = page.getByTestId('design-dialog');
 	await expect(dialog.getByRole('heading', { name: 'Design 1' })).toBeVisible();
@@ -411,101 +430,79 @@ test('another variant of a stack can be the one its card shows and sends', async
 			response.request().method() === 'POST' && new URL(response.url()).pathname === FEEDBACK
 	);
 	await dialog.getByTestId('use-this-one').click();
+	await confirmReplace(page);
 	await answered;
 	const body = await lastBody();
 	expect(body.candidate_id).toBe(1203);
 	expect(body.shown).toEqual([1203, 1202, 1204, 1206, 1207, 1209]);
 });
 
-test('choosing the pick with Use this one is recorded, and shown, as keeping it', async ({
-	page
-}) => {
+test('Use this poster on the top pick from its popup keeps the top pick', async ({ page }) => {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
 	await useDesign(page, 's1');
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Kept the top pick');
-	await expect(result).toContainText('recorded as keeping the top pick');
-	expect((await lastBody()).action).toBe('override');
+	expect((await lastBody()).action).toBe('approval');
+	expect((await lastBody()).deploy).toBe(true);
 });
 
-test('a lone poster is chosen from the same popup, with the button in the same place', async ({
+test('a lone poster goes into the preview without a popup, and is chosen from there', async ({
 	page
 }) => {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
 	const dialog = page.getByTestId('design-dialog');
-	/** Where "Use this one" sits, from the popup's bottom right corner. */
-	const corner = async () => {
-		const panel = (await dialog.boundingBox())!;
-		const button = (await dialog.getByTestId('use-this-one').boundingBox())!;
-		return {
-			right: Math.round(panel.x + panel.width - (button.x + button.width)),
-			bottom: Math.round(panel.y + panel.height - (button.y + button.height))
-		};
-	};
-
-	await card(page, 's1').getByTestId('open-design').click();
-	const withVariants = await corner();
-	// The selected poster is shown larger on the left, over its score, with its file's size.
-	const selected = dialog.getByTestId('selected-poster');
-	await expect(selected).toHaveAttribute('src', '/api/runs/12/candidates/1201/image/large');
-	await expect(dialog.getByTestId('poster-resolution')).toHaveText('1000 × 1500 px');
-	const selectedBox = (await selected.boundingBox())!;
-	const selectedWidth = selectedBox.width;
-	const tileBox = (await dialog.getByTestId('variant').first().boundingBox())!;
-	expect(selectedWidth).toBeGreaterThan(tileBox.width * 1.5);
-	expect(selectedBox.x + selectedBox.width).toBeLessThanOrEqual(tileBox.x);
-	const under = (await dialog.getByTestId('design-scores').boundingBox())!;
-	expect(under.y).toBeGreaterThanOrEqual(selectedBox.y + selectedBox.height);
-	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-	await expect(dialog).toHaveCount(0);
-
 	await card(page, 's5').getByTestId('open-design').click();
-	await expect(dialog.getByRole('heading', { name: 'Design 5' })).toBeVisible();
-	await expect(dialog).toContainText('1 poster');
-	// A lone poster has no gallery: the poster stands on the left, as large as the selected
-	// poster of a design with variants, and its score beside it on the right.
-	await expect(dialog.getByTestId('variants')).toHaveCount(0);
-	await expect(dialog.getByTestId('design-selection')).toHaveText('The only poster of this design');
-	expect(await corner()).toEqual(withVariants);
-	const lone = (await dialog.getByTestId('selected-poster').boundingBox())!;
-	const scores = (await dialog.getByTestId('design-scores').boundingBox())!;
-	expect(scores.x).toBeGreaterThanOrEqual(lone.x + lone.width);
-	expect(Math.abs(lone.width - selectedWidth)).toBeLessThanOrEqual(1);
-	// Under it, the size of its file (the fake backend's small file is 2 by 3 px).
-	await expect(dialog.getByTestId('poster-resolution')).toHaveText('2 × 3 px');
-	// The spare room names every part of the score, the largest first.
-	const rows = dialog.getByTestId('score-breakdown').locator('tbody tr');
+	// No popup: the poster is in the preview, its card marked, and the preview chooses it.
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
+	await expect(card(page, 's5')).toHaveAttribute('aria-current', 'true');
+	await expect(card(page, 's1')).not.toHaveAttribute('aria-current', 'true');
+	await expect(page.getByTestId('see-variants')).toHaveCount(0);
+	// Its score, part by part, the largest first.
+	const rows = page.getByTestId('preview').getByTestId('score-breakdown').locator('tbody tr');
 	await expect(rows).toHaveCount(4);
 	await expect(rows.first()).toContainText('Taste match');
 	await expect(rows.first()).toContainText('+0.32');
 	await expect(rows.nth(1)).toContainText('Faces');
 
-	await dialog.getByTestId('use-this-one').click();
-	await expect(dialog).toHaveCount(0);
+	await usePreviewed(page);
+	await confirmReplace(page);
 	await expect(page.getByTestId('answer-result')).toContainText('Chose r12-1207.jpg');
 	expect((await lastBody()).candidate_id).toBe(1207);
+
+	// A design with variants opens its popup, sized to it: the poster with its score and
+	// details beside it, the variants in a row under them, and its three buttons.
+	await card(page, 's1').getByTestId('open-design').click();
+	const selected = dialog.getByTestId('selected-poster');
+	await expect(selected).toHaveAttribute('src', '/api/runs/12/candidates/1201/image/large');
+	await expect(dialog.getByTestId('poster-resolution')).toHaveText('1000 × 1500 px');
+	const poster = (await selected.boundingBox())!;
+	const scores = (await dialog.getByTestId('design-scores').boundingBox())!;
+	const row = (await dialog.getByTestId('variants').boundingBox())!;
+	const tile = (await dialog.getByTestId('variant').first().boundingBox())!;
+	expect(scores.x).toBeGreaterThanOrEqual(poster.x + poster.width);
+	expect(row.y).toBeGreaterThanOrEqual(poster.y + poster.height);
+	expect(poster.width).toBeGreaterThan(tile.width * 1.5);
+	await expect(dialog.getByRole('button', { name: 'Hate this design' })).toHaveText('Hate');
+	await expect(dialog.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
+	await expect(dialog.getByTestId('use-this-one')).toHaveText('Use this poster');
 });
 
-test('the popup says when a design cannot be chosen, and can hate or bring one back', async ({
+test('a design that cannot be chosen says so, and the popup can hate or bring one back', async ({
 	page
 }) => {
 	await page.goto('/review/12');
 	const dialog = page.getByTestId('design-dialog');
-	// Never downloaded: it opens, but nothing in it can choose or hate it.
+	const box = page.getByTestId('preview');
+	// Never downloaded (a lone poster): the preview says so, and it cannot be used.
 	await card(page, 's4').getByTestId('open-design').click();
-	await expect(dialog.getByTestId('design-selection')).toHaveText(
-		'Never downloaded: it cannot be chosen or hated.'
-	);
-	await expect(dialog.getByTestId('use-this-one')).toBeDisabled();
-	await expect(dialog.getByRole('button', { name: 'Hate this design' })).toBeDisabled();
-	// A poster with no breakdown says so.
-	await page.keyboard.press('Escape');
 	await expect(dialog).toHaveCount(0);
+	await expect(box.getByTestId('preview-no-file')).toContainText('Never downloaded');
+	await expect(box.getByTestId('use-poster')).toBeDisabled();
+	await expect(card(page, 's4').getByRole('button', { name: /^Hate / })).toBeDisabled();
+	// A poster with no breakdown says so.
 	await card(page, 'c1209').getByTestId('open-design').click();
-	await expect(dialog.getByTestId('score-breakdown-none')).toBeVisible();
-	await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+	await expect(box.getByTestId('score-breakdown-none')).toBeVisible();
 
 	// Hating from the popup closes it and moves the design to the hate pile.
 	await card(page, 's3').getByTestId('open-design').click();
@@ -581,24 +578,24 @@ test('a popup holds the page still, and a long gallery scrolls inside it', async
 	expect(panel.y).toBeGreaterThanOrEqual(0);
 	expect(panel.y + panel.height).toBeLessThanOrEqual(viewport.height);
 	await expect(dialog.getByTestId('use-this-one')).toBeInViewport();
-	// The score details stand on the left, the gallery on the right.
+	// The poster and its details stand on top, the row of variants under them.
 	const gallery = dialog.getByTestId('variants');
 	const detail = (await dialog.getByTestId('design-detail').boundingBox())!;
 	const galleryBox = (await gallery.boundingBox())!;
-	expect(detail.x + detail.width).toBeLessThanOrEqual(galleryBox.x);
-	// 24 variants do not fit: the gallery is what scrolls, and nothing else moves.
+	expect(detail.y + detail.height).toBeLessThanOrEqual(galleryBox.y);
+	// 24 variants do not fit: the row is what scrolls, sideways, and nothing else moves.
 	const scroller = () =>
-		gallery.evaluate((el) => ({ top: el.scrollTop, room: el.scrollHeight - el.clientHeight }));
+		gallery.evaluate((el) => ({ top: el.scrollLeft, room: el.scrollWidth - el.clientWidth }));
 	expect((await scroller()).room).toBeGreaterThan(100);
 	await page.mouse.move(galleryBox.x + galleryBox.width / 2, galleryBox.y + galleryBox.height / 2);
-	await page.mouse.wheel(0, 400);
+	await page.mouse.wheel(400, 0);
 	await expect.poll(async () => (await scroller()).top).toBeGreaterThan(0);
 	expect(await scrollY()).toBe(before);
 	expect((await dialog.boundingBox())!.y).toBe(panel.y);
 	await expect(dialog.getByRole('heading', { name: 'Design 6' })).toBeInViewport();
 	await expect(dialog.getByTestId('use-this-one')).toBeInViewport();
-	// Scrolled to its end, the gallery does not hand the wheel on to the page.
-	await page.mouse.wheel(0, 20_000);
+	// Scrolled to its end, the row does not hand the wheel on to the page.
+	await page.mouse.wheel(20_000, 0);
 	await expect.poll(async () => (await scroller()).room - (await scroller()).top).toBeLessThan(2);
 	await page.mouse.wheel(0, 400);
 	// Nor does the wheel over the score details, or over the dimmed page.
@@ -662,9 +659,10 @@ test('the magnifier shows one poster large and steps through its design', async 
 	await expect(dialog).toHaveCount(0);
 
 	// A run that kept no large copy shows its 500 px file, at the same size on screen, and
-	// the caption gives that file's own resolution.
+	// the caption gives that file's own resolution. A lone poster has no popup: the preview's
+	// magnifier shows it.
 	await card(page, 's5').getByTestId('open-design').click();
-	await dialog.getByTestId('zoom').click();
+	await page.getByTestId('preview').getByTestId('preview-zoom').click();
 	await expect(image).toHaveAttribute('src', '/api/runs/12/candidates/1207/image');
 	await settled(lightbox);
 	const small = (await image.boundingBox())!;
@@ -674,8 +672,6 @@ test('the magnifier shows one poster large and steps through its design', async 
 	await expect(lightbox.getByRole('button', { name: 'Next variant' })).toHaveCount(0);
 	await lightbox.getByRole('button', { name: 'Close', exact: true }).click();
 	await expect(lightbox).toHaveCount(0);
-	await page.keyboard.press('Escape');
-	await expect(dialog).toHaveCount(0);
 
 	// From a variant: it opens over the popup, and Escape closes one layer at a time.
 	await card(page, 's2').getByTestId('open-design').click();
@@ -688,13 +684,16 @@ test('the magnifier shows one poster large and steps through its design', async 
 	await expect(dialog).toHaveCount(0);
 });
 
-test('Save this ranking: reorder and hate with buttons, confirm, send the order', async ({
+test('a saved ranking: reorder and hate with buttons, save, use a poster, send the order', async ({
 	page
 }) => {
 	await page.goto('/review/12');
+	// Nothing to save while the order is the engine's.
+	await expect(page.getByTestId('save-ranking')).toHaveCount(0);
 	await card(page, 's3')
 		.getByRole('button', { name: /^Move .* up$/ })
 		.click();
+	await expect(page.getByTestId('save-ranking')).toHaveText('Save customised ranking');
 	await card(page, 's3')
 		.getByRole('button', { name: /^Move .* up$/ })
 		.click();
@@ -717,13 +716,25 @@ test('Save this ranking: reorder and hate with buttons, confirm, send the order'
 		.getByRole('button', { name: /^Hate / })
 		.click();
 
-	await page.getByRole('button', { name: 'Save this ranking' }).click();
-	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText(
-		'The design at the top of your order is written to the movie’s folder'
+	// Saved, the ranking is locked until Edit, and the preview says it goes with the poster.
+	await page.getByTestId('save-ranking').click();
+	await expect(page.getByTestId('ranking-saved')).toHaveText('Ranking saved');
+	await expect(card(page, 's1').getByRole('button', { name: /^Hate / })).toBeDisabled();
+	await expect(page.getByTestId('ranking-note')).toHaveText(
+		'Your saved ranking is sent with the poster you use.'
 	);
+	// The design now at the top goes in the preview (from its popup), and is used.
+	await card(page, 's3').getByTestId('open-design').click();
+	await page
+		.getByTestId('design-dialog')
+		.getByRole('button', { name: 'Select', exact: true })
+		.click();
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await usePreviewed(page);
+	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
+	await expect(dialog).toContainText('The poster you chose is written to the movie’s folder');
 	await expect(dialog).toContainText('The 2 hated designs become examples of what you do not want');
-	await dialog.getByRole('button', { name: 'Save this ranking' }).click();
+	await dialog.getByRole('button', { name: 'Use this poster' }).click();
 	await expect(page.getByTestId('answer-result')).toContainText('Ranked 4 designs');
 	expect(await lastBody()).toEqual({
 		action: 'rank',
@@ -748,8 +759,14 @@ test('a design can be dragged to a new place and into the hate pile', async ({ p
 		page.getByTestId('hate-pile')
 	);
 	await expect(page.getByTestId('hate-pile').getByTestId('review-card')).toHaveCount(1);
-	await page.getByRole('button', { name: 'Save this ranking' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Save this ranking' }).click();
+	await page.getByTestId('save-ranking').click();
+	// The design dragged to the top goes in the preview and is used with the ranking.
+	await card(page, 'c1209').getByTestId('open-design').click();
+	await usePreviewed(page);
+	await page
+		.getByRole('dialog', { name: 'Use this poster with your ranking?' })
+		.getByRole('button', { name: 'Use this poster' })
+		.click();
 	await expect(page.getByTestId('answer-result')).toBeVisible();
 	const body = await lastBody();
 	expect(body.order).toEqual([1209, 1201, 1204, 1206, 1207]);
@@ -759,12 +776,17 @@ test('a design can be dragged to a new place and into the hate pile', async ({ p
 test('the panel works from the keyboard alone', async ({ page }) => {
 	await page.goto('/review/12');
 	// A design opens and closes from the keyboard, and focus comes back to its card.
-	await card(page, 's5').getByTestId('open-design').focus();
+	await card(page, 's2').getByTestId('open-design').focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByTestId('design-dialog')).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
-	await expect(card(page, 's5').getByTestId('open-design')).toBeFocused();
+	await expect(card(page, 's2').getByTestId('open-design')).toBeFocused();
+	// A lone poster goes to the preview from the keyboard, with no popup.
+	await card(page, 's5').getByTestId('open-design').focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
 	await card(page, 's5')
 		.getByRole('button', { name: /^Move .* up$/ })
 		.focus();
@@ -773,28 +795,38 @@ test('the panel works from the keyboard alone', async ({ page }) => {
 		.getByRole('button', { name: /^Hate / })
 		.focus();
 	await page.keyboard.press('Space');
-	await page.getByTestId('deploy-checkbox').focus();
-	await page.keyboard.press('Space');
-	await expect(page.getByTestId('deploy-checkbox')).not.toBeChecked();
-	await page.getByRole('button', { name: 'Save this ranking' }).focus();
+	await page.getByTestId('save-ranking').focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('dialog')).toContainText('nothing is written to the folder');
-	await page.getByRole('dialog').getByRole('button', { name: 'Save this ranking' }).focus();
+	await expect(page.getByTestId('ranking-saved')).toBeVisible();
+	// The top pick goes back in the preview and is used, from the keyboard.
+	await card(page, 's1').getByTestId('open-design').focus();
+	await page.keyboard.press('Enter');
+	await page
+		.getByTestId('design-dialog')
+		.getByRole('button', { name: 'Select', exact: true })
+		.focus();
+	await page.keyboard.press('Enter');
+	await page.getByTestId('use-poster').focus();
+	await page.keyboard.press('Enter');
+	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
+	await expect(dialog).toContainText('is written to the movie’s folder');
+	await dialog.getByRole('button', { name: 'Use this poster' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByTestId('answer-result')).toContainText('Ranked 5 designs');
 	const body = await lastBody();
 	expect(body.order).toEqual([1201, 1204, 1207, 1206, 1209]);
 	expect(body.hated).toEqual([1202]);
-	expect(body.deploy).toBe(false);
+	expect(body.deploy).toBe(true);
 });
 
-test('None of these asks, then sends a reject with no deploy', async ({ page }) => {
+test('Reject all asks, then sends a reject with no deploy', async ({ page }) => {
 	await page.goto('/review/13');
-	await page.getByRole('button', { name: 'None of these' }).click();
-	const dialog = page.getByRole('dialog');
+	await expect(page.getByRole('button', { name: 'None of these' })).toHaveCount(0);
+	await page.getByTestId('preview').getByRole('button', { name: 'Reject all' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Reject all?' });
 	await expect(dialog).toContainText('Nothing is written to the movie’s folder');
 	await expect(dialog).toContainText('The 3 designs shown become examples');
-	await dialog.getByRole('button', { name: 'None of these' }).click();
+	await dialog.getByRole('button', { name: 'Reject all' }).click();
 	await expect(page.getByTestId('answer-folder')).toHaveText(
 		'Nothing is written to the movie’s folder.'
 	);
@@ -809,8 +841,8 @@ test('Undo takes the answer back and says the poster was not put back; Next move
 	page
 }) => {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
-	await page.getByRole('button', { name: 'Keep the top pick' }).click();
+	await usePreviewed(page);
+	await confirmReplace(page);
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Recorded as answer 1');
 	await result.getByRole('button', { name: 'Undo' }).click();
@@ -830,8 +862,8 @@ test('a run already answered lists its answers, newest first, and can be answere
 	page
 }) => {
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
-	await page.getByRole('button', { name: 'Keep the top pick' }).click();
+	await usePreviewed(page);
+	await confirmReplace(page);
 	await expect(page.getByTestId('answer-result')).toBeVisible();
 	await useDesign(page, 's2');
 	await expect(page.getByTestId('answer-result')).toContainText('Recorded as answer 2');
@@ -841,7 +873,8 @@ test('a run already answered lists its answers, newest first, and can be answere
 	await expect(events).toHaveCount(2);
 	await expect(events.first()).toContainText('Chose r12-1202.jpg');
 	await expect(events.nth(1)).toContainText('Kept the top pick');
-	await expect(page.getByRole('heading', { name: 'Answer again' })).toBeVisible();
+	// It can be answered again from the preview.
+	await expect(page.getByTestId('use-poster')).toBeEnabled();
 
 	await events.first().getByRole('button', { name: 'Undo' }).click();
 	await expect(page.getByText('Answer 2 was undone.')).toBeVisible();
@@ -859,7 +892,10 @@ test('a run that cannot be answered is read-only and says why', async ({ page })
 		'href',
 		'/review/12'
 	);
-	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
+	// No button that writes: the preview has no action row.
+	await expect(page.getByTestId('preview-actions')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Use this poster' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Reject all' })).toHaveCount(0);
 
 	await page.goto('/review/16');
 	await expect(
@@ -867,7 +903,7 @@ test('a run that cannot be answered is read-only and says why', async ({ page })
 	).toBeVisible();
 	await page.goto('/review/17');
 	await expect(page.getByText('No candidate was ranked in this run')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'None of these' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Reject all' })).toHaveCount(0);
 	await page.goto('/review/999');
 	await expect(page.getByRole('alert')).toContainText('There is no such run.');
 });
@@ -877,8 +913,8 @@ test('a request retried after a failure keeps its key; the next answer gets a ne
 }) => {
 	await failNext(FEEDBACK, 502);
 	await page.goto('/review/12');
-	await page.getByTestId('deploy-checkbox').uncheck();
-	await page.getByRole('button', { name: 'Keep the top pick' }).click();
+	await usePreviewed(page);
+	await confirmReplace(page);
 	const failed = page.getByRole('alert').filter({ hasText: 'Your answer was not recorded' });
 	await expect(failed).toBeVisible();
 	await failed.getByRole('button', { name: 'Try again' }).click();

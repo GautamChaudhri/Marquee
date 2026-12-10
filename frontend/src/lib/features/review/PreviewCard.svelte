@@ -4,6 +4,7 @@
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
 	import { formatScore } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import EvidenceList from './EvidenceList.svelte';
@@ -23,6 +24,7 @@
 		candidate,
 		deployed,
 		onShow,
+		onZoom,
 		actions
 	}: {
 		runId: number;
@@ -30,6 +32,8 @@
 		/** The poster in the movie's folder; null when it has none. */
 		deployed: Poster | null;
 		onShow: (candidateId: number) => void;
+		/** Look closer at the previewed poster. */
+		onZoom?: (candidateId: number) => void;
 		actions?: Snippet;
 	} = $props();
 
@@ -106,6 +110,19 @@
 					{/key}
 					{#if evidence && boxesOn && evidence.candidate_id === candidate.id}
 						<RegionOverlay {evidence} shown={shownFrame} />
+					{/if}
+					{#if onZoom}
+						{@const id = candidate.id}
+						<button
+							class="zoom"
+							type="button"
+							onclick={() => onZoom(id)}
+							aria-label="Look closer at the previewed poster"
+							title="Look closer"
+							data-testid="preview-zoom"
+						>
+							<Icon name="zoom-in" size={16} />
+						</button>
 					{/if}
 				{:else}
 					<div class="none" data-testid="preview-no-file">
@@ -216,6 +233,29 @@
 		height: var(--poster-h);
 		width: auto;
 		max-width: none;
+	}
+	.zoom {
+		position: absolute;
+		right: 8px;
+		bottom: 8px;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		display: grid;
+		place-items: center;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line2);
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
+		color: var(--text);
+		cursor: zoom-in;
+	}
+	.zoom:hover {
+		border-color: var(--gold-deep);
+		color: var(--gold-copy);
+	}
+	.zoom:focus-visible {
+		outline: 2px solid var(--text);
+		outline-offset: 2px;
 	}
 	.none {
 		display: grid;

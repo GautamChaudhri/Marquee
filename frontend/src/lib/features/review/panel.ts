@@ -203,12 +203,12 @@ function idsOf(keys: string[], cards: Card[], shown: Shown): number[] {
 		.map((card) => shownVariant(card, shown).id);
 }
 
-/** "Keep the top pick". */
+/** Keeping the top pick. */
 export function approvalAnswer(cards: Card[], shown: Shown, deploy: boolean): Answer {
 	return { action: 'approval', shown: shownIds(cards, shown), deploy };
 }
 
-/** "Use this one", on any card. */
+/** Choosing a poster other than the top pick. */
 export function overrideAnswer(
 	cards: Card[],
 	shown: Shown,
@@ -218,7 +218,7 @@ export function overrideAnswer(
 	return { action: 'override', candidate_id: candidateId, shown: shownIds(cards, shown), deploy };
 }
 
-/** "Save this ranking": the cards not hated, in the owner's order, and the hate pile. */
+/** A ranking: the cards not hated, in the owner's order, and the hate pile. */
 export function rankAnswer(cards: Card[], shown: Shown, ranking: Ranking, deploy: boolean): Answer {
 	return {
 		action: 'rank',
@@ -229,7 +229,39 @@ export function rankAnswer(cards: Card[], shown: Shown, ranking: Ranking, deploy
 	};
 }
 
-/** "None of these": the API hates every shown candidate and keeps the best-ranked 8. */
+/** "Use this poster", on the poster in the preview or in a design's popup. Without a saved
+ *  ranking it is the plain choice: keeping the top pick when it is the pick, else choosing
+ *  that poster. With a saved ranking it is that ranking with the chosen poster's design at
+ *  the top (taken out of the hate pile if it was there). The chosen poster becomes the one
+ *  its card shows, so the answer names it. `moved`: its design was not at the top of the
+ *  saved order. Everything it writes is written (`deploy`). */
+export function useAnswer(
+	cards: Card[],
+	shown: Shown,
+	candidateId: number,
+	saved: Ranking | null
+): { answer: Answer; shown: Shown; moved: boolean } {
+	const card = cards.find((c) => c.variants.some((v) => v.id === candidateId));
+	const next = card ? showVariant(shown, card, candidateId) : shown;
+	if (!card || !saved) {
+		const pick = card?.variants.find((v) => v.id === candidateId)?.is_pick ?? false;
+		const answer = pick
+			? approvalAnswer(cards, next, true)
+			: overrideAnswer(cards, next, candidateId, true);
+		return { answer, shown: next, moved: false };
+	}
+	const ranking: Ranking = {
+		order: [card.key, ...saved.order.filter((key) => key !== card.key)],
+		hated: saved.hated.filter((key) => key !== card.key)
+	};
+	return {
+		answer: rankAnswer(cards, next, ranking, true),
+		shown: next,
+		moved: saved.order[0] !== card.key
+	};
+}
+
+/** "Reject all": the API hates every shown candidate and keeps the best-ranked 8. */
 export function rejectAnswer(cards: Card[], shown: Shown): Answer {
 	return { action: 'reject', shown: shownIds(cards, shown) };
 }

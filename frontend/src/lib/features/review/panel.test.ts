@@ -22,6 +22,7 @@ import {
 	shownVariant,
 	showVariant,
 	stackNumber,
+	useAnswer,
 	withKey,
 	worthRetrying
 } from './panel';
@@ -251,5 +252,55 @@ describe('a design’s posters to look at large', () => {
 			[4, 2, 3],
 			[5, 3, 3]
 		]);
+	});
+});
+
+describe('Use this poster', () => {
+	// Three designs: s1 (101 the pick, 102), s2 (103), and c104 alone.
+	const cards = groupIntoCards([
+		candidate(101, 1, '1A'),
+		candidate(102, 3, '1B'),
+		candidate(103, 2, '2A'),
+		candidate(104, 4, null)
+	]);
+	const shown = initialShown(cards);
+
+	it('keeps the top pick when the poster is the pick, with nothing saved', () => {
+		const { answer, moved } = useAnswer(cards, shown, 101, null);
+		expect(answer).toEqual({ action: 'approval', shown: [101, 103, 104], deploy: true });
+		expect(moved).toBe(false);
+	});
+
+	it('chooses another poster, and makes a variant the one its card shows', () => {
+		const { answer, shown: next } = useAnswer(cards, shown, 102, null);
+		expect(answer).toEqual({
+			action: 'override',
+			candidate_id: 102,
+			shown: [102, 103, 104],
+			deploy: true
+		});
+		expect(next.s1).toBe(102);
+	});
+
+	it('sends a saved ranking with the chosen poster first, out of the hate pile', () => {
+		const saved = { order: ['c104', 's1'], hated: ['s2'] };
+		const first = useAnswer(cards, shown, 104, saved);
+		expect(first.answer).toEqual({
+			action: 'rank',
+			order: [104, 101],
+			hated: [103],
+			shown: [101, 103, 104],
+			deploy: true
+		});
+		expect(first.moved).toBe(false);
+
+		const later = useAnswer(cards, shown, 101, saved);
+		expect(later.answer.order).toEqual([101, 104]);
+		expect(later.moved).toBe(true);
+
+		const hatedOne = useAnswer(cards, shown, 103, saved);
+		expect(hatedOne.answer.order).toEqual([103, 104, 101]);
+		expect(hatedOne.answer.hated).toEqual([]);
+		expect(hatedOne.moved).toBe(true);
 	});
 });
