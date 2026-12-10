@@ -1,12 +1,9 @@
-<script lang="ts" module>
-	let next = 0;
-</script>
-
 <script lang="ts">
 	/** A small "i" that explains, in a bubble shown while it is hovered or has the focus. The
 	 *  text is the button's description, so a screen reader reads it too. */
 	let { label, text, testid }: { label: string; text: string; testid?: string } = $props();
-	const id = `mq-tip-${(next += 1)}`;
+	const uid = $props.id();
+	const id = `mq-tip-${uid}`;
 </script>
 
 <span class="tip" data-testid={testid}>
