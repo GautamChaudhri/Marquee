@@ -195,6 +195,7 @@ async def test_runs_list_and_detail(
     assert pick["image_url"] == f"/api/runs/{ids['run']}/candidates/{ids['pick']}/image"
     assert never["image_url"] is None and never["sha256"] is None
     # This run's folder holds no archive and no large copies.
+    assert detail["text_profile"] is None
     assert all(c["score_parts"] is None for c in detail["candidates"])
     assert all(c["large_image_url"] is None for c in detail["candidates"])
     assert detail["run_folder"] == "00000001-alpha"
@@ -250,6 +251,8 @@ async def test_a_run_says_what_each_ranked_score_is_made_of(
 
     detail = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
 
+    # No row reached the reader, so the record names no text profile.
+    assert detail["text_profile"] is None
     pick, other, never = detail["candidates"]
     assert pick["score_parts"] == [
         {"feature": "knn_sim", "contribution": 0.6, "value": 1.0},
@@ -364,6 +367,10 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
     }
     (folder / "pipeline_run.json").write_text(json.dumps(payload))
     base = f"/api/runs/{ids['run']}/candidates"
+
+    # The run's text profile comes from its record, once for the run.
+    run_body = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
+    assert run_body["text_profile"] == "Title Only"
 
     answer = await client.get(f"{base}/{removed.id}/evidence", headers=headers)
     assert answer.status_code == 200

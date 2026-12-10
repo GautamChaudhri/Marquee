@@ -393,6 +393,15 @@ def score_parts(row: dict[str, Any]) -> list[ScorePart]:
     return parts
 
 
+def read_archive(folder: Path) -> Any:
+    """The run archive of a run's folder, parsed; ``None`` when it is gone or cannot be read.
+    Blocking."""
+    try:
+        return json.loads((folder / RUN_ARCHIVE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def read_score_parts(folder: Path) -> dict[str, list[ScorePart]]:
     """What each ranked candidate's score is made of, by TMDB file name. Blocking.
 
@@ -400,10 +409,14 @@ def read_score_parts(folder: Path) -> dict[str, list[ScorePart]]:
     score and are no part of the run's record, so an archive that is gone or cannot be read
     gives nothing rather than an error.
     """
+    return score_parts_from(read_archive(folder))
+
+
+def score_parts_from(payload: Any) -> dict[str, list[ScorePart]]:
+    """:func:`read_score_parts` from an archive already read."""
     try:
-        payload = json.loads((folder / RUN_ARCHIVE).read_text(encoding="utf-8"))
         rows = payload["diagnostic_ledger"]["candidates"]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError, IndexError):
         return {}
     found: dict[str, list[ScorePart]] = {}
     for row in rows if isinstance(rows, list) else []:

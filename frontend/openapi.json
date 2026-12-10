@@ -7160,6 +7160,18 @@
             "type": "array",
             "title": "Groups",
             "description": "The sections of the removed candidates present, in order, with counts; ranked candidates are not among them"
+          },
+          "text_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Profile",
+            "description": "The text profile the run's text gate used, by name, from its archive; null when the archive is gone or no candidate reached the reader"
           }
         },
         "type": "object",
@@ -7186,7 +7198,8 @@
           "blind",
           "reviewed",
           "candidates",
-          "groups"
+          "groups",
+          "text_profile"
         ],
         "title": "RunDetail"
       },

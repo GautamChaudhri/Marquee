@@ -144,13 +144,14 @@ async def get_run(session: Session, run_id: int) -> RunDetail:
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
     candidates = await runs.candidates_of(session, run_id)
-    parts, copies = await asyncio.to_thread(_from_folder, run.run_folder)
+    parts, copies, text_profile = await asyncio.to_thread(_from_folder, run.run_folder)
     return RunDetail.build(
         run,
         candidates,
         blind=await feedback.blind_for(session, run),
         reviewed=await agreement.run_reviewed(session, run_id),
         parts=parts,
+        text_profile=text_profile,
         large=frozenset(
             c.id
             for c in candidates
@@ -166,14 +167,21 @@ def _large_name(source_file: str) -> str | None:
         return None
 
 
-def _from_folder(run_folder: str) -> tuple[dict[str, list[runs.ScorePart]], frozenset[str]]:
-    """Blocking: what only the run's folder knows, the score parts and which large copies
-    it holds. A folder that is gone gives neither."""
+def _from_folder(
+    run_folder: str,
+) -> tuple[dict[str, list[runs.ScorePart]], frozenset[str], str | None]:
+    """Blocking: what only the run's folder knows: the score parts, which large copies it
+    holds, and the text profile its gate used. A folder that is gone gives none of them."""
     try:
         folder = runs.run_dir(run_folder)
     except runs.RunRecordError:
-        return {}, frozenset()
-    return runs.read_score_parts(folder), large.available(run_folder)
+        return {}, frozenset(), None
+    payload = runs.read_archive(folder)
+    return (
+        runs.score_parts_from(payload),
+        large.available(run_folder),
+        evidence.run_text_profile(payload),
+    )
 
 
 def _image_response(

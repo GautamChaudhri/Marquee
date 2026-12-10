@@ -149,6 +149,10 @@ class RunDetail(RunItem):
         description="The sections of the removed candidates present, in order, with counts; "
         "ranked candidates are not among them"
     )
+    text_profile: str | None = Field(
+        description="The text profile the run's text gate used, by name, from its archive; "
+        "null when the archive is gone or no candidate reached the reader"
+    )
 
     @classmethod
     def build(
@@ -160,6 +164,7 @@ class RunDetail(RunItem):
         reviewed: bool = False,
         parts: dict[str, list[ScorePart]] | None = None,
         large: frozenset[int] = frozenset(),
+        text_profile: str | None = None,
     ) -> Self:
         """``parts`` is by TMDB file name; ``large`` holds the ids of the candidates whose
         large copy is in the run's folder."""
@@ -178,6 +183,7 @@ class RunDetail(RunItem):
             blind=blind,
             reviewed=reviewed,
             candidates=items,
+            text_profile=text_profile,
             groups=[
                 GroupItem.model_validate(group)
                 for group in evidence.group_counts(item.group for item in items)

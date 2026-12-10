@@ -449,25 +449,27 @@ class _Builder:
             self.missing.append(what)
 
     def text_lines(self) -> None:
+        """What the reader read, in one line. The run's text profile is one value for the run,
+        so the run response gives it (:func:`run_text_profile`), not each candidate."""
         if not self.read:
             return
         detected = _text(self.row.get("ocr_detected_text"))
         self.line("Read", detected.strip() if detected and detected.strip() else "Nothing")
-        profile_id, name = _profile(self.row)
-        self.line("Text profile", name or profile_id)
 
-    def quality_lines(self) -> None:
-        aesthetic = self.feature("aesthetic")
-        knn = self.feature("knn_sim")
-        self.line(
-            "Quality score",
-            self.shown.get("aesthetic")
-            or (_fixed(aesthetic, 2) if aesthetic is not None else None),
+    def quality_line(self) -> None:
+        """The quality score and the taste match, in one line, as the record holds them."""
+        aesthetic = self.shown.get("aesthetic") or (
+            _fixed(value, 2) if (value := self.feature("aesthetic")) is not None else None
         )
-        self.line(
-            "Taste match",
-            self.shown.get("knn_sim") or (_fixed(knn, 3) if knn is not None else None),
+        knn = self.shown.get("knn_sim") or (
+            _fixed(value, 3) if (value := self.feature("knn_sim")) is not None else None
         )
+        if aesthetic is not None:
+            self.line(
+                "Quality", f"{aesthetic} · Taste match {knn}" if knn is not None else aesthetic
+            )
+        elif knn is not None:
+            self.line("Taste match", knn)
 
     def ocr_limit(self, name: str) -> float | None:
         """A text-gate limit, only when this row's profile takes it from ``config.ocr``."""
@@ -484,18 +486,9 @@ class _Builder:
             if rank == 1
             else f"It passed every gate and ranked {rank}."
         )
-        score = _number(self.row.get("final_score"))
-        self.line("Final score", _fixed(score, 3) if score is not None else None)
-        stack_rank = self.row.get("stack_rank")
-        size = self.row.get("stack_size")
-        label = _text(self.row.get("stack_label")) or ""
-        if isinstance(stack_rank, int) and not isinstance(stack_rank, bool):
-            design = f"{stack_rank}{label}"
-            if isinstance(size, int) and not isinstance(size, bool) and size > 1:
-                design += f", one of {size} variants"
-            self.line("Design", design)
-        self.quality_lines()
-        self.text_lines()
+        # The page shows a ranked poster's score, design, and what the reader read from the
+        # run response and the regions; the one line left is what the record measured.
+        self.quality_line()
         if not self.raw:
             self.lack("The values it was measured on")
 
@@ -513,11 +506,10 @@ class _Builder:
             self.line("Engine's code", code)
             if detail:
                 self.line("Detail", _scrub(detail))
-        if self.group in {"quality_floor", "off_style"}:
-            self.quality_lines()
-            if not self.raw:
-                self.lack("The values it was measured on")
+        if self.group in {"quality_floor", "off_style"} and not self.raw:
+            self.lack("The values it was measured on")
         self.text_lines()
+        self.quality_line()
 
     def _dedup_sha256(self, _detail: str | None) -> None:
         self.duplicate("It is byte for byte the same file as another poster of this run")
@@ -718,6 +710,25 @@ def unreadable(reason: str | None, rank: int | None, why: str) -> Explanation:
         drawable=False,
         missing=[why],
     )
+
+
+def run_text_profile(payload: Any) -> str | None:
+    """The text profile a run's text gate used, by its name, from the run's archive.
+
+    Each candidate the reader saw records the profile it was read with; a run uses one
+    profile for its movie, so the most common one is given (the first seen on a tie), and
+    nothing when no candidate reached the reader.
+    """
+    ledger = _mapping(_mapping(payload).get("diagnostic_ledger"))
+    rows = ledger.get("candidates")
+    names: Counter[str] = Counter()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        profile_id, name = _profile(row)
+        if label := (name or profile_id):
+            names[label] += 1
+    return names.most_common(1)[0][0] if names else None
 
 
 def gate_title(payload: Any) -> str | None:

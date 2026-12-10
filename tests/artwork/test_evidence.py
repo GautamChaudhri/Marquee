@@ -300,16 +300,46 @@ def test_a_ranked_row_says_where_it_ranked_and_what_it_was_measured_on() -> None
 
     assert (found.group, found.heading, found.tag) == ("ranked", "Ranked", None)
     assert found.sentence == "It passed every gate and is the run's top pick."
-    lines = {line.label: line.value for line in found.lines}
-    assert lines["Final score"] == "0.812"
-    assert lines["Design"] == "2B, one of 3 variants"
-    assert lines["Quality score"] == "5.12"
-    assert lines["Taste match"] == "0.613"
-    assert lines["Read"] == "zephyr quill a tale of brass"
+    # The page takes the score and the design from the run response and what was read from
+    # the regions: the one line is what the record measured.
+    assert [(line.label, line.value) for line in found.lines] == [
+        ("Quality", "5.12 · Taste match 0.613")
+    ]
+    assert [region.text for region in found.regions] == ["ZEPHYR QUILL", "a tale of brass", "mm"]
     assert found.missing == []
     assert evidence.explain({**row, "rank": 4}, CONFIG).sentence == (
         "It passed every gate and ranked 4."
     )
+
+
+def test_a_removed_row_ends_with_what_was_read_and_its_quality_line() -> None:
+    found = evidence.explain(_ocr_row("text_heavy"), CONFIG)
+    labels = [line.label for line in found.lines]
+    assert labels[-2:] == ["Read", "Quality"]
+    assert "Text profile" not in labels
+    floor = evidence.explain(
+        _ocr_row("aesthetic_floor", raw_features={"aesthetic": 3.875, "knn_sim": 0.5}), CONFIG
+    )
+    assert [(x.label, x.value) for x in floor.lines] == [
+        ("Quality floor", "4.25"),
+        ("Read", "zephyr quill a tale of brass"),
+        ("Quality", "3.88 · Taste match 0.500"),
+    ]
+
+
+def test_the_runs_text_profile_is_the_one_its_rows_were_read_with() -> None:
+    rows = [
+        {"ocr_text_profile": {"id": "title_only", "name": "Title Only"}},
+        {"ocr_text_profile": {"id": "title_only", "name": "Title Only"}},
+        {"ocr_text_profile": {"id": "mine"}},
+        {"rejection_reason": "resolution_floor"},
+        "junk",
+    ]
+    payload = {"diagnostic_ledger": {"candidates": rows}}
+    assert evidence.run_text_profile(payload) == "Title Only"
+    assert evidence.run_text_profile({"diagnostic_ledger": {"candidates": rows[3:]}}) is None
+    assert evidence.run_text_profile(None) is None
+    assert evidence.run_text_profile([]) is None
 
 
 def test_a_value_just_under_its_floor_never_reads_as_equal() -> None:
