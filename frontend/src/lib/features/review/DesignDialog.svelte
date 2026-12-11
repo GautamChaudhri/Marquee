@@ -76,7 +76,6 @@
 <Modal label={title} {onClose} maxWidth="860px" testid="design-dialog">
 	<header class="head">
 		<h2>{title}</h2>
-		<span class="sub">{many ? `${card.variants.length} variants, best first` : '1 poster'}</span>
 		<button class="close" onclick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
 	</header>
 
@@ -102,7 +101,7 @@
 							/>
 						{/key}
 					{:else}
-						<span class="poster none">Never downloaded</span>
+						<span class="poster none">File not downloaded</span>
 					{/if}
 					<button
 						class="zoom"
@@ -119,11 +118,9 @@
 			</div>
 			<div class="scores" data-testid="design-scores">
 				<div>
-					<div class="big">{formatScore(selected.final_score)}</div>
-					<div class="sub">
-						{many ? `Variant ${place} of ${card.variants.length}` : 'Final score'}{selected.is_pick
-							? ' · the run’s top pick'
-							: ''}
+					<div class="big">
+						<span class="label">Score:</span>
+						{formatScore(selected.final_score)}
 					</div>
 				</div>
 				<ScoreBar parts={selected.score_parts} large />
@@ -154,7 +151,7 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="poster none">Never downloaded</span>
+									<span class="poster none">File not downloaded</span>
 								{/if}
 							</button>
 							{#if on}<span class="tick"><Icon name="check" size={13} stroke={3} /></span>{/if}
@@ -170,7 +167,7 @@
 						</div>
 						<div class="facts">
 							<span class="rank" title="Its place among this design’s variants">#{i + 1}</span>
-							<span class="score">{formatScore(variant.final_score)}</span>
+							<span class="score">Score: {formatScore(variant.final_score)}</span>
 						</div>
 						<ScoreBar parts={variant.score_parts} />
 					</li>
@@ -182,7 +179,7 @@
 	<footer class="foot">
 		<p class="say" role="status" data-testid="design-selection">
 			{#if !ok}
-				Never downloaded: it cannot be chosen or hated.
+				File not downloaded
 			{:else if many}
 				Variant {place} of {card.variants.length} selected
 			{:else}
@@ -224,10 +221,6 @@
 	h2 {
 		margin: 0;
 		font-size: 15px;
-	}
-	.sub {
-		color: var(--muted);
-		font-size: 12.5px;
 	}
 	.close {
 		margin-left: auto;
@@ -417,6 +410,12 @@
 		font-weight: 700;
 		line-height: 1.1;
 		font-variant-numeric: tabular-nums;
+	}
+	/* "Score:" beside the number, smaller and quieter than the number itself. */
+	.big .label {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--muted);
 	}
 	.foot {
 		display: flex;

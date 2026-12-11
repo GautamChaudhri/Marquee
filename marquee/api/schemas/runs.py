@@ -232,6 +232,10 @@ class CandidateEvidence(BaseModel):
     )
     lines: list[EvidenceLine] = Field(description="Evidence, line by line")
     regions: list[EvidenceRegion] = Field(description="What the reader read on the poster")
+    text_summary: list[EvidenceLine] = Field(
+        description="What the regions add up to, said under them (other text: how many "
+        "counted against the poster, and how many the run allows)"
+    )
     title_area: list[list[float]] | None = Field(
         description="Where the reader placed the title, in the frame of the 500 px file"
     )
@@ -262,6 +266,7 @@ class CandidateEvidence(BaseModel):
             sentence=found.sentence,
             lines=[EvidenceLine.model_validate(line) for line in found.lines],
             regions=[EvidenceRegion.model_validate(region) for region in found.regions],
+            text_summary=[EvidenceLine.model_validate(line) for line in found.text_summary],
             title_area=found.title_area,
             drawable=found.drawable,
             drawable_note=found.drawable_note,

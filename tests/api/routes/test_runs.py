@@ -293,8 +293,8 @@ async def test_candidates_carry_their_group_and_the_run_its_sections(
     }
     assert [(g["key"], g["label"], g["count"]) for g in detail["groups"]] == [
         ("duplicate", "Duplicate", 1),
-        ("other_text", "Too much other text", 2),
-        ("not_processed", "Could not be processed", 1),
+        ("other_text", "Excess text", 2),
+        ("not_processed", "Processing failed", 1),
         ("other", "Other", 1),
     ]
     assert all(g["hint"] for g in detail["groups"])
@@ -378,12 +378,10 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
     assert (body["candidate_id"], body["group"], body["heading"], body["reason"]) == (
         removed.id,
         "other_text",
-        "Too much other text",
+        "Excess text",
         "Other text",
     )
-    assert body["sentence"] == (
-        "1 piece of text besides the title counts against it; this run allows 0."
-    )
+    assert body["sentence"] == "More text than the profile allows."
     assert body["frame"] == {"width": 40, "height": 60}
     assert body["drawable"] is True
     assert body["regions"] == [
@@ -397,6 +395,12 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
         }
     ]
     assert body["title_area"] == box
+    # The counts sum up the text read, under it; they are not lines of their own.
+    assert body["lines"] == []
+    assert body["text_summary"] == [
+        {"label": "Counted", "value": "1"},
+        {"label": "Allowed", "value": "0"},
+    ]
     # No local path or folder name, and not the record's image_path.
     assert str(runs_dir) not in answer.text and "00000001-alpha" not in answer.text
     assert "2-ocr-rejected" not in answer.text
@@ -420,7 +424,7 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
     db_session.add(untitled)
     await db_session.commit()
     untitled_body = (await client.get(f"{base}/{untitled.id}/evidence", headers=headers)).json()
-    assert {"label": "Title it looked for", "value": "Alpha"} in untitled_body["lines"]
+    assert {"label": "Expected title", "value": "Alpha"} in untitled_body["lines"]
     assert [(r["counted"], r["note"]) for r in untitled_body["regions"]] == [(None, None)]
 
     # In the database but not in the record.
@@ -455,9 +459,7 @@ async def test_evidence_404s_and_a_damaged_record(
     gone = await client.get(f"{base}/{ids['never']}/evidence", headers=headers)
     assert gone.status_code == 200
     assert (gone.json()["group"], gone.json()["reason"]) == ("other", "resolution")
-    assert gone.json()["missing"] == [
-        "The run's record could not be read, so only its reason is shown."
-    ]
+    assert gone.json()["missing"] == ["Run record unreadable."]
     for damage in (b"{not json", b'{"diagnostic_ledger": 5}', b"[]", b"\xff\xfe"):
         (runs_dir / "00000001-alpha" / "pipeline_run.json").write_bytes(damage)
         answer = await client.get(f"{base}/{ids['pick']}/evidence", headers=headers)

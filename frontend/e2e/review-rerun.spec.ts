@@ -1,0 +1,211 @@
+import type { Page } from '@playwright/test';
+import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
+import { expect, test } from './fixtures';
+import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
+
+// The fake's review list holds four runs: Film 06 (13), Film 05 (12), Film 08 (17), and one of
+// Heat. Run 10 is Film 05's older run, and 20 a masked run of Heat. Every job the fake makes
+// with `hold` waits where it starts until `releaseJobs()`.
+
+/** The list re-reads itself every four seconds while movies are being run again; a run the
+ *  fake was let go finishes in under two. */
+const COMES_BACK = { timeout: 12_000 };
+
+/** The movies the fake's review list names, as the API gives them. */
+async function listedMovies(): Promise<number[]> {
+	const answer = await fetch(`${FAKE_URL}/api/review`, { headers: { 'x-api-key': E2E_API_KEY } });
+	const body = (await answer.json()) as { items: { movie_id: number }[] };
+	return body.items.map((item) => item.movie_id);
+}
+
+async function noSidewaysScroll(page: Page) {
+	const sizes = await page.evaluate(() => ({
+		scroll: document.documentElement.scrollWidth,
+		client: document.documentElement.clientWidth
+	}));
+	expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
+}
+
+/** The button sits at the top right of the page: on its first row, at its right edge. */
+async function atTopRight(page: Page, button: string, firstRow: string) {
+	const box = (await page.getByTestId(button).boundingBox())!;
+	const row = (await page.locator(firstRow).boundingBox())!;
+	const main = (await page.locator('main').boundingBox())!;
+	expect(Math.abs(box.y - row.y)).toBeLessThanOrEqual(10);
+	// main has its own padding: the button ends where the page's content does.
+	const right = await page.evaluate(() => {
+		const el = document.querySelector('main')!;
+		return el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight);
+	});
+	expect(Math.abs(box.x + box.width - right)).toBeLessThanOrEqual(2);
+	expect(box.x).toBeGreaterThan(main.x + main.width / 2);
+}
+
+test('Rerun all asks first, sends one batch of every movie listed, and they come back', async ({
+	page
+}) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	const movies = await listedMovies();
+	expect(movies).toHaveLength(4);
+	await page.goto('/review');
+	const rows = page.getByTestId('review-row');
+	await expect(rows).toHaveCount(4);
+	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	await atTopRight(page, 'rerun-all', 'main > .top');
+
+	// It asks first, with the number; Cancel sends nothing.
+	await page.getByTestId('rerun-all').click();
+	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
+	await expect(dialog).toContainText(
+		'About 20 s per movie. Movies return to this list when their runs finish.'
+	);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await receivedBodies('/api/runs/batch')).toEqual([]);
+
+	await page.getByTestId('rerun-all').click();
+	await dialog.getByRole('button', { name: 'Rerun all' }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(await receivedBodies('/api/runs/batch')).toEqual([{ movie_ids: movies }]);
+
+	// Every movie leaves the list, and the page says how many are being run again.
+	await expect(rows).toHaveCount(0);
+	const away = page.getByTestId('being-run');
+	await expect(away).toContainText('Reruns in progress: 4');
+	await expect(away.getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+		'href',
+		'/activity'
+	);
+	await expect(page.getByText('No runs awaiting review.')).toHaveCount(0);
+	await expect(page.getByTestId('rerun-all')).toHaveCount(0);
+
+	// The runs finish: the movies come back without a reload, and the line goes.
+	await releaseJobs();
+	await expect(rows).toHaveCount(4, COMES_BACK);
+	await expect(away).toHaveCount(0);
+	await expect(page.getByTestId('rerun-all')).toBeVisible();
+});
+
+test('Rerun all works the same in the gallery, at 390 px', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/review');
+	const views = page.getByRole('group', { name: 'Show the queue as' });
+	await views.getByRole('button', { name: 'Gallery' }).click();
+	const tiles = page.getByTestId('review-tile');
+	await expect(tiles).toHaveCount(4);
+	await atTopRight(page, 'rerun-all', 'main > .top');
+	await noSidewaysScroll(page);
+
+	await page.getByTestId('rerun-all').click();
+	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
+	const box = (await dialog.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(390);
+	await dialog.getByRole('button', { name: 'Rerun all' }).click();
+
+	await expect(tiles).toHaveCount(0);
+	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 4/);
+	await noSidewaysScroll(page);
+	await releaseJobs();
+	await expect(tiles).toHaveCount(4, COMES_BACK);
+});
+
+test('a Rerun all the API refuses keeps the dialog open with the reason', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('review-row')).toHaveCount(4);
+	await failNext('/api/runs/batch', 422);
+	await page.getByTestId('rerun-all').click();
+	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
+	await dialog.getByRole('button', { name: 'Rerun all' }).click();
+	await expect(dialog.getByRole('alert')).toContainText(
+		'Rerun failed: The fake failed this request on purpose.'
+	);
+	await expect(page.getByTestId('review-row')).toHaveCount(4);
+	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	// It can be tried again from the same dialog.
+	await dialog.getByRole('button', { name: 'Rerun all' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 4/);
+});
+
+test('Rerun this movie sends one request, lands on the list, and the movie is away until its run finishes', async ({
+	page
+}) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	await page.goto('/review/12');
+	await expect(page.getByTestId('preview')).toBeVisible();
+	await atTopRight(page, 'rerun-movie', 'main > .top');
+
+	const requests: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/api/movies/') && request.url().endsWith('/run'))
+			requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+	});
+	// No confirmation: one press queues it and goes back to the list.
+	await page.getByTestId('rerun-movie').click();
+	await page.waitForURL((url) => url.pathname === '/review');
+	expect(requests).toEqual(['POST /api/movies/5/run']);
+
+	const rows = page.getByTestId('review-row');
+	await expect(rows).toHaveCount(3);
+	await expect(rows.filter({ hasText: 'Film 05' })).toHaveCount(0);
+	await expect(page.getByTestId('being-run')).toContainText('Reruns in progress: 1');
+
+	await releaseJobs();
+	await expect(rows.filter({ hasText: 'Film 05' })).toHaveCount(1, COMES_BACK);
+	await expect(rows).toHaveCount(4);
+	await expect(page.getByTestId('being-run')).toHaveCount(0);
+});
+
+test('Rerun this movie is on every run page, a reviewed, older, or masked run’s too', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	for (const run of [10, 12, 17, 20]) {
+		await page.goto(`/review/${run}`);
+		await expect(page.getByTestId('review-run-meta')).toContainText(`Run ${run}`);
+		await expect(page.getByTestId('rerun-movie')).toHaveText('Rerun this movie');
+		// Never what a run is not.
+		await expect(page.getByTestId('review-run-meta')).not.toContainText(/Not blind|Not reviewed/);
+	}
+	// An unknown run shows no button: there is no movie to run.
+	await page.goto('/review/999');
+	await expect(page.getByText('There is no such run.')).toBeVisible();
+	await expect(page.getByTestId('rerun-movie')).toHaveCount(0);
+});
+
+test('a Rerun this movie the API refuses stays on the page with the reason', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/review/12');
+	await failNext('/api/movies/5/run', 409);
+	await page.getByTestId('rerun-movie').click();
+	await expect(page.getByRole('alert').filter({ hasText: 'Rerun failed:' })).toContainText(
+		'Rerun failed: The fake failed this request on purpose.'
+	);
+	expect(new URL(page.url()).pathname).toBe('/review/12');
+	await expect(page.getByTestId('rerun-movie')).toBeEnabled();
+	await expect(page.getByTestId('preview')).toBeVisible();
+});
+
+test('Rerun this movie at 390 px', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/review/12');
+	await expect(page.getByTestId('preview')).toBeVisible();
+	await atTopRight(page, 'rerun-movie', 'main > .top');
+	await noSidewaysScroll(page);
+	await page.getByTestId('rerun-movie').click();
+	await page.waitForURL((url) => url.pathname === '/review');
+	await expect(page.getByTestId('review-row')).toHaveCount(3);
+	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 1/);
+	await noSidewaysScroll(page);
+});

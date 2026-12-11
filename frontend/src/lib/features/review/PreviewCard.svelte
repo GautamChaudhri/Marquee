@@ -126,7 +126,7 @@
 					{/if}
 				{:else}
 					<div class="none" data-testid="preview-no-file">
-						{candidate ? 'Never downloaded: there is no file to show' : 'Nothing to preview'}
+						{candidate ? 'File not downloaded' : 'Nothing to preview'}
 					</div>
 				{/if}
 			</div>
@@ -140,32 +140,28 @@
 		</p>
 		{#if candidate && ranked}
 			<div class="score" data-testid="preview-score">
-				<div class="big">{formatScore(candidate.final_score)}</div>
+				<div class="big">
+					<span class="label">Score:</span>
+					{formatScore(candidate.final_score)}
+				</div>
 				<ScoreBar parts={candidate.score_parts} large />
 				<ScoreBreakdown parts={candidate.score_parts} />
 			</div>
 		{/if}
 		{#if !candidate}
-			<Notice message="This run has no poster to preview." />
+			<Notice message="No poster to preview." />
 		{:else if failed}
-			<Notice
-				tone="bad"
-				message="Why this poster stands where it does could not be loaded. {failed}"
-			>
+			<Notice tone="bad" message="Evidence failed to load: {failed}">
 				{#snippet action()}
 					<Button onclick={() => candidate && load(candidate.id)}>Try again</Button>
 				{/snippet}
 			</Notice>
 		{:else if !evidence}
-			<Notice tone="loading" message="Reading the run’s record…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else}
 			<EvidenceList {evidence} {onShow} />
 			{#if boxesOf(evidence).length > 0}
-				<Switch
-					bind:checked={boxesOn}
-					label="Show text boxes on the poster"
-					testid="boxes-toggle"
-				/>
+				<Switch bind:checked={boxesOn} label="Show text boxes" testid="boxes-toggle" />
 			{/if}
 		{/if}
 	</div>
@@ -294,6 +290,12 @@
 		font-weight: 700;
 		line-height: 1.1;
 		font-variant-numeric: tabular-nums;
+	}
+	/* "Score:" beside the number, smaller and quieter than the number itself. */
+	.big .label {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--muted);
 	}
 	.details :global([role='switch']) {
 		align-self: flex-start;

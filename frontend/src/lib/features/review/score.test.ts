@@ -5,6 +5,8 @@ import {
 	familyOf,
 	featureLabel,
 	segments,
+	SHORT_LIST,
+	shownRows,
 	signed,
 	type ScorePart
 } from './score';
@@ -18,6 +20,9 @@ const part = (feature: string, contribution: number, value: number | null = null
 describe('a score part’s name and family', () => {
 	it('gives the engine’s features plain names', () => {
 		expect(featureLabel('knn_sim')).toBe('Taste match');
+		expect(featureLabel('text_residual')).toBe('Minimal extra text');
+		expect(featureLabel('taste_typicality')).toBe('Typicality');
+		expect(featureLabel('quality_artifacts')).toBe('File quality');
 		expect(familyOf('knn_sim')).toBe('taste');
 		expect(familyOf('aesthetic')).toBe('look');
 		expect(familyOf('face_area')).toBe('content');
@@ -83,15 +88,38 @@ describe('the full breakdown', () => {
 			'Aesthetic',
 			'Learned from your rankings'
 		]);
-		expect(rows[0]).toMatchObject({ family: 'taste', familyLabel: 'Taste', value: 0.99 });
-		expect(rows[2]!.value).toBeNull();
+		expect(rows[0]).toMatchObject({ family: 'taste', familyLabel: 'Taste' });
 	});
 
-	it('keeps a value between 0 and 1', () => {
-		const [high, low] = breakdown([part('knn_sim', 0.3, 1.4), part('aesthetic', 0.1, -0.2)]);
-		expect(high!.value).toBe(1);
-		expect(low!.value).toBe(0);
+	it('makes each bar as long as its contribution against the largest, not its value', () => {
+		const rows = breakdown([
+			part('title_colorfulness', 0.03, 1),
+			part('knn_sim', 0.09, 0.4),
+			part('residual', -0.02),
+			part('aesthetic', 0.045, 0.2)
+		]);
+		expect(rows.map((row) => [row.label, row.width])).toEqual([
+			['Taste match', 1],
+			['Aesthetic', 0.5],
+			['Title colour', expect.closeTo(1 / 3, 6)],
+			['Learned from your rankings', 0]
+		]);
+		// Nothing added: no bar at all.
+		expect(breakdown([part('residual', -0.02)])[0]!.width).toBe(0);
 		expect(breakdown(undefined)).toEqual([]);
+	});
+
+	it('shows the largest eight until opened', () => {
+		const eleven = breakdown(
+			Array.from({ length: 11 }, (_, i) => part(`feature_${i}`, (i + 1) / 100))
+		);
+		expect(SHORT_LIST).toBe(8);
+		expect(shownRows(eleven, false).map((row) => row.feature)).toEqual(
+			Array.from({ length: 8 }, (_, i) => `feature_${10 - i}`)
+		);
+		expect(shownRows(eleven, true)).toHaveLength(11);
+		const eight = eleven.slice(0, 8);
+		expect(shownRows(eight, false)).toHaveLength(8);
 	});
 
 	it('writes a contribution with its sign', () => {

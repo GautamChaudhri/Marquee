@@ -64,6 +64,7 @@ from marquee.jobs.handlers.poster_run import (
     EvaluationMoviesError,
     EvaluationRefusedError,
     enqueue_evaluation,
+    movies_being_run,
 )
 from marquee.jobs.handlers.taste_rebuild import enqueue_rebuild
 from marquee.library.queries import escape_like, movie_names
@@ -129,9 +130,14 @@ def _http(exc: feedback.FeedbackError) -> HTTPException:
 
 @router.get("/review")
 async def review_list(session: Session) -> PendingList:
-    """Movies whose latest completed run has no feedback that stands; policy deploys first."""
-    rows = await agreement.pending_reviews(session)
+    """Movies whose latest completed run has no feedback that stands; policy deploys first.
+
+    A movie with a run queued or running is left out until that run finishes, and counted.
+    """
+    being_run = await movies_being_run(session)
+    rows = await agreement.pending_reviews(session, leave_out=being_run)
     return PendingList(
+        being_run=await agreement.coming_back(session, being_run),
         items=[
             PendingItem(
                 movie_id=row.movie_id,
@@ -151,7 +157,7 @@ async def review_list(session: Session) -> PendingList:
                 ),
             )
             for row in rows
-        ]
+        ],
     )
 
 

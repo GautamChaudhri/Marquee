@@ -41,7 +41,6 @@
 				{section.label}
 				<span class="count" data-testid="section-count">{section.candidates.length}</span>
 			</h3>
-			{#if section.hint}<p class="hint">{section.hint}</p>{/if}
 			<ul class="grid">
 				{#each section.candidates as candidate, i (candidate.id)}
 					{@const on = candidate.id === selected}
@@ -101,11 +100,6 @@
 		font-size: 11.5px;
 		font-variant-numeric: tabular-nums;
 		text-align: center;
-	}
-	.hint {
-		margin: 0;
-		color: var(--muted);
-		font-size: 12.5px;
 	}
 	.grid {
 		list-style: none;

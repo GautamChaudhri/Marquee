@@ -1,5 +1,6 @@
 /** What the Review pages say: answers, events, confirmations, and what comes next. */
-import type { FeedbackEvent, FeedbackListItem, PendingReview } from '#lib/api/types.ts';
+import type { FeedbackEvent, FeedbackListItem, PendingReview, RunDetail } from '#lib/api/types.ts';
+import { runSummary } from '#lib/features/runs/runs.ts';
 
 type EventLike = Pick<
 	FeedbackEvent,
@@ -48,11 +49,12 @@ export function recordedLine(
 	status: number,
 	asked: string
 ): string[] {
-	const lines = [`Recorded as answer ${event.id}: ${eventLine({ ...blank, ...event })}.`];
+	const said = eventLine({ ...blank, ...event });
+	const lines = [`Answer ${event.id} recorded: ${said.charAt(0).toLowerCase()}${said.slice(1)}.`];
 	if (asked === 'override' && event.action === 'approval') {
-		lines.push('The poster you chose is the top pick, so it was recorded as keeping the top pick.');
+		lines.push('Recorded as Keep top pick (it is the top pick).');
 	}
-	if (status === 200) lines.push('This answer had already been recorded; nothing changed.');
+	if (status === 200) lines.push('Already recorded; no change.');
 	return lines;
 }
 
@@ -64,35 +66,32 @@ const blank: EventLike = {
 	revoked_by: null
 };
 
-/** What the page says about the folder after an answer. */
+/** What the page says about the folder after an answer (a poster used is always written). */
 export function folderLine(
 	action: string,
-	deployAsked: boolean,
 	deployJob: number | null | undefined,
 	deployNote: string | null | undefined
 ): string {
-	if (action === 'reject') return 'Nothing is written to the movie’s folder.';
-	if (deployJob) return `Deploy job ${deployJob} writes the chosen poster to the movie’s folder.`;
-	if (deployNote) return `No poster is written: ${deployNote}`;
-	if (!deployAsked) return 'Nothing is written to the movie’s folder: you chose not to.';
+	if (action === 'reject') return 'Folder unchanged.';
+	if (deployJob) return `Deploy job: ${deployJob}`;
+	if (deployNote) return `Not written: ${deployNote}`;
 	return 'No deploy was queued.';
 }
 
-/** The confirmation for "Save this ranking". */
+/** The confirmation for using a poster with a saved ranking. `first` is the poster used, in
+ *  words ("the poster you chose"); how many designs are hated is on the page beside it. */
 export function rankConfirmation(first: string, hated: number, deploy: boolean): string {
 	const folder = deploy
-		? `${first} is written to the movie’s folder; what is there now is backed up first.`
-		: `${first} becomes the movie’s choice; nothing is written to the folder.`;
-	const pile =
-		hated === 0
-			? 'No design is hated.'
-			: `The ${plural(hated, 'hated design')} become examples of what you do not want (those ranked 10 or better, at most 8 per movie).`;
-	return `${folder} ${pile}`;
+		? `Writes ${first} to the movie’s folder (the current poster is backed up).`
+		: `Records ${first} as the choice; the folder is unchanged.`;
+	return hated === 0
+		? folder
+		: `${folder} Hated designs ranked 1–10 become negative examples (8 per movie at most).`;
 }
 
-/** The confirmation for "None of these". */
-export function rejectConfirmation(shown: number): string {
-	return `Nothing is written to the movie’s folder. The ${plural(shown, 'design')} shown become examples of what you do not want (the best-ranked 8 of those ranked 10 or better).`;
+/** The confirmation for "Reject all". */
+export function rejectConfirmation(): string {
+	return 'Folder unchanged. The best-ranked 8 designs among ranks 1–10 become negative examples.';
 }
 
 /** The confirmation for "Keep the top pick" or "Use this one" when it replaces the owner's own
@@ -103,7 +102,53 @@ export function replaceConfirmation(
 	posterOrigin: string | null | undefined
 ): string | null {
 	if (!deploy || posterOrigin !== 'library') return null;
-	return `This writes ${chosen} over your own poster in the movie’s folder. Your poster is backed up first and can be put back from the movie’s poster history.`;
+	return `Replaces your poster with ${chosen}. Yours is backed up and can be restored from the poster history.`;
+}
+
+/** The line under a run page's title: the run, when it ran, its run time, its text profile,
+ *  and Blind and Reviewed only when they are true. How many posters it ranked and removed is
+ *  the tabs' to say; a run that did not complete says how it ended. `when` and `took` come
+ *  formatted; `took` is null while the run has no end. */
+export function runMeta(
+	run: Pick<
+		RunDetail,
+		| 'id'
+		| 'state'
+		| 'error'
+		| 'engine_status'
+		| 'candidate_count'
+		| 'ranked_count'
+		| 'text_profile'
+		| 'blind'
+		| 'reviewed'
+	>,
+	when: string,
+	took: string | null
+): string {
+	return [
+		`Run ${run.id}`,
+		when,
+		took === null ? null : `Run time: ${took}`,
+		run.state === 'completed' ? null : runSummary(run),
+		run.text_profile ? `Text profile: ${run.text_profile}` : null,
+		run.blind === true ? 'Blind' : null,
+		run.reviewed ? 'Reviewed' : null
+	]
+		.filter((part) => part !== null)
+		.join(' · ');
+}
+
+/** What the Review page says while movies are being run again (`n` above zero). */
+export function beingRunLine(n: number): string {
+	return `Reruns in progress: ${n}`;
+}
+
+/** The confirmation for "Rerun all", for the `n` movies the list shows. */
+export function rerunAllConfirmation(n: number): { title: string; message: string } {
+	return {
+		title: n === 1 ? 'Rerun 1 movie?' : `Rerun all ${n} movies?`,
+		message: 'About 20 s per movie. Movies return to this list when their runs finish.'
+	};
 }
 
 /** The next run waiting for a review, other than this one. */

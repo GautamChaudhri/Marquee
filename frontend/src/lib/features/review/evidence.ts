@@ -38,6 +38,22 @@ export function regionKind(region: CandidateEvidence['regions'][number]): BoxKin
 	return 'text';
 }
 
+/** What each swatch means, as the legend under "Detected text" names it. */
+export const KIND_LABELS: Record<BoxKind, string> = {
+	title: 'Title',
+	counted: 'Counted',
+	uncounted: 'Not counted',
+	text: 'Other text'
+};
+
+const KIND_ORDER: readonly BoxKind[] = ['title', 'counted', 'uncounted', 'text'];
+
+/** The swatch kinds a list of regions uses, in the order a legend names them. */
+export function kindsInUse(regions: CandidateEvidence['regions']): BoxKind[] {
+	const used = new Set(regions.map(regionKind));
+	return KIND_ORDER.filter((kind) => used.has(kind));
+}
+
 /** The boxes drawn over a poster, in the frame of its 500 px file: the title's area, then
  *  each region with an outline. None for a run whose reader turned posters, or a poster
  *  whose file is gone. */

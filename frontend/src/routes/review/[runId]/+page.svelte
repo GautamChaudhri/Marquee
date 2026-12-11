@@ -34,7 +34,6 @@
 	import RejectedSections from '#lib/features/review/RejectedSections.svelte';
 	import {
 		initialPreview,
-		rankedCount,
 		sectionsOf,
 		tabFrom,
 		withTab,
@@ -44,15 +43,16 @@
 		nextRun,
 		rankConfirmation,
 		rejectConfirmation,
-		replaceConfirmation
+		replaceConfirmation,
+		runMeta
 	} from '#lib/features/review/review.ts';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
-	import { blindLabel, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
 	import { randomUuid } from '#lib/uuid.ts';
@@ -88,7 +88,8 @@
 	);
 	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
 	const sections = $derived(run ? sectionsOf(run) : []);
-	const rankedTotal = $derived(run ? rankedCount(run) : 0);
+	/** The Ranked tab's count: its designs, which are its cards (a stack counts once). */
+	const rankedTotal = $derived(cards.length);
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
 	const tab = $derived(tabFrom(page.url.searchParams, run === null || rankedTotal > 0));
 
@@ -109,18 +110,18 @@
 	const readOnly = $derived.by(() => {
 		if (!run) return null;
 		if (run.masked) {
-			return 'This is a masked run of a blind evaluation: the movie was run without its own posters in the taste profile, to measure the picks. It is read-only, and nothing is deployed from it.';
+			return 'Masked run (blind evaluation): read-only; nothing is deployed.';
 		}
 		if (run.state !== 'completed') {
-			return `This run is ${run.state}. Only a completed run can be answered.`;
+			return `Run state: ${run.state.charAt(0).toUpperCase()}${run.state.slice(1)}. Only completed runs can be answered.`;
 		}
 		if (latest !== undefined && latest !== run.id) {
 			return latest === null
 				? 'The movie has no completed run to answer.'
-				: 'This is not the movie’s latest completed run. Feedback goes to that one.';
+				: 'Not the latest completed run.';
 		}
 		if (cards.length === 0) {
-			return 'No candidate was ranked in this run, so there is nothing to answer with.';
+			return 'No ranked posters.';
 		}
 		return null;
 	});
@@ -182,6 +183,8 @@
 		failure = null;
 		historyNote = null;
 		nextNote = null;
+		rerunBusy = false;
+		rerunError = null;
 		if (!Number.isInteger(id) || id < 1) {
 			runError = 'There is no such run.';
 			return;
@@ -189,6 +192,28 @@
 		void loadRun(id);
 		void loadEvents(id);
 	});
+
+	// ── Rerun this movie ─────────────────────────────────────────────────
+
+	let rerunBusy = $state(false);
+	let rerunError = $state<string | null>(null);
+
+	/** Queue a run of this movie (or find the one already queued or running) and go back to
+	 *  the review list, which leaves the movie out until its run finishes. */
+	async function rerunThis() {
+		if (!run) return;
+		rerunBusy = true;
+		rerunError = null;
+		const result = await call(
+			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: run.movie_id } } })
+		);
+		if (!result.ok) {
+			rerunBusy = false;
+			rerunError = result.message;
+			return;
+		}
+		await goto('/review');
+	}
 
 	// ── Answers ──────────────────────────────────────────────────────────
 
@@ -198,7 +223,6 @@
 		result: FeedbackResult;
 		status: number;
 		asked: string;
-		deployAsked: boolean;
 		undone: FeedbackResult | null;
 	} | null>(null);
 	let failure = $state<{ message: string; retry: Answer | null } | null>(null);
@@ -228,7 +252,6 @@
 				result: result.data,
 				status: result.status,
 				asked: next.action,
-				deployAsked: next.deploy ?? false,
 				undone: null
 			};
 			void loadEvents(runId);
@@ -263,13 +286,13 @@
 		previewId = candidateId;
 		if (used.answer.action === 'rank') {
 			const message = rankConfirmation(
-				'The poster you chose',
+				'the poster you chose',
 				used.answer.hated?.length ?? 0,
 				true
 			);
 			ask(used.answer, {
 				title: 'Use this poster with your ranking?',
-				message: used.moved ? `${message} It goes to the top of your saved order.` : message,
+				message: used.moved ? `${message} It moves to the top of your saved order.` : message,
 				label: 'Use this poster'
 			});
 			return;
@@ -288,7 +311,7 @@
 	function rejectAll() {
 		ask(rejectAnswer(cards, shown), {
 			title: 'Reject all?',
-			message: rejectConfirmation(cards.length),
+			message: rejectConfirmation(),
 			label: 'Reject all',
 			tone: 'bad'
 		});
@@ -358,7 +381,7 @@
 			toast(result.message, 'bad');
 			return;
 		}
-		historyNote = `Answer ${event.id} was undone. The poster in the folder was not put back.`;
+		historyNote = `Answer ${event.id} undone; the folder’s poster was not restored.`;
 		if (answer?.result.event.id === event.id) answer.undone = result.data;
 		void loadEvents(runId);
 		void refreshPendingReviews();
@@ -375,7 +398,7 @@
 		}
 		const next = nextRun(result.data.items, runId);
 		if (next) await goto(`/review/${next.run_id}`);
-		else nextNote = 'Nothing else is waiting for a review.';
+		else nextNote = 'No other runs to review.';
 	}
 </script>
 
@@ -383,7 +406,20 @@
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
 </svelte:head>
 
-<a class="back" href="/review">← Review</a>
+<div class="top">
+	<a class="back" href="/review">← Review</a>
+	{#if run}
+		<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
+			{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
+			Rerun this movie
+		</Button>
+	{/if}
+</div>
+{#if rerunError}
+	<div class="rerun-failed">
+		<Notice tone="bad" message="Rerun failed: {rerunError}" />
+	</div>
+{/if}
 
 {#if runError}
 	<Notice tone="bad" message={runError}>
@@ -404,12 +440,11 @@
 			{/if}
 		</h1>
 		<p class="run-meta" data-testid="review-run-meta">
-			Run {run.id} · {formatWhen(run.started_at)} · took {formatDuration(
-				run.started_at,
-				run.finished_at
-			)} · {runSummary(run)}{run.text_profile ? ` · Text profile: ${run.text_profile}` : ''} · {blindLabel(
-				run.blind
-			)} · {run.reviewed ? 'Reviewed' : 'Not reviewed'}
+			{runMeta(
+				run,
+				formatWhen(run.started_at),
+				run.finished_at ? formatDuration(run.started_at, run.finished_at) : null
+			)}
 		</p>
 	</section>
 
@@ -417,7 +452,7 @@
 		<div class="readonly">
 			<Notice message={readOnly} />
 			{#if latest && latest !== run.id}
-				<p class="note"><a href="/review/{latest}">Review the latest run ({latest})</a></p>
+				<p class="note"><a href="/review/{latest}">Latest run: {latest}</a></p>
 			{/if}
 		</div>
 	{/if}
@@ -434,7 +469,7 @@
 	</div>
 
 	{#if failure}
-		<Notice tone="bad" message="Your answer was not recorded. {failure.message}">
+		<Notice tone="bad" message="Answer not recorded: {failure.message}">
 			{#snippet action()}
 				{#if failure?.retry}
 					{@const retry = failure.retry}
@@ -449,7 +484,6 @@
 				result={answer.result}
 				status={answer.status}
 				asked={answer.asked}
-				deployAsked={answer.deployAsked}
 				movieId={run.movie_id}
 				undone={answer.undone}
 				{undoBusy}
@@ -490,7 +524,7 @@
 				{#if historyNote}
 					<p class="note" role="status">
 						{historyNote}
-						<a href="/movies/{run.movie_id}">Restore it from the movie’s poster history</a>.
+						<a href="/movies/{run.movie_id}">Restore from poster history</a>
 					</p>
 				{/if}
 				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
@@ -502,7 +536,7 @@
 				{#if cards.length > 0}
 					<CandidateGrid candidates={run.candidates} onSelect={(id) => preview(id)} />
 				{:else}
-					<p class="note">Nothing was ranked in this run.</p>
+					<p class="note">No ranked posters.</p>
 				{/if}
 			{:else}
 				<RankPanel
@@ -537,7 +571,7 @@
 				onSelect={(id, clicked) => preview(id, clicked)}
 			/>
 		{:else}
-			<Notice message="No poster was removed in this run." />
+			<Notice message="No rejected posters." />
 		{/if}
 	</div>
 {/if}
@@ -551,7 +585,7 @@
 				variant="good"
 				busy={sending !== null && sending !== 'reject'}
 				disabled={sending !== null || !answerable(previewed)}
-				title={answerable(previewed) ? undefined : 'Never downloaded: it cannot be chosen.'}
+				title={answerable(previewed) ? undefined : 'File not downloaded'}
 				onclick={() => useThis(chosenId)}
 				data-testid="use-poster">Use this poster</Button
 			>
@@ -559,7 +593,7 @@
 		{#if previewedCard && previewedCard.variants.length > 1}
 			{@const key = previewedCard.key}
 			<Button onclick={() => (opened = key)} data-testid="see-variants"
-				>See its {previewedCard.variants.length} variants</Button
+				>View variants ({previewedCard.variants.length})</Button
 			>
 		{/if}
 		<span class="end">
@@ -572,14 +606,9 @@
 		</span>
 	</div>
 	{#if rankingSaved}
-		<p class="note" data-testid="ranking-note">
-			Your saved ranking is sent with the poster you use.
-		</p>
+		<p class="note" data-testid="ranking-note">Saved ranking included.</p>
 	{:else if unsaved}
-		<p class="note" data-testid="ranking-note">
-			Your changed order is not saved, so it is not sent. Save it beside “Your order” to send it
-			with the poster you use.
-		</p>
+		<p class="note" data-testid="ranking-note">Order changes not saved; they will not be sent.</p>
 	{/if}
 {/snippet}
 
@@ -603,11 +632,24 @@
 />
 
 <style>
+	/* The page's first row: the way back, and the page's own action at its right. */
+	.top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 14px;
+		margin-bottom: 14px;
+	}
+	.top :global(.btn) {
+		flex: none;
+	}
 	.back {
 		display: inline-block;
-		margin-bottom: 14px;
 		color: var(--muted);
 		font-size: 13px;
+	}
+	.rerun-failed {
+		margin-bottom: 14px;
 	}
 	.head {
 		margin-bottom: 16px;

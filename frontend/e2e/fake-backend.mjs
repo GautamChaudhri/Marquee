@@ -254,6 +254,33 @@ function scoreParts(score) {
 	];
 }
 
+/** The same score in eleven parts, more than the eight a breakdown shows before "Show all".
+ *  Their values run against their contributions (Title colour did best and added little), so
+ *  a bar that follows its value and one that follows its contribution look different. */
+function manyScoreParts(score) {
+	const parts = [
+		['knn_sim', 0.3, 0.4],
+		['face_area', 0.2, 0.5],
+		['aesthetic', 0.14, 0.3],
+		['official_family', 0.1, 0.9],
+		['taste_typicality', 0.08, 0.6],
+		['dino_knn', 0.06, 0.7],
+		['text_residual', 0.045, 0.8],
+		['sharpness', 0.035, 0.2],
+		['title_colorfulness', 0.03, 1],
+		['quality_artifacts', 0.015, 0.9],
+		['residual', -0.005, null]
+	];
+	return [
+		...parts.map(([feature, share, value]) => ({
+			feature,
+			contribution: score * share,
+			value
+		})),
+		{ feature: 'lang_match', contribution: 0, value: 1 }
+	];
+}
+
 // ── Why a poster was removed: made-up sections and evidence, in the API's shape ──
 
 /** The sections the fake knows, in the API's order: key, heading, hint, and each reason
@@ -261,9 +288,9 @@ function scoreParts(score) {
 const SECTIONS = [
 	['duplicate', 'Duplicate', 'The same poster as another one of this run, which was kept.'],
 	['no_title', 'No title found', 'Text was read, but none of it matched the title.'],
-	['other_text', 'Too much other text', 'Text besides the title was read: credits, names.'],
+	['other_text', 'Excess text', 'Text besides the title was read: credits, names.'],
 	['quality_floor', 'Below the quality floor', 'Its quality score was under the floor.'],
-	['not_processed', 'Could not be processed', 'A download or a reading step failed.'],
+	['not_processed', 'Processing failed', 'A download or a reading step failed.'],
 	['other', 'Other', 'A reason this page does not know; the engine’s code is shown.']
 ];
 const REASONS = {
@@ -311,6 +338,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		sentence: null,
 		lines: [],
 		regions: [],
+		text_summary: [],
 		title_area: null,
 		drawable: !oldReader,
 		drawable_note: null,
@@ -326,7 +354,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		note: null,
 		polygon: null
 	};
-	const read = (text) => [{ label: 'Read', value: text }];
+	// A removed poster's lines are its reason's own values; what was read is in the regions.
 	let found;
 	if (candidate.group === 'ranked') {
 		found = {
@@ -334,18 +362,53 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 				candidate.rank === 1
 					? 'It passed every gate and is the run’s top pick.'
 					: `It passed every gate and ranked ${candidate.rank}.`,
-			lines: [{ label: 'Quality', value: '5.12 · Taste match 0.812' }],
+			lines: [],
 			regions: [title],
 			title_area: TITLE_AREA
 		};
+	} else if (candidate.id === 1701) {
+		// A long real-looking list: 18 pieces, some long, most counted against the poster.
+		const read = (text, kind, confidence, counted, note = null) => ({
+			text,
+			confidence,
+			kind,
+			counted,
+			note,
+			polygon: null
+		});
+		found = {
+			sentence: 'More text than the profile allows.',
+			regions: [
+				read('ZEPHYR QUILL', 'Title', 0.97, false),
+				read('a brass and copper tale from the makers of the night garden', 'Tagline', 0.91, true),
+				read('STARRING ADA MERIDIAN OTTO VANCE LIN BRAMBLE', 'Billing', 0.88, true),
+				read('BRASSWORKS PICTURES', 'Studio', 0.93, true),
+				read('directed by Imre Holt', 'Director', 0.86, true),
+				read('IN CINEMAS SPRING', 'Unclassified', 0.79, true),
+				read('PG-13', 'Rating', 0.95, true),
+				read('QUIL', 'Unclassified', 0.61, false, 'Duplicate title read (ignored)'),
+				read('music by Sorrel Pike', 'Billing', 0.74, true),
+				read('written by Imre Holt and Dana Coyle', 'Billing', 0.7, true),
+				read('produced by Halden Fry, Mira Toft, Joss Abernathy-Kettering', 'Billing', 0.66, true),
+				read('a', 'Unclassified', 0.52, false),
+				read('NIGHT GARDEN', 'Unclassified', 0.68, true),
+				read('www.zephyrquill-the-movie.example', 'Unclassified', 0.72, true),
+				read('IMAX', 'Unclassified', 0.9, true),
+				read('#ZephyrQuill', 'Unclassified', 0.77, true),
+				read('soundtrack available', 'Unclassified', 0.64, true),
+				read('Q', 'Unclassified', 0.55, false)
+			],
+			text_summary: [
+				{ label: 'Counted', value: '14' },
+				{ label: 'Allowed', value: '0' }
+			]
+		};
 	} else if (candidate.group === 'other_text') {
 		found = {
-			sentence: '2 pieces of text besides the title count against it; this run allows 0.',
-			lines: [
-				{ label: 'Counted against it', value: '2' },
-				{ label: 'Allowed', value: '0' },
-				...read('zephyr quill a brass and copper tale studio mark'),
-				{ label: 'Quality', value: '4.90 · Taste match 0.640' }
+			sentence: 'More text than the profile allows.',
+			text_summary: [
+				{ label: 'Counted', value: '2' },
+				{ label: 'Allowed', value: '0' }
 			],
 			regions: [
 				title,
@@ -368,9 +431,9 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 				{
 					text: 'QUIL',
 					confidence: 0.61,
-					kind: 'Other text',
+					kind: 'Unclassified',
 					counted: false,
-					note: 'A second read of the title, set aside',
+					note: 'Duplicate title read (ignored)',
 					polygon: BOX(250, 575, 150, 60)
 				}
 			],
@@ -378,23 +441,22 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		};
 	} else if (candidate.group === 'quality_floor') {
 		found = {
-			sentence:
-				'Its quality score is 3.88, under this run’s floor of 4.5, and its taste match was not close enough to let it through.',
+			sentence: 'Quality score below the floor; taste match too low to pass it.',
 			lines: [
-				{ label: 'Quality floor', value: '4.5' },
-				{ label: 'Quality', value: '3.88 · Taste match 0.540' }
+				{ label: 'Quality score', value: '3.88' },
+				{ label: 'Quality floor', value: '4.5' }
 			],
-			missing: ['The taste match that lets a poster through under the floor']
+			missing: ['Taste rescue threshold']
 		};
 	} else if (candidate.group === 'no_title') {
 		found = {
-			sentence: 'Text was read on it, but none of it matched the movie’s title.',
-			lines: [{ label: 'Title it looked for', value: lookedFor }, ...read('copper')],
+			sentence: 'Text was detected, but none matched the title.',
+			lines: [{ label: 'Expected title', value: lookedFor }],
 			regions: [
 				{
 					text: 'copper',
 					confidence: 0.9,
-					kind: 'Other text',
+					kind: 'Unclassified',
 					counted: null,
 					note: null,
 					polygon: BOX(100, 100, 120, 30)
@@ -403,18 +465,18 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		};
 	} else if (candidate.group === 'duplicate') {
 		found = {
-			sentence: 'It is byte for byte the same file as another poster of this run, which was kept.',
+			sentence: 'Identical file to another poster, which was kept.',
 			lines: [{ label: 'Same as', value: 'r12-1201.jpg' }],
 			same_as: 1201
 		};
 	} else if (candidate.group === 'not_processed') {
 		found = {
-			sentence: 'The download from TMDB failed.',
+			sentence: 'Download failed.',
 			lines: [{ label: 'Error', value: 'made-up timeout' }]
 		};
 	} else {
 		found = {
-			sentence: 'The engine removed it for a reason this page does not know.',
+			sentence: 'Unknown reason.',
 			lines: [{ label: 'Engine’s code', value: candidate.reason }]
 		};
 	}
@@ -422,15 +484,14 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 	if (oldReader) {
 		evidence.regions = evidence.regions.map((r) => ({ ...r, polygon: null }));
 		if (evidence.title_area || found.regions?.some((r) => r.polygon))
-			evidence.drawable_note =
-				'This run was made by the older reader, which turned some posters before reading them, so where it read each piece of text cannot be shown on the picture.';
+			evidence.drawable_note = 'Older reader: text positions unavailable.';
 		evidence.title_area = null;
 	}
 	return evidence;
 }
 
 /** `large`: the run kept a large copy of it; `parts`: its archive still says what its score
- *  is made of; `reason`: why a candidate with no rank was removed. */
+ *  is made of (`'many'`: in eleven parts); `reason`: why a candidate with no rank was removed. */
 function candidateRow(
 	runId,
 	id,
@@ -453,7 +514,12 @@ function candidateRow(
 		is_pick: pick,
 		image_url: sha ? `/api/runs/${runId}/candidates/${id}/image` : null,
 		large_image_url: sha && large ? `/api/runs/${runId}/candidates/${id}/image/large` : null,
-		score_parts: score !== null && parts ? scoreParts(score) : null,
+		score_parts:
+			score === null || !parts
+				? null
+				: parts === 'many'
+					? manyScoreParts(score)
+					: scoreParts(score),
 		group,
 		reason: short
 	};
@@ -490,7 +556,7 @@ function runRow(id, movieId, state, candidates, extra = {}) {
 }
 
 /** Run 12 (Film 05) has six designs: three stacks of two, one never downloaded, and two
- *  alone. It kept a large copy of both variants of its first design and of no other, and
+ *  alone. Its rank 4 (1204, design 3) has eleven score parts, the others five. It kept a large copy of both variants of its first design and of no other, and
  *  its last design has no score breakdown. Run 13 (Film 06) has three, and the deploy policy wrote its pick. Run 10 is Film
  *  05's older run, 16 is still running, and 17 ranked nothing. */
 function reviewRuns() {
@@ -500,7 +566,7 @@ function reviewRuns() {
 			candidateRow(12, 1201, 1, '1A', { pick: true, large: true }),
 			candidateRow(12, 1202, 2, '2A'),
 			candidateRow(12, 1203, 3, '1B', { large: true }),
-			candidateRow(12, 1204, 4, '3A'),
+			candidateRow(12, 1204, 4, '3A', { parts: 'many' }),
 			candidateRow(12, 1205, 5, '2B'),
 			candidateRow(12, 1206, 6, '4A', { sha: false }),
 			candidateRow(12, 1207, 7, '5A'),
@@ -867,8 +933,31 @@ function designsOf(run) {
 	return new Set(keys).size;
 }
 
+/** Movies with a run of the product loop queued or running: the review list leaves them out
+ *  until the run finishes. */
+function moviesBeingRun() {
+	return new Set(
+		state.jobs
+			.filter((j) => j.kind === 'poster_run' && ['queued', 'running'].includes(j.state))
+			.map((j) => j.payload.movie_id)
+	);
+}
+
+/** How many movies are being run again: being run, with a completed run of the product loop
+ *  already. A movie on its first run is not counted. */
+function beingRunAgain() {
+	return [...moviesBeingRun()].filter((movieId) =>
+		Object.values(state.runs).some(
+			(r) => r.movie_id === movieId && r.state === 'completed' && !r.masked
+		)
+	).length;
+}
+
 function pendingReviews() {
-	const movieIds = [...new Set(Object.values(state.runs).map((r) => r.movie_id))];
+	const away = moviesBeingRun();
+	const movieIds = [...new Set(Object.values(state.runs).map((r) => r.movie_id))].filter(
+		(movieId) => !away.has(movieId)
+	);
 	return movieIds
 		.map((movieId) => latestCompleted(movieId))
 		.filter((runId) => runId !== null && !standing(runId))
@@ -1449,6 +1538,16 @@ setInterval(() => {
 			}
 		}
 	}
+	// A batch of runs finishes with its last child.
+	for (const parent of state.jobs) {
+		if (parent.kind !== 'batch' || parent.auto || parent.state !== 'running') continue;
+		const children = state.jobs.filter((j) => j.parent_id === parent.id);
+		if (children.length === 0 || children.some((j) => ['queued', 'running'].includes(j.state)))
+			continue;
+		const now = new Date().toISOString();
+		Object.assign(parent, { state: 'succeeded', finished_at: now, updated_at: now, result: {} });
+		addEvent(state, parent.id, 'succeeded');
+	}
 }, 700);
 
 // The `auto` flag is the fake's own; the API has no such field. `subject` is the movie the
@@ -1583,7 +1682,37 @@ function route(req, res, url) {
 		return send(res, 200, page(items, query));
 	}
 	if (path === '/api/review' && method === 'GET')
-		return send(res, 200, { items: pendingReviews() });
+		return send(res, 200, { items: pendingReviews(), being_run: beingRunAgain() });
+	// A batch of runs for the movies named: one parent, and a child for each movie that has no
+	// run queued or running already. The parent finishes with its last child.
+	if (path === '/api/runs/batch' && method === 'POST') {
+		const wanted = [...new Set(req.body?.movie_ids ?? [])];
+		if (wanted.length === 0) return send(res, 422, { detail: 'give either scope or movie_ids' });
+		const unknown = wanted.filter((id) => !state.movies.some((movie) => movie.id === id));
+		if (unknown.length > 0)
+			return send(res, 422, {
+				detail: `these movies are unknown or cannot be run: [${unknown.join(', ')}]`
+			});
+		const busy = moviesBeingRun();
+		const parent = addJob(
+			state,
+			'batch',
+			{ movies: wanted.length },
+			{ state: 'running', auto: false }
+		);
+		const children = wanted
+			.filter((movieId) => !busy.has(movieId))
+			.map((movieId) => {
+				const child = addJob(state, 'poster_run', { movie_id: movieId });
+				child.parent_id = parent.id;
+				return child;
+			});
+		return send(res, 202, {
+			batch: publicJob(parent),
+			movies: wanted.length,
+			queued: children.length
+		});
+	}
 	if ((m = path.match(/^\/api\/runs\/(\d+)\/feedback$/))) {
 		const run = state.runs[Number(m[1])];
 		if (!run) return send(res, 404, { detail: 'run not found' });

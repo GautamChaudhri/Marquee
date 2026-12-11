@@ -76,7 +76,7 @@
 	const locked = $derived(disabled || saved);
 	const changed = $derived(differsFromEngine(ranking, cards));
 	const SAVE_TIP =
-		'Your order and the designs you hated stay on this page and are sent with the poster you use, which goes to the top of your order if it is not there already. Marquee learns from the poster you use as one you like, and from the hated designs ranked 10 or better as ones you do not want (at most 8 for a movie). Your whole order is recorded with the answer. Nothing is sent until you use a poster.';
+		'Your order and hated designs are sent with the poster you use, which moves to the top. Marquee learns the used poster as liked and hated designs ranked 1–10 as disliked (8 per movie at most). Nothing is sent until you use a poster.';
 
 	type Item = { id: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 	const FLIP_MS = 150;
@@ -163,7 +163,7 @@
 	<p class="line" role="status" data-testid="ranking-line">{line}</p>
 
 	<div class="order-head">
-		<h3 id="order-heading">Your order <span class="hint">best first</span></h3>
+		<h3 id="order-heading">Your order</h3>
 		{#if saved}
 			<span class="saved" role="status" data-testid="ranking-saved">Ranking saved</span>
 			<Button onclick={onEdit} {disabled}>Edit</Button>
@@ -210,10 +210,10 @@
 		{/each}
 	</div>
 	{#if orderItems.length === 0}
-		<p class="empty">Every design is in the hate pile. Bring one back to save a ranking.</p>
+		<p class="empty">All designs hated. Bring one back to save a ranking.</p>
 	{/if}
 
-	<h3 id="hate-heading">Hate pile <span class="hint">designs you do not want</span></h3>
+	<h3 id="hate-heading">Hate pile</h3>
 	<div
 		class="zone hated"
 		aria-labelledby="hate-heading"
@@ -247,9 +247,6 @@
 			</div>
 		{/each}
 	</div>
-	{#if hatedItems.length === 0}
-		<p class="empty">Nothing hated. Press Hate on a design, or drag it here.</p>
-	{/if}
 </div>
 
 {#if openedCard}
@@ -307,6 +304,11 @@
 		font-size: 13px;
 		color: var(--muted);
 	}
+	/* Empty while the order is the engine's: out of the flow (no gap for it), but still on the
+	 * page, so the first change is announced. */
+	.line:empty {
+		position: absolute;
+	}
 	h3 {
 		margin: 8px 0 0;
 		font-size: 14px;
@@ -325,12 +327,6 @@
 		color: var(--good);
 		font-size: 12.5px;
 		font-weight: 600;
-	}
-	.hint {
-		margin-left: 6px;
-		font-weight: 400;
-		font-size: 12px;
-		color: var(--faint);
 	}
 	.zone {
 		display: grid;

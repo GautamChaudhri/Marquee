@@ -1,12 +1,20 @@
 <script lang="ts">
-	import { breakdown, FAMILIES, signed, type ScorePart } from './score';
+	import { breakdown, FAMILIES, SHORT_LIST, shownRows, signed, type ScorePart } from './score';
 
-	/** Every part of one poster's score by name: how well it did on the part (the bar) and
-	 *  what the part added to the score (the number). */
+	/** One poster's score part by part, the largest first: what each part added (the number)
+	 *  and a bar as long as that against the largest part. The largest eight show until
+	 *  "Show all" opens the rest. */
 	let { parts }: { parts: readonly ScorePart[] | null | undefined } = $props();
+	const uid = $props.id();
 
 	const rows = $derived(breakdown(parts));
 	const families = $derived(FAMILIES.filter((f) => rows.some((row) => row.family === f.key)));
+	/** Closed again whenever the parts change: another poster previewed, another variant shown. */
+	let open = $derived.by(() => {
+		void parts;
+		return false;
+	});
+	const shown = $derived(shownRows(rows, open));
 </script>
 
 {#if rows.length === 0}
@@ -19,28 +27,42 @@
 			<li title={family.about}><span class="swatch {family.key}"></span>{family.label}</li>
 		{/each}
 	</ul>
-	<table class="rows" data-testid="score-breakdown">
+	<table class="rows" id="{uid}-rows" data-testid="score-breakdown">
 		<thead class="sr-only">
-			<tr><th>Part</th><th>How it did</th><th>Added to the score</th></tr>
+			<tr><th>Part</th><th>Against the largest part</th><th>Added to the score</th></tr>
 		</thead>
 		<tbody>
-			{#each rows as row (row.feature)}
+			{#each shown as row (row.feature)}
 				<tr>
 					<th scope="row">{row.label}</th>
 					<td class="track">
-						{#if row.value !== null}
-							<span class="meter" title="{Math.round(row.value * 100)} of 100">
-								<span class="fill {row.family}" style:width="{(row.value * 100).toFixed(1)}%"
+						<span class="meter" aria-hidden="true" data-testid="score-track">
+							{#if row.width > 0}
+								<span
+									class="fill {row.family}"
+									style:width="{(row.width * 100).toFixed(1)}%"
+									data-testid="score-fill"
 								></span>
-							</span>
-							<span class="sr-only">{Math.round(row.value * 100)} of 100</span>
-						{/if}
+							{/if}
+						</span>
 					</td>
 					<td class="amount" class:minus={row.contribution < 0}>{signed(row.contribution)}</td>
 				</tr>
 			{/each}
 		</tbody>
 	</table>
+	{#if rows.length > SHORT_LIST}
+		<button
+			type="button"
+			class="more"
+			aria-expanded={open}
+			aria-controls="{uid}-rows"
+			data-testid="score-breakdown-more"
+			onclick={() => (open = !open)}
+		>
+			{open ? 'Show fewer' : `Show all ${rows.length}`}
+		</button>
+	{/if}
 {/if}
 
 <style>
@@ -109,6 +131,19 @@
 	}
 	.amount.minus {
 		color: var(--bad);
+	}
+	/* A small text button under the list, not a second action beside the page's own. */
+	.more {
+		align-self: flex-start;
+		margin: 2px 0 0;
+		padding: 2px 0;
+		border: 0;
+		background: none;
+		color: var(--gold-copy);
+		font-size: 12px;
+	}
+	.more:hover {
+		text-decoration: underline;
 	}
 	.taste {
 		background: var(--gold);

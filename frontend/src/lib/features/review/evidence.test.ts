@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CandidateEvidence } from '#lib/api/types.ts';
-import { boxesOf } from './evidence';
+import { boxesOf, KIND_LABELS, kindsInUse } from './evidence';
 
 const box = [
 	[1, 2],
@@ -13,16 +13,24 @@ function evidence(values: Partial<CandidateEvidence> = {}): CandidateEvidence {
 	return {
 		candidate_id: 1,
 		group: 'other_text',
-		heading: 'Too much other text',
+		heading: 'Excess text',
 		reason: 'Other text',
 		sentence: 'Made up.',
 		lines: [],
 		regions: [
 			{ text: 'A', confidence: 0.9, kind: 'Title', counted: false, note: null, polygon: box },
 			{ text: 'B', confidence: 0.9, kind: 'Billing', counted: true, note: null, polygon: box },
-			{ text: 'C', confidence: 0.9, kind: 'Other text', counted: false, note: null, polygon: box },
+			{
+				text: 'C',
+				confidence: 0.9,
+				kind: 'Unclassified',
+				counted: false,
+				note: null,
+				polygon: box
+			},
 			{ text: 'D', confidence: 0.9, kind: 'Tagline', counted: null, note: null, polygon: null }
 		],
+		text_summary: [],
 		title_area: box,
 		drawable: true,
 		drawable_note: null,
@@ -56,5 +64,21 @@ describe('the boxes drawn over a poster', () => {
 	it('are none for an older reader’s run or a poster whose file is gone', () => {
 		expect(boxesOf(evidence({ drawable: false }))).toEqual([]);
 		expect(boxesOf(evidence({ frame: null }))).toEqual([]);
+	});
+});
+
+describe('the legend under Detected text', () => {
+	it('names the kinds of swatch the list uses, in a fixed order', () => {
+		const regions = evidence().regions;
+		expect(kindsInUse(regions)).toEqual(['title', 'counted', 'uncounted', 'text']);
+		expect(kindsInUse(regions).map((kind) => KIND_LABELS[kind])).toEqual([
+			'Title',
+			'Counted',
+			'Not counted',
+			'Other text'
+		]);
+		// One kind only: the page shows no legend for it.
+		expect(kindsInUse([regions[0]!])).toEqual(['title']);
+		expect(kindsInUse([])).toEqual([]);
 	});
 });

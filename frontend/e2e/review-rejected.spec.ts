@@ -3,8 +3,8 @@ import { expect, test } from './fixtures';
 import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
 
 // Run 12 (Film 05, with a poster in its folder) ranked nine and removed eight, in six
-// sections: Duplicate 1215; No title found 1214; Too much other text 1210, 1211; Below the
-// quality floor 1212, 1213; Could not be processed 1216 (never downloaded); Other 1217.
+// sections: Duplicate 1215; No title found 1214; Excess text 1210, 1211; Below the quality
+// floor 1212, 1213; Processing failed 1216 (never downloaded); Other 1217.
 // Run 17 (Film 08) ranked nothing and removed 1701 for other text.
 const RUN12_SHOWN = [1201, 1202, 1204, 1206, 1207, 1209];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -30,6 +30,40 @@ async function noSidewaysScroll(page: Page) {
 	expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
 }
 
+/** The rejected preview's first line is the badge alone; the sentence starts under it.
+ *  Measured in one go: on a narrow screen the preview may still be scrolling into view. */
+async function sentenceUnderBadge(page: Page) {
+	const at = await preview(page)
+		.getByTestId('evidence')
+		.evaluate((block) => {
+			const tag = block.querySelector('[data-testid="evidence-tag"]')!;
+			const sentence = block.querySelector('[data-testid="evidence-sentence"]')!;
+			return {
+				line: tag.parentElement!.textContent!.trim(),
+				badge: tag.textContent!.trim(),
+				tagBottom: tag.getBoundingClientRect().bottom,
+				sentenceTop: sentence.getBoundingClientRect().top,
+				tagLeft: tag.getBoundingClientRect().left,
+				sentenceLeft: sentence.getBoundingClientRect().left
+			};
+		});
+	expect(at.line).toBe(at.badge);
+	expect(at.sentenceTop).toBeGreaterThanOrEqual(at.tagBottom - 1);
+	expect(Math.abs(at.sentenceLeft - at.tagLeft)).toBeLessThanOrEqual(1);
+}
+
+/** The Detected text rows' left edges, in reading order. */
+async function columnsOf(page: Page): Promise<{ x: number; y: number }[]> {
+	return preview(page)
+		.getByTestId('evidence-regions')
+		.evaluate((list) =>
+			[...list.querySelectorAll('li')].map((li) => {
+				const rect = li.getBoundingClientRect();
+				return { x: Math.round(rect.left), y: Math.round(rect.top) };
+			})
+		);
+}
+
 test('opening a run previews its top pick beside the poster in the folder', async ({ page }) => {
 	await page.goto('/review/12');
 	const box = preview(page);
@@ -41,23 +75,35 @@ test('opening a run previews its top pick beside the poster in the folder', asyn
 	await expect(box.getByTestId('preview-deployed')).toContainText('Deployed');
 	// A ranked poster shows its score, large, its bar and parts, then what was read and one
 	// line of what was measured: no tag and no sentence.
-	await expect(box.getByTestId('preview-score')).toContainText('0.930');
+	await expect(box.getByTestId('preview-score')).toContainText('Score: 0.930');
 	await expect(box.getByTestId('preview-score').getByTestId('score-bar')).toBeVisible();
 	await expect(box.getByTestId('preview-score').getByTestId('score-breakdown')).toBeVisible();
 	await expect(box.getByTestId('evidence-tag')).toHaveCount(0);
 	await expect(box.getByTestId('evidence-sentence')).toHaveCount(0);
-	await expect(box.getByTestId('evidence-lines')).toHaveText('Quality 5.12 · Taste match 0.812');
+	// The score's parts already say how it did: no line of measurements under them.
+	await expect(box.getByTestId('evidence-lines')).toHaveCount(0);
+	await expect(box.getByText('Detected text', { exact: true })).toBeVisible();
+	// Only the title was read: one kind of swatch, no legend.
+	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
 	await expect(box.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
 	// The run's text profile is in the header, once for the run, not beside each poster.
 	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title Only');
 	await expect(box).not.toContainText('Text profile');
+	// The header line names what is true only: its run time, and Blind (run 12 is blind and
+	// not reviewed). The counts are the tabs'.
+	await expect(page.getByTestId('review-run-meta')).toHaveText(
+		/^Run 12 · .+ · Run time: 20 s · Text profile: Title Only · Blind$/
+	);
 	// The header no longer carries the folder's poster: the preview does.
 	await expect(page.getByTestId('review-poster-origin')).toHaveCount(0);
 	// Ranked is the tab open, with its count; the answers are there as before.
 	await expect(page.getByRole('tab', { name: /Ranked/ })).toHaveAttribute('aria-selected', 'true');
-	await expect(page.getByRole('tab', { name: /Ranked/ })).toContainText('9');
+	// Ranked counts designs, one per card: nine posters in six designs.
+	await expect(page.getByRole('tab', { name: /Ranked/ })).toHaveText(/^Ranked\s*6$/);
+	await expect(page.getByTestId('order-list').getByTestId('review-card')).toHaveCount(6);
 	await expect(page.getByRole('tab', { name: /Rejected/ })).toContainText('8');
 	await expect(box.getByRole('button', { name: 'Use this poster' })).toBeVisible();
+	await expect(box.getByTestId('see-variants')).toHaveText('View variants (2)');
 	await expect(page.getByTestId('rejected-panel')).toBeHidden();
 });
 
@@ -71,12 +117,13 @@ test('the Rejected tab lists a section per reason, and the tab is kept in the ad
 	await expect(sections.locator('h3')).toHaveText([
 		/Duplicate\s*1/,
 		/No title found\s*1/,
-		/Too much other text\s*2/,
+		/Excess text\s*2/,
 		/Below the quality floor\s*2/,
-		/Could not be processed\s*1/,
+		/Processing failed\s*1/,
 		/Other\s*1/
 	]);
-	await expect(sections.first()).toContainText('The same poster as another one of this run');
+	// The heading and its count; no sentence under it.
+	await expect(sections.first()).not.toContainText('The same poster as another one of this run');
 	// A reason the page does not know keeps its code, so nothing is hidden.
 	await expect(sections.last()).toContainText('brand_new_gate');
 	// Every poster loads lazily, and the one never downloaded says so.
@@ -109,28 +156,55 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 		'src',
 		'/api/runs/12/candidates/1211/image'
 	);
-	await expect(box.getByTestId('evidence-tag')).toHaveText('Other text');
+	// One badge, the section's name as the Rejected tab heads it, alone on its line; the
+	// sentence under it.
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Excess text');
 	await expect(box.getByTestId('evidence-sentence')).toHaveText(
-		'2 pieces of text besides the title count against it; this run allows 0.'
+		'More text than the profile allows.'
 	);
-	await expect(box.getByTestId('evidence-lines')).toContainText('Counted against it 2');
-	await expect(box.getByTestId('evidence-regions').locator('li')).toHaveCount(4);
-	await expect(box.getByTestId('evidence-regions')).toContainText('Counted against it');
+	await sentenceUnderBadge(page);
+	// No lines above: the counts sum up the detected text, in one row under it.
+	await expect(box.getByTestId('evidence-lines')).toHaveCount(0);
+	await expect(box.getByTestId('evidence-summary').locator('.item')).toHaveText([
+		'Counted: 2',
+		'Allowed: 0'
+	]);
+	// Each row's swatch says what it is, and a legend under the heading names the kinds in use;
+	// no row repeats it in words.
+	const rows = box.getByTestId('evidence-regions').locator('li');
+	await expect(rows).toHaveCount(4);
+	await expect(rows.nth(0)).toHaveAttribute('data-kind', 'title');
+	await expect(box.getByTestId('evidence-regions').locator('li[data-kind="counted"]')).toHaveCount(
+		2
+	);
+	await expect(rows.nth(3)).toHaveAttribute('data-kind', 'uncounted');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Not counted');
+	await expect(box.getByTestId('evidence-legend').locator('li')).toHaveText([
+		'Title',
+		'Counted',
+		'Not counted'
+	]);
+	await expect(rows.nth(1).getByRole('img')).toHaveAccessibleName('Counted');
+	// The kind word and the reader's confidence stay on each row; a row's own note stays.
+	await expect(rows.nth(1)).toContainText('“a brass and copper tale” Tagline 93%');
+	await expect(rows.nth(3)).toContainText('Duplicate title read (ignored)');
+	// Two columns at this width, filled down the first and then the second.
+	const at = await columnsOf(page);
+	expect(at[1]!.x).toBe(at[0]!.x);
+	expect(at[1]!.y).toBeGreaterThan(at[0]!.y);
+	expect(at[2]!.x).toBeGreaterThan(at[0]!.x);
+	expect(at[3]!.x).toBe(at[2]!.x);
 	await expect(grid(page, 1211)).toHaveAttribute('aria-pressed', 'true');
-	await expect(grid(page, 1211)).toHaveAccessibleName(
-		'Too much other text, poster 2 of 2: Other text'
-	);
+	await expect(grid(page, 1211)).toHaveAccessibleName('Excess text, poster 2 of 2: Other text');
 	// The boxes: the title's area, two pieces that counted, one that did not.
 	const boxes = box.getByTestId('reader-boxes');
 	await expect(boxes).toHaveAttribute('aria-hidden', 'true');
 	await expect(boxes.locator('polygon[data-kind="title"]')).toHaveCount(1);
 	await expect(boxes.locator('polygon[data-kind="counted"]')).toHaveCount(2);
 	await expect(boxes.locator('polygon[data-kind="uncounted"]')).toHaveCount(1);
-	// No legend: the swatch beside each piece of text is the key.
-	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
-	await expect(box.getByTestId('evidence-lines')).toContainText('Quality 4.90 · Taste match 0.640');
 	// The switch hides the boxes and shows them again.
-	const boxesSwitch = box.getByRole('switch', { name: 'Show text boxes on the poster' });
+	const boxesSwitch = box.getByRole('switch', { name: 'Show text boxes' });
 	await expect(boxesSwitch).toHaveAttribute('aria-checked', 'true');
 	await boxesSwitch.click();
 	await expect(boxesSwitch).toHaveAttribute('aria-checked', 'false');
@@ -142,36 +216,53 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(box.getByTestId('preview-announce')).toHaveText('Previewing · Rejected: Other text');
 
 	await grid(page, 1212).click();
-	await expect(box.getByTestId('evidence-tag')).toHaveText('Low quality score');
-	await expect(box.getByTestId('evidence-sentence')).toContainText(
-		'Its quality score is 3.88, under this run’s floor of 4.5'
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Below the quality floor');
+	// The sentence says what happened; its numbers are lines of their own, said once.
+	await expect(box.getByTestId('evidence-sentence')).toHaveText(
+		'Quality score below the floor; taste match too low to pass it.'
 	);
-	await expect(box.getByTestId('evidence-missing')).toContainText(
-		'The taste match that lets a poster through under the floor'
-	);
+	await expect(box.getByTestId('evidence-lines').locator('dt')).toHaveText([
+		'Quality score',
+		'Quality floor'
+	]);
+	await expect(box.getByTestId('evidence-lines').locator('dd')).toHaveText(['3.88', '4.5']);
+	await expect(box.getByTestId('evidence-missing')).toContainText('Taste rescue threshold');
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
 
 	// Outside the other-text section no piece says whether it counted: drawn plain, keyed
-	// plain, and never "Did not count".
+	// plain, and never "Not counted".
 	await grid(page, 1214).click();
-	await expect(box.getByTestId('evidence-tag')).toHaveText('Title not read');
-	// It names the title the run was looking for.
-	await expect(box.getByTestId('evidence-lines')).toContainText('Title it looked for Film 05');
+	await expect(box.getByTestId('evidence-tag')).toHaveText('No title found');
+	// The badge, the title it was looking for, then the text it detected.
+	await expect(box.getByTestId('evidence-lines')).toHaveText('Expected title Film 05');
 	await expect(box.getByTestId('evidence-regions')).toContainText('copper');
-	await expect(box.getByTestId('evidence-regions')).not.toContainText('Did not count');
-	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted against it');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Not counted');
+	await expect(box.getByTestId('evidence-regions')).not.toContainText('Counted');
+	await expect(box.getByTestId('evidence-regions').locator('li')).toHaveAttribute(
+		'data-kind',
+		'text'
+	);
 	await expect(box.getByTestId('reader-boxes').locator('polygon[data-kind="text"]')).toHaveCount(1);
+	// One kind of swatch only: no legend.
 	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
+	await expect(box.getByTestId('evidence-summary')).toHaveCount(0);
 
-	// A duplicate can show the poster that was kept.
+	// A duplicate: the sentence says which kind (the same file), and it can show the poster kept.
 	await grid(page, 1215).click();
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Duplicate');
+	await expect(box.getByTestId('evidence-sentence')).toHaveText(
+		'Identical file to another poster, which was kept.'
+	);
+	// The card keeps the case's own tag.
+	await expect(grid(page, 1215)).toHaveAccessibleName(/: Same file$/);
 	await box.getByRole('button', { name: 'Show the poster kept' }).click();
 	await expect(box.getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 
 	// A poster never downloaded has no picture to show.
 	await grid(page, 1216).click();
-	await expect(box.getByTestId('preview-no-file')).toContainText('Never downloaded');
-	await expect(box.getByTestId('evidence-sentence')).toHaveText('The download from TMDB failed.');
+	await expect(box.getByTestId('preview-no-file')).toContainText('File not downloaded');
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Processing failed');
+	await expect(box.getByTestId('evidence-sentence')).toHaveText('Download failed.');
 });
 
 test('the arrow keys move through the rejected posters in reading order', async ({ page }) => {
@@ -180,14 +271,17 @@ test('the arrow keys move through the rejected posters in reading order', async 
 	await page.keyboard.press('ArrowRight');
 	await expect(grid(page, 1214)).toBeFocused();
 	await expect(grid(page, 1214)).toHaveAttribute('aria-pressed', 'true');
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Title not read');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('No title found');
 	await page.keyboard.press('ArrowDown');
 	await expect(grid(page, 1210)).toBeFocused();
 	await page.keyboard.press('ArrowLeft');
 	await expect(grid(page, 1214)).toBeFocused();
 	await page.keyboard.press('End');
 	await expect(grid(page, 1217)).toBeFocused();
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('brand_new_gate');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other');
+	await expect(preview(page).getByTestId('evidence-lines')).toHaveText(
+		'Engine’s code brand_new_gate'
+	);
 	await page.keyboard.press('Home');
 	await expect(grid(page, 1215)).toBeFocused();
 	// The tabs are real tabs too.
@@ -202,11 +296,11 @@ test('one poster’s evidence failing leaves the grid usable', async ({ page }) 
 	await expect(preview(page).getByTestId('preview-score')).toContainText('0.930');
 	await failNext('/api/runs/12/candidates/1213/evidence', 500, 'GET');
 	await grid(page, 1213).click();
-	await expect(preview(page).getByRole('alert')).toContainText('could not be loaded');
+	await expect(preview(page).getByRole('alert')).toContainText('Evidence failed to load');
 	await grid(page, 1210).click();
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other text');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Excess text');
 	await grid(page, 1213).click();
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Low quality score');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Below the quality floor');
 });
 
 test('a movie with no poster in its folder shows the previewed poster alone', async ({ page }) => {
@@ -222,13 +316,13 @@ test('a run that ranked nothing opens on Rejected, previewing its first removed 
 	page
 }) => {
 	await page.goto('/review/17');
-	await expect(page.getByText('No candidate was ranked in this run')).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'No ranked posters.' })).toBeVisible();
 	await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveAttribute(
 		'aria-selected',
 		'true'
 	);
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rejected');
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other text');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Excess text');
 	await expect(grid(page, 1701)).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -243,9 +337,10 @@ test('the design popup shows the evidence, and Use this poster sends the shown v
 		.click();
 	const dialog = page.getByTestId('design-dialog');
 	const why = dialog.getByTestId('design-evidence');
-	// What the reader read on the variant shown, and its one measured line.
+	// What the reader read on the variant shown, under its name.
+	await expect(why.getByText('Detected text', { exact: true })).toBeVisible();
 	await expect(why.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
-	await expect(why.getByTestId('evidence-lines')).toHaveText('Quality 5.12 · Taste match 0.812');
+	await expect(why.getByTestId('evidence-lines')).toHaveCount(0);
 	const second = page.waitForResponse((r) =>
 		r.url().endsWith('/api/runs/12/candidates/1205/evidence')
 	);
@@ -258,7 +353,7 @@ test('the design popup shows the evidence, and Use this poster sends the shown v
 		.getByRole('dialog', { name: 'Replace your own poster?' })
 		.getByRole('button', { name: 'Use this poster' })
 		.click();
-	await expect(page.getByTestId('answer-result')).toContainText('Chose r12-1202.jpg');
+	await expect(page.getByTestId('answer-result')).toContainText('chose r12-1202.jpg');
 	const bodies = await receivedBodies('/api/runs/12/feedback');
 	expect(bodies[bodies.length - 1]).toEqual({
 		action: 'override',
@@ -289,7 +384,7 @@ test('Select in the popup puts the variant in the preview and records nothing', 
 		'data-candidate',
 		'1205'
 	);
-	// Its card shows that variant and is marked; "See its 2 variants" opens the popup again.
+	// Its card shows that variant and is marked; "View variants (2)" opens the popup again.
 	const card = page.getByTestId('order-list').locator('[data-key="s2"]');
 	await expect(card).toHaveAttribute('data-candidate', '1205');
 	await expect(card).toHaveAttribute('aria-current', 'true');
@@ -308,19 +403,19 @@ test('a changed order that is not saved is not sent, and the preview says so', a
 		.getByRole('button', { name: /^Move .* up$/ })
 		.click();
 	await expect(preview(page).getByTestId('ranking-note')).toHaveText(
-		'Your changed order is not saved, so it is not sent. Save it beside “Your order” to send it with the poster you use.'
+		'Order changes not saved; they will not be sent.'
 	);
 	// The "i" says what saving does, on hover and on focus.
 	const tip = page.getByTestId('save-ranking-tip');
 	await tip.getByRole('button', { name: 'About saving a ranking' }).focus();
 	await expect(tip.getByRole('tooltip')).toBeVisible();
-	await expect(tip.getByRole('tooltip')).toContainText('goes to the top of your order');
+	await expect(tip.getByRole('tooltip')).toContainText('moves to the top');
 	await preview(page).getByTestId('use-poster').click();
 	await page
 		.getByRole('dialog', { name: 'Replace your own poster?' })
 		.getByRole('button', { name: 'Use this poster' })
 		.click();
-	await expect(page.getByTestId('answer-result')).toContainText('Kept the top pick');
+	await expect(page.getByTestId('answer-result')).toContainText('kept the top pick');
 	const bodies = await receivedBodies('/api/runs/12/feedback');
 	expect(bodies[bodies.length - 1]).toEqual({
 		action: 'approval',
@@ -346,7 +441,7 @@ test('a saved ranking goes with the chosen poster, which is moved to the top', a
 	await order.locator('[data-key="c1209"]').getByTestId('open-design').click();
 	await preview(page).getByTestId('use-poster').click();
 	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
-	await expect(dialog).toContainText('It goes to the top of your saved order.');
+	await expect(dialog).toContainText('It moves to the top of your saved order.');
 	await dialog.getByRole('button', { name: 'Use this poster' }).click();
 	await expect(page.getByTestId('answer-result')).toContainText('with r12-1209.jpg first');
 	const bodies = await receivedBodies('/api/runs/12/feedback');
@@ -370,6 +465,104 @@ test('a rejected poster can be previewed and nothing more', async ({ page }) => 
 	await expect(preview(page).getByRole('button', { name: 'Reject all' })).toBeVisible();
 });
 
+/** Each Detected text row's kind and percentage sit on its text's first line, never under it,
+ *  and inside the row. */
+async function metaOnFirstLine(page: Page) {
+	const rows = await preview(page)
+		.getByTestId('evidence-regions')
+		.evaluate((list) =>
+			[...list.querySelectorAll('li')].map((li) => {
+				const text = li.querySelector('.text')!.getClientRects()[0]!;
+				const meta = li.querySelector('[data-testid="region-meta"]')!.getBoundingClientRect();
+				const row = li.getBoundingClientRect();
+				return {
+					metaTop: meta.top,
+					metaBottom: meta.bottom,
+					textTop: text.top,
+					textBottom: text.bottom,
+					metaRight: meta.right,
+					rowRight: row.right
+				};
+			})
+		);
+	for (const row of rows) {
+		expect(row.metaTop).toBeLessThan(row.textBottom);
+		expect(row.metaBottom).toBeGreaterThan(row.textTop);
+		expect(row.metaRight).toBeLessThanOrEqual(row.rowRight + 1);
+	}
+	return rows.length;
+}
+
+test('a long list of detected text keeps each row’s kind and percentage on its first line', async ({
+	page
+}) => {
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+		await page.goto('/review/17');
+		await expect(preview(page).getByTestId('evidence-regions').locator('li')).toHaveCount(18);
+		expect(await metaOnFirstLine(page)).toBe(18);
+		const at = await columnsOf(page);
+		expect(new Set(at.map((row) => row.x)).size).toBe(width === 390 ? 1 : 2);
+	}
+	// A short text has its kind and percentage right after it, not pushed to the far edge.
+	const short = preview(page).getByTestId('evidence-regions').locator('li').nth(6);
+	await expect(short).toContainText('“PG-13” Rating 95%');
+	const gap = await short.evaluate((li) => {
+		const text = li.querySelector('.text')!.getBoundingClientRect();
+		const meta = li.querySelector('[data-testid="region-meta"]')!.getBoundingClientRect();
+		return meta.left - text.right;
+	});
+	expect(gap).toBeLessThan(16);
+	// A note under a short text does not push its kind and percentage away from it.
+	const noted = preview(page).getByTestId('evidence-regions').locator('li').nth(7);
+	await expect(noted).toContainText('Duplicate title read (ignored)');
+	const noteGap = await noted.evaluate((li) => {
+		const text = li.querySelector('.text')!.getBoundingClientRect();
+		const meta = li.querySelector('[data-testid="region-meta"]')!.getBoundingClientRect();
+		return meta.left - text.right;
+	});
+	expect(noteGap).toBeLessThan(16);
+});
+
+test('text that did not count is grey, apart from text that counted, in the list, legend, and boxes', async ({
+	page
+}) => {
+	await page.goto('/review/12?tab=rejected');
+	await grid(page, 1211).click();
+	const box = preview(page);
+	const colours = await box.evaluate((root) => {
+		const colour = (selector: string, property: 'borderColor' | 'stroke') =>
+			getComputedStyle(root.querySelector(selector)!)[property];
+		const probe = document.createElement('span');
+		probe.style.color = 'var(--muted)';
+		root.appendChild(probe);
+		const muted = getComputedStyle(probe).color;
+		probe.remove();
+		return {
+			muted,
+			row: colour(
+				'[data-testid="evidence-regions"] li[data-kind="uncounted"] .swatch',
+				'borderColor'
+			),
+			counted: colour(
+				'[data-testid="evidence-regions"] li[data-kind="counted"] .swatch',
+				'borderColor'
+			),
+			legend: colour('[data-testid="evidence-legend"] li.uncounted .swatch', 'borderColor'),
+			drawn: colour('polygon[data-kind="uncounted"]', 'stroke')
+		};
+	});
+	expect(colours.row).toBe(colours.muted);
+	expect(colours.legend).toBe(colours.muted);
+	expect(colours.drawn).toBe(colours.muted);
+	expect(colours.counted).not.toBe(colours.muted);
+	await expect(box.getByTestId('evidence-legend').locator('li')).toHaveText([
+		'Title',
+		'Counted',
+		'Not counted'
+	]);
+});
+
 test('an older reader’s run lists what it read and draws no boxes', async ({ page }) => {
 	await resetBackend({ oldReader: true });
 	await page.goto('/review/12?tab=rejected');
@@ -379,7 +572,7 @@ test('an older reader’s run lists what it read and draws no boxes', async ({ p
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
 	await expect(box.getByTestId('boxes-toggle')).toHaveCount(0);
 	await expect(box.getByTestId('evidence-undrawable')).toHaveText(
-		'This run was made by the older reader, which turned some posters before reading them, so where it read each piece of text cannot be shown on the picture.'
+		'Older reader: text positions unavailable.'
 	);
 });
 
@@ -400,8 +593,16 @@ test('at 390 px the preview stacks and nothing scrolls sideways', async ({ page 
 	// A click below brings the preview back into view.
 	await grid(page, 1217).scrollIntoViewIfNeeded();
 	await grid(page, 1217).click();
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('brand_new_gate');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other');
 	await expect(preview(page)).toBeInViewport();
+	await sentenceUnderBadge(page);
+	// One column of detected text at this width, in reading order.
+	await grid(page, 1211).scrollIntoViewIfNeeded();
+	await grid(page, 1211).click();
+	await expect(preview(page).getByTestId('evidence-regions').locator('li')).toHaveCount(4);
+	const at = await columnsOf(page);
+	expect(new Set(at.map((row) => row.x)).size).toBe(1);
+	expect(at.map((row) => row.y)).toEqual([...at.map((row) => row.y)].sort((a, b) => a - b));
 	await noSidewaysScroll(page);
 });
 
@@ -435,7 +636,9 @@ test('the poster in the folder and the previewed one are the same height at ever
 
 test('a masked run shows the preview and both tabs, read-only', async ({ page }) => {
 	await page.goto('/review/20');
-	await expect(page.getByText(/masked run of a blind evaluation/)).toBeVisible();
+	await expect(
+		page.getByText('Masked run (blind evaluation): read-only; nothing is deployed.')
+	).toBeVisible();
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);

@@ -72,7 +72,7 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(4);
 	await expect(rows.first()).toContainText('Film 06');
-	await expect(rows.first()).toContainText('The deploy policy already wrote the top pick');
+	await expect(rows.first()).toContainText('Deployed by policy');
 	const film05 = rows.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
 	await expect(film05).toContainText('9 ranked');
@@ -248,7 +248,7 @@ test('the gallery shows each run’s top pick alone, opens its review, and is re
 test('an empty queue says so', async ({ page }) => {
 	await resetBackend({ review: 'none' });
 	await page.goto('/review');
-	await expect(page.getByText('Nothing is waiting for a review.')).toBeVisible();
+	await expect(page.getByText('No runs awaiting review.')).toBeVisible();
 });
 
 test('the panel shows one card per design, the pick marked', async ({ page }) => {
@@ -256,7 +256,9 @@ test('the panel shows one card per design, the pick marked', async ({ page }) =>
 	const cards = page.getByTestId('order-list').getByTestId('review-card');
 	await expect(cards).toHaveCount(6);
 	await expect(cards.first()).toContainText('Top pick');
-	await expect(page.getByTestId('ranking-line')).toHaveText('Your order is the engine’s order.');
+	// The engine's order needs no sentence, and the heading no "best first".
+	await expect(page.getByTestId('ranking-line')).toHaveText('');
+	await expect(page.getByRole('heading', { name: 'Your order', exact: true })).toBeVisible();
 	// One rank on a card: the design's place in the order, counted from 1 with no gaps.
 	await expect(page.getByTestId('order-list').getByTestId('design-rank')).toHaveText([
 		'#1',
@@ -274,7 +276,7 @@ test('the panel shows one card per design, the pick marked', async ({ page }) =>
 	await expect(card(page, 's5').getByTestId('variant-count')).toHaveCount(0);
 	// A design never downloaded cannot be hated.
 	const never = card(page, 's4');
-	await expect(never).toContainText('Never downloaded');
+	await expect(never).toContainText('File not downloaded');
 	await expect(never.getByRole('button', { name: /^Hate / })).toBeDisabled();
 	// A card has no magnifier (that is in the popup), and its handle is at the bottom right.
 	await expect(
@@ -353,14 +355,14 @@ test('Use this poster on the top pick asks before replacing the owner’s poster
 	await expect(page.getByTestId('deploy-checkbox')).toHaveCount(0);
 	await usePreviewed(page);
 	const dialog = page.getByRole('dialog', { name: 'Replace your own poster?' });
-	await expect(dialog).toContainText('over your own poster');
+	await expect(dialog).toContainText('Replaces your poster with');
 	await dialog.getByRole('button', { name: 'Use this poster' }).click();
 
 	const result = page.getByTestId('answer-result');
-	await expect(result).toContainText('Recorded as answer 1: Kept the top pick');
+	await expect(result).toContainText('Answer 1 recorded: kept the top pick');
 	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
 	// The movie already has a liked poster, so keeping the top pick changes no exemplar.
-	await expect(result).toContainText('No rebuild was needed');
+	await expect(result).toContainText('Rebuild: not needed.');
 	await expect(result).toContainText('No exemplar changed.');
 	const body = await lastBody();
 	expect(body).toEqual({
@@ -381,7 +383,7 @@ test('Use this poster on another design sends that design, and always writes it'
 	// The popup closes with the choice.
 	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
 	const result = page.getByTestId('answer-result');
-	await expect(result).toContainText('Chose r12-1202.jpg');
+	await expect(result).toContainText('chose r12-1202.jpg');
 	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
 	await expect(result.getByTestId('rebuild-job')).toContainText('Done', { timeout: 10_000 });
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Made');
@@ -395,25 +397,44 @@ test('Use this poster on another design sends that design, and always writes it'
 	});
 });
 
+test('the hate pile is its heading and a drop area, and each card prints its score as one', async ({
+	page
+}) => {
+	await page.goto('/review/12');
+	const pile = page.getByTestId('hate-pile');
+	await expect(page.getByRole('heading', { name: 'Hate pile', exact: true })).toBeVisible();
+	await expect(pile).toHaveAccessibleName('Hate pile');
+	expect((await pile.boundingBox())!.height).toBeGreaterThan(40);
+	await expect(page.getByText('Nothing hated')).toHaveCount(0);
+	await expect(page.getByText('designs you do not want')).toHaveCount(0);
+	await expect(card(page, 's1')).toContainText('#1');
+	await expect(card(page, 's1')).toContainText('Score: 0.930');
+});
+
 test('another variant of a stack can be the one its card shows and sends', async ({ page }) => {
 	await page.goto('/review/12');
 	const first = card(page, 's1');
 	await first.getByTestId('open-design').click();
 	const dialog = page.getByTestId('design-dialog');
 	await expect(dialog.getByRole('heading', { name: 'Design 1' })).toBeVisible();
-	await expect(dialog).toContainText('2 variants, best first');
+	// The header is the design's name alone, and the score says nothing the footer says.
+	await expect(dialog.locator('header')).toHaveText('Design 1');
+	await expect(dialog.getByTestId('design-scores')).not.toContainText('Variant');
+	await expect(dialog.getByTestId('design-scores')).toContainText('Score: 0.930');
 	// Inside the popup the variants are numbered within their design.
 	const variants = dialog.getByTestId('variant');
 	await expect(variants).toHaveCount(2);
 	await expect(variants.nth(0)).toContainText('#1');
 	await expect(variants.nth(1)).toContainText('#2');
+	await expect(variants.nth(0)).toContainText('Score: 0.930');
 	await expect(variants.nth(0)).toHaveAttribute('data-candidate', '1201');
 	await expect(dialog.getByRole('button', { name: 'Select variant 1' })).toHaveAttribute(
 		'aria-pressed',
 		'true'
 	);
 	await expect(dialog.getByTestId('design-selection')).toHaveText('Variant 1 of 2 selected');
-	await expect(dialog.getByTestId('design-detail')).toContainText('the run’s top pick');
+	// The card's badge says it is the top pick; the popup does not say it again.
+	await expect(dialog.getByTestId('design-detail')).not.toContainText('top pick');
 
 	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
 	await expect(dialog.getByRole('button', { name: 'Select variant 2' })).toHaveAttribute(
@@ -441,7 +462,7 @@ test('Use this poster on the top pick from its popup keeps the top pick', async 
 	await page.goto('/review/12');
 	await useDesign(page, 's1');
 	const result = page.getByTestId('answer-result');
-	await expect(result).toContainText('Kept the top pick');
+	await expect(result).toContainText('kept the top pick');
 	expect((await lastBody()).action).toBe('approval');
 	expect((await lastBody()).deploy).toBe(true);
 });
@@ -464,10 +485,12 @@ test('a lone poster goes into the preview without a popup, and is chosen from th
 	await expect(rows.first()).toContainText('Taste match');
 	await expect(rows.first()).toContainText('+0.32');
 	await expect(rows.nth(1)).toContainText('Faces');
+	// Eight lines or fewer: no button to show more.
+	await expect(page.getByTestId('preview').getByTestId('score-breakdown-more')).toHaveCount(0);
 
 	await usePreviewed(page);
 	await confirmReplace(page);
-	await expect(page.getByTestId('answer-result')).toContainText('Chose r12-1207.jpg');
+	await expect(page.getByTestId('answer-result')).toContainText('chose r12-1207.jpg');
 	expect((await lastBody()).candidate_id).toBe(1207);
 
 	// A design with variants opens its popup, sized to it: the poster with its score and
@@ -488,6 +511,89 @@ test('a lone poster goes into the preview without a popup, and is chosen from th
 	await expect(dialog.getByTestId('use-this-one')).toHaveText('Use this poster');
 });
 
+test('a score of more than eight parts shows the largest eight until Show all, in the popup and the preview', async ({
+	page
+}) => {
+	await page.goto('/review/12');
+	// Design 3's first variant (1204) has eleven parts; its second (1208) has four.
+	const dialog = page.getByTestId('design-dialog');
+	await card(page, 's3').getByTestId('open-design').click();
+	const inPopup = dialog.getByTestId('score-breakdown').locator('tbody tr');
+	const popupMore = dialog.getByTestId('score-breakdown-more');
+	await expect(inPopup).toHaveCount(8);
+	await expect(inPopup.last()).toContainText('Sharpness');
+	await expect(popupMore).toHaveText('Show all 11');
+	await expect(popupMore).toHaveAttribute('aria-expanded', 'false');
+	await popupMore.click();
+	await expect(inPopup).toHaveCount(11);
+	await expect(inPopup.last()).toContainText('Learned from your rankings');
+	await expect(popupMore).toHaveText('Show fewer');
+	await expect(popupMore).toHaveAttribute('aria-expanded', 'true');
+	// Another variant: four lines and no button; back on the first, the list is closed again.
+	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
+	await expect(inPopup).toHaveCount(4);
+	await expect(popupMore).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Select variant 1' }).click();
+	await expect(inPopup).toHaveCount(8);
+	await expect(popupMore).toHaveText('Show all 11');
+	await dialog.getByTestId('select-variant').click();
+	await expect(dialog).toHaveCount(0);
+
+	// In the preview, the same, opened from the keyboard.
+	const box = page.getByTestId('preview');
+	const rows = box.getByTestId('score-breakdown').locator('tbody tr');
+	const more = box.getByTestId('score-breakdown-more');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await expect(rows).toHaveCount(8);
+	await more.focus();
+	await page.keyboard.press('Enter');
+	await expect(rows).toHaveCount(11);
+	await expect(more).toHaveAttribute('aria-expanded', 'true');
+	await page.keyboard.press('Space');
+	await expect(rows).toHaveCount(8);
+	await expect(more).toHaveAttribute('aria-expanded', 'false');
+	await more.click();
+	await expect(rows).toHaveCount(11);
+
+	// Previewing another poster closes it: back on 1204 it shows eight again.
+	await card(page, 's5').getByTestId('open-design').click();
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
+	await expect(more).toHaveCount(0);
+	await card(page, 's3').getByTestId('open-design').click();
+	await dialog.getByTestId('select-variant').click();
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await expect(rows).toHaveCount(8);
+	await expect(more).toHaveText('Show all 11');
+});
+
+test('each score line’s bar follows what it added, against the largest part', async ({ page }) => {
+	await page.goto('/review/12');
+	await card(page, 's3').getByTestId('open-design').click();
+	await page.getByTestId('design-dialog').getByTestId('select-variant').click();
+	const box = page.getByTestId('preview');
+	await box.getByTestId('score-breakdown-more').click();
+	const rows = box.getByTestId('score-breakdown').locator('tbody tr');
+	await expect(rows).toHaveCount(11);
+
+	/** A row's bar as a share of its track, or null when it has none. */
+	async function share(label: string): Promise<number | null> {
+		const row = rows.filter({ has: page.getByRole('rowheader', { name: label, exact: true }) });
+		const track = (await row.getByTestId('score-track').boundingBox())!;
+		if ((await row.getByTestId('score-fill').count()) === 0) return null;
+		const fill = (await row.getByTestId('score-fill').boundingBox())!;
+		return fill.width / track.width;
+	}
+	// The largest part is the full width; the rest follow their numbers (0.30, 0.20, 0.03 of
+	// the score), whatever their values: Title colour did best of all and adds little.
+	expect(await share('Taste match')).toBeCloseTo(1, 2);
+	expect(await share('Faces')).toBeCloseTo(0.2 / 0.3, 2);
+	expect(await share('Title colour')).toBeCloseTo(0.03 / 0.3, 2);
+	await expect(rows.filter({ hasText: 'Title colour' })).toContainText('+0.03');
+	// Taking something away: no bar, and its number as before.
+	expect(await share('Learned from your rankings')).toBeNull();
+	await expect(rows.last()).toContainText('−0.00');
+});
+
 test('a design that cannot be chosen says so, and the popup can hate or bring one back', async ({
 	page
 }) => {
@@ -497,7 +603,7 @@ test('a design that cannot be chosen says so, and the popup can hate or bring on
 	// Never downloaded (a lone poster): the preview says so, and it cannot be used.
 	await card(page, 's4').getByTestId('open-design').click();
 	await expect(dialog).toHaveCount(0);
-	await expect(box.getByTestId('preview-no-file')).toContainText('Never downloaded');
+	await expect(box.getByTestId('preview-no-file')).toContainText('File not downloaded');
 	await expect(box.getByTestId('use-poster')).toBeDisabled();
 	await expect(card(page, 's4').getByRole('button', { name: /^Hate / })).toBeDisabled();
 	// A poster with no breakdown says so.
@@ -704,9 +810,7 @@ test('a saved ranking: reorder and hate with buttons, save, use a poster, send t
 		.getByRole('button', { name: /^Hate / })
 		.click();
 	await expect(page.getByTestId('hate-pile').getByTestId('review-card')).toHaveCount(2);
-	await expect(page.getByTestId('ranking-line')).toHaveText(
-		'Your order differs from the engine’s. 2 designs are in the hate pile.'
-	);
+	await expect(page.getByTestId('ranking-line')).toHaveText('Order changed · Hated: 2');
 	// Bring one back and hate it again: it goes to the end of the order, then back.
 	await page
 		.getByTestId('hate-pile')
@@ -720,9 +824,7 @@ test('a saved ranking: reorder and hate with buttons, save, use a poster, send t
 	await page.getByTestId('save-ranking').click();
 	await expect(page.getByTestId('ranking-saved')).toHaveText('Ranking saved');
 	await expect(card(page, 's1').getByRole('button', { name: /^Hate / })).toBeDisabled();
-	await expect(page.getByTestId('ranking-note')).toHaveText(
-		'Your saved ranking is sent with the poster you use.'
-	);
+	await expect(page.getByTestId('ranking-note')).toHaveText('Saved ranking included.');
 	// The design now at the top goes in the preview (from its popup), and is used.
 	await card(page, 's3').getByTestId('open-design').click();
 	await page
@@ -732,10 +834,10 @@ test('a saved ranking: reorder and hate with buttons, save, use a poster, send t
 	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
 	await usePreviewed(page);
 	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
-	await expect(dialog).toContainText('The poster you chose is written to the movie’s folder');
-	await expect(dialog).toContainText('The 2 hated designs become examples of what you do not want');
+	await expect(dialog).toContainText('Writes the poster you chose to the movie’s folder');
+	await expect(dialog).toContainText('Hated designs ranked 1–10 become negative examples');
 	await dialog.getByRole('button', { name: 'Use this poster' }).click();
-	await expect(page.getByTestId('answer-result')).toContainText('Ranked 4 designs');
+	await expect(page.getByTestId('answer-result')).toContainText('ranked 4 designs');
 	expect(await lastBody()).toEqual({
 		action: 'rank',
 		order: [1204, 1201, 1206, 1209],
@@ -809,10 +911,10 @@ test('the panel works from the keyboard alone', async ({ page }) => {
 	await page.getByTestId('use-poster').focus();
 	await page.keyboard.press('Enter');
 	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
-	await expect(dialog).toContainText('is written to the movie’s folder');
+	await expect(dialog).toContainText('to the movie’s folder (the current poster is backed up)');
 	await dialog.getByRole('button', { name: 'Use this poster' }).focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByTestId('answer-result')).toContainText('Ranked 5 designs');
+	await expect(page.getByTestId('answer-result')).toContainText('ranked 5 designs');
 	const body = await lastBody();
 	expect(body.order).toEqual([1201, 1204, 1207, 1206, 1209]);
 	expect(body.hated).toEqual([1202]);
@@ -824,12 +926,10 @@ test('Reject all asks, then sends a reject with no deploy', async ({ page }) => 
 	await expect(page.getByRole('button', { name: 'None of these' })).toHaveCount(0);
 	await page.getByTestId('preview').getByRole('button', { name: 'Reject all' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Reject all?' });
-	await expect(dialog).toContainText('Nothing is written to the movie’s folder');
-	await expect(dialog).toContainText('The 3 designs shown become examples');
+	await expect(dialog).toContainText('Folder unchanged.');
+	await expect(dialog).toContainText('become negative examples');
 	await dialog.getByRole('button', { name: 'Reject all' }).click();
-	await expect(page.getByTestId('answer-folder')).toHaveText(
-		'Nothing is written to the movie’s folder.'
-	);
+	await expect(page.getByTestId('answer-folder')).toHaveText('Folder unchanged.');
 	expect(await lastBody('/api/runs/13/feedback')).toEqual({
 		action: 'reject',
 		shown: [1301, 1302, 1303],
@@ -844,10 +944,10 @@ test('Undo takes the answer back and says the poster was not put back; Next move
 	await usePreviewed(page);
 	await confirmReplace(page);
 	const result = page.getByTestId('answer-result');
-	await expect(result).toContainText('Recorded as answer 1');
+	await expect(result).toContainText('Answer 1 recorded');
 	await result.getByRole('button', { name: 'Undo' }).click();
 	const undone = page.getByTestId('undo-result');
-	await expect(undone).toContainText('The poster in the folder was not put back.');
+	await expect(undone).toContainText('Answer 2 undone; the folder’s poster was not restored.');
 	await expect(undone.getByRole('link')).toHaveAttribute('href', '/movies/5');
 	await expect(result.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 	expect(await receivedBodies('/api/feedback/1/revoke')).toEqual([]);
@@ -866,7 +966,7 @@ test('a run already answered lists its answers, newest first, and can be answere
 	await confirmReplace(page);
 	await expect(page.getByTestId('answer-result')).toBeVisible();
 	await useDesign(page, 's2');
-	await expect(page.getByTestId('answer-result')).toContainText('Recorded as answer 2');
+	await expect(page.getByTestId('answer-result')).toContainText('Answer 2 recorded');
 
 	await page.reload();
 	const events = page.getByTestId('run-events').locator('li');
@@ -877,7 +977,9 @@ test('a run already answered lists its answers, newest first, and can be answere
 	await expect(page.getByTestId('use-poster')).toBeEnabled();
 
 	await events.first().getByRole('button', { name: 'Undo' }).click();
-	await expect(page.getByText('Answer 2 was undone.')).toBeVisible();
+	await expect(
+		page.getByText('Answer 2 undone; the folder’s poster was not restored.')
+	).toBeVisible();
 	await expect(events).toHaveCount(3);
 	await expect(events.first()).toContainText('Undid answer 2');
 	await expect(events.nth(1)).toContainText('Undone by answer 3');
@@ -887,8 +989,8 @@ test('a run already answered lists its answers, newest first, and can be answere
 
 test('a run that cannot be answered is read-only and says why', async ({ page }) => {
 	await page.goto('/review/10');
-	await expect(page.getByText('This is not the movie’s latest completed run.')).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Review the latest run (12)' })).toHaveAttribute(
+	await expect(page.getByText('Not the latest completed run.')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Latest run: 12' })).toHaveAttribute(
 		'href',
 		'/review/12'
 	);
@@ -899,10 +1001,10 @@ test('a run that cannot be answered is read-only and says why', async ({ page })
 
 	await page.goto('/review/16');
 	await expect(
-		page.getByText('This run is running. Only a completed run can be answered.')
+		page.getByText('Run state: Running. Only completed runs can be answered.')
 	).toBeVisible();
 	await page.goto('/review/17');
-	await expect(page.getByText('No candidate was ranked in this run')).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'No ranked posters.' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Reject all' })).toHaveCount(0);
 	await page.goto('/review/999');
 	await expect(page.getByRole('alert')).toContainText('There is no such run.');
@@ -915,13 +1017,13 @@ test('a request retried after a failure keeps its key; the next answer gets a ne
 	await page.goto('/review/12');
 	await usePreviewed(page);
 	await confirmReplace(page);
-	const failed = page.getByRole('alert').filter({ hasText: 'Your answer was not recorded' });
+	const failed = page.getByRole('alert').filter({ hasText: 'Answer not recorded' });
 	await expect(failed).toBeVisible();
 	await failed.getByRole('button', { name: 'Try again' }).click();
-	await expect(page.getByTestId('answer-result')).toContainText('Recorded as answer 1');
+	await expect(page.getByTestId('answer-result')).toContainText('Answer 1 recorded');
 
 	await useDesign(page, 's2');
-	await expect(page.getByTestId('answer-result')).toContainText('Recorded as answer 2');
+	await expect(page.getByTestId('answer-result')).toContainText('Answer 2 recorded');
 	const bodies = await receivedBodies(FEEDBACK);
 	expect(bodies).toHaveLength(3);
 	expect(bodies[1]!.idempotency_key).toBe(bodies[0]!.idempotency_key);

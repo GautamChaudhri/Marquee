@@ -243,8 +243,8 @@ async def get_candidate_image(
         ) from exc
 
 
-_UNREADABLE = "The run's record could not be read, so only its reason is shown."
-_NOT_IN_RECORD = "The run's record has no row for this poster, so only its reason is shown."
+_UNREADABLE = "Run record unreadable."
+_NOT_IN_RECORD = "Poster not in the run record."
 
 
 def _explain(

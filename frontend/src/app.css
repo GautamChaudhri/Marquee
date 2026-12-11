@@ -87,6 +87,8 @@
 	   and other text. Each is drawn over a dark halo, so it shows on any picture. */
 	--ocr-title: #39d5c4;
 	--ocr-other: #fb7185;
+	/* Text that did not count against the poster: a neutral grey, 3:1 or more on the panel. */
+	--ocr-uncounted: var(--muted);
 	--ocr-halo: rgba(0, 0, 0, 0.6);
 
 	--font-sans:
@@ -164,6 +166,7 @@
 	--land-failed: #d4453f;
 	--ocr-title: #0e9384;
 	--ocr-other: #e11d48;
+	--ocr-uncounted: var(--muted);
 	--ocr-halo: rgba(255, 255, 255, 0.7);
 }
 

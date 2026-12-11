@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { PendingReview } from '#lib/api/types.ts';
 import {
+	beingRunLine,
 	canUndo,
+	runMeta,
 	eventLine,
 	folderLine,
 	movieLabel,
@@ -9,7 +11,8 @@ import {
 	rankConfirmation,
 	recordedLine,
 	rejectConfirmation,
-	replaceConfirmation
+	replaceConfirmation,
+	rerunAllConfirmation
 } from './review';
 
 const base = { chosen_source_file: 'a.jpg', revokes_event_id: null, revoked_by: null };
@@ -44,48 +47,102 @@ describe('events', () => {
 	it('shows the event the API returned, and a key used before', () => {
 		const event = { ...base, id: 12, action: 'approval' as const, context: {} };
 		expect(recordedLine(event, 201, 'approval')).toEqual([
-			'Recorded as answer 12: Kept the top pick (a.jpg).'
+			'Answer 12 recorded: kept the top pick (a.jpg).'
 		]);
 		expect(recordedLine(event, 201, 'override')).toContain(
-			'The poster you chose is the top pick, so it was recorded as keeping the top pick.'
+			'Recorded as Keep top pick (it is the top pick).'
 		);
-		expect(recordedLine(event, 200, 'approval')).toContain(
-			'This answer had already been recorded; nothing changed.'
-		);
+		expect(recordedLine(event, 200, 'approval')).toContain('Already recorded; no change.');
 	});
 });
 
 describe('the folder', () => {
 	it('says what happens to the movie’s folder', () => {
-		expect(folderLine('reject', true, null, null)).toBe(
-			'Nothing is written to the movie’s folder.'
+		expect(folderLine('reject', null, null)).toBe('Folder unchanged.');
+		expect(folderLine('rank', 41, null)).toBe('Deploy job: 41');
+		expect(folderLine('override', null, 'the movie has no folder')).toBe(
+			'Not written: the movie has no folder'
 		);
-		expect(folderLine('rank', true, 41, null)).toBe(
-			'Deploy job 41 writes the chosen poster to the movie’s folder.'
-		);
-		expect(folderLine('override', true, null, 'the movie has no folder')).toBe(
-			'No poster is written: the movie has no folder'
-		);
-		expect(folderLine('approval', false, null, null)).toMatch(/you chose not to/);
+		expect(folderLine('approval', null, null)).toBe('No deploy was queued.');
 	});
 });
 
 describe('confirmations', () => {
 	it('says which poster is written and what the hate pile becomes', () => {
-		expect(rankConfirmation('Design 3', 2, true)).toBe(
-			'Design 3 is written to the movie’s folder; what is there now is backed up first. The 2 hated designs become examples of what you do not want (those ranked 10 or better, at most 8 per movie).'
+		expect(rankConfirmation('the poster you chose', 2, true)).toBe(
+			'Writes the poster you chose to the movie’s folder (the current poster is backed up). Hated designs ranked 1–10 become negative examples (8 per movie at most).'
 		);
-		expect(rankConfirmation('Design 3', 0, false)).toMatch(
-			/nothing is written.*No design is hated/
+		// Nothing hated: nothing said about the hate pile.
+		expect(rankConfirmation('the poster you chose', 0, true)).toBe(
+			'Writes the poster you chose to the movie’s folder (the current poster is backed up).'
 		);
-		expect(rejectConfirmation(5)).toMatch(/^Nothing is written.*The 5 designs shown become/);
+		expect(rankConfirmation('the poster you chose', 0, false)).toBe(
+			'Records the poster you chose as the choice; the folder is unchanged.'
+		);
+		expect(rejectConfirmation()).toBe(
+			'Folder unchanged. The best-ranked 8 designs among ranks 1–10 become negative examples.'
+		);
 	});
 
 	it('asks before replacing the owner’s own poster, and only then', () => {
-		expect(replaceConfirmation('the top pick', true, 'library')).toMatch(/over your own poster/);
+		expect(replaceConfirmation('the top pick', true, 'library')).toBe(
+			'Replaces your poster with the top pick. Yours is backed up and can be restored from the poster history.'
+		);
 		expect(replaceConfirmation('the top pick', false, 'library')).toBeNull();
 		expect(replaceConfirmation('the top pick', true, 'marquee')).toBeNull();
 		expect(replaceConfirmation('the top pick', true, null)).toBeNull();
+	});
+});
+
+describe('the line under a run page’s title', () => {
+	const run = {
+		id: 786,
+		state: 'completed' as const,
+		error: null,
+		engine_status: 'completed',
+		candidate_count: 40,
+		ranked_count: 12,
+		text_profile: 'Title Only',
+		blind: false,
+		reviewed: false
+	};
+	const when = 'Dec 10, 2026, 03:17 PM';
+
+	it('names what is true and leaves out what is not, and the counts the tabs give', () => {
+		expect(runMeta(run, when, '14 s')).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title Only'
+		);
+		expect(runMeta({ ...run, blind: true, reviewed: true }, when, '14 s')).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title Only · Blind · Reviewed'
+		);
+		// Not known to be blind is not blind.
+		expect(runMeta({ ...run, blind: null, text_profile: null }, when, '14 s')).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s'
+		);
+	});
+
+	it('says how a run that did not complete ended, and gives no run time without an end', () => {
+		expect(runMeta({ ...run, state: 'running' }, when, null)).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Running · Text profile: Title Only'
+		);
+		expect(runMeta({ ...run, state: 'failed', error: 'TMDB answered 500' }, when, '3 s')).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 3 s · Failed · TMDB answered 500 · Text profile: Title Only'
+		);
+	});
+});
+
+describe('running movies again', () => {
+	it('says how many reruns are in progress', () => {
+		expect(beingRunLine(1)).toBe('Reruns in progress: 1');
+		expect(beingRunLine(3)).toBe('Reruns in progress: 3');
+	});
+
+	it('asks with the number of movies, and says how long and where they come back', () => {
+		expect(rerunAllConfirmation(21)).toEqual({
+			title: 'Rerun all 21 movies?',
+			message: 'About 20 s per movie. Movies return to this list when their runs finish.'
+		});
+		expect(rerunAllConfirmation(1).title).toBe('Rerun 1 movie?');
 	});
 });
 

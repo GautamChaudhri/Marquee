@@ -361,14 +361,14 @@ describe('where the posters landed', () => {
 				'resolution: too_small': 2
 			})
 		).toEqual([
-			{ label: 'Too much other text', term: 'text_heavy', count: 5 },
-			{ label: 'Below the look floor', term: 'aesthetic_floor', count: 4 },
-			{ label: 'No text was read', term: 'no_text', count: 2 },
+			{ label: 'Excess text', term: 'text_heavy', count: 5 },
+			{ label: 'Below the quality floor', term: 'aesthetic_floor', count: 4 },
+			{ label: 'No text found', term: 'no_text', count: 2 },
 			{ label: 'resolution: too_small', term: null, count: 2 }
 		]);
 		expect(
 			gateRows({ 'ocr: no_title': 1, 'final: format_blocklist': 1 }).map((r) => r.label)
-		).toEqual(['A blocked format', 'The title was not read']);
+		).toEqual(['Format badge', 'No title found']);
 	});
 
 	it('draws the trend from evaluations that succeeded, oldest first', () => {

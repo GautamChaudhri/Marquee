@@ -1594,7 +1594,7 @@
           "review"
         ],
         "summary": "Review List",
-        "description": "Movies whose latest completed run has no feedback that stands; policy deploys first.",
+        "description": "Movies whose latest completed run has no feedback that stands; policy deploys first.\n\nA movie with a run queued or running is left out until that run finishes, and counted.",
         "operationId": "review_list_api_review_get",
         "responses": {
           "200": {
@@ -3013,6 +3013,14 @@
             "title": "Regions",
             "description": "What the reader read on the poster"
           },
+          "text_summary": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceLine"
+            },
+            "type": "array",
+            "title": "Text Summary",
+            "description": "What the regions add up to, said under them (other text: how many counted against the poster, and how many the run allows)"
+          },
           "title_area": {
             "anyOf": [
               {
@@ -3089,6 +3097,7 @@
           "sentence",
           "lines",
           "regions",
+          "text_summary",
           "title_area",
           "drawable",
           "drawable_note",
@@ -6422,11 +6431,17 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "being_run": {
+            "type": "integer",
+            "title": "Being Run",
+            "description": "Movies being run again: a run of the product loop is queued or running for a movie that already has a completed one. Each is left out of items until its run finishes, and its new run then waits here"
           }
         },
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "being_run"
         ],
         "title": "PendingList"
       },

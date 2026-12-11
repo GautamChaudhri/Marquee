@@ -44,10 +44,6 @@ export function rejectedInOrder(sections: Section[]): Candidate[] {
 	return sections.flatMap((section) => section.candidates);
 }
 
-export function rankedCount(run: Pick<RunDetail, 'candidates'>): number {
-	return run.candidates.filter((c) => c.group === 'ranked').length;
-}
-
 /** The poster the preview opens on: the top pick, else the best ranked, else the first
  *  removed one; null for a run with no candidates. */
 export function initialPreview(run: Pick<RunDetail, 'groups' | 'candidates'>): number | null {

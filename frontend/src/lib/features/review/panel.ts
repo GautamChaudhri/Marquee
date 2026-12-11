@@ -153,16 +153,15 @@ export function differsFromEngine(ranking: Ranking, cards: Card[]): boolean {
 	return ranking.order.some((key, i) => key !== cards[i]?.key);
 }
 
-/** One line for the panel: how the owner's ranking compares with the engine's. */
+/** One line for the panel: how the owner's ranking compares with the engine's; nothing while
+ *  it is the engine's. */
 export function rankingLine(ranking: Ranking, cards: Card[]): string {
 	const kept = cards.map((card) => card.key).filter((key) => ranking.order.includes(key));
 	const moved = ranking.order.some((key, i) => key !== kept[i]);
 	const hated = ranking.hated.length;
-	const pile =
-		hated === 1 ? ' 1 design is in the hate pile.' : ` ${hated} designs are in the hate pile.`;
-	if (!moved && hated === 0) return 'Your order is the engine’s order.';
-	if (!moved) return `Your order keeps the engine’s order.${pile}`;
-	return `Your order differs from the engine’s.${hated ? pile : ''}`;
+	if (!moved && hated === 0) return '';
+	if (!moved) return `Hated: ${hated}`;
+	return hated ? `Order changed · Hated: ${hated}` : 'Order changed';
 }
 
 // ── The four answers ──────────────────────────────────────────────────────

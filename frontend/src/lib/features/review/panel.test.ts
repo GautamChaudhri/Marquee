@@ -111,18 +111,15 @@ describe('the order and the hate pile', () => {
 	it('says whether the ranking differs from the engine’s', () => {
 		const start = initialRanking(cards);
 		expect(differsFromEngine(start, cards)).toBe(false);
-		expect(rankingLine(start, cards)).toBe('Your order is the engine’s order.');
+		// Nothing changed: nothing to say.
+		expect(rankingLine(start, cards)).toBe('');
 		const hated = hate(start, 's2');
 		expect(differsFromEngine(hated, cards)).toBe(true);
-		expect(rankingLine(hated, cards)).toBe(
-			'Your order keeps the engine’s order. 1 design is in the hate pile.'
-		);
+		expect(rankingLine(hated, cards)).toBe('Hated: 1');
 		const moved = moveUp(start, 'c16');
 		expect(differsFromEngine(moved, cards)).toBe(true);
-		expect(rankingLine(moved, cards)).toBe('Your order differs from the engine’s.');
-		expect(rankingLine(hate(hate(moved, 's1'), 's2'), cards)).toBe(
-			'Your order differs from the engine’s. 2 designs are in the hate pile.'
-		);
+		expect(rankingLine(moved, cards)).toBe('Order changed');
+		expect(rankingLine(hate(hate(moved, 's1'), 's2'), cards)).toBe('Order changed · Hated: 2');
 	});
 });
 

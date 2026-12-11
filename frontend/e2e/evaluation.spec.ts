@@ -71,7 +71,7 @@ test('a finished evaluation: the figures, where the posters landed, and the popu
 	await expect(breakdown.nth(4)).toHaveText('Removed by a gate133%');
 	const gates = dialog.getByTestId('evaluation-gates').locator('li');
 	await expect(gates).toHaveCount(1);
-	await expect(gates.first()).toContainText('Too much other text');
+	await expect(gates.first()).toContainText('Excess text');
 	await expect(gates.first()).toContainText('text_heavy');
 	await expect(dialog.getByTestId('evaluation-previous')).toHaveText(
 		'Evaluation 1: your design was the top pick 0 of 2 (0%), in the first three 1.'
@@ -134,9 +134,7 @@ test('the results page lists every poster, filters, and opens a masked run', asy
 	await expect(rows).toHaveCount(4);
 	await rows.filter({ hasText: 'Heat' }).getByRole('link', { name: 'Open the masked run' }).click();
 	await expect(page).toHaveURL('/review/20');
-	await expect(
-		page.getByText('This is a masked run of a blind evaluation', { exact: false })
-	).toBeVisible();
+	await expect(page.getByText('Masked run (blind evaluation)', { exact: false })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
 	await expect(page.getByTestId('answers')).toHaveCount(0);
 });

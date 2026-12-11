@@ -11,6 +11,7 @@ counted apart and never mixed in. A percentage is given only from
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -166,9 +167,15 @@ class Pending:
     """The run's pick, when its file was downloaded (so its image can be shown)."""
 
 
-async def pending_reviews(session: AsyncSession, *, limit: int | None = None) -> list[Pending]:
+async def pending_reviews(
+    session: AsyncSession, *, limit: int | None = None, leave_out: Collection[int] = ()
+) -> list[Pending]:
     """Movies whose latest completed run has no feedback that is not revoked; those the
-    deploy policy deployed first, then the newest runs."""
+    deploy policy deployed first, then the newest runs.
+
+    ``leave_out`` names movies not to list: the review list leaves out a movie that is being
+    run again until its new run finishes (:func:`coming_back`).
+    """
     latest = (
         select(PosterRun.movie_id, func.max(PosterRun.id).label("run_id"))
         .where(PosterRun.state == RUN_COMPLETED, in_product_loop())
@@ -199,6 +206,8 @@ async def pending_reviews(session: AsyncSession, *, limit: int | None = None) ->
         .where(~reviewed, Movie.is_present.is_(True))
         .order_by(policy.desc(), PosterRun.finished_at.desc().nulls_last(), Movie.sort_title)
     )
+    if leave_out:
+        statement = statement.where(Movie.id.not_in(list(leave_out)))
     if limit is not None:
         statement = statement.limit(limit)
     rows = (await session.execute(statement)).all()
@@ -247,6 +256,25 @@ async def pending_reviews(session: AsyncSession, *, limit: int | None = None) ->
             )
         )
     return out
+
+
+async def coming_back(session: AsyncSession, being_run: Collection[int]) -> int:
+    """How many of ``being_run`` (movies with a run queued or running) already have a
+    completed run of the product loop: each is being run again, and its new run waits for a
+    review when it finishes. A movie on its first run is not counted."""
+    if not being_run:
+        return 0
+    count = await session.scalar(
+        select(func.count(func.distinct(PosterRun.movie_id)))
+        .join(Movie, Movie.id == PosterRun.movie_id)
+        .where(
+            PosterRun.movie_id.in_(list(being_run)),
+            PosterRun.state == RUN_COMPLETED,
+            in_product_loop(),
+            Movie.is_present.is_(True),
+        )
+    )
+    return count or 0
 
 
 @dataclass(frozen=True)

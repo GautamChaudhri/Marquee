@@ -28,9 +28,7 @@
 				<span class="marks">
 					{#if item.blind}<span class="mark blind">Blind</span>{/if}
 					{#if item.policy_deployed}
-						<span class="mark policy" title="The deploy policy already wrote the top pick">
-							Written by policy
-						</span>
+						<span class="mark policy" title="Deployed by policy"> Written by policy </span>
 					{/if}
 				</span>
 			{/if}

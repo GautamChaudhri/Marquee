@@ -122,6 +122,43 @@ def _fake_child(
     return gpu
 
 
+async def test_movies_being_run_are_those_with_a_product_run_queued_or_running(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    queued = await _movie(sessions, radarr_id=1, title="A", sort_title="a")
+    running = await _movie(sessions, radarr_id=2, title="B", sort_title="b")
+    masked = await _movie(sessions, radarr_id=3, title="C", sort_title="c")
+    ended = await _movie(sessions, radarr_id=4, title="D", sort_title="d")
+    async with sessions() as session:
+        session.add_all(
+            [
+                Job(
+                    kind="poster_run", job_class="gpu", state="queued", payload={"movie_id": queued}
+                ),
+                Job(
+                    kind="poster_run",
+                    job_class="gpu",
+                    state="running",
+                    payload={"movie_id": running},
+                ),
+                Job(
+                    kind="poster_run_masked",
+                    job_class="gpu",
+                    state="running",
+                    payload={"movie_id": masked},
+                ),
+                *[
+                    Job(
+                        kind="poster_run", job_class="gpu", state=state, payload={"movie_id": ended}
+                    )
+                    for state in ("succeeded", "failed", "cancelled")
+                ],
+            ]
+        )
+        await session.commit()
+        assert await handler.movies_being_run(session) == {queued, running}
+
+
 async def test_a_run_leaves_its_record_candidates_and_pick(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:

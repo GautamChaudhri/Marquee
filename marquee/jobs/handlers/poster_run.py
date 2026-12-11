@@ -36,6 +36,7 @@ from marquee.cancellation import JobCancelledError
 from marquee.config import pipeline_settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Evaluation, Job, Movie, PosterRun, ResidualTraining
+from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE
 from marquee.jobs import batch, queue
@@ -352,6 +353,20 @@ POSTER_RUN_MASKED = JobKind(
 async def enqueue_run(session: AsyncSession, movie_id: int) -> tuple[Job, bool]:
     """Queue a run of one movie; returns the job and whether it is new (one run per movie)."""
     return await queue.enqueue(session, POSTER_RUN, {"movie_id": movie_id})
+
+
+async def movies_being_run(session: AsyncSession) -> set[int]:
+    """The movies with a run of the product loop queued or running.
+
+    A blind evaluation's masked runs are another kind and never count; a job that has
+    finished, however it finished, no longer does.
+    """
+    found = await session.scalars(
+        select(Job.payload["movie_id"].as_integer()).where(
+            Job.kind == POSTER_RUN.name, Job.state.in_(ACTIVE_STATES)
+        )
+    )
+    return {movie_id for movie_id in found if movie_id is not None}
 
 
 async def enqueue_runs(

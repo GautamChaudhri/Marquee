@@ -248,12 +248,13 @@ export function outcomeLabel(segments: readonly OutcomeSegment[]): string {
 	return segments.map((s) => `${s.label}: ${s.count}`).join(', ');
 }
 
+/** The section names the review page's Rejected tab uses for the same reasons. */
 const GATE_REASONS: Record<string, string> = {
-	text_heavy: 'Too much other text',
-	no_text: 'No text was read',
-	no_title: 'The title was not read',
-	aesthetic_floor: 'Below the look floor',
-	format_blocklist: 'A blocked format'
+	text_heavy: 'Excess text',
+	no_text: 'No text found',
+	no_title: 'No title found',
+	aesthetic_floor: 'Below the quality floor',
+	format_blocklist: 'Format badge'
 };
 
 /** Why a gate removed the owner's posters, most frequent first. A key is "stage: reason";

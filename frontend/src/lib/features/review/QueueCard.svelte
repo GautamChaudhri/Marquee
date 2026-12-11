@@ -63,7 +63,7 @@
 				<p class="marks">
 					{#if item.blind}<span class="mark blind">Blind</span>{/if}
 					{#if item.policy_deployed}
-						<span class="mark policy">The deploy policy already wrote the top pick</span>
+						<span class="mark policy">Deployed by policy</span>
 					{/if}
 				</p>
 			{/if}

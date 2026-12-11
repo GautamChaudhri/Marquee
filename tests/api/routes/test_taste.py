@@ -9,10 +9,13 @@ from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
-from marquee.db.models import Artwork, Exemplar, Movie, PosterRun, RunCandidate
+from marquee.db.models import Artwork, Exemplar, Job, Movie, PosterRun, RunCandidate
+from marquee.jobs.handlers.poster_run import POSTER_RUN_MASKED, enqueue_run
+from marquee.jobs.queue import enqueue
 
 NOW = datetime(2026, 11, 24, tzinfo=UTC)
 
@@ -138,7 +141,10 @@ async def test_feedback_is_recorded_once_per_key(
     assert [e["id"] for e in listed["items"]] == [result["event"]["id"]]
     detail = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
     assert (detail["blind"], detail["reviewed"]) == (None, True)
-    assert (await client.get("/api/review", headers=headers)).json() == {"items": []}
+    assert (await client.get("/api/review", headers=headers)).json() == {
+        "items": [],
+        "being_run": 0,
+    }
 
     image = await client.get(created[0]["image_url"], headers=headers)
     assert image.status_code == 200 and image.content == b"Alpha 3"
@@ -434,6 +440,153 @@ async def test_the_review_queue_carries_its_pictures(
     assert by_title["Beta"]["pick_image_url"] is None
     picture = await client.get(by_title["Alpha"]["pick_image_url"], headers=headers)
     assert picture.status_code == 200 and picture.content == b"Alpha 1"
+
+
+async def _review(client: AsyncClient, headers: dict) -> tuple[dict[str, int], int]:
+    """The review list as {title: run id}, and how many movies it says are being run again."""
+    body = (await client.get("/api/review", headers=headers)).json()
+    return {item["title"]: item["run_id"] for item in body["items"]}, body["being_run"]
+
+
+async def _set_state(session: AsyncSession, job: Job, state: str) -> None:
+    job.state = state
+    if state != "queued":
+        job.started_at = NOW
+    if state in ("succeeded", "failed", "cancelled"):
+        job.finished_at = NOW
+    await session.commit()
+
+
+async def test_a_movie_being_run_again_leaves_the_review_list_until_its_run_finishes(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    gamma = await _run(db_session, data_dir, title="Gamma", n=3)
+    assert await _review(client, headers) == (
+        {"Alpha": alpha["run"], "Beta": beta["run"], "Gamma": gamma["run"]},
+        0,
+    )
+
+    queued, _ = await enqueue_run(db_session, alpha["movie"])
+    running, _ = await enqueue_run(db_session, beta["movie"])
+    await _set_state(db_session, running, "running")
+    # Its run record is started as the job runs, and is not yet complete.
+    db_session.add(
+        PosterRun(
+            movie_id=beta["movie"],
+            job_id=running.id,
+            state="running",
+            run_folder="00000009-beta",
+            started_at=NOW,
+        )
+    )
+    await db_session.commit()
+    # Left out, counted; the old runs, their rows and folders, are untouched.
+    assert await _review(client, headers) == ({"Gamma": gamma["run"]}, 2)
+    assert await db_session.get(PosterRun, alpha["run"]) is not None
+
+    # Beta's run completes: its new run waits for a review, and only Alpha is still counted.
+    new_run = (
+        await db_session.scalars(select(PosterRun).where(PosterRun.job_id == running.id))
+    ).one()
+    new_run.state = "completed"
+    new_run.finished_at = NOW
+    await _set_state(db_session, running, "succeeded")
+    assert await _review(client, headers) == (
+        {"Beta": new_run.id, "Gamma": gamma["run"]},
+        1,
+    )
+
+    # Alpha's rerun fails: its old run, never answered, waits again.
+    await _set_state(db_session, queued, "failed")
+    assert await _review(client, headers) == (
+        {"Alpha": alpha["run"], "Beta": new_run.id, "Gamma": gamma["run"]},
+        0,
+    )
+
+
+async def test_a_reviewed_movie_run_again_is_counted_and_its_new_run_comes_back(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    answered = await client.post(
+        f"/api/runs/{alpha['run']}/feedback",
+        headers=headers,
+        json={"action": "approval", "idempotency_key": "a", "deploy": False},
+    )
+    assert answered.status_code == 201
+    assert await _review(client, headers) == ({}, 0)
+
+    job, _ = await enqueue_run(db_session, alpha["movie"])
+    assert await _review(client, headers) == ({}, 1)
+
+    db_session.add(
+        PosterRun(
+            movie_id=alpha["movie"],
+            job_id=job.id,
+            state="completed",
+            run_folder="00000009-alpha",
+            started_at=NOW,
+            finished_at=NOW,
+        )
+    )
+    await _set_state(db_session, job, "succeeded")
+    items, being_run = await _review(client, headers)
+    assert list(items) == ["Alpha"] and items["Alpha"] != alpha["run"]
+    assert being_run == 0
+
+
+async def test_a_masked_run_a_finished_job_or_a_first_run_changes_nothing(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    # A blind evaluation's masked run of Alpha, queued and then running.
+    masked, _ = await enqueue(db_session, POSTER_RUN_MASKED, {"movie_id": alpha["movie"]})
+    await _set_state(db_session, masked, "running")
+    # Runs of Beta that ended, each way a job can end.
+    for state in ("succeeded", "failed", "cancelled"):
+        job, _ = await enqueue_run(db_session, beta["movie"])
+        await _set_state(db_session, job, state)
+    # A first run of a movie with no completed run: not in the list, and not "run again".
+    first = Movie(
+        radarr_id=9,
+        title="Delta",
+        sort_title="delta",
+        year=2003,
+        radarr_path="/radarr/movies/Delta",
+        has_file=True,
+        is_present=True,
+        last_seen_at=NOW,
+    )
+    db_session.add(first)
+    await db_session.commit()
+    await enqueue_run(db_session, first.id)
+
+    assert await _review(client, headers) == ({"Alpha": alpha["run"], "Beta": beta["run"]}, 0)
+
+
+async def test_running_the_whole_review_list_again_empties_it(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    for ids in (alpha, beta):
+        movie = await db_session.get(Movie, ids["movie"])
+        assert movie is not None
+        movie.tmdb_id = 1000 + ids["movie"]
+        movie.tmdb_enriched_at = NOW
+    await db_session.commit()
+
+    # What the Review page's Rerun all sends: one batch naming every movie it lists.
+    queued = await client.post(
+        "/api/runs/batch",
+        headers=headers,
+        json={"movie_ids": [alpha["movie"], beta["movie"]]},
+    )
+    assert queued.status_code == 202 and queued.json()["queued"] == 2
+    assert await _review(client, headers) == ({}, 2)
 
 
 async def test_feedback_is_listed_newest_first_with_its_movie(

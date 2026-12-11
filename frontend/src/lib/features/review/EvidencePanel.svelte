@@ -27,13 +27,13 @@
 
 <div class="panel" data-testid="design-evidence">
 	{#if failed}
-		<Notice tone="bad" message="What the engine found could not be loaded. {failed}">
+		<Notice tone="bad" message="Evidence failed to load: {failed}">
 			{#snippet action()}
 				<Button onclick={() => load(candidateId)}>Try again</Button>
 			{/snippet}
 		</Notice>
 	{:else if !evidence}
-		<Notice tone="loading" message="Reading the run’s record…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else}
 		<EvidenceList {evidence} />
 	{/if}

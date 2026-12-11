@@ -89,17 +89,20 @@ def _numbers(value: Any) -> list[float]:
 
 
 def _assert_numbers_from(found: evidence.Explanation, row: dict, config: dict) -> None:
-    """Every number in the sentence is in the row or its config (as given, or as a percent),
-    or is a count of the row's own regions that counted."""
+    """Every number in the sentence, the lines, and the summary under the text is in the row
+    or its config (as given, or as a percent), or is a count of the row's own regions that
+    counted."""
     known = _numbers(row) + _numbers(config)
     known.append(float(sum(1 for r in found.regions if r.counted is True)))
-    for number in re.findall(r"\d+(?:\.\d+)?", found.sentence or ""):
-        places = len(number.partition(".")[2])
-        tolerance = 0.5 * 10**-places + 1e-9
-        value = float(number)
-        assert any(
-            abs(v - value) <= tolerance or abs(v * 100 - value) <= tolerance for v in known
-        ), f"{number} in {found.sentence!r} is not in the record"
+    said = [found.sentence or ""] + [line.value for line in (*found.lines, *found.text_summary)]
+    for text in said:
+        for number in re.findall(r"\d+(?:\.\d+)?", text):
+            places = len(number.partition(".")[2])
+            tolerance = 0.5 * 10**-places + 1e-9
+            value = float(number)
+            assert any(
+                abs(v - value) <= tolerance or abs(v * 100 - value) <= tolerance for v in known
+            ), f"{number} in {text!r} is not in the record"
 
 
 SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
@@ -107,32 +110,52 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
         "duplicate",
         {"rejection_reason": "dedup_sha256", "dedup_kept": "kept.jpg", "stage_reached": "dedup"},
         "Same file",
-        "byte for byte the same file as another poster of this run, which was kept",
+        "Identical file to another poster, which was kept",
     ),
     (
         "duplicate",
         {"rejection_reason": "dedup_phash", "stage_reached": "phash"},
         "Same picture",
-        "looks the same as another poster",
+        "Visually identical to another poster",
     ),
-    ("too_small", {"rejection_reason": "resolution_floor"}, "Too narrow", "minimum of 640 px"),
-    ("too_small", {"rejection_reason": "dedup_min_width"}, "Too narrow", "minimum of 480 px"),
+    (
+        "too_small",
+        {"rejection_reason": "resolution_floor"},
+        "Too narrow",
+        "minimum width (640 px); not downloaded",
+    ),
+    ("too_small", {"rejection_reason": "dedup_min_width"}, "Too narrow", "minimum width (480 px)"),
     (
         "off_style",
         {"rejection_reason": "off_style_floor", "raw_features": {"knn_sim": 0.3125}},
         "Far from your taste",
-        "taste match is 0.312, under this run's floor of 0.375",
+        "Taste match below the floor",
     ),
-    ("no_text", {"rejection_reason": "no_text"}, "No text read", "no text it was sure of"),
-    ("no_title", {"rejection_reason": "no_title"}, "Title not read", "none of it matched"),
-    ("other_text", {"rejection_reason": "text_heavy"}, "Other text", "counts against it"),
-    ("format_badge", {"rejection_reason": "format_blocklist"}, "Format badge", "format mark"),
-    ("title_excluded", {"rejection_reason": "has_title"}, "Has a title", "wants no title"),
+    ("no_text", {"rejection_reason": "no_text"}, "No text read", "No confident text detected"),
+    ("no_title", {"rejection_reason": "no_title"}, "Title not read", "none matched"),
+    (
+        "other_text",
+        {"rejection_reason": "text_heavy"},
+        "Other text",
+        "More text than the profile allows",
+    ),
+    (
+        "format_badge",
+        {"rejection_reason": "format_blocklist"},
+        "Format badge",
+        "Format mark detected",
+    ),
+    (
+        "title_excluded",
+        {"rejection_reason": "has_title"},
+        "Title present",
+        "the text profile requires none",
+    ),
     (
         "quality_floor",
         {"rejection_reason": "aesthetic_floor", "raw_features": {"aesthetic": 3.875}},
         "Low quality score",
-        "quality score is 3.88, under this run's floor of 4.25",
+        "Quality score below the floor",
     ),
     (
         "quality_floor",
@@ -141,21 +164,26 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
             "raw_features": {"aesthetic": 4.5, "provenance": 0.25, "resolution": 0.5},
         },
         "Low on three counts",
-        "all under this run's limits",
+        "All three below their limits",
     ),
     (
         "not_processed",
         {"rejection_reason": "download_error: timed out", "stage_reached": "fetch"},
         "Download failed",
-        "download from TMDB failed",
+        "Download failed",
     ),
     (
         "not_processed",
         {"rejection_reason": "feature_error: bad tensor"},
         "Could not be measured",
-        "measures the poster failed",
+        "Measurement failed",
     ),
-    ("not_processed", {"rejection_reason": "ocr_error"}, "Could not be read", "reader failed"),
+    (
+        "not_processed",
+        {"rejection_reason": "ocr_error"},
+        "Could not be read",
+        "Text detection failed",
+    ),
 ]
 
 
@@ -217,37 +245,37 @@ def test_a_row_with_no_ocr_fields_lists_no_text_and_says_what_is_missing() -> No
 
     assert found.regions == [] and found.title_area is None
     assert "Read" not in [line.label for line in found.lines]
-    assert found.sentence == (
-        "Its quality score is under this run's floor, and its taste match was not close "
-        "enough to let it through."
-    )
-    assert "The values it was measured on" in found.missing
+    assert found.sentence == "Quality score below the floor; taste match too low to pass it."
+    assert "Measured values" in found.missing
 
 
 def test_a_threshold_the_record_does_not_hold_is_not_quoted() -> None:
     found = evidence.explain(
         _ocr_row("aesthetic_floor", raw_features={"aesthetic": 3.5}), {"gates": {}}
     )
-    assert found.sentence is not None and "floor of" not in found.sentence
-    assert "Quality floor" not in [line.label for line in found.lines]
+    assert found.sentence is not None and not re.search(r"\d", found.sentence)
+    assert [(line.label, line.value) for line in found.lines] == [("Quality score", "3.50")]
 
 
 def test_text_heavy_quotes_the_limits_only_for_a_built_in_profile() -> None:
+    def summary(found: evidence.Explanation) -> list[tuple[str, str]]:
+        return [(line.label, line.value) for line in found.text_summary]
+
     custom = _ocr_row("text_heavy", ocr_text_profile={"id": "my_custom", "name": "Mine"})
     found = evidence.explain(custom, CONFIG)
-    assert found.sentence == "1 piece of text besides the title counts against it."
+    assert found.sentence == "More text than the profile allows."
+    assert summary(found) == [("Counted", "1")]
 
     # One counted region and one allowed: the area was the limit, which the record does not
-    # measure.
+    # measure; the limit the sentence used to give is kept as a value.
     built_in = evidence.explain(_ocr_row("text_heavy"), CONFIG)
-    assert built_in.sentence is not None and "3.5%" in built_in.sentence
-    assert "How much of the poster that text covers" in built_in.missing
+    assert summary(built_in) == [("Counted", "1"), ("Allowed", "1"), ("Coverage limit", "3.5%")]
+    assert "Text coverage" in built_in.missing
 
     over = dict(CONFIG, ocr={**CONFIG["ocr"], "max_residual_boxes": 0})
     found = evidence.explain(_ocr_row("text_heavy"), over)
-    assert found.sentence == (
-        "1 piece of text besides the title counts against it; this run allows 0."
-    )
+    assert found.sentence == "More text than the profile allows."
+    assert summary(found) == [("Counted", "1"), ("Allowed", "0")]
 
 
 def test_regions_carry_their_kind_whether_they_counted_and_their_polygon() -> None:
@@ -258,8 +286,8 @@ def test_regions_carry_their_kind_whether_they_counted_and_their_polygon() -> No
     assert (tagline.kind, tagline.counted) == ("Tagline", True)
     assert tagline.polygon == [tuple(p) for p in BOX]
     # A box whose geometry the reader called invalid is listed and never drawn.
-    assert (second.kind, second.counted, second.polygon) == ("Other text", False, None)
-    assert second.note == "A second read of the title, set aside"
+    assert (second.kind, second.counted, second.polygon) == ("Unclassified", False, None)
+    assert second.note == "Duplicate title read (ignored)"
     assert found.title_area == [tuple(p) for p in TITLE]
     assert found.drawable and found.drawable_note is None
 
@@ -269,11 +297,12 @@ def test_without_display_regions_the_leftover_boxes_are_listed_unclassified() ->
     found = evidence.explain(row, CONFIG)
 
     assert [(r.text, r.kind, r.counted) for r in found.regions] == [
-        ("a tale of brass", "Other text", None),
-        ("mm", "Other text", None),
+        ("a tale of brass", "Unclassified", None),
+        ("mm", "Unclassified", None),
     ]
-    assert "Which pieces of text counted against it" in found.missing
-    assert found.sentence == "Text besides the title was read on it: 2 pieces."
+    assert "Counted text" in found.missing
+    assert found.sentence == "More text than the profile allows."
+    assert found.text_summary == []
 
 
 def test_an_old_reader_run_lists_its_text_but_hands_out_no_polygon() -> None:
@@ -300,11 +329,9 @@ def test_a_ranked_row_says_where_it_ranked_and_what_it_was_measured_on() -> None
 
     assert (found.group, found.heading, found.tag) == ("ranked", "Ranked", None)
     assert found.sentence == "It passed every gate and is the run's top pick."
-    # The page takes the score and the design from the run response and what was read from
-    # the regions: the one line is what the record measured.
-    assert [(line.label, line.value) for line in found.lines] == [
-        ("Quality", "5.12 · Taste match 0.613")
-    ]
+    # The page takes the score and its parts from the run response and what was read from
+    # the regions: a ranked poster has no lines of its own.
+    assert found.lines == []
     assert [region.text for region in found.regions] == ["ZEPHYR QUILL", "a tale of brass", "mm"]
     assert found.missing == []
     assert evidence.explain({**row, "rank": 4}, CONFIG).sentence == (
@@ -312,19 +339,49 @@ def test_a_ranked_row_says_where_it_ranked_and_what_it_was_measured_on() -> None
     )
 
 
-def test_a_removed_row_ends_with_what_was_read_and_its_quality_line() -> None:
-    found = evidence.explain(_ocr_row("text_heavy"), CONFIG)
-    labels = [line.label for line in found.lines]
-    assert labels[-2:] == ["Read", "Quality"]
-    assert "Text profile" not in labels
-    floor = evidence.explain(
-        _ocr_row("aesthetic_floor", raw_features={"aesthetic": 3.875, "knn_sim": 0.5}), CONFIG
-    )
-    assert [(x.label, x.value) for x in floor.lines] == [
+def test_a_removed_rows_lines_are_its_reasons_own_values() -> None:
+    # What was read is in the regions; the quality score and taste match are lines only where
+    # they are the reason.
+    def lines(reason: str, **values: Any) -> list[tuple[str, str]]:
+        found = evidence.explain(_ocr_row(reason, **values), CONFIG)
+        return [(line.label, line.value) for line in found.lines]
+
+    assert lines("text_heavy") == []
+    assert lines("no_title") == []
+    assert lines("no_text") == []
+    assert lines("aesthetic_floor", raw_features={"aesthetic": 3.875, "knn_sim": 0.5}) == [
+        ("Quality score", "3.88"),
         ("Quality floor", "4.25"),
-        ("Read", "zephyr quill a tale of brass"),
-        ("Quality", "3.88 · Taste match 0.500"),
     ]
+    assert lines("off_style_floor", raw_features={"aesthetic": 5.5, "knn_sim": 0.25}) == [
+        ("Taste match", "0.250"),
+        ("Taste floor", "0.375"),
+    ]
+    assert lines(
+        "fan_junk_combo",
+        raw_features={"aesthetic": 4.5, "provenance": 0.25, "resolution": 0.5, "knn_sim": 0.5},
+    ) == [
+        ("Quality score", "4.50 (limit 4.75)"),
+        ("Source", "0.25 (limit 0.55)"),
+        ("Size (megapixels)", "0.5 (limit 1.25)"),
+    ]
+    for _section, values, _tag, _words in SECTION_ROWS:
+        found = evidence.explain(_ocr_row(**{"reason": None}, **values), CONFIG)
+        assert not {"Read", "Quality", "Unsure reads"} & {line.label for line in found.lines}
+        if found.group != "other_text":
+            assert found.text_summary == []
+
+
+def test_other_texts_counts_sum_up_the_text_read_under_it() -> None:
+    found = evidence.explain(_ocr_row("text_heavy"), CONFIG)
+    assert [(line.label, line.value) for line in found.text_summary] == [
+        ("Counted", "1"),
+        ("Allowed", "1"),
+        ("Coverage limit", "3.5%"),
+    ]
+    # A profile whose limits the record does not hold: the count alone.
+    custom = _ocr_row("text_heavy", ocr_text_profile={"id": "custom", "name": "Custom"})
+    assert [line.label for line in evidence.explain(custom, CONFIG).text_summary] == ["Counted"]
 
 
 def test_the_runs_text_profile_is_the_one_its_rows_were_read_with() -> None:
@@ -345,15 +402,31 @@ def test_the_runs_text_profile_is_the_one_its_rows_were_read_with() -> None:
 def test_a_value_just_under_its_floor_never_reads_as_equal() -> None:
     row = _ocr_row("off_style_floor", raw_features={"knn_sim": 0.37498})
     found = evidence.explain(row, CONFIG)
-    assert found.sentence == "Its taste match is 0.37498, under this run's floor of 0.375."
-    assert ("Taste match", "0.37498") in [(x.label, x.value) for x in found.lines]
+    assert found.sentence == "Taste match below the floor."
+    assert [(x.label, x.value) for x in found.lines] == [
+        ("Taste match", "0.37498"),
+        ("Taste floor", "0.375"),
+    ]
 
 
 def test_outside_a_personalized_run_the_floor_has_no_taste_rescue() -> None:
     row = _ocr_row("aesthetic_floor", raw_features={"aesthetic": 4.0})
     found = evidence.explain(row, CONFIG, mode="neutral")
-    assert found.sentence == "Its quality score is 4.00, under this run's floor of 4.25."
+    assert found.sentence == "Quality score below the floor."
+    assert [(x.label, x.value) for x in found.lines] == [
+        ("Quality score", "4.00"),
+        ("Quality floor", "4.25"),
+    ]
     assert found.missing == []
+
+
+def test_the_sentences_tell_the_cases_of_one_section_apart() -> None:
+    def said(reason: str) -> str | None:
+        return evidence.explain(_ocr_row(reason), CONFIG).sentence
+
+    assert said("dedup_sha256") != said("dedup_phash")
+    assert said("aesthetic_floor") != said("fan_junk_combo")
+    assert len({said("download_error"), said("feature_error"), said("ocr_error")}) == 3
 
 
 def test_group_counts_follow_the_section_order_and_leave_ranked_out() -> None:
@@ -375,6 +448,27 @@ def test_a_record_that_cannot_be_read_gives_the_rows_reason_alone() -> None:
         None,
         ["gone"],
     )
+    # The section's name says it all: no line.
+    assert found.lines == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "tag"),
+    [
+        ("dedup_sha256", "Same file"),
+        ("dedup_phash", "Same picture"),
+        ("aesthetic_floor", "Low quality score"),
+        ("fan_junk_combo", "Low on three counts"),
+        ("download_error: timed out", "Download failed"),
+        ("feature_error", "Could not be measured"),
+        ("ocr_error", "Could not be read"),
+        ("brand_new_gate", "brand_new_gate"),
+    ],
+)
+def test_with_no_sentence_the_tag_that_tells_cases_apart_is_a_line(reason: str, tag: str) -> None:
+    found = evidence.unreadable(reason, None, "gone")
+    assert found.sentence is None
+    assert [(line.label, line.value) for line in found.lines] == [("Reason", tag)]
 
 
 def test_find_row_by_file_name() -> None:
@@ -389,9 +483,9 @@ def test_outside_other_text_a_region_never_says_whether_it_counted(reason: str) 
     found = evidence.explain(_ocr_row(reason), CONFIG)
 
     assert [r.counted for r in found.regions] == [None, None, None]
-    assert all(r.note != "Did not count" for r in found.regions)
+    assert all(r.note in (None, "Duplicate title read (ignored)") for r in found.regions)
     # A note that says what the reader did with a piece stays.
-    assert found.regions[2].note == "A second read of the title, set aside"
+    assert found.regions[2].note == "Duplicate title read (ignored)"
 
 
 def test_other_text_and_ranked_posters_keep_whether_each_region_counted() -> None:
@@ -402,22 +496,23 @@ def test_other_text_and_ranked_posters_keep_whether_each_region_counted() -> Non
     row["ocr_display_regions"][1]["counts_toward_rejection"] = False
     ranked = evidence.explain(row, CONFIG)
     assert [r.counted for r in ranked.regions] == [False, False, False]
-    assert ranked.regions[1].note == "Did not count"
+    # Whether it counted is its `counted` (the page's swatch); no note says it again.
+    assert ranked.regions[1].note is None
 
 
 def test_no_title_names_the_title_the_gate_looked_for_from_the_record() -> None:
     payload = {"title": "Zephyr Quill", "media_type": "movie"}
     found = evidence.explain(_ocr_row("no_title"), CONFIG, title=evidence.gate_title(payload))
-    assert ("Title it looked for", "Zephyr Quill") in [(x.label, x.value) for x in found.lines]
+    assert ("Expected title", "Zephyr Quill") in [(x.label, x.value) for x in found.lines]
 
     # No title in the record, or a kind whose gate may look for another title: no line.
     for record in ({"media_type": "movie"}, {"title": "Zephyr Quill", "media_type": "show"}, {}):
         assert evidence.gate_title(record) is None
         found = evidence.explain(_ocr_row("no_title"), CONFIG, title=evidence.gate_title(record))
-        assert "Title it looked for" not in [line.label for line in found.lines]
+        assert "Expected title" not in [line.label for line in found.lines]
     # Other sections do not name it.
     other = evidence.explain(_ocr_row("text_heavy"), CONFIG, title="Zephyr Quill")
-    assert "Title it looked for" not in [line.label for line in other.lines]
+    assert "Expected title" not in [line.label for line in other.lines]
 
 
 def test_the_older_readers_note_does_not_point_at_where_the_list_stands() -> None:

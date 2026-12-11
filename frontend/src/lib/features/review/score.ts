@@ -22,14 +22,14 @@ export const FAMILIES: readonly { key: Family; label: string; about: string }[] 
 const FEATURES: Record<string, { label: string; family: Family }> = {
 	knn_sim: { label: 'Taste match', family: 'taste' },
 	dino_knn: { label: 'Style match', family: 'taste' },
-	taste_typicality: { label: 'Typical of your picks', family: 'taste' },
+	taste_typicality: { label: 'Typicality', family: 'taste' },
 	aesthetic: { label: 'Aesthetic', family: 'look' },
 	title_colorfulness: { label: 'Title colour', family: 'look' },
 	sharpness: { label: 'Sharpness', family: 'look' },
-	quality_artifacts: { label: 'Clean file', family: 'look' },
+	quality_artifacts: { label: 'File quality', family: 'look' },
 	resolution: { label: 'Resolution', family: 'look' },
 	face_area: { label: 'Faces', family: 'content' },
-	text_residual: { label: 'Little extra text', family: 'content' },
+	text_residual: { label: 'Minimal extra text', family: 'content' },
 	provenance: { label: 'Source', family: 'source' },
 	official_family: { label: 'Official artwork', family: 'source' },
 	lang_match: { label: 'Language', family: 'source' },
@@ -98,31 +98,41 @@ export interface Row {
 	label: string;
 	family: Family;
 	familyLabel: string;
-	/** How the candidate did on the feature, from 0 to 1; null when the part has no such value. */
-	value: number | null;
+	/** What the part added to the score. */
 	contribution: number;
+	/** Its bar's length, from 0 to 1: its contribution against the largest in the list, so the
+	 *  first row is the full width. A part that added nothing or took something away has 0. */
+	width: number;
 }
 
-/** Every part that moved the score, the largest first. */
+/** Every part that moved the score, the largest first, each with its bar's length. */
 export function breakdown(parts: readonly ScorePart[] | null | undefined): Row[] {
-	return (parts ?? [])
-		.filter((part) => Number.isFinite(part.contribution) && Math.abs(part.contribution) >= 0.0005)
+	const kept = (parts ?? []).filter(
+		(part) => Number.isFinite(part.contribution) && Math.abs(part.contribution) >= 0.0005
+	);
+	const largest = Math.max(0, ...kept.map((part) => part.contribution));
+	return kept
 		.map((part) => {
 			const family = familyOf(part.feature);
-			const value =
-				typeof part.value === 'number' && Number.isFinite(part.value)
-					? Math.min(1, Math.max(0, part.value))
-					: null;
 			return {
 				feature: part.feature,
 				label: featureLabel(part.feature),
 				family,
 				familyLabel: familyLabel(family),
-				value,
-				contribution: part.contribution
+				contribution: part.contribution,
+				width: largest > 0 && part.contribution > 0 ? part.contribution / largest : 0
 			};
 		})
 		.sort((a, b) => b.contribution - a.contribution);
+}
+
+/** How many rows of a breakdown show before "Show all". */
+export const SHORT_LIST = 8;
+
+/** The rows a breakdown shows: every one when open, else the first `SHORT_LIST` (the largest
+ *  contributions, as `breakdown` orders them). */
+export function shownRows(rows: readonly Row[], open: boolean): readonly Row[] {
+	return open ? rows : rows.slice(0, SHORT_LIST);
 }
 
 /** A contribution with its sign: `+0.23`, `−0.04`. */

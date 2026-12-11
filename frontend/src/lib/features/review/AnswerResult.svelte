@@ -12,7 +12,6 @@
 		result,
 		status,
 		asked,
-		deployAsked,
 		movieId,
 		undone = null,
 		undoBusy = false,
@@ -25,7 +24,6 @@
 		result: FeedbackResult;
 		status: number;
 		asked: string;
-		deployAsked: boolean;
 		movieId: number;
 		undone?: FeedbackResult | null;
 		undoBusy?: boolean;
@@ -61,9 +59,7 @@
 	});
 
 	const lines = $derived(recordedLine(result.event, status, asked));
-	const folder = $derived(
-		folderLine(result.event.action, deployAsked, result.jobs.deploy, result.deploy_note)
-	);
+	const folder = $derived(folderLine(result.event.action, result.jobs.deploy, result.deploy_note));
 </script>
 
 <section class="result" aria-label="What your answer did" data-testid="answer-result">
@@ -81,16 +77,15 @@
 			<a href="/activity?job={result.jobs.rebuild}">Activity</a>
 		</p>
 	{:else}
-		<p class="job">No rebuild was needed: the exemplars did not change.</p>
+		<p class="job">Rebuild: not needed.</p>
 	{/if}
 	<ExemplarChanges changes={result.exemplars} />
 
 	{#if undone}
 		<div class="undone" data-testid="undo-result">
 			<p class="lead">
-				Undone (answer {undone.event.id}). The poster in the folder was not put back.
-				<a href="/movies/{movieId}">Restore it from the movie’s poster history</a> if you want the one
-				from before.
+				Answer {undone.event.id} undone; the folder’s poster was not restored.
+				<a href="/movies/{movieId}">Restore from poster history</a>
 			</p>
 			{#if undone.jobs.rebuild}
 				<p class="job">
@@ -102,7 +97,7 @@
 			<ExemplarChanges changes={undone.exemplars} />
 		</div>
 	{/if}
-	{#if undoError}<Notice tone="bad" message="The answer was not undone. {undoError}" />{/if}
+	{#if undoError}<Notice tone="bad" message="Undo failed: {undoError}" />{/if}
 	{#if nextNote}<p class="note" role="status">{nextNote}</p>{/if}
 
 	<div class="buttons">

@@ -259,6 +259,11 @@ class PendingItem(BaseModel):
 
 class PendingList(BaseModel):
     items: list[PendingItem]
+    being_run: int = Field(
+        description="Movies being run again: a run of the product loop is queued or running "
+        "for a movie that already has a completed one. Each is left out of items until its "
+        "run finishes, and its new run then waits here"
+    )
 
 
 class TallyItem(BaseModel):

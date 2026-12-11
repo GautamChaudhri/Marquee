@@ -47,7 +47,7 @@
 	const variant = $derived(shownVariant(card, shown));
 	const ok = $derived(answerable(variant));
 	const name = $derived(hated ? `hated design ${position}` : `design ${position}`);
-	const never = 'Never downloaded: it cannot be chosen or hated.';
+	const never = 'File not downloaded';
 	const many = $derived(card.variants.length > 1);
 </script>
 
@@ -68,13 +68,13 @@
 			onclick={onOpen}
 			aria-label={many ? `Open ${name}` : `Preview ${name}`}
 			aria-haspopup={many ? 'dialog' : undefined}
-			title={many ? 'See its variants' : 'Show it in the preview'}
+			title={many ? 'View variants' : 'Preview'}
 			data-testid="open-design"
 		>
 			{#if variant.image_url}
 				<img src={variant.image_url} alt="" width="500" height="750" loading="lazy" />
 			{:else}
-				<span class="none">Never downloaded</span>
+				<span class="none">File not downloaded</span>
 			{/if}
 			{#if card.variants.length > 1}
 				<CountDot count={card.variants.length} word="variants" testid="variant-count" />
@@ -100,7 +100,7 @@
 			<span class="rank" title="Its place in your order" data-testid="design-rank">#{position}</span
 			>
 		{/if}
-		<span class="score" title="Final score">{formatScore(variant.final_score)}</span>
+		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>
 	<ScoreBar parts={variant.score_parts} />
 	<div class="buttons">

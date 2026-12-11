@@ -42,22 +42,22 @@ SECTIONS: tuple[Section, ...] = (
         "duplicate", "Duplicate", "The same poster as another one of this run, which was kept."
     ),
     Section("too_small", "Too small", "Narrower than this run accepts."),
-    Section("off_style", "Not your style", "Too far from the posters you like."),
+    Section("off_style", "Style mismatch", "Too far from the posters you like."),
     Section("no_text", "No text found", "The reader found no text it was sure of."),
     Section("no_title", "No title found", "Text was read, but none of it matched the title."),
     Section(
         "other_text",
-        "Too much other text",
+        "Excess text",
         "Text besides the title was read: credits, names, taglines, marks.",
     ),
     Section("format_badge", "Format badge", "It carries a format mark such as 4K or IMAX."),
-    Section("title_excluded", "Has a title", "This movie's text profile wants no title."),
+    Section("title_excluded", "Title present", "This movie's text profile wants no title."),
     Section(
         "quality_floor",
         "Below the quality floor",
         "Its quality score was under the floor, and its taste match did not make up for it.",
     ),
-    Section("not_processed", "Could not be processed", "A download or a reading step failed."),
+    Section("not_processed", "Processing failed", "A download or a reading step failed."),
     Section(OTHER, "Other", "A reason this page does not know; the engine's code is shown."),
 )
 _SECTION = {section.key: section for section in SECTIONS}
@@ -73,7 +73,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "no_title": ("no_title", "Title not read"),
     "text_heavy": ("other_text", "Other text"),
     "format_blocklist": ("format_badge", "Format badge"),
-    "has_title": ("title_excluded", "Has a title"),
+    "has_title": ("title_excluded", "Title present"),
     "aesthetic_floor": ("quality_floor", "Low quality score"),
     "fan_junk_combo": ("quality_floor", "Low on three counts"),
     "download_error": ("not_processed", "Download failed"),
@@ -82,6 +82,13 @@ _CODES: dict[str, tuple[str, str]] = {
     "ocr_rejected": (OTHER, "Text gate, no reason"),
 }
 """Reason code -> (section key, tag). The one place a code is spelled."""
+
+_TOLD_APART = frozenset(
+    {OTHER}
+    | {key for key, _ in _CODES.values() if len({t for k, t in _CODES.values() if k == key}) > 1}
+)
+"""Sections whose tag tells two cases apart (Same file or Same picture, say), and Other, whose
+tag is the engine's code. Elsewhere the tag adds nothing to the section's name."""
 
 NO_REASON = "No reason recorded"
 
@@ -93,21 +100,20 @@ _KINDS = {
     "director": "Director",
     "rating": "Rating",
     "season": "Season",
-    "other": "Other text",
+    "other": "Unclassified",
 }
 _BUILTIN_PROFILES = frozenset({"title_only", "textless"})
 """Text profiles that pin only the mode, so their limits are the run's ``config.ocr``
 (``marquee/pipeline/text_profiles.py``). A custom profile's own limits are not recorded."""
 
-OLD_READER_NOTE = (
-    "This run was made by the older reader, which turned some posters before reading them, "
-    "so where it read each piece of text cannot be shown on the picture."
-)
+OLD_READER_NOTE = "Older reader: text positions unavailable."
+"""The older reader turned some posters before reading them, so its boxes are in a turned
+frame and are never drawn."""
 
 COUNTING_GROUPS = frozenset({"other_text", RANKED})
 """The groups where whether a piece of text counted against the poster is the point: a poster
 removed for other text, and a ranked one (which passed with it). Elsewhere a region's count
-is left out: on a poster removed for a format badge, "Did not count" would read as the
+is left out: on a poster removed for a format badge, "Not counted" would read as the
 opposite of why it was removed."""
 
 
@@ -129,7 +135,7 @@ class Region:
     text: str
     confidence: float | None
     kind: str
-    """A plain label: Title, Tagline, Billing, Studio, Director, Rating, Other text, …"""
+    """A plain label: Title, Tagline, Billing, Studio, Director, Rating, Unclassified, …"""
     counted: bool | None
     """It counted against the poster; ``None`` when the record does not say."""
     note: str | None
@@ -145,6 +151,9 @@ class Explanation:
     sentence: str | None
     lines: list[Line] = field(default_factory=list)
     regions: list[Region] = field(default_factory=list)
+    text_summary: list[Line] = field(default_factory=list)
+    """What the regions add up to, said under them: for other text, how many counted against
+    the poster and how many the run allows."""
     title_area: list[Point] | None = None
     """Where the reader placed the title, in the frame of the 500 px file."""
     drawable: bool = True
@@ -256,10 +265,6 @@ def _apart(value: float, limit: float, places: int) -> tuple[str, str]:
     return _fixed(value, 6), _fmt(limit, 6)
 
 
-def _plural(count: int, one: str, many: str | None = None) -> str:
-    return f"{count} {one if count == 1 else (many or one + 's')}"
-
-
 _LOCAL_PATH = re.compile(r"(?<![\w:/.])/[^\s'\"]+")
 
 
@@ -281,19 +286,17 @@ def _kind(region: Mapping[str, Any]) -> str:
         return "Title"
     category = _text(region.get("category"))
     if category is None:
-        return "Other text"
+        return "Unclassified"
     return _KINDS.get(category, category.replace("_", " ").capitalize())
 
 
-def _note(region: Mapping[str, Any], counted: bool | None) -> str | None:
+def _note(region: Mapping[str, Any]) -> str | None:
     if region.get("is_second_read") is True:
-        return "A second read of the title, set aside"
+        return "Duplicate title read (ignored)"
     if region.get("is_title_piece") is True:
-        return "Taken as a piece of the title"
-    if region.get("is_title") is True:
-        return None
-    if counted is False:
-        return "Did not count"
+        return "Part of the title"
+    # Whether it counted is the region's ``counted``, which the page shows as its swatch; no
+    # note repeats it.
     return None
 
 
@@ -331,7 +334,7 @@ def regions_of(
                     confidence=_number(item.get("confidence")),
                     kind=_kind(item),
                     counted=counted,
-                    note=_note(item, counted),
+                    note=_note(item),
                     polygon=found.pop(0) if found else None,
                 )
             )
@@ -345,7 +348,7 @@ def regions_of(
             Region(
                 text=box["text"],
                 confidence=_number(box.get("confidence")),
-                kind="Other text",
+                kind="Unclassified",
                 counted=None,
                 note=None,
                 polygon=found.pop(0) if found else None,
@@ -420,10 +423,9 @@ class _Builder:
         self.tag = tag
         self.sentence: str | None = None
         self.lines: list[Line] = []
+        self.text_summary: list[Line] = []
         self.missing: list[str] = []
         self.same_as: str | None = None
-        self.shown: dict[str, str] = {}
-        """A value as a sentence wrote it, so its line reads the same."""
         self.raw = _mapping(row.get("raw_features"))
         self.gates = _mapping(config.get("gates"))
         self.ocr = _mapping(config.get("ocr"))
@@ -448,29 +450,6 @@ class _Builder:
         if what not in self.missing:
             self.missing.append(what)
 
-    def text_lines(self) -> None:
-        """What the reader read, in one line. The run's text profile is one value for the run,
-        so the run response gives it (:func:`run_text_profile`), not each candidate."""
-        if not self.read:
-            return
-        detected = _text(self.row.get("ocr_detected_text"))
-        self.line("Read", detected.strip() if detected and detected.strip() else "Nothing")
-
-    def quality_line(self) -> None:
-        """The quality score and the taste match, in one line, as the record holds them."""
-        aesthetic = self.shown.get("aesthetic") or (
-            _fixed(value, 2) if (value := self.feature("aesthetic")) is not None else None
-        )
-        knn = self.shown.get("knn_sim") or (
-            _fixed(value, 3) if (value := self.feature("knn_sim")) is not None else None
-        )
-        if aesthetic is not None:
-            self.line(
-                "Quality", f"{aesthetic} · Taste match {knn}" if knn is not None else aesthetic
-            )
-        elif knn is not None:
-            self.line("Taste match", knn)
-
     def ocr_limit(self, name: str) -> float | None:
         """A text-gate limit, only when this row's profile takes it from ``config.ocr``."""
         profile_id, _ = _profile(self.row)
@@ -486,13 +465,13 @@ class _Builder:
             if rank == 1
             else f"It passed every gate and ranked {rank}."
         )
-        # The page shows a ranked poster's score, design, and what the reader read from the
-        # run response and the regions; the one line left is what the record measured.
-        self.quality_line()
+        # The page shows a ranked poster's score and its parts from the run response and what
+        # the reader read from the regions, so a ranked poster has no lines of its own.
         if not self.raw:
-            self.lack("The values it was measured on")
+            self.lack("Measured values")
 
-    # Removed.
+    # Removed. The lines are the reason's own values; what the reader read is in the regions,
+    # and the run's text profile in the run response (:func:`run_text_profile`).
 
     def removed(self, reason: str | None) -> None:
         code, detail = split_reason(reason) if reason else ("", None)
@@ -500,22 +479,20 @@ class _Builder:
         if handler is not None:
             handler(detail)
         elif not reason:
-            self.sentence = "The record gives no reason it was removed."
+            self.sentence = "No reason recorded."
         else:
-            self.sentence = "The engine removed it for a reason this page does not know."
+            self.sentence = "Unknown reason."
             self.line("Engine's code", code)
             if detail:
                 self.line("Detail", _scrub(detail))
         if self.group in {"quality_floor", "off_style"} and not self.raw:
-            self.lack("The values it was measured on")
-        self.text_lines()
-        self.quality_line()
+            self.lack("Measured values")
 
     def _dedup_sha256(self, _detail: str | None) -> None:
-        self.duplicate("It is byte for byte the same file as another poster of this run")
+        self.duplicate("Identical file to another poster")
 
     def _dedup_phash(self, _detail: str | None) -> None:
-        self.duplicate("It looks the same as another poster of this run")
+        self.duplicate("Visually identical to another poster")
 
     def duplicate(self, start: str) -> None:
         kept = _text(self.row.get("dedup_kept"))
@@ -525,55 +502,55 @@ class _Builder:
             self.line("Same as", kept)
         else:
             self.sentence = f"{start}."
-            self.lack("Which poster was kept in its place")
+            self.lack("Kept poster")
 
     def _dedup_min_width(self, _detail: str | None) -> None:
         width = _number(self.config.get("dedup_min_poster_width"))
         self.sentence = (
-            f"Its file is narrower than this run's minimum of {_fmt(width, 0)} px."
+            f"Narrower than the minimum width ({_fmt(width, 0)} px)."
             if width is not None
-            else "Its file is narrower than this run accepts."
+            else "Narrower than the minimum width."
         )
-        self.lack("The file's width")
+        self.lack("File width")
 
     def _resolution_floor(self, _detail: str | None) -> None:
         width = self.gate("min_width")
         self.sentence = (
-            f"TMDB's file is narrower than this run's minimum of {_fmt(width, 0)} px, "
-            "so it was never downloaded."
+            f"TMDB file narrower than the minimum width ({_fmt(width, 0)} px); not downloaded."
             if width is not None
-            else "TMDB's file is narrower than this run accepts, so it was never downloaded."
+            else "TMDB file narrower than the minimum width; not downloaded."
         )
-        self.lack("The file's width")
+        self.lack("File width")
 
     def _off_style_floor(self, _detail: str | None) -> None:
         knn = self.feature("knn_sim")
         floor = self.gate("min_knn_sim")
+        self.sentence = "Taste match below the floor."
         if knn is not None and floor is not None:
+            # Both to as many places as tell the value from the floor.
             shown, bound = _apart(knn, floor, 3)
-            self.shown["knn_sim"] = shown
-            self.sentence = f"Its taste match is {shown}, under this run's floor of {bound}."
-        elif floor is not None:
-            self.sentence = f"Its taste match is under this run's floor of {_fmt(floor, 3)}."
+            self.line("Taste match", shown)
+            self.line("Taste floor", bound)
         else:
-            self.sentence = "Its taste match is under this run's floor."
-        self.line("Taste floor", _fmt(floor, 3) if floor is not None else None)
+            self.line("Taste match", _fixed(knn, 3) if knn is not None else None)
+            self.line("Taste floor", _fmt(floor, 3) if floor is not None else None)
 
     def _aesthetic_floor(self, _detail: str | None) -> None:
         aesthetic = self.feature("aesthetic")
         floor = self.gate("min_aesthetic")
-        if aesthetic is not None and floor is not None:
-            shown, bound = _apart(aesthetic, floor, 2)
-            self.shown["aesthetic"] = shown
-            start = f"Its quality score is {shown}, under this run's floor of {bound}"
-        else:
-            start = "Its quality score is under this run's floor"
         if self.personalized:
-            self.sentence = f"{start}, and its taste match was not close enough to let it through."
-            self.lack("The taste match that lets a poster through under the floor")
+            self.sentence = "Quality score below the floor; taste match too low to pass it."
+            self.lack("Taste rescue threshold")
         else:
-            self.sentence = f"{start}."
-        self.line("Quality floor", _fmt(floor) if floor is not None else None)
+            self.sentence = "Quality score below the floor."
+        if aesthetic is not None and floor is not None:
+            # Both to as many places as tell the score from the floor.
+            shown, bound = _apart(aesthetic, floor, 2)
+            self.line("Quality score", shown)
+            self.line("Quality floor", bound)
+        else:
+            self.line("Quality score", _fixed(aesthetic, 2) if aesthetic is not None else None)
+            self.line("Quality floor", _fmt(floor) if floor is not None else None)
 
     def _fan_junk_combo(self, _detail: str | None) -> None:
         limits = [
@@ -584,9 +561,16 @@ class _Builder:
                 "fan_junk_max_resolution_mp",
             )
         ]
-        self.sentence = (
-            "Its quality score, its source, and its size were all under this run's limits."
-        )
+        self.sentence = "All three below their limits."
+        quality = self.feature("aesthetic")
+        if quality is not None:
+            self.line(
+                "Quality score",
+                _fixed(quality, 2)
+                + (f" (limit {_fmt(limits[0])})" if limits[0] is not None else ""),
+            )
+        elif limits[0] is not None:
+            self.line("Quality limit", _fmt(limits[0]))
         for label, feature, limit in zip(
             ("Source", "Size (megapixels)"),
             ("provenance", "resolution"),
@@ -599,76 +583,58 @@ class _Builder:
                     label,
                     _fmt(value) + (f" (limit {_fmt(limit)})" if limit is not None else ""),
                 )
-        if limits[0] is not None:
-            self.line("Quality limit", _fmt(limits[0]))
 
     def _no_text(self, _detail: str | None) -> None:
+        # The run's text profile is named in the run page's header.
         _, name = _profile(self.row)
-        unsure = [region for region in self.regions if region.text.strip()]
-        self.sentence = "The reader found no text it was sure of on it" + (
-            f", and this run's text profile ({name}) needs a title." if name else "."
+        self.sentence = (
+            "No confident text detected; the text profile requires a title."
+            if name
+            else "No confident text detected."
         )
-        if unsure:
-            self.line("Unsure reads", str(len(unsure)))
 
     def _no_title(self, _detail: str | None) -> None:
-        self.sentence = "Text was read on it, but none of it matched the movie's title."
-        self.line("Title it looked for", self.title)
+        self.sentence = "Text was detected, but none matched the title."
+        self.line("Expected title", self.title)
 
     def _text_heavy(self, _detail: str | None) -> None:
+        self.sentence = "More text than the profile allows."
         if not self.classified:
-            others = len(self.regions)
-            self.sentence = (
-                f"Text besides the title was read on it: {_plural(others, 'piece')}."
-                if others
-                else "Text besides the title counted against it."
-            )
-            self.lack("Which pieces of text counted against it")
+            # The pieces read are listed; which of them counted is not recorded.
+            self.lack("Counted text")
             return
         counted = sum(1 for region in self.regions if region.counted is True)
         most = self.ocr_limit("max_residual_boxes")
         share = self.ocr_limit("max_residual_area_fraction")
-        pieces = _plural(counted, "piece") + " of text besides the title"
-        verb = "counts" if counted == 1 else "count"
-        if most is not None and counted > most:
-            self.sentence = f"{pieces} {verb} against it; this run allows {_fmt(most, 0)}."
-        elif share is not None:
-            self.sentence = (
-                f"{pieces} {verb} against it. This run limits how much of the poster such "
-                f"text may cover to {_fmt(share * 100, 1)}%."
-            )
-            self.lack("How much of the poster that text covers")
-        else:
-            self.sentence = f"{pieces} {verb} against it."
-        self.line("Counted against it", str(counted))
+        # Said under the text read, as what it adds up to.
+        self.text_summary.append(Line("Counted", str(counted)))
         if most is not None:
-            self.line("Allowed", _fmt(most, 0))
+            self.text_summary.append(Line("Allowed", _fmt(most, 0)))
+        if (most is None or counted <= most) and share is not None:
+            # Within the count, so the area the text covers is what the gate refused.
+            self.text_summary.append(Line("Coverage limit", f"{_fmt(share * 100, 1)}%"))
+            self.lack("Text coverage")
 
     def _format_blocklist(self, _detail: str | None) -> None:
-        self.sentence = "The text read on it includes a format mark, such as 4K, IMAX, or Blu-ray."
+        self.sentence = "Format mark detected (4K, IMAX, Blu-ray, …)."
 
     def _has_title(self, _detail: str | None) -> None:
-        _, name = _profile(self.row)
-        self.sentence = (
-            f"This run's text profile ({name}) wants no title, and a title was read on it."
-            if name
-            else "This run's text profile wants no title, and a title was read on it."
-        )
+        self.sentence = "Title detected; the text profile requires none."
 
     def _download_error(self, detail: str | None) -> None:
-        self.sentence = "The download from TMDB failed."
+        self.sentence = "Download failed."
         self.line("Error", _scrub(detail) if detail else None)
 
     def _feature_error(self, detail: str | None) -> None:
-        self.sentence = "A step that measures the poster failed on it."
+        self.sentence = "Measurement failed."
         self.line("Error", _scrub(detail) if detail else None)
 
     def _ocr_error(self, detail: str | None) -> None:
-        self.sentence = "The reader failed on it."
+        self.sentence = "Text detection failed."
         self.line("Error", _scrub(detail) if detail else None)
 
     def _ocr_rejected(self, _detail: str | None) -> None:
-        self.sentence = "The text gate removed it without giving a reason."
+        self.sentence = "Removed by the text gate; no reason recorded."
 
     # The end.
 
@@ -678,7 +644,7 @@ class _Builder:
         )
         has_boxes = self.title_area is not None or any(r.polygon for r in self.regions)
         if self.read and not self.classified and self.regions and self.group != RANKED:
-            self.lack("How the reader classified each piece of text")
+            self.lack("Text classification")
         regions, title_area = self.regions, self.title_area
         if not drawable:
             # The older reader's boxes are in a turned frame: never handed out to be drawn.
@@ -691,6 +657,7 @@ class _Builder:
             sentence=self.sentence,
             lines=self.lines,
             regions=regions,
+            text_summary=self.text_summary,
             title_area=title_area,
             drawable=drawable,
             drawable_note=None if drawable or not has_boxes else OLD_READER_NOTE,
@@ -700,13 +667,17 @@ class _Builder:
 
 
 def unreadable(reason: str | None, rank: int | None, why: str) -> Explanation:
-    """What the row in the database alone says, when the run's record cannot be read."""
+    """What the row in the database alone says, when the run's record cannot be read.
+
+    With no sentence to say it, the short tag is given as a line where it tells two cases of
+    one section apart (a duplicate's same file or same picture, say)."""
     group, tag = classify(reason, rank)
     return Explanation(
         group=group,
         heading=heading(group),
         tag=tag,
         sentence=None,
+        lines=[Line("Reason", tag)] if tag and group in _TOLD_APART else [],
         drawable=False,
         missing=[why],
     )
