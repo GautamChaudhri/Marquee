@@ -401,7 +401,14 @@ and keeps the database work around the GPU child's:
    run is recorded as ranked by `residual` (with the training's id) only when every ranked
    candidate's contributions in the archive carry the residual's; the engine can fall back part
    way through a run, and then the run says `weighted`.
-5. A run of the product loop (never a masked one) then fetches a large copy of each ranked
+5. The handler then deletes the engine's stage folders in the run's folder
+   (`artwork.runs.remove_stage_folders`; the names are `runs.STAGE_FOLDERS`, the current ones
+   of the engine's `_GENERATED_DIR_NAMES`, which a test checks): each file there is a copy of
+   a top-level download, or in `ranked/` an original the engine fetched for itself, and
+   nothing outside the engine reads them. The downloads, the archive, `pipeline.log`,
+   `large/`, and any other folder stay. A link in a stage folder's place is left alone, and a
+   failure is logged and never fails the run; retention's `run_copies` sweeps what is left.
+6. A run of the product loop (never a masked one) then fetches a large copy of each ranked
    candidate for the web app (`artwork/large.py`): TMDB's original-size file, scaled down to
    at most 1500 px wide and never enlarged, kept as `large/<TMDB file stem>.jpg` in the run's
    folder. The engine never reads them and nothing is ranked with them; a deploy still fetches
@@ -917,10 +924,18 @@ checking each item again just before it goes.
 |---|---|
 | jobs | A top-level job finished more than `RETENTION_DAYS` ago, with its children and their events (they cascade). Never a queued or running job, a batch with a child that is not old enough, a job an evaluation names or its children (the evaluation's state and the Taste page's headline are read from them), or a schedule's `last_job_id` |
 | runs | A run (row, candidates, folder, through `artwork.runs.delete_runs`) older than `RETENTION_DAYS` (by `finished_at`, else `started_at`), not running, not its movie's newest run or newest completed run in the product loop, not named by a deployment or a preference event, and not a masked run of the newest evaluation or the newest that succeeded. A deployment's or result's link to a deleted job or run becomes null; the row stays |
+| run_copies | The stage folders (`artwork.runs.STAGE_FOLDERS`) in the folder of any run with a row, masked ones included, that is not running and that `runs` does not delete whole in the same pass. No age wait: the run job deletes them itself, and this sweeps a failed, cancelled, or interrupted run, or one made by older code. Rows stay |
+| run_slim | `large/` in the folder of a run of the product loop that is not running, not its movie's newest run of the product loop, finished (`finished_at`, else `started_at`) more than `RUN_SLIM_DAYS` (30) days ago, and not deleted whole by `runs`. Never a masked run (it has no `large/`). The run's downloads, archive, and log stay, so its page and evidence still answer; only `large_image_url` becomes null. Rows, candidates, answers, and deployments stay |
 | run_folders | A folder in `runs/` that no `poster_runs.run_folder` names, untouched for 7 days |
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
 | leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, a `.part` file in `ml/profiles/` or `ml/residuals/`, and `text_profiles.json.tmp`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
 | profiles, residuals | A copy in `ml/profiles/` or `ml/residuals/` that is not the active one, not among the newest 20 rows, and (profiles) not the seed's, or (residuals) not named by a pending record. Rows stay |
+
+A pass runs `runs` before `run_copies` and `run_slim`, so a run that goes whole is listed once.
+Each `run_copies` and `run_slim` item is a path relative to the data folder
+(`runs/<folder>/ranked`, `runs/<folder>/large`); just before it goes, its run must still have
+a row that meets the rule, and the path must not be a link (a link is said in the report's
+kept notes). `run_folders` only looks at folders no row names, so it never meets theirs.
 
 "Untouched" is the modification time; for a folder, the newest of anything in it. Never
 deleted: `backups/posters/`, deployments, preference events, exemplars and their images,
@@ -1212,8 +1227,10 @@ data/
               and in a container cuda-jit/, the CUDA driver's kernel cache (the image points the
               driver there, not Marquee)
   runs/       one folder per run, named <run id, 8 digits>-<title slug>: the candidates it
-              downloaded, ranked/ output, pipeline.log, the run archive pipeline_run.json,
-              and large/: a copy up to 1500 px wide of each ranked poster, for the web app
+              downloaded, pipeline.log, the run archive pipeline_run.json, and large/: a copy
+              up to 1500 px wide of each ranked poster, for the web app (retention removes it
+              from a movie's older runs after 30 days). The engine's stage folders (ranked/,
+              gated/, ...) exist only while a run runs
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
               database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
               manual-... from `marquee db backup`, pre-restore-<UTC time>.dump from a restore)
