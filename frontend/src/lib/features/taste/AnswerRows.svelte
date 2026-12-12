@@ -2,14 +2,16 @@
 	import type { FeedbackListItem } from '#lib/api/types.ts';
 	import { canUndo, movieLabel } from '#lib/features/review/review.ts';
 	import { formatDay, formatWhen } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import type { AnswerFeed } from './answerFeed.svelte.ts';
 	import { answerAction, answerChange } from './taste';
 
-	/** The answers in a feed, one row each: the movie, what was done and what it changed, the
-	 *  date, and Undo where it still applies. `full` (the Answers popup) adds the answer's
-	 *  number, the poster chosen, and a link to the run's review page. */
+	/** The answers in a feed, one row each: the movie, what was done, a badge for each thing it
+	 *  changed in the profile, the date, and Undo where it still applies. `full` (the Answers
+	 *  popup) adds the answer's number, how many designs were hated, and a link to the run's
+	 *  review page. */
 	let {
 		feed,
 		items,
@@ -22,22 +24,18 @@
 		onChanged: () => void;
 	} = $props();
 
-	function detail(item: FeedbackListItem): string | null {
+	function hated(item: FeedbackListItem): string | null {
 		const hated = item.context?.['hated'];
-		const parts = [
-			item.action !== 'reject' && item.action !== 'revoke' ? item.chosen_source_file : null,
-			Array.isArray(hated) && hated.length > 0
-				? `${hated.length} hated ${hated.length === 1 ? 'design' : 'designs'}`
-				: null
-		].filter(Boolean);
-		return parts.length ? parts.join(' · ') : null;
+		return Array.isArray(hated) && hated.length > 0
+			? `${hated.length} hated ${hated.length === 1 ? 'design' : 'designs'}`
+			: null;
 	}
 </script>
 
 {#if feed.note}
 	<p class="note" role="status">
 		{feed.note.text}
-		<a href="/movies/{feed.note.movieId}">Restore it from the movie’s poster history</a>.
+		<a href="/movies/{feed.note.movieId}">Restore from poster history</a>
 	</p>
 {/if}
 {#if feed.undoError}<Notice tone="bad" message="The answer was not undone. {feed.undoError}" />{/if}
@@ -48,12 +46,15 @@
 		<li class:revoked={item.revoked_by} data-testid="answer">
 			<div class="main">
 				<a class="movie" href="/movies/{item.movie_id}">{movieLabel(item)}</a>
-				<span class="what"
-					>{answerAction(item)}{#if known}{` · ${answerChange(item, known)}`}{/if}</span
-				>
+				<span class="what">{answerAction(item)}</span>
+				{#if known}
+					<span class="changes" data-testid="answer-changes">
+						{#each answerChange(item, known) as change (change)}<Badge>{change}</Badge>{/each}
+					</span>
+				{/if}
 				{#if full}
 					<span class="meta">
-						Answer {item.id}{#if detail(item)}&nbsp;· {detail(item)}{/if}
+						Answer {item.id}{#if hated(item)}&nbsp;· {hated(item)}{/if}
 					</span>
 				{/if}
 				{#if item.revoked_by}<span class="meta">Undone by answer {item.revoked_by}</span>{/if}
@@ -121,8 +122,15 @@
 		color: var(--muted);
 		overflow-wrap: anywhere;
 	}
-	li.revoked .what {
+	.changes {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	li.revoked .what,
+	li.revoked .changes {
 		text-decoration: line-through;
+		opacity: 0.7;
 	}
 	.meta {
 		flex-basis: 100%;

@@ -8,24 +8,19 @@ test.beforeEach(async ({ page }) => {
 test('with no evaluation yet the Taste page says so and offers to run one', async ({ page }) => {
 	await resetBackend();
 	await page.goto('/taste');
-	await expect(page.getByTestId('evaluation-card')).toContainText('No blind evaluation yet.');
-	await expect(page.getByTestId('evaluation-card').getByTestId('outcome-bar')).toHaveCount(0);
-	await expect(page.getByTestId('card-top-pick')).toContainText(
-		'Run a blind evaluation to measure this'
-	);
-	await expect(page.getByTestId('card-first-three')).toContainText(
-		'Run a blind evaluation to measure this'
-	);
+	const panel = page.getByTestId('evaluation-card');
+	await expect(panel).toContainText('No blind evaluation yet');
+	await expect(panel.getByTestId('outcome-bar')).toHaveCount(0);
+	await expect(panel.getByTestId('figure-top-pick')).toHaveCount(0);
+	await expect(panel).not.toContainText('Run a blind evaluation to measure this');
+	// The button lives in the panel, and nothing opens a popup that would say the same.
 	await expect(
-		page.getByRole('button', { name: 'Run a blind evaluation', exact: true })
+		panel.getByRole('button', { name: 'Run a blind evaluation', exact: true })
 	).toBeEnabled();
-	await page.getByTestId('card-top-pick').click();
-	const dialog = page.getByTestId('evaluation-dialog');
-	await expect(dialog).toContainText('No blind evaluation yet.');
+	await expect(panel.getByRole('button', { name: 'Details' })).toHaveCount(0);
 	await expect(
-		dialog.getByRole('button', { name: 'Run a blind evaluation', exact: true })
-	).toBeEnabled();
-	await expect(dialog.getByTestId('trend')).toHaveCount(0);
+		page.getByTestId('taste-status').getByRole('button', { name: 'Run a blind evaluation' })
+	).toHaveCount(0);
 });
 
 test('a finished evaluation: the figures, where the posters landed, and the popup', async ({
@@ -33,106 +28,140 @@ test('a finished evaluation: the figures, where the posters landed, and the popu
 }) => {
 	await resetBackend({ evaluations: 'finished' });
 	await page.goto('/taste');
-	await expect(page.getByTestId('card-top-pick')).toContainText('0%');
-	await expect(page.getByTestId('card-top-pick')).toContainText('0 of 3 · was 0%');
-	await expect(page.getByTestId('card-first-three')).toContainText('33%');
-	await expect(page.getByTestId('card-first-three')).toContainText('1 of 3');
 	const card = page.getByTestId('evaluation-card');
 	await expect(card).toContainText('blind evaluation 2 ·');
-	const legend =
-		'Top pick: 0, Cards 2–3: 1, Cards 4–5: 0, Lower: 0, Removed by a gate: 1, Not on TMDB: 1';
+	await expect(card.getByTestId('figure-top-pick')).toContainText('0%');
+	await expect(card.getByTestId('figure-top-pick')).toContainText('Top pick match');
+	await expect(card.getByTestId('figure-change')).toHaveText('No change since evaluation 1');
+	await expect(card.getByTestId('figure-first-three')).toContainText('33%');
+	await expect(card.getByTestId('figure-first-three')).toContainText('In first three');
+	// The legend carries the counts; no "1 of 3" line repeats them.
+	await expect(card).not.toContainText('1 of 3');
+	await expect(card).not.toContainText('was 0%');
+	const legend = 'Cards 2–3: 1, Removed by a gate: 1, Not on TMDB: 1';
 	await expect(card.getByTestId('outcome-bar')).toHaveAttribute('role', 'img');
 	await expect(card.getByTestId('outcome-bar')).toHaveAttribute('aria-label', legend);
 	await expect(card.getByTestId('outcome-legend').locator('li')).toHaveText(legend.split(', '));
+	await expect(card.getByTestId('outcome-legend')).not.toContainText('Top pick');
 	await expect(card.getByTestId('outcome-legend')).not.toContainText('Did not finish');
+	// The panel's one link into the popup.
+	await expect(card.getByRole('button', { name: 'More' })).toHaveCount(0);
 
-	await page.getByTestId('card-top-pick').click();
+	await card.getByRole('button', { name: 'Details' }).click();
 	const dialog = page.getByTestId('evaluation-dialog');
-	await expect(dialog.getByTestId('evaluation-headline')).toHaveText(
-		'On 3 posters you picked by hand, the blind top pick was your design 0 times (0%); your ' +
-			'design was in the first three 1 time; 1 of your posters was removed by a gate; 1 is ' +
-			'not among TMDB’s candidates.'
+	await expect(dialog.getByRole('heading', { level: 2 })).toContainText(
+		'Where your posters landed'
 	);
-	await expect(dialog).toContainText(
-		'Posters you chose from Marquee’s top picks are counted apart: 1 of 1 were the blind top pick’s design.'
-	);
-	await dialog.getByText('Details').click();
-	await expect(dialog).toContainText('Evaluation 2,');
-	await expect(dialog).toContainText('ranked by the weighted scorer.');
-	await expect(dialog.getByTestId('trend')).toHaveAttribute(
-		'aria-label',
-		'Evaluation 1: top pick 0%, first three 50%; Evaluation 2: top pick 0%, first three 33%'
-	);
-	await expect(dialog.getByTestId('trend').locator('polyline')).toHaveCount(2);
-	await expect(dialog).toContainText('not strictly comparable');
-	const breakdown = dialog.getByTestId('evaluation-breakdown').locator('tr');
-	await expect(breakdown).toHaveCount(6);
-	await expect(breakdown.nth(1)).toHaveText('Cards 2–3133%');
-	await expect(breakdown.nth(4)).toHaveText('Removed by a gate133%');
+	await expect(dialog).toContainText(/blind evaluation 2 · \w{3} \d+ · weighted scorer/);
+	await expect(dialog.getByTestId('head-tip')).toBeVisible();
+	await expect(dialog).not.toContainText('How this is measured');
+	await expect(dialog.getByTestId('evaluation-headline')).toHaveCount(0);
+	const rows = dialog.getByTestId('outcome-legend').locator('.row');
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(0)).toHaveText('Cards 2–3 1 33%');
+	await expect(rows.nth(1)).toHaveText('Removed by a gate 1 33%');
+	await expect(rows.nth(2)).toHaveText('Not on TMDB 1 33%');
 	const gates = dialog.getByTestId('evaluation-gates').locator('li');
 	await expect(gates).toHaveCount(1);
-	await expect(gates.first()).toContainText('Excess text');
-	await expect(gates.first()).toContainText('text_heavy');
-	await expect(dialog.getByTestId('evaluation-previous')).toHaveText(
-		'Evaluation 1: your design was the top pick 0 of 2 (0%), in the first three 1.'
+	await expect(gates.first()).toHaveText('Excess text1');
+	await expect(gates.first()).toHaveAttribute('title', 'text_heavy');
+	await expect(dialog.getByTestId('evaluation-feedback')).toHaveText(
+		'Chosen in a review: 1 of 1 top pick match'
 	);
-	await expect(dialog.getByRole('link', { name: /^Evaluation 1:/ })).toHaveAttribute(
+	await expect(dialog.getByTestId('trend')).toHaveAttribute(
+		'aria-label',
+		'Evaluation 1: top pick match 0%, in first three 50%; Evaluation 2: top pick match 0%, in first three 33%'
+	);
+	await expect(dialog.getByTestId('trend').locator('polyline')).toHaveCount(2);
+	await expect(dialog.getByTestId('trend-point').first().locator('title')).toHaveText(
+		'Evaluation 1: top pick match 0%, in first three 50%'
+	);
+	// Two points: every figure is printed beside its point.
+	await expect(dialog.getByTestId('trend').locator('text.value')).toHaveText([
+		'50%',
+		'0%',
+		'33%',
+		'0%'
+	]);
+	await expect(dialog).toContainText('Top pick match');
+	await expect(dialog).not.toContainText('Evaluation number along the bottom');
+	await expect(dialog.getByTestId('evaluation-earlier')).toHaveCount(0);
+	await expect(dialog.getByTestId('not-charted')).toHaveCount(0);
+	await expect(dialog.getByRole('button', { name: 'Run a blind evaluation' })).toHaveCount(0);
+	await expect(dialog.getByRole('link', { name: 'Evaluation 1', exact: true })).toHaveAttribute(
 		'href',
 		'/taste/evaluations/1'
 	);
-	await dialog.getByRole('link', { name: 'See every poster' }).click();
+	await dialog.getByRole('link', { name: 'All 4 results' }).click();
 	await expect(page).toHaveURL('/taste/evaluations/2');
 });
 
-test('a cancelled or failed evaluation is never the headline', async ({ page }) => {
+test('a cancelled or failed evaluation is never the headline, and stays reachable', async ({
+	page
+}) => {
 	await resetBackend({ evaluations: 'stopped' });
 	await page.goto('/taste');
-	await expect(page.getByTestId('evaluation-card')).toContainText('blind evaluation 2 ·');
-	await page.getByRole('button', { name: 'More' }).click();
+	const card = page.getByTestId('evaluation-card');
+	await expect(card).toContainText('blind evaluation 2 ·');
+	await expect(card.getByTestId('figure-change')).toHaveText('No change since evaluation 1');
+	await card.getByRole('button', { name: 'Details' }).click();
 	const dialog = page.getByTestId('evaluation-dialog');
-	await expect(dialog.getByTestId('evaluation-headline')).toContainText('On 3 posters');
-	await expect(dialog.getByTestId('evaluation-previous')).toContainText('Evaluation 1:');
-	const earlier = dialog.getByTestId('evaluation-earlier').locator('li');
-	await expect(earlier).toHaveCount(3);
-	await expect(earlier.filter({ hasText: 'Cancelled:' })).toHaveCount(1);
-	await expect(earlier.filter({ hasText: 'Finished with failures:' })).toHaveCount(1);
-	// The trend draws only the two that succeeded.
+	await expect(dialog).toContainText('blind evaluation 2 ·');
+	// The trend draws only the two that succeeded; the others are listed under it.
 	await expect(dialog.getByTestId('trend').locator('circle')).toHaveCount(4);
-	await dialog.getByRole('link', { name: 'See every poster' }).click();
+	await expect(dialog.getByTestId('not-charted')).toHaveText(
+		'Not charted: evaluation 3 (cancelled), evaluation 4 (failed)'
+	);
+	await expect(
+		dialog.getByTestId('not-charted').getByRole('link', { name: 'evaluation 3 (cancelled)' })
+	).toHaveAttribute('href', '/taste/evaluations/3');
+	await dialog.getByRole('link', { name: /^All \d+ results$/ }).click();
 	await expect(page).toHaveURL('/taste/evaluations/2');
 	await page.goto('/taste/evaluations/3');
 	await expect(page.getByTestId('evaluation-summary')).toContainText('Blind evaluation 3');
+	await expect(page.getByTestId('evaluation-summary')).toContainText('Cancelled:');
 });
 
 test('the results page lists every poster, filters, and opens a masked run', async ({ page }) => {
 	await resetBackend({ evaluations: 'finished' });
 	await page.goto('/taste/evaluations/2');
-	await expect(page.getByTestId('evaluation-summary')).toContainText('Blind evaluation 2');
+	const summary = page.getByTestId('evaluation-summary');
+	await expect(summary).toContainText('Blind evaluation 2');
+	await expect(summary).toContainText('weighted scorer');
+	await expect(summary).not.toContainText('ranked by the');
+	await expect(summary.getByTestId('outcome-bar')).toHaveAttribute(
+		'aria-label',
+		'Cards 2–3: 1, Removed by a gate: 1, Not on TMDB: 1'
+	);
+	await expect(summary.getByTestId('evaluation-feedback')).toHaveText(
+		'Chosen in a review: 1 of 1 top pick match'
+	);
 	const rows = page.getByTestId('evaluation-result');
 	await expect(rows).toHaveCount(4);
 	await expect(rows.nth(0)).toContainText('Arrival');
-	await expect(rows.nth(0)).toContainText('Removed by the text gate: text_heavy.');
-	await expect(rows.nth(1)).toContainText('Your poster was the blind pick.');
-	await expect(rows.nth(1)).toContainText('Chosen in a review');
-	await expect(rows.nth(2)).toContainText('Your design was 2nd of 2.');
-	await expect(rows.nth(2)).toContainText('found by likeness (0.97)');
-	await expect(rows.nth(3)).toContainText(
-		'Not among TMDB’s candidates. The closest candidate’s likeness was 0.81.'
-	);
+	await expect(rows.nth(0).getByTestId('outcome-badge')).toHaveText('Excess text');
+	await expect(rows.nth(0).getByTestId('outcome-badge')).toHaveAttribute('title', 'Text gate');
+	await expect(rows.nth(1).getByTestId('outcome-badge')).toHaveText('Top pick');
+	await expect(rows.nth(1)).toContainText('Answer');
+	await expect(rows.nth(2).getByTestId('outcome-badge')).toHaveText('Card 2 of 2');
+	await expect(rows.nth(2)).toContainText('Matched by: likeness 0.97');
+	await expect(rows.nth(2)).not.toContainText('Picked by hand');
+	await expect(rows.nth(3).getByTestId('outcome-badge')).toHaveText('Not on TMDB');
+	await expect(rows.nth(3)).toContainText('Closest likeness: 0.81');
 	await expect(rows.nth(2).getByAltText('The blind pick for Heat')).toBeVisible();
-	await expect(rows.nth(3)).toContainText('Its run was replaced by a newer evaluation.');
+	await expect(rows.nth(3)).toContainText('Run replaced');
 
 	await page.getByLabel('What happened').selectOption('ranked');
 	await expect(rows).toHaveCount(2);
 	await page.getByLabel('Your poster').selectOption('seed');
 	await expect(rows).toHaveCount(1);
 	await page.getByLabel('What happened').selectOption('failed');
-	await expect(page.getByText('No movie matches.')).toBeVisible();
+	await expect(page.getByText('No movie matches')).toBeVisible();
 	await page.getByLabel('What happened').selectOption('');
 
 	await page.getByLabel('Your poster').selectOption('');
 	await expect(rows).toHaveCount(4);
-	await rows.filter({ hasText: 'Heat' }).getByRole('link', { name: 'Open the masked run' }).click();
+	await rows.filter({ hasText: 'Heat' }).getByRole('link', { name: 'Run 20' }).click();
 	await expect(page).toHaveURL('/review/20');
 	await expect(page.getByText('Masked run (blind evaluation)', { exact: false })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
@@ -147,10 +176,11 @@ test('running an evaluation asks first, then follows it to its end', async ({ pa
 	await page.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Run a blind evaluation?');
-	await expect(dialog).toContainText('It changes no poster in your library');
-	await expect(dialog).toContainText('on the GPU');
-	await dialog.getByRole('button', { name: 'Run it' }).click();
-	await expect(page.getByTestId('evaluation-progress')).toContainText('Evaluation 1 is running');
+	await expect(dialog).toContainText(
+		'Movies: 59 · Time: about 20 minutes · Downloads candidates from TMDB again. No poster, answer, or profile changes.'
+	);
+	await dialog.getByRole('button', { name: 'Run evaluation' }).click();
+	await expect(page.getByTestId('evaluation-progress')).toContainText('Evaluation 1 running:');
 	await expect(
 		page.getByRole('button', { name: 'Run a blind evaluation', exact: true })
 	).toBeDisabled();
@@ -159,31 +189,27 @@ test('running an evaluation asks first, then follows it to its end', async ({ pa
 		timeout: 10_000
 	});
 	await expect(page.getByTestId('evaluation-progress')).toHaveCount(0);
-	await page.getByTestId('card-top-pick').click();
-	await expect(page.getByTestId('evaluation-headline')).toContainText('On 3 posters');
+	await expect(page.getByTestId('figure-top-pick')).toBeVisible();
+	await page.getByTestId('evaluation-card').getByRole('button', { name: 'Details' }).click();
+	await expect(page.getByTestId('evaluation-dialog').getByTestId('outcome-legend')).toBeVisible();
 	expect(await receivedBodies('/api/taste/evaluations')).toEqual([{}]);
 });
 
-test('the confirmation sits on the Evaluation popup, and Escape closes only it', async ({
-	page
-}) => {
+test('the confirmation asks first, and Escape closes only it', async ({ page }) => {
 	await resetBackend();
 	await page.goto('/taste');
-	await page.getByTestId('card-top-pick').click();
-	const popup = page.getByTestId('evaluation-dialog');
-	await popup.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
-	await expect(page.getByRole('dialog', { name: 'Run a blind evaluation?' })).toBeVisible();
+	const panel = page.getByTestId('evaluation-card');
+	await panel.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
+	const confirm = page.getByRole('dialog', { name: 'Run a blind evaluation?' });
+	await expect(confirm).toBeVisible();
+	await expect(confirm.getByRole('button', { name: 'Run evaluation' })).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(page.getByRole('dialog', { name: 'Run a blind evaluation?' })).toHaveCount(0);
-	await expect(popup).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(popup).toHaveCount(0);
+	await expect(confirm).toHaveCount(0);
+	await expect(panel).toBeVisible();
 	expect(await receivedBodies('/api/taste/evaluations')).toEqual([]);
 });
 
-test('while the confirmation is busy, Escape closes neither it nor the popup under it', async ({
-	page
-}) => {
+test('while the confirmation is busy, Escape does not close it', async ({ page }) => {
 	await resetBackend();
 	// Hold the browser's request to queue the evaluation, so the confirmation stays busy.
 	let release: () => void = () => {};
@@ -194,75 +220,69 @@ test('while the confirmation is busy, Escape closes neither it nor the popup und
 		await route.continue();
 	});
 	await page.goto('/taste');
-	await page.getByTestId('card-top-pick').click();
-	const popup = page.getByTestId('evaluation-dialog');
-	await popup.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
+	const panel = page.getByTestId('evaluation-card');
+	await panel.getByRole('button', { name: 'Run a blind evaluation', exact: true }).click();
 	const confirm = page.getByRole('dialog', { name: 'Run a blind evaluation?' });
-	await confirm.getByRole('button', { name: 'Run it' }).click();
+	await confirm.getByRole('button', { name: 'Run evaluation' }).click();
 	await expect(confirm).toContainText('Working…');
 	await page.keyboard.press('Escape');
 	await expect(confirm).toBeVisible();
-	await expect(popup).toBeVisible();
 	release();
 	await expect(confirm).toHaveCount(0);
-	await expect(popup).toBeVisible();
-	await expect(popup.getByTestId('evaluation-progress')).toContainText('Evaluation 1 is running');
+	await expect(panel.getByTestId('evaluation-progress')).toContainText('Evaluation 1 running:');
 	expect(await receivedBodies('/api/taste/evaluations')).toEqual([{}]);
 });
 
 test('an evaluation in progress shows its progress and its results so far', async ({ page }) => {
 	await resetBackend({ evaluations: 'running' });
 	await page.goto('/taste');
-	const progress =
-		'Evaluation 3 is running: 1 of 4 movies done, 1 running; 1 with a result so far.';
+	const progress = 'Evaluation 3 running: 1 of 4 movies · 1 running';
+	const panel = page.getByTestId('evaluation-card');
+	await expect(panel.getByTestId('evaluation-progress')).toContainText(progress);
+	await expect(panel.getByTestId('evaluation-progress')).not.toContainText('with a result');
 	await expect(
-		page.getByTestId('evaluation-card').getByTestId('evaluation-progress')
-	).toContainText(progress);
-	await expect(
-		page.getByRole('button', { name: 'Run a blind evaluation', exact: true })
+		panel.getByRole('button', { name: 'Run a blind evaluation', exact: true })
 	).toBeDisabled();
-	await expect(page.getByTestId('evaluation-card').getByTestId('outcome-bar')).toBeVisible();
-	await page.getByTestId('card-top-pick').click();
+	await expect(panel.getByTestId('outcome-bar')).toBeVisible();
+	await panel.getByRole('button', { name: 'Details' }).click();
 	const dialog = page.getByTestId('evaluation-dialog');
 	await expect(dialog.getByTestId('evaluation-progress')).toContainText(progress);
-	await expect(dialog.getByTestId('evaluation-headline')).toContainText('On 3 posters');
-	await expect(
-		dialog.getByRole('button', { name: 'Run a blind evaluation', exact: true })
-	).toBeDisabled();
+	await expect(dialog.getByTestId('outcome-legend')).toBeVisible();
 	await page.keyboard.press('Escape');
-	await page.getByTestId('evaluation-card').getByRole('link', { name: 'Results so far' }).click();
-	await expect(page.getByTestId('evaluation-summary')).toContainText('Still running');
+	await panel.getByRole('link', { name: 'Results so far' }).click();
+	await expect(page.getByTestId('evaluation-summary')).toContainText('Running:');
 	await expect(page.getByTestId('evaluation-result')).toHaveCount(1);
 });
 
 test('an active residual says what it leans on and how much better it does', async ({ page }) => {
 	await resetBackend({ residual: 'active' });
 	await page.goto('/taste');
-	await expect(page.getByTestId('card-learning')).toContainText('On');
-	await expect(page.getByTestId('card-learning')).toContainText('Held-out accuracy 62% → 81%');
-	await expect(page.getByTestId('card-learning').getByRole('progressbar')).toHaveCount(0);
-	await page.getByTestId('card-learning').click();
-	await expect(page.getByTestId('residual-state')).toHaveText(
-		'Runs rank with the residual: it was trained for the active taste profile.'
-	);
+	const tile = page.getByTestId('card-learning');
+	await expect(tile).toContainText('On');
+	await expect(tile).toContainText('Accuracy: 62% → 81%');
+	await expect(tile.getByRole('progressbar')).toHaveCount(0);
+	await tile.click();
+	await expect(page.getByTestId('residual-state')).toHaveText('In use');
+	// In use, and the last training is the one in use: the reason adds nothing.
+	await expect(page.getByTestId('residual-why')).toHaveCount(0);
 	const residual = page.getByTestId('residual');
-	await expect(residual).toContainText(
-		'On 6 held-out movies, it agrees with your order 81% of the time, against 62% without it.'
+	await expect(residual.getByTestId('last-training')).toContainText(/^Training 4 · \w{3} \d+$/);
+	await expect(residual.getByTestId('residual-accuracy')).toContainText(
+		'Agreement with your order, 6 held-out movies'
 	);
-	await expect(residual).toContainText('Trained in training 4, from 30 movies and 840 pairs.');
-	await expect(residual.getByTestId('last-training')).toContainText('Trained');
+	await expect(residual.getByTestId('residual-accuracy')).toContainText(/Without\s*62%/);
+	await expect(residual.getByTestId('residual-accuracy')).toContainText(/With\s*81%/);
 	await expect(residual).not.toContainText('It needs feedback');
+	await expect(residual).toContainText('Leans on');
 	const features = residual.getByTestId('residual-features').locator('li');
-	await expect(features.first()).toBeHidden();
-	await residual.getByText('Details').click();
 	await expect(features).toHaveCount(3);
 	await expect(features.first()).toContainText('Title colour');
-	await expect(features.first()).toContainText('title_colorfulness');
-	await expect(features.first()).toContainText('more is better');
-	await expect(features.first()).toContainText('2.40');
+	await expect(features.first()).toHaveAttribute('title', 'title_colorfulness');
+	await expect(features.first()).toContainText('+2.40');
 	await expect(features.nth(1)).toContainText('Taste match');
-	await expect(features.nth(1)).toContainText('less is better');
 	await expect(features.nth(1)).toContainText('-0.30');
+	await expect(residual).not.toContainText('more is better');
+	await expect(residual).not.toContainText('less is better');
 });
 
 test('a training that changed nothing says why once, in plain words', async ({ page }) => {
@@ -270,12 +290,14 @@ test('a training that changed nothing says why once, in plain words', async ({ p
 	await page.goto('/taste');
 	await expect(page.getByTestId('card-learning')).toContainText('of 25 movies');
 	await page.getByTestId('card-learning').click();
-	await expect(page.getByTestId('residual-state')).toHaveText(
-		'Runs rank with the weighted scorer: the last training changed nothing (it did not beat ' +
-			'the baseline on movies held back for checking).'
+	await expect(page.getByTestId('residual-state')).toHaveText('Not in use');
+	await expect(page.getByTestId('residual-why')).toHaveText(
+		'The last training changed nothing (it did not beat the baseline on movies held back for checking).'
 	);
 	const text = (await page.getByTestId('residual').innerText()).replaceAll('\n', ' ');
-	expect(text).toContain('Last training 2, from 30 movies and 840 pairs.');
+	expect(text).toMatch(/Training 2 · \w{3} \d+/);
+	expect(text).toContain('Movies with answers: 30 of 25');
+	expect(text).toContain('Poster pairs compared: 840 of 200');
 	expect(text).not.toContain('_');
 	expect(text.split('changed nothing').length - 1).toBe(1);
 	expect(text.split('did not beat the baseline').length - 1).toBe(1);

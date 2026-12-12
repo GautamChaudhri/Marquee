@@ -9,7 +9,7 @@
 	import AnswerRows from './AnswerRows.svelte';
 
 	/** Every answer, newest first, loading more as it scrolls, with the same rows and Undo as
-	 *  the page, the answer's number, and a link to its run's review page. */
+	 *  the page, each answer's number, and a link to its run's review page. */
 	let { onChanged, onClose }: { onChanged: () => void; onClose: () => void } = $props();
 
 	const feed = new AnswerFeed(20);
@@ -33,7 +33,7 @@
 		{:else if feed.items === null}
 			<Notice tone="loading" message="Loading your answers…" />
 		{:else if feed.items.length === 0}
-			<Notice message="No feedback yet. Answer a run on the Review page." />
+			<Notice message="No answers yet" />
 		{:else}
 			<AnswerRows {feed} items={feed.items} full {onChanged} />
 			{#if feed.error}<Notice

@@ -49,23 +49,25 @@
 		const oy = (H - (y1 - y0) * k) / 2;
 		return shown.map((p) => [ox + (p.pos2[0] - x0) * k, H - (oy + (p.pos2[1] - y0) * k)]);
 	});
+	/** Only when the map cannot be drawn: the picture says the rest, and the page counts the
+	 *  posters once, in its posters section. */
 	const line = $derived(
-		!map
-			? 'Your posters laid out by likeness, in 2D or 3D.'
-			: ready && map
-				? `${map.points.length} posters laid out by likeness`
-				: map.state === 'none'
-					? 'Not built yet'
-					: map.state === 'too_few'
-						? 'Needs at least 5 posters'
-						: 'No taste profile yet'
+		!map || ready
+			? null
+			: map.state === 'none'
+				? 'Not built'
+				: map.state === 'too_few'
+					? 'Needs 5 posters'
+					: map.state === 'no_profile'
+						? 'No taste profile'
+						: null
 	);
 </script>
 
 <a class="card" href="/taste/map" data-testid="taste-map-card">
 	<div class="head">
 		<h2>Taste map</h2>
-		<span class="go" aria-hidden="true">Open →</span>
+		<span class="go" aria-hidden="true">Open</span>
 	</div>
 	<svg
 		class="drawing"
@@ -80,7 +82,7 @@
 			<circle cx={x} cy={y} r={ready ? 1.6 : 3.2} />
 		{/each}
 	</svg>
-	<p>{line}</p>
+	{#if line}<p data-testid="taste-map-line">{line}</p>{/if}
 </a>
 
 <style>

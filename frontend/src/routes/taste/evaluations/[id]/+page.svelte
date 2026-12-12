@@ -2,17 +2,15 @@
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Evaluation, EvaluationResult } from '#lib/api/types.ts';
-	import {
-		headline,
-		outcomeLine,
-		progressLine,
-		stateLine
-	} from '#lib/features/taste/evaluation.ts';
+	import { outcomeBadge, progressLine, stateLine } from '#lib/features/taste/evaluation.ts';
+	import OutcomeBar from '#lib/features/taste/OutcomeBar.svelte';
 	import { formatWhen } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
-	/** One blind evaluation, a movie per row: your poster, the blind pick, and what happened. */
+	/** One blind evaluation: where every hand pick landed as the outcome bar, then a movie per
+	 *  row with your poster, the blind pick, and one badge for what happened. */
 	const PAGE_SIZE = 50;
 	type Outcome = EvaluationResult['outcome'];
 	type Source = 'seed' | 'feedback';
@@ -38,7 +36,7 @@
 		);
 		if (id !== evaluationId) return;
 		if (!result.ok) {
-			itemError = result.status === 404 ? 'There is no such evaluation.' : result.message;
+			itemError = result.status === 404 ? 'No such evaluation' : result.message;
 			return;
 		}
 		item = result.data;
@@ -91,18 +89,20 @@
 		<h1>Blind evaluation {item.id}</h1>
 		<p class="line">
 			{formatWhen(item.created_at)} · {item.queued}
-			{item.queued === 1 ? 'movie' : 'movies'} · ranked by the {item.scorer} scorer · profile
+			{item.queued === 1 ? 'movie' : 'movies'} · {item.scorer} scorer · profile
 			<code>{item.profile_sha256.slice(0, 12)}</code>
 		</p>
 		{#if item.state === 'running'}
-			<p class="line" role="status">Still running: {progressLine(item)}</p>
+			<p class="line" role="status">Running: {progressLine(item)}</p>
 		{/if}
 		{#if stateLine(item)}<p class="line warn">{stateLine(item)}</p>{/if}
-		<p class="strong">{headline(item.summary.seed)}</p>
+		<div class="outcomes">
+			<OutcomeBar tally={item.summary.seed} table />
+		</div>
 		{#if item.summary.feedback.evaluated > 0}
-			<p class="line">
-				Posters you chose from Marquee’s picks: {item.summary.feedback.same_design} of {item.summary
-					.feedback.evaluated} were the blind pick’s design.
+			<p class="line" data-testid="evaluation-feedback">
+				Chosen in a review: {item.summary.feedback.same_design} of {item.summary.feedback.evaluated} top
+				pick match
 			</p>
 		{/if}
 	</section>
@@ -114,7 +114,7 @@
 				<option value="">Any</option>
 				<option value="ranked">Ranked</option>
 				<option value="gated">Removed by a gate</option>
-				<option value="not_offered">Not among the candidates</option>
+				<option value="not_offered">Not on TMDB</option>
 				<option value="failed">Failed</option>
 			</select>
 		</label>
@@ -122,8 +122,8 @@
 			Your poster
 			<select class="control" bind:value={source} onchange={() => (pageNo = 1)}>
 				<option value="">Any</option>
-				<option value="seed">Picked by hand</option>
-				<option value="feedback">Chosen in a review</option>
+				<option value="seed">Library</option>
+				<option value="feedback">Answer</option>
 			</select>
 		</label>
 		{#if rows !== null}<span class="count">{total} {total === 1 ? 'movie' : 'movies'}</span>{/if}
@@ -134,11 +134,12 @@
 	{:else if rows === null}
 		<Notice tone="loading" message="Loading the results…" />
 	{:else if rows.length === 0}
-		<Notice message={outcome || source ? 'No movie matches.' : 'No result yet.'} />
+		<Notice message={outcome || source ? 'No movie matches' : 'No results yet'} />
 	{:else}
 		<ul class="rows" aria-busy={loading}>
 			{#each rows as row (row.movie_id)}
-				<li data-testid="evaluation-result" class={row.outcome}>
+				{@const badge = outcomeBadge(row)}
+				<li data-testid="evaluation-result">
 					<figure>
 						{#if row.exemplar_image_url}
 							<img src={row.exemplar_image_url} alt="Your poster of {row.title}" loading="lazy" />
@@ -153,20 +154,24 @@
 					</figure>
 					<div class="text">
 						<span class="title">{row.title} <span class="year">{row.year ?? ''}</span></span>
-						<span class="outcome">{outcomeLine(row)}</span>
-						<span class="meta">
-							{row.exemplar_source === 'feedback' ? 'Chosen in a review' : 'Picked by hand'}
-							{#if row.matched_by}
-								· found by {row.matched_by === 'file'
-									? 'its TMDB file'
-									: 'likeness'}{row.match_cosine != null
-									? ` (${row.match_cosine.toFixed(2)})`
-									: ''}{/if}
+						<span class="outcome">
+							<Badge token={badge.token} title={badge.title} testid="outcome-badge"
+								>{badge.label}</Badge
+							>
+							{#if row.exemplar_source === 'feedback'}<Badge>Answer</Badge>{/if}
 						</span>
+						{#if badge.note}<span class="meta">{badge.note}</span>{/if}
+						{#if row.matched_by}
+							<span class="meta">
+								Matched by: {row.matched_by === 'file'
+									? 'file'
+									: `likeness${row.match_cosine != null ? ` ${row.match_cosine.toFixed(2)}` : ''}`}
+							</span>
+						{/if}
 						{#if row.run_id}
-							<a href="/review/{row.run_id}">Open the masked run</a>
+							<a href="/review/{row.run_id}">Run {row.run_id}</a>
 						{:else}
-							<span class="meta">Its run was replaced by a newer evaluation.</span>
+							<span class="meta">Run replaced</span>
 						{/if}
 					</div>
 				</li>
@@ -207,9 +212,9 @@
 	.line.warn {
 		color: var(--warn-copy);
 	}
-	.strong {
-		margin: 0;
-		font-size: 14px;
+	.outcomes {
+		max-width: 760px;
+		margin: 8px 0 4px;
 	}
 	code {
 		font-family: var(--font-mono);
@@ -243,11 +248,6 @@
 		border-radius: var(--radius);
 		border: 1px solid var(--line);
 		background: var(--panel);
-	}
-	li.gated,
-	li.not_offered,
-	li.failed {
-		border-color: var(--warn);
 	}
 	figure {
 		margin: 0;
@@ -287,6 +287,12 @@
 	}
 	.text a {
 		color: var(--gold-copy);
+	}
+	.outcome {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin: 2px 0;
 	}
 	.pager {
 		display: flex;

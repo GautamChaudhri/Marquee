@@ -2,82 +2,101 @@
 	import type { Residual } from '#lib/api/types.ts';
 	import { featureLabel } from '#lib/features/review/score.ts';
 	import { formatDay, formatWhen } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import ProgressBar from '#lib/ui/ProgressBar.svelte';
-	import { residualLines } from './evaluation';
+	import { residualAccuracy, residualBadge, residualFeatures, residualWhy } from './evaluation';
 
-	/** The residual: in use or not and why, how far along its evidence is, its last training,
-	 *  and, behind Details, what it leans on. No button turns it on or off: SCORER=weighted
-	 *  does, and the state line says so. */
+	/** The residual: one badge for its state with the API's reason beneath, how far along its
+	 *  evidence is, how much better it agrees with the owner on held-out movies, and what it
+	 *  leans on. No button turns it on or off: SCORER=weighted does. */
 	let { residual, onClose }: { residual: Residual; onClose: () => void } = $props();
 
-	const lines = $derived(residualLines(residual));
+	const ABOUT =
+		'A correction to the score, learned from your answers. It is used only when it improves ' +
+		'accuracy on movies it has not seen.';
+
+	const badge = $derived(residualBadge(residual));
+	const why = $derived(residualWhy(residual));
+	const accuracy = $derived(residualAccuracy(residual));
+	const features = $derived(residualFeatures(residual));
+	const largest = $derived(Math.max(...features.map((f) => Math.abs(f.weight)), 1e-9));
 	const last = $derived(residual.last_training);
 </script>
 
-<Modal label="Learning from your answers" {onClose} maxWidth="620px" testid="learning-dialog">
-	<ModalHead label="Learning from your answers" term="residual" {onClose} />
-	<div class="body" data-testid="residual">
-		<p class="state" data-testid="residual-state">{lines.state}</p>
+{#snippet progress(label: string, have: number, need: number)}
+	<div class="progress">
+		<div class="barline">
+			<span>{label}: <span class="num">{have} of {need}</span></span>
+		</div>
+		<ProgressBar value={need > 0 ? have / need : 1} {label} />
+	</div>
+{/snippet}
 
-		<div class="bars">
-			<div class="bar">
-				<div class="barline">
-					<span>Movies with answers</span>
-					<span class="num">{residual.subjects} of {residual.min_subjects}</span>
-				</div>
-				<ProgressBar
-					value={residual.min_subjects > 0 ? residual.subjects / residual.min_subjects : 1}
-					label="Movies with answers"
-				/>
+<Modal label="Learning from your answers" {onClose} maxWidth="640px" testid="learning-dialog">
+	<ModalHead label="Learning from your answers" term="residual" tip={ABOUT} {onClose} />
+	<div class="body" data-testid="residual">
+		<div class="state">
+			<div class="badge">
+				<Badge tone={badge.tone} testid="residual-state">{badge.label}</Badge>
+				{#if last}
+					<span class="training" data-testid="last-training">
+						Training {last.id} ·
+						<time datetime={last.at} title={formatWhen(last.at)}>{formatDay(last.at)}</time>
+					</span>
+				{/if}
 			</div>
-			<div class="bar">
-				<div class="barline">
-					<span>Pairs of posters compared</span>
-					<span class="num">{residual.pairs} of {residual.min_pairs}</span>
-				</div>
-				<ProgressBar
-					value={residual.min_pairs > 0 ? residual.pairs / residual.min_pairs : 1}
-					label="Pairs of posters compared"
-				/>
-			</div>
+			{#if why}<p class="why" data-testid="residual-why">{why}</p>{/if}
 		</div>
 
-		{#each lines.details as line (line)}
-			<p class="line">{line}</p>
-			{#if last && /^(Last training|Trained in training) /.test(line)}
-				<p class="when" data-testid="last-training">
-					Trained <time datetime={last.at} title={formatWhen(last.at)}>{formatDay(last.at)}</time>
-				</p>
-			{/if}
-		{/each}
+		<div class="bars">
+			{@render progress('Movies with answers', residual.subjects, residual.min_subjects)}
+			{@render progress('Poster pairs compared', residual.pairs, residual.min_pairs)}
+		</div>
 
-		{#if lines.features.length > 0}
-			<details>
-				<summary>Details</summary>
-				<p class="line">What it leans on</p>
+		{#if accuracy}
+			<section data-testid="residual-accuracy">
+				<h3>
+					Agreement with your order, {accuracy.heldOut}
+					{accuracy.heldOut === 1 ? 'held-out movie' : 'held-out movies'}
+				</h3>
+				<div class="compare">
+					{#each [{ label: 'Without', value: accuracy.without, tone: 'neutral' }, { label: 'With', value: accuracy.with, tone: 'good' }] as row (row.label)}
+						<span class="name">{row.label}</span>
+						<span class="track"
+							><span class="fill {row.tone}" style:width="{Math.max(0, Math.min(100, row.value))}%"
+							></span></span
+						>
+						<span class="num">{row.value}%</span>
+					{/each}
+				</div>
+			</section>
+		{/if}
+
+		{#if features.length > 0}
+			<section>
+				<h3>Leans on</h3>
 				<ul class="features" data-testid="residual-features">
-					{#each lines.features as feature (feature.name)}
-						<li>
-							<span class="pair">
-								<span class="name">{featureLabel(feature.name)}</span>
-								<code>{feature.name}</code>
+					{#each features as feature (feature.name)}
+						{@const size = (Math.abs(feature.weight) / largest) * 50}
+						<li title={feature.name}>
+							<span class="name">{featureLabel(feature.name)}</span>
+							<span class="axis" aria-hidden="true">
+								<span
+									class="lean"
+									class:up={feature.weight > 0}
+									class:down={feature.weight < 0}
+									style:width="{size}%"
+									style:left={feature.weight > 0 ? '50%' : `${50 - size}%`}
+								></span>
 							</span>
-							<span class:up={feature.weight > 0} class:down={feature.weight < 0}>
-								{feature.weight > 0 ? 'more is better' : 'less is better'}
-							</span>
-							<span class="weight">{feature.weight.toFixed(2)}</span>
+							<span class="num">{feature.weight > 0 ? '+' : ''}{feature.weight.toFixed(2)}</span>
 						</li>
 					{/each}
 				</ul>
-			</details>
+			</section>
 		{/if}
-
-		<p class="about">
-			A small correction learned from your answers, added on top of the normal score, and switched
-			on only once it proves better on movies it has not seen.
-		</p>
 	</div>
 </Modal>
 
@@ -85,7 +104,7 @@
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 24px;
 		padding: 22px;
 		overflow-y: auto;
 		font-size: 13.5px;
@@ -94,85 +113,121 @@
 		margin: 0;
 	}
 	.state {
-		color: var(--text);
-		font-size: 14px;
-	}
-	.line {
-		color: var(--muted);
-	}
-	.when {
-		margin-top: -10px;
-		color: var(--faint);
-		font-size: 12.5px;
-	}
-	.bars {
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
-		padding: 4px 0;
+		gap: 10px;
 	}
-	.bar {
+	.badge {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
+	}
+	.training {
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.why {
+		color: var(--muted);
+		line-height: 1.5;
+	}
+	.bars {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 16px 28px;
+	}
+	.progress {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
 	}
 	.barline {
-		display: flex;
-		justify-content: space-between;
-		gap: 12px;
 		color: var(--muted);
 	}
 	.num {
 		color: var(--text);
 		font-variant-numeric: tabular-nums;
 	}
-	summary {
-		cursor: pointer;
-		color: var(--gold-copy);
-		width: max-content;
-	}
-	details[open] summary {
-		margin-bottom: 12px;
-	}
-	.features {
-		list-style: none;
-		margin: 10px 0 0;
-		padding: 0;
+	section {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
 	}
-	.features li {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto 48px;
-		align-items: baseline;
-		gap: 14px;
-	}
-	.pair {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 11.5px;
-		color: var(--faint);
-	}
-	.weight {
-		text-align: right;
-		font-variant-numeric: tabular-nums;
+	h3 {
+		margin: 0;
+		font-size: 12.5px;
+		font-weight: 500;
 		color: var(--muted);
 	}
-	.up {
-		color: var(--good);
+	.compare {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr) 44px;
+		align-items: center;
+		gap: 10px 14px;
 	}
-	.down {
-		color: var(--low);
+	.compare .num,
+	.features .num {
+		text-align: right;
 	}
-	.about {
-		color: var(--faint);
-		font-size: 12.5px;
-		padding-top: 6px;
-		border-top: 1px solid var(--line);
+	.track {
+		height: 8px;
+		border-radius: var(--radius-pill);
+		background: var(--panel2);
+		overflow: hidden;
+	}
+	.fill {
+		display: block;
+		height: 100%;
+		border-radius: inherit;
+	}
+	.fill.neutral {
+		background: var(--faint);
+	}
+	.fill.good {
+		background: var(--good);
+	}
+	.features {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.features li {
+		display: grid;
+		grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) 52px;
+		align-items: center;
+		gap: 14px;
+	}
+	.name {
+		color: var(--text);
+		overflow-wrap: anywhere;
+	}
+	/* A bar from a centre line: right for more is better, left for less is better. */
+	.axis {
+		position: relative;
+		height: 10px;
+		background: linear-gradient(var(--line2), var(--line2)) center / 1px 100% no-repeat;
+	}
+	.lean {
+		position: absolute;
+		top: 1px;
+		bottom: 1px;
+		border-radius: 2px;
+	}
+	.lean.up {
+		background: var(--good);
+	}
+	.lean.down {
+		background: var(--low);
+	}
+	@media (max-width: 560px) {
+		.bars {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.features li {
+			grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) 48px;
+		}
 	}
 </style>

@@ -6,7 +6,7 @@
 	import { AnswerFeed } from '#lib/features/taste/answerFeed.svelte.ts';
 	import AnswerRows from '#lib/features/taste/AnswerRows.svelte';
 	import AnswersDialog from '#lib/features/taste/AnswersDialog.svelte';
-	import { cardFigure, duration, progressLine, stateLine } from '#lib/features/taste/evaluation.ts';
+	import { changeSince, duration, percentOf, stateLine } from '#lib/features/taste/evaluation.ts';
 	import EvaluationDialog from '#lib/features/taste/EvaluationDialog.svelte';
 	import { EvaluationRun } from '#lib/features/taste/evaluationRun.svelte.ts';
 	import LearningDialog from '#lib/features/taste/LearningDialog.svelte';
@@ -15,11 +15,13 @@
 	import PostersDialog from '#lib/features/taste/PostersDialog.svelte';
 	import ProfileDialog from '#lib/features/taste/ProfileDialog.svelte';
 	import ReviewsDialog from '#lib/features/taste/ReviewsDialog.svelte';
+	import RunningLine from '#lib/features/taste/RunningLine.svelte';
 	import { learningFigure } from '#lib/features/taste/taste.ts';
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
 	import { formatDay } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import LabelTerm from '#lib/ui/LabelTerm.svelte';
@@ -27,10 +29,10 @@
 	import ProgressBar from '#lib/ui/ProgressBar.svelte';
 	import StatCard from '#lib/ui/StatCard.svelte';
 
-	/** Everything Marquee knows about the owner's taste, on one calm page: a status row, four
-	 *  headline figures, where the hand-picked posters landed beside the taste map's place, one
-	 *  row of the posters it learns from, and the newest answers. Each section opens a popup
-	 *  with the fuller story; one popup is open at a time. */
+	/** Everything Marquee knows about the owner's taste, on one calm page: the profile's
+	 *  status, where the hand-picked posters landed beside the taste map, one row of the
+	 *  posters it learns from, and the owner's answers with two tiles (reviews, learning).
+	 *  Each fact appears once; each popup has one way in, and one popup is open at a time. */
 	type Popup = 'profile' | 'evaluation' | 'posters' | 'learning' | 'reviews' | 'answers';
 
 	let status = $state<TasteStatus | null>(null);
@@ -76,7 +78,7 @@
 			return;
 		}
 		rebuildJob = result.data;
-		if (result.status === 200) rebuildNote = `A rebuild is already ${result.data.state}.`;
+		if (result.status === 200) rebuildNote = `Rebuild already ${result.data.state}`;
 		stopRebuild();
 		stopRebuild = followJob(
 			result.data.id,
@@ -117,22 +119,23 @@
 
 	const latest = $derived(status?.evaluation.latest ?? null);
 	const previous = $derived(status?.evaluation.previous ?? null);
-	const top = $derived(
-		cardFigure(
-			latest?.summary.seed.same_design ?? 0,
-			latest?.summary.seed.evaluated ?? 0,
-			previous
-				? { count: previous.summary.seed.same_design, of: previous.summary.seed.evaluated }
-				: null
-		)
+	const topNow = $derived(
+		latest ? percentOf(latest.summary.seed.same_design, latest.summary.seed.evaluated) : null
 	);
 	const first3 = $derived(
-		cardFigure(latest?.summary.seed.top3 ?? 0, latest?.summary.seed.evaluated ?? 0)
+		latest ? percentOf(latest.summary.seed.top3, latest.summary.seed.evaluated) : null
+	);
+	const topWas = $derived(
+		previous ? percentOf(previous.summary.seed.same_design, previous.summary.seed.evaluated) : null
+	);
+	const change = $derived(
+		previous && topNow !== null && topWas !== null ? changeSince(topNow, topWas, previous.id) : null
 	);
 	const liked = $derived(status?.exemplars['active']?.['positive'] ?? 0);
 	const disliked = $derived(status?.exemplars['active']?.['negative'] ?? 0);
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
+	const movies = $derived(liked);
 </script>
 
 <svelte:head><title>Taste · Marquee</title></svelte:head>
@@ -147,29 +150,29 @@
 	<div class="page">
 		<header class="status">
 			<h1 class="sr-only">Taste</h1>
-			<p class="phrase" data-testid="taste-status">
+			<div class="phrase" data-testid="taste-status">
+				{#if status.profile}
+					<span class="name">Taste profile {status.profile.id}</span>
+				{:else}
+					<span class="name">No taste profile</span>
+				{/if}
 				{#if rebuilding && rebuildJob}
+					<Badge tone="info">Rebuilding</Badge>
 					<span data-testid="rebuild-job">
-						Rebuilding… Rebuild job {rebuildJob.id}: {describeJob(rebuildJob)}
+						Job {rebuildJob.id}: {describeJob(rebuildJob)}
 						<a href="/activity?job={rebuildJob.id}">Activity</a>
 					</span>
-				{:else if !status.profile}
-					No taste profile yet
-				{:else if status.rebuild_due}
-					<span class="due" data-testid="rebuild-due">
-						A rebuild is due: your answers changed the posters it learns from
-					</span>
-				{:else}
-					Up to date · built {formatDay(status.profile.created_at)}
+				{:else if status.profile && status.rebuild_due}
+					<Badge tone="warn" testid="rebuild-due">Rebuild due</Badge>
+				{:else if status.profile}
+					<Badge tone="good">Up to date</Badge>
 				{/if}
-			</p>
-			<button class="link" type="button" onclick={() => (popup = 'profile')}>Details</button>
+				{#if status.profile}
+					<span class="built">Built: {formatDay(status.profile.created_at)}</span>
+					<button class="link" type="button" onclick={() => (popup = 'profile')}>Details</button>
+				{/if}
+			</div>
 			<div class="actions">
-				<Button
-					busy={run.busy}
-					disabled={run.current !== null}
-					onclick={() => (run.confirming = true)}>Run a blind evaluation</Button
-				>
 				<Button
 					variant={status.rebuild_due ? 'primary' : 'secondary'}
 					busy={rebuildBusy}
@@ -178,50 +181,6 @@
 			</div>
 		</header>
 		{#if rebuildNote}<p class="note" role="status">{rebuildNote}</p>{/if}
-		{#if run.note && popup !== 'evaluation'}<p class="note" role="status">{run.note}</p>{/if}
-
-		<div class="cards">
-			<StatCard
-				label="Top pick is your design"
-				term="blind evaluation"
-				value={top.value}
-				line={top.line}
-				tone={top.trend === 'up' ? 'good' : 'muted'}
-				testid="card-top-pick"
-				onclick={() => (popup = 'evaluation')}
-			/>
-			<StatCard
-				label="In the first three"
-				term="blind evaluation"
-				value={first3.value}
-				line={first3.line}
-				testid="card-first-three"
-				onclick={() => (popup = 'evaluation')}
-			/>
-			<StatCard
-				label="Posters it learns from"
-				term="exemplars"
-				value={String(liked + disliked)}
-				line="{liked} liked · {disliked} disliked"
-				testid="card-posters"
-				onclick={() => openPosters()}
-			/>
-			{#if learning}
-				<StatCard
-					label="Learning from your answers"
-					term="residual"
-					value={learning.value}
-					unit={learning.unit}
-					line={learning.line}
-					testid="card-learning"
-					onclick={() => (popup = 'learning')}
-				>
-					{#if learning.progress !== null}
-						<ProgressBar value={learning.progress} label="Movies with answers, of those it needs" />
-					{/if}
-				</StatCard>
-			{/if}
-		</div>
 
 		<div class="pair">
 			<section class="card landed" data-testid="evaluation-card">
@@ -233,43 +192,39 @@
 							: 'blind evaluation'}
 						as="h2"
 					/>
-					<button class="link more" type="button" onclick={() => (popup = 'evaluation')}
-						>More</button
-					>
+					{#if latest || run.current}
+						<button class="link more" type="button" onclick={() => (popup = 'evaluation')}
+							>Details</button
+						>
+					{/if}
 				</div>
-				{#if run.current}
-					<p class="line" role="status" data-testid="evaluation-progress">
-						Evaluation {run.current.id} is running: {progressLine(run.current)}
-						{#if run.batch}<a href="/activity?job={run.batch.id}">Activity</a>{/if}
-						<a href="/taste/evaluations/{run.current.id}">Results so far</a>
-					</p>
-				{/if}
+				<RunningLine {run} />
 				{#if latest}
 					{#if stateLine(latest)}<p class="line warn">{stateLine(latest)}</p>{/if}
+					<div class="figures">
+						<div class="figure big" data-testid="figure-top-pick">
+							<span class="value">{topNow ?? 0}%</span>
+							<span class="label">Top pick match</span>
+							{#if change}
+								<span class="change {change.tone}" data-testid="figure-change">{change.text}</span>
+							{/if}
+						</div>
+						<div class="figure" data-testid="figure-first-three">
+							<span class="value">{first3 ?? 0}%</span>
+							<span class="label">In first three</span>
+						</div>
+					</div>
 					<OutcomeBar tally={latest.summary.seed} />
 				{:else if !run.current}
-					<Notice message="No blind evaluation yet." />
+					<Notice message="No blind evaluation yet" />
 				{/if}
-				<div class="reviews">
-					<button
-						class="plain"
-						type="button"
-						onclick={() => (popup = 'reviews')}
-						data-testid="reviews-line"
+				<div class="run">
+					<Button
+						busy={run.busy}
+						disabled={run.current !== null}
+						onclick={() => (run.confirming = true)}>Run a blind evaluation</Button
 					>
-						<span>
-							{#if blind && blind.reviewed > 0}
-								Your reviews: kept the top pick in {blind.agreed} of {blind.reviewed}
-							{:else}
-								Your reviews: none yet
-							{/if}
-						</span>
-						<span class="term">agreement</span>
-					</button>
-					<a class="wait" href="/review" data-testid="pending-reviews"
-						>{status.pending_reviews}
-						{status.pending_reviews === 1 ? 'run waits' : 'runs wait'} · Review</a
-					>
+					{#if run.note}<span class="line" role="status">{run.note}</span>{/if}
 				</div>
 			</section>
 			<TasteMapCard />
@@ -278,8 +233,11 @@
 		<section class="card" data-testid="posters-section">
 			<div class="head">
 				<LabelTerm label="Posters it learns from" term="exemplars" as="h2" />
-				<button class="link more" type="button" onclick={() => openPosters()}
-					>See all {liked + disliked}</button
+				<button
+					class="link more"
+					type="button"
+					aria-label="All {liked + disliked} {liked + disliked === 1 ? 'poster' : 'posters'}"
+					onclick={() => openPosters()}>All {liked + disliked}</button
 				>
 			</div>
 			<PosterRow {version} onOpen={(exemplar) => openPosters(exemplar)} />
@@ -289,9 +247,39 @@
 			<div class="head">
 				<LabelTerm label="Your answers" term="feedback" as="h2" />
 				{#if feed.total > 0}
-					<button class="link more" type="button" onclick={() => (popup = 'answers')}
-						>See all {feed.total}</button
+					<button
+						class="link more"
+						type="button"
+						aria-label="All {feed.total} {feed.total === 1 ? 'answer' : 'answers'}"
+						onclick={() => (popup = 'answers')}>All {feed.total}</button
 					>
+				{/if}
+			</div>
+			<div class="tiles">
+				<StatCard
+					label="Top pick kept"
+					term="agreement"
+					value={blind && blind.reviewed > 0 ? String(blind.agreed) : '–'}
+					unit={blind && blind.reviewed > 0
+						? `of ${blind.reviewed} blind ${blind.reviewed === 1 ? 'review' : 'reviews'}`
+						: 'No blind reviews'}
+					testid="card-reviews"
+					onclick={() => (popup = 'reviews')}
+				/>
+				{#if learning}
+					<StatCard
+						label="Learning"
+						term="residual"
+						value={learning.value}
+						unit={learning.unit}
+						line={learning.line}
+						testid="card-learning"
+						onclick={() => (popup = 'learning')}
+					>
+						{#if learning.progress !== null}
+							<ProgressBar value={learning.progress} label="Movies with answers" />
+						{/if}
+					</StatCard>
 				{/if}
 			</div>
 			{#if feed.error}
@@ -301,7 +289,7 @@
 			{:else if feed.items === null}
 				<Notice tone="loading" message="Loading your answers…" />
 			{:else if feed.items.length === 0}
-				<Notice message="No feedback yet. Answer a run on the Review page." />
+				<Notice message="No answers yet" />
 			{:else}
 				<AnswerRows {feed} items={feed.items} onChanged={changed} />
 			{/if}
@@ -315,7 +303,6 @@
 	{:else if popup === 'posters'}
 		<PostersDialog
 			counts={status.exemplars}
-			inUse={liked + disliked}
 			selected={postersAt}
 			onChanged={changed}
 			onClose={() => (popup = null)}
@@ -323,11 +310,7 @@
 	{:else if popup === 'learning'}
 		<LearningDialog residual={status.residual} onClose={() => (popup = null)} />
 	{:else if popup === 'reviews'}
-		<ReviewsDialog
-			agreement={status.agreement}
-			pending={status.pending_reviews}
-			onClose={() => (popup = null)}
-		/>
+		<ReviewsDialog agreement={status.agreement} onClose={() => (popup = null)} />
 	{:else if popup === 'answers'}
 		<AnswersDialog onChanged={changed} onClose={() => (popup = null)} />
 	{/if}
@@ -335,10 +318,9 @@
 	<ConfirmDialog
 		open={run.confirming}
 		title="Run a blind evaluation?"
-		message={`This runs ${status.exemplars['active']?.['positive'] ?? 0} movies again, each without its own poster in the taste profile, ` +
-			`${duration(status.exemplars['active']?.['positive'] ?? 0)} on the GPU, and downloads their candidates from TMDB again. It changes ` +
-			'no poster in your library, no answer, and no taste profile.'}
-		confirmLabel="Run it"
+		message={`Movies: ${movies} · Time: ${duration(movies)} · Downloads candidates from TMDB again. ` +
+			'No poster, answer, or profile changes.'}
+		confirmLabel="Run evaluation"
 		busy={run.busy}
 		onConfirm={() => run.start()}
 		onCancel={() => (run.confirming = false)}
@@ -359,16 +341,22 @@
 		gap: 10px 18px;
 	}
 	.phrase {
-		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
 		color: var(--muted);
 		font-size: 13.5px;
 	}
-	.phrase a,
-	.line a {
-		color: var(--gold-copy);
-		margin-left: 4px;
+	.name {
+		color: var(--text);
+		font-size: 15px;
+		font-weight: 600;
 	}
-	.due,
+	.phrase a {
+		color: var(--gold-copy);
+		margin-left: 6px;
+	}
 	.warn {
 		color: var(--warn-copy);
 	}
@@ -393,11 +381,6 @@
 		color: var(--muted);
 		font-size: 13px;
 	}
-	.cards {
-		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: 16px;
-	}
 	.pair {
 		display: grid;
 		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -406,7 +389,7 @@
 	.card {
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 18px;
 		min-width: 0;
 		padding: 20px;
 		border: 1px solid var(--line);
@@ -427,43 +410,66 @@
 		color: var(--muted);
 		font-size: 13px;
 	}
-	.reviews {
+	/* The page's one large figure, with the smaller one beside it. */
+	.figures {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 12px 44px;
+	}
+	.figure {
+		display: grid;
+		grid-template-columns: auto auto;
 		align-items: baseline;
-		gap: 8px 16px;
-		margin-top: auto;
-		padding-top: 16px;
-		border-top: 1px solid var(--line);
-		font-size: 13.5px;
+		column-gap: 14px;
+		row-gap: 6px;
 	}
-	.plain {
-		display: inline-flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 4px 10px;
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--text);
-		text-align: left;
+	.value {
+		grid-column: 1;
+		font-size: 24px;
+		font-weight: 600;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
 	}
-	.plain:hover span:first-child {
-		text-decoration: underline;
+	.big .value {
+		font-size: 44px;
+		letter-spacing: -0.01em;
 	}
-	.term {
-		color: var(--faint);
-		font-size: 11.5px;
-	}
-	.wait {
-		margin-left: auto;
-		color: var(--gold-copy);
+	.label {
+		grid-column: 1 / -1;
+		grid-row: 2;
+		color: var(--muted);
 		font-size: 13px;
 	}
-	@media (max-width: 1100px) {
-		.cards {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
+	.change {
+		grid-column: 2;
+		grid-row: 1;
+		font-size: 13px;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.change.good {
+		color: var(--good);
+	}
+	.change.low {
+		color: var(--low);
+	}
+	.change.muted {
+		color: var(--muted);
+	}
+	.run {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px 14px;
+		margin-top: auto;
+		padding-top: 4px;
+	}
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 16px;
+		max-width: 720px;
 	}
 	@media (max-width: 900px) {
 		.pair {
@@ -474,11 +480,14 @@
 		.actions {
 			margin-left: 0;
 		}
-		.cards {
-			gap: 12px;
-		}
 		.card {
 			padding: 18px 16px;
+		}
+		.tiles {
+			gap: 12px;
+		}
+		.big .value {
+			font-size: 38px;
 		}
 	}
 </style>

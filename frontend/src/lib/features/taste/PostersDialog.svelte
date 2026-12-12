@@ -9,25 +9,29 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import PosterTile from './PosterTile.svelte';
 	import StopLearning from './StopLearning.svelte';
-	import { filterCount, filterQuery, POSTER_FILTERS, type PosterFilter } from './posters';
-	import { exemplarSentence } from './taste';
+	import Badge from '#lib/ui/Badge.svelte';
+	import {
+		filterCount,
+		filterFor,
+		filterQuery,
+		POSTER_FILTERS,
+		type PosterFilter
+	} from './posters';
+	import { exemplarFacts } from './taste';
 
 	/** Every poster the profile learns from, searched by title and filtered by one chip, in a
 	 *  grid that loads more as it scrolls. A poster selected shows a panel beside the grid. It
-	 *  can open on a filter and a poster (`filter`, `selected`), as the map will. */
+	 *  opens on "In use", or on a poster (`selected`) and that poster's own chip when it is no
+	 *  longer in use; `filter` chooses another chip to open on. */
 	let {
 		counts,
-		inUse,
-		filter: startFilter = 'all',
+		filter: startFilter = null,
 		selected: startSelected = null,
 		onChanged = () => {},
 		onClose
 	}: {
 		counts: TasteStatus['exemplars'];
-		/** How many it learns from now, the count the page shows; the All chip counts every
-		 *  state. */
-		inUse: number;
-		filter?: PosterFilter;
+		filter?: PosterFilter | null;
 		selected?: Exemplar | null;
 		/** A poster was removed: the page reads its counts and poster row again. */
 		onChanged?: () => void;
@@ -38,7 +42,9 @@
 	const WAIT_MS = 250;
 
 	// svelte-ignore state_referenced_locally
-	let filter = $state<PosterFilter>(startFilter);
+	let filter = $state<PosterFilter>(
+		startFilter ?? (startSelected ? filterFor(startSelected.state) : 'active')
+	);
 	// svelte-ignore state_referenced_locally
 	let picked = $state<Exemplar | null>(startSelected);
 	let typed = $state('');
@@ -108,6 +114,14 @@
 		return key === 'feedback' ? fromAnswers : filterCount(key, counts);
 	}
 
+	/** A chip that counts nothing is hidden, unless it is the one selected. */
+	const chips = $derived(
+		POSTER_FILTERS.map((chip) => ({ ...chip, n: chipCount(chip.key) })).filter(
+			(chip) => chip.n !== 0 || chip.key === filter
+		)
+	);
+	const facts = $derived(picked ? exemplarFacts(picked) : null);
+
 	// The answer a poster came from, found through its movie's answers.
 	let answerRun = $state<{ exemplar: number; run: number | null } | null>(null);
 	$effect(() => {
@@ -143,23 +157,22 @@
 </script>
 
 <Modal label="Posters it learns from" {onClose} maxWidth="1120px" testid="posters-dialog">
-	<ModalHead label="Posters it learns from" term="exemplars" count="{inUse} in use" {onClose} />
+	<ModalHead label="Posters it learns from" term="exemplars" {onClose} />
 	<div class="tools">
 		<label class="search">
 			<span class="sr-only">Search by title</span>
 			<input
 				class="control"
 				type="search"
-				placeholder="Dunkirk"
+				placeholder="Search by title"
 				maxlength="100"
 				bind:value={typed}
 				oninput={onInput}
 				data-testid="poster-search"
 			/>
 		</label>
-		<div class="chips" role="group" aria-label="Show">
-			{#each POSTER_FILTERS as chip (chip.key)}
-				{@const n = chipCount(chip.key)}
+		<div class="chips" role="group" aria-label="Filter">
+			{#each chips as chip (chip.key)}
 				<button
 					type="button"
 					class="chip"
@@ -168,7 +181,7 @@
 					onclick={() => (filter = chip.key)}
 					data-testid="chip-{chip.key}"
 				>
-					{chip.label}{#if n !== null}<span class="n">{n}</span>{/if}
+					{chip.label}{#if chip.n !== null}<span class="n">{chip.n}</span>{/if}
 				</button>
 			{/each}
 		</div>
@@ -183,7 +196,7 @@
 			{:else if items === null}
 				<Notice tone="loading" message="Loading the posters…" />
 			{:else if items.length === 0}
-				<Notice message={q || filter !== 'all' ? 'No poster matches.' : 'No posters yet.'} />
+				<Notice message={q || filter !== 'active' ? 'No poster matches' : 'No posters'} />
 			{:else}
 				<ul class="grid" data-testid="exemplars" aria-busy={loading}>
 					{#each items as exemplar (exemplar.id)}
@@ -206,7 +219,7 @@
 		</div>
 
 		{#if picked}
-			<aside class="side" aria-label="The selected poster" data-testid="poster-detail">
+			<aside class="side" aria-label="Selected poster" data-testid="poster-detail">
 				<img
 					src="{picked.image_url}?width=320"
 					alt="Poster of {picked.title}"
@@ -217,7 +230,17 @@
 					{picked.title}
 					{#if picked.year}<span class="year">{picked.year}</span>{/if}
 				</div>
-				<p class="sentence" data-testid="poster-sentence">{exemplarSentence(picked)}</p>
+				{#if picked.polarity === 'negative'}<span class="marker"
+						><Badge tone="bad">Disliked</Badge></span
+					>{/if}
+				{#if facts}
+					<dl class="facts" data-testid="poster-facts">
+						<dt>Source</dt>
+						<dd data-testid="poster-source">{facts.source}</dd>
+						<dt>Status</dt>
+						<dd data-testid="poster-status">{facts.status}</dd>
+					</dl>
+				{/if}
 				<StopLearning
 					exemplar={{
 						id: picked.id,
@@ -236,8 +259,6 @@
 					<dl>
 						<dt>Weight</dt>
 						<dd>{picked.weight.toFixed(2)}</dd>
-						<dt>Polarity</dt>
-						<dd>{picked.polarity}</dd>
 						<dt>Hash</dt>
 						<dd><code title={picked.sha256}>{picked.sha256.slice(0, 12)}</code></dd>
 					</dl>
@@ -352,10 +373,12 @@
 		font-weight: 400;
 		margin-left: 4px;
 	}
-	.sentence {
+	.marker {
+		align-self: flex-start;
+	}
+	.side .facts {
 		margin: 0;
-		color: var(--muted);
-		line-height: 1.5;
+		font-size: 13px;
 	}
 	.links {
 		display: flex;

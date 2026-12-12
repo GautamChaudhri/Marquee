@@ -2,17 +2,19 @@
 	import type { TasteStatus } from '#lib/api/types.ts';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import { agreementLines, agreementRows } from './taste';
+	import { agreementRows, apartRows } from './taste';
 
-	/** Agreement: how often the owner's answer kept the top pick, over blind runs only, with
-	 *  the others counted apart; by month, and by profile behind Details. */
-	let {
-		agreement,
-		pending,
-		onClose
-	}: { agreement: TasteStatus['agreement']; pending: number; onClose: () => void } = $props();
+	/** Agreement: how often the owner's answer kept the top pick, over blind runs only, as two
+	 *  figures; the reviews counted apart, one row a group; by month, and by profile behind
+	 *  Details. */
+	let { agreement, onClose }: { agreement: TasteStatus['agreement']; onClose: () => void } =
+		$props();
 
-	const lines = $derived(agreementLines(agreement));
+	const ABOUT =
+		'Counted over blind runs only: runs made while the movie had no liked poster in the profile.';
+
+	const blind = $derived(agreement.blind);
+	const apart = $derived(apartRows(agreement));
 	const months = $derived(agreementRows(agreement.by_month).reverse());
 	const profiles = $derived(agreementRows(agreement.by_profile));
 </script>
@@ -22,7 +24,7 @@
 		<thead>
 			<tr
 				><th scope="col">{first}</th><th scope="col">Reviews</th><th scope="col">Top pick kept</th
-				><th scope="col">In the top three</th></tr
+				><th scope="col">Choice in top three</th></tr
 			>
 		</thead>
 		<tbody>
@@ -38,16 +40,33 @@
 {/snippet}
 
 <Modal label="Your reviews" {onClose} maxWidth="620px" testid="reviews-dialog">
-	<ModalHead label="Your reviews" term="agreement" {onClose} />
+	<ModalHead label="Your reviews" term="agreement" tip={ABOUT} {onClose} />
 	<div class="body" data-testid="agreement">
-		<p class="hint">
-			How often your answer kept the AI’s top pick, counted only over blind runs: runs made while
-			the movie had no liked poster in the profile.
-		</p>
-		<div class="lines">
-			{#each lines.blind as line (line)}<p class="strong">{line}</p>{/each}
-			{#each lines.apart as line (line)}<p class="line">{line}</p>{/each}
-		</div>
+		{#if blind.reviewed === 0}
+			<p class="none">No blind reviews</p>
+		{:else}
+			<div class="figures">
+				<div class="figure" data-testid="agreement-kept">
+					<span class="label">Top pick kept</span>
+					<span class="value"
+						>{blind.agreed}
+						<span class="of">of {blind.reviewed}</span
+						>{#if blind.percent !== null && blind.percent !== undefined}<span class="pct"
+								>{Math.round(blind.percent)}%</span
+							>{/if}</span
+					>
+				</div>
+				<div class="figure" data-testid="agreement-top3">
+					<span class="label">Choice in top three</span>
+					<span class="value">{blind.top3} <span class="of">of {blind.reviewed}</span></span>
+				</div>
+			</div>
+		{/if}
+		{#if apart.length > 0}
+			<ul class="apart" data-testid="agreement-apart">
+				{#each apart as row (row)}<li>{row}</li>{/each}
+			</ul>
+		{/if}
 		{#if months.length > 0}
 			<section>
 				<h3>By month</h3>
@@ -61,11 +80,6 @@
 				{@render table(profiles, 'Profile', 'agreement-by-profile')}
 			</details>
 		{/if}
-		<p class="line">
-			{pending}
-			{pending === 1 ? 'run waits' : 'runs wait'} for a review.
-			<a href="/review">Review</a>
-		</p>
 	</div>
 </Modal>
 
@@ -73,7 +87,7 @@
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: 20px;
+		gap: 22px;
 		padding: 22px;
 		overflow-y: auto;
 		font-size: 13.5px;
@@ -81,25 +95,55 @@
 	p {
 		margin: 0;
 	}
-	.hint,
-	.line {
+	.none {
 		color: var(--muted);
 	}
-	.lines {
+	.figures {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 16px;
+	}
+	.figure {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
+		padding: 14px 16px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
 	}
-	.strong {
-		color: var(--text);
+	.label {
+		color: var(--muted);
+		font-size: 13px;
 	}
-	a,
-	summary {
-		color: var(--gold-copy);
+	.value {
+		font-size: 26px;
+		font-weight: 600;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
+	}
+	.of {
+		color: var(--muted);
+		font-size: 13px;
+		font-weight: 400;
+	}
+	.pct {
+		margin-left: 10px;
+		color: var(--good);
+		font-size: 15px;
+	}
+	.apart {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		color: var(--muted);
 	}
 	summary {
 		cursor: pointer;
 		width: max-content;
+		color: var(--gold-copy);
 	}
 	details[open] summary {
 		margin-bottom: 14px;
@@ -128,5 +172,10 @@
 	}
 	tbody th {
 		font-weight: 500;
+	}
+	@media (max-width: 420px) {
+		.figures {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 </style>

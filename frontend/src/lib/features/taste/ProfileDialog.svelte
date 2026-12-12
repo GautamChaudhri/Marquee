@@ -4,56 +4,46 @@
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
-	import { exemplarCounts } from './taste';
 
-	/** The taste profile's internals: which one is in use, how it was built, and from what. */
+	/** The taste profile's internals, as one list: which one is in use, when and how it was
+	 *  built, what it holds, and the revision of the posters it learns from. */
 	let { status, onClose }: { status: TasteStatus; onClose: () => void } = $props();
 
 	const SOURCES: Record<string, string> = {
-		seed: 'from your library posters',
-		rebuild: 'rebuilt from the posters it learns from'
+		seed: 'Library posters',
+		rebuild: 'Rebuild'
 	};
 </script>
 
-<Modal label="Taste profile" {onClose} maxWidth="560px" testid="profile-dialog">
+<Modal label="Taste profile" {onClose} maxWidth="520px" testid="profile-dialog">
 	<ModalHead label="Taste profile" term="profile" {onClose} />
 	<div class="body" data-testid="profile">
 		{#if status.profile}
 			<dl>
 				<dt>Profile</dt>
-				<dd>
-					{status.profile.id} ·
-					<code title={status.profile.sha256}>{status.profile.sha256.slice(0, 12)}</code>
-				</dd>
+				<dd>{status.profile.id}</dd>
 				<dt>Built</dt>
+				<dd>{formatWhen(status.profile.created_at)}</dd>
+				<dt>Source</dt>
+				<dd>{SOURCES[status.profile.source] ?? status.profile.source}</dd>
+				<dt>Posters</dt>
 				<dd>
-					{formatWhen(status.profile.created_at)},
-					{SOURCES[status.profile.source] ?? status.profile.source}
+					{status.profile.positives} liked{#if status.profile.negatives > 0}
+						· {status.profile.negatives} disliked{/if}
 				</dd>
-				<dt>Liked</dt>
-				<dd>{status.profile.positives}</dd>
-				<dt>Disliked</dt>
-				<dd>{status.profile.negatives}</dd>
+				<dt>Hash</dt>
+				<dd><code title={status.profile.sha256}>{status.profile.sha256.slice(0, 12)}</code></dd>
+				<dt>Revision</dt>
+				<dd><code title={status.revision}>{status.revision.slice(0, 12)}</code></dd>
 			</dl>
 		{:else}
-			<Notice message="No taste profile is registered yet." />
+			<Notice message="No taste profile" />
 		{/if}
-		<div class="block">
-			<h3>Posters it learns from, by state</h3>
-			<p>{exemplarCounts(status.exemplars)}</p>
-		</div>
-		<div class="block">
-			<h3>Revision of those posters</h3>
-			<p><code title={status.revision}>{status.revision.slice(0, 12)}</code></p>
-		</div>
 	</div>
 </Modal>
 
 <style>
 	.body {
-		display: flex;
-		flex-direction: column;
-		gap: 22px;
 		padding: 22px;
 		overflow-y: auto;
 		font-size: 13.5px;
@@ -61,27 +51,13 @@
 	dl {
 		display: grid;
 		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 10px 22px;
+		gap: 12px 28px;
 		margin: 0;
 	}
-	dt,
-	h3 {
+	dt {
 		color: var(--muted);
 	}
 	dd {
-		margin: 0;
-	}
-	.block {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-	h3 {
-		margin: 0;
-		font-size: 12.5px;
-		font-weight: 500;
-	}
-	p {
 		margin: 0;
 	}
 	code {

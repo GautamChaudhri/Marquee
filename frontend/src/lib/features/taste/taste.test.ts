@@ -2,18 +2,19 @@ import { describe, expect, it } from 'vitest';
 import type { TasteStatus } from '#lib/api/types.ts';
 import type { Residual } from '#lib/api/types.ts';
 import {
-	agreementLines,
 	agreementRows,
 	answerAction,
 	answerChange,
+	apartRows,
 	exemplarCounts,
 	exemplarEnding,
+	exemplarFacts,
 	exemplarMarker,
 	exemplarSentence,
 	exemplarSource,
 	learningFigure,
-	removeConfirmation,
-	removedLines
+	REMOVE_CONFIRMATION,
+	removedLine
 } from './taste';
 
 const tally = (reviewed: number, agreed: number, top3: number, percent: number | null = null) => ({
@@ -34,38 +35,23 @@ function agreement(blind = tally(0, 0, 0), notBlind = tally(0, 0, 0), unknown = 
 }
 
 describe('agreement', () => {
-	it('says when there is no blind review', () => {
-		expect(agreementLines(agreement()).blind).toEqual([
-			'No blind review yet.',
-			'Not enough reviews yet for a percentage (0 of 10).'
-		]);
+	it('counts nothing apart when every review was blind', () => {
+		expect(apartRows(agreement())).toEqual([]);
+		expect(apartRows(agreement(tally(4, 1, 3)))).toEqual([]);
 	});
 
-	it('gives counts, and a percentage only when the API gives one', () => {
-		expect(agreementLines(agreement(tally(4, 1, 3))).blind).toEqual([
-			'You kept the top pick in 1 of 4 blind reviews.',
-			'Your choice was in the top 3 in 3 of 4.',
-			'Not enough reviews yet for a percentage (4 of 10).'
+	it('keeps reviews that were not blind apart, one row a group', () => {
+		expect(apartRows(agreement(tally(1, 1, 1), tally(3, 3, 3), tally(1, 0, 0)))).toEqual([
+			'Not blind: 3 reviews, top pick kept in 3',
+			'Unregistered profile: 1 review, top pick kept in 0'
 		]);
-		expect(agreementLines(agreement(tally(12, 9, 11, 75))).blind).toEqual([
-			'You kept the top pick in 9 of 12 blind reviews (75%).',
-			'Your choice was in the top 3 in 11 of 12.'
-		]);
-	});
-
-	it('keeps reviews that were not blind apart, never in the percentage', () => {
-		const lines = agreementLines(agreement(tally(1, 1, 1), tally(3, 3, 3), tally(1, 0, 0)));
-		expect(lines.blind[0]).toBe('You kept the top pick in 1 of 1 blind review.');
-		expect(lines.apart).toEqual([
-			'3 reviews (top pick kept in 3) of runs that were not blind, counted apart and never in the percentage.',
-			'1 review (top pick kept in 0) of runs whose profile is not registered, counted apart.'
+		expect(apartRows(agreement(tally(1, 1, 1), tally(0, 0, 0), tally(2, 1, 1)))).toEqual([
+			'Unregistered profile: 2 reviews, top pick kept in 1'
 		]);
 	});
 });
 
 describe('the residual and exemplars', () => {
-	// The residual's lines moved to evaluation.ts (residualLines), with its state and why.
-
 	it('counts exemplars by state and polarity', () => {
 		expect(
 			exemplarCounts({ superseded: { positive: 1 }, active: { positive: 148, negative: 2 } })
@@ -126,6 +112,29 @@ describe('a poster on the page', () => {
 			})
 		).toBe('Liked. From your library. Removed by you.');
 	});
+
+	it('gives the popup its source and status', () => {
+		expect(
+			exemplarFacts({ source: 'seed', event_id: null, state: 'active', ended_by_event_id: null })
+		).toEqual({ source: 'Library', status: 'In use' });
+		expect(
+			exemplarFacts({ source: 'feedback', event_id: 3, state: 'revoked', ended_by_event_id: 4 })
+		).toEqual({ source: 'Answer 3', status: 'Revoked by answer 4' });
+		expect(
+			exemplarFacts({ source: 'seed', event_id: null, state: 'superseded', ended_by_event_id: 7 })
+		).toEqual({ source: 'Library', status: 'Replaced by answer 7' });
+		expect(
+			exemplarFacts({
+				source: 'seed',
+				event_id: null,
+				state: 'superseded',
+				ended_by_event_id: null
+			})
+		).toEqual({ source: 'Library', status: 'Replaced' });
+		expect(
+			exemplarFacts({ source: 'seed', event_id: null, state: 'removed', ended_by_event_id: 6 })
+		).toEqual({ source: 'Library', status: 'Removed' });
+	});
 });
 
 describe('what an answer did and changed', () => {
@@ -144,89 +153,93 @@ describe('what an answer did and changed', () => {
 		...values
 	});
 
-	it('says what was done in plain words', () => {
+	it('says what was done in a few words', () => {
 		const item = { context: {}, revokes_event_id: null };
-		expect(answerAction({ ...item, action: 'approval' })).toBe('Kept the top pick');
+		expect(answerAction({ ...item, action: 'approval' })).toBe('Kept top pick');
 		expect(answerAction({ ...item, action: 'override' })).toBe('Chose another poster');
 		expect(answerAction({ ...item, action: 'rank', context: { order: ['a', 'b', 'c'] } })).toBe(
 			'Ranked 3 designs'
 		);
-		expect(answerAction({ ...item, action: 'reject' })).toBe('Refused every design');
-		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe('Undid answer 2');
-		expect(
-			answerAction({ ...item, action: 'remove', title: 'Alpha', context: { polarity: 'positive' } })
-		).toBe('Stopped learning from Alpha’s poster');
-		expect(
-			answerAction({ ...item, action: 'remove', title: 'Alpha', context: { polarity: 'negative' } })
-		).toBe('Stopped learning from Alpha’s disliked poster');
-		expect(answerAction({ ...item, action: 'remove' })).toBe('Stopped learning from a poster');
+		expect(answerAction({ ...item, action: 'rank' })).toBe('Ranked the designs');
+		expect(answerAction({ ...item, action: 'reject' })).toBe('Rejected all');
+		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe(
+			'Undo of answer 2'
+		);
+		expect(answerAction({ ...item, action: 'remove', context: { polarity: 'positive' } })).toBe(
+			'Stopped learning'
+		);
+		expect(answerAction({ ...item, action: 'remove', context: { polarity: 'negative' } })).toBe(
+			'Stopped learning, disliked poster'
+		);
+		expect(answerAction({ ...item, action: 'remove' })).toBe('Stopped learning');
 	});
 
-	it('reads what changed from the movie’s exemplars', () => {
+	it('reads what changed from the movie’s exemplars, as badges', () => {
 		const answer = { id: 2, action: 'override' as const };
 		expect(
 			answerChange(answer, [
 				ex({ event_id: 2 }),
 				ex({ source: 'seed', state: 'superseded', ended_by_event_id: 2 })
 			])
-		).toBe('replaced your library poster in the profile');
+		).toEqual(['Replaced library poster']);
 		expect(
 			answerChange(answer, [
 				ex({ event_id: 2 }),
 				ex({ event_id: 1, state: 'superseded', ended_by_event_id: 2 })
 			])
-		).toBe('replaced your earlier choice in the profile');
-		expect(answerChange(answer, [ex({ event_id: 2 })])).toBe('now learns from this poster');
+		).toEqual(['Replaced earlier choice']);
+		expect(answerChange(answer, [ex({ event_id: 2 })])).toEqual(['Added']);
 		expect(
 			answerChange({ id: 5, action: 'rank' }, [
 				ex({ event_id: 5 }),
 				ex({ event_id: 5, polarity: 'negative' }),
 				ex({ event_id: 5, polarity: 'negative' })
 			])
-		).toBe('now learns from this poster and learns to avoid 2 posters');
-		expect(answerChange({ id: 3, action: 'approval' }, [ex({ source: 'seed' })])).toBe(
-			'nothing changed in the profile'
-		);
+		).toEqual(['Added', '2 disliked added']);
+		expect(
+			answerChange({ id: 6, action: 'rank' }, [
+				ex({ event_id: 6 }),
+				ex({ event_id: 6, polarity: 'negative' }),
+				ex({ source: 'seed', state: 'superseded', ended_by_event_id: 6 })
+			])
+		).toEqual(['Replaced library poster', '1 disliked added']);
+		expect(answerChange({ id: 3, action: 'approval' }, [ex({ source: 'seed' })])).toEqual([
+			'No change'
+		]);
 	});
 
-	it('says what an undo stopped', () => {
+	it('says what an undo stopped or restored', () => {
 		expect(
 			answerChange({ id: 4, action: 'revoke' }, [
 				ex({ event_id: 2, state: 'revoked', ended_by_event_id: 4 })
 			])
-		).toBe('stopped learning from 1 poster');
-		expect(answerChange({ id: 4, action: 'revoke' }, [])).toBe('nothing changed in the profile');
-		expect(answerChange({ id: 8, action: 'revoke', context: { reactivated: [3] } }, [ex({})])).toBe(
-			'learns from 1 poster again'
-		);
+		).toEqual(['1 removed']);
+		expect(answerChange({ id: 4, action: 'revoke' }, [])).toEqual(['No change']);
+		expect(
+			answerChange({ id: 8, action: 'revoke', context: { reactivated: [3, 5] } }, [ex({})])
+		).toEqual(['2 restored']);
 	});
 
 	it('says what a removal changed', () => {
 		const removed = ex({ source: 'seed', state: 'removed', ended_by_event_id: 7 });
-		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toBe('no longer in the profile');
+		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toEqual(['Removed']);
 		// Undone: the poster is back, and the struck-through row still says what it did.
-		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toBe(
-			'no longer in the profile'
-		);
+		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toEqual([
+			'Removed'
+		]);
 	});
 });
 
 describe('stop learning from this', () => {
-	it('asks first in plain words', () => {
-		expect(removeConfirmation('Heat', true)).toBe(
-			'Marquee stops learning from this poster of Heat. The poster in the movie’s folder is not touched. The taste profile is rebuilt without it, and you can undo this from Your answers.'
+	it('asks first in label style', () => {
+		expect(REMOVE_CONFIRMATION).toBe(
+			'The profile is rebuilt without this poster. The file in the movie’s folder is not changed. Undo: Your answers.'
 		);
-		expect(removeConfirmation('Heat', false)).toContain('this poster of Heat you disliked.');
 	});
 
 	it('says what was recorded, and a key used before', () => {
-		expect(removedLines({ id: 4 }, 'Heat', 201)).toEqual([
-			'Recorded as answer 4: stopped learning from Heat’s poster.',
-			'Nothing is written to the movie’s folder.'
-		]);
-		expect(removedLines({ id: 4 }, 'Heat', 200)).toContain(
-			'This had already been recorded; nothing changed.'
-		);
+		expect(removedLine({ id: 4 }, 201)).toBe('Answer 4 recorded');
+		expect(removedLine({ id: 4 }, 200)).toBe('Already recorded: answer 4');
 	});
 });
 
@@ -256,7 +269,7 @@ describe('the learning card', () => {
 		expect(learningFigure(residual({ subjects: 40 })).progress).toBe(1);
 	});
 
-	it('says On with the held-out accuracy, or Off with the reason', () => {
+	it('says On with the held-out accuracy, or Off with no line', () => {
 		const active = {
 			id: 4,
 			trained_at: '2026-11-24T12:00:00Z',
@@ -272,7 +285,7 @@ describe('the learning card', () => {
 		expect(learningFigure(residual({ in_use: true, trained: true, active }))).toEqual({
 			value: 'On',
 			unit: null,
-			line: 'Held-out accuracy 62% → 81%',
+			line: 'Accuracy: 62% → 81%',
 			progress: null
 		});
 		expect(
@@ -280,7 +293,7 @@ describe('the learning card', () => {
 		).toEqual({
 			value: 'Off',
 			unit: null,
-			line: 'Runs rank with the weighted scorer: the SCORER setting is weighted.',
+			line: null,
 			progress: null
 		});
 	});

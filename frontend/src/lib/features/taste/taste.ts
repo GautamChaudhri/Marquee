@@ -1,55 +1,25 @@
 /** What the Taste page says: the profile, agreement, the residual, and exemplars. */
 import type { Exemplar, FeedbackListItem, Residual, TasteStatus, Tally } from '#lib/api/types.ts';
-import { residualLines } from './evaluation';
-
-/** The number of blind reviews from which the API gives a percentage. */
-export const REVIEWS_FOR_PERCENT = 10;
 
 function plural(n: number, one: string, many = `${one}s`): string {
 	return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The agreement lines, from blind reviews only; reviews that were not blind are apart. */
-export function agreementLines(agreement: TasteStatus['agreement']): {
-	blind: string[];
-	apart: string[];
-} {
-	const t = agreement.blind;
-	const blind: string[] = [];
-	if (t.reviewed === 0) {
-		blind.push('No blind review yet.');
-	} else {
-		const share =
-			t.percent !== null && t.percent !== undefined ? ` (${Math.round(t.percent)}%)` : '';
-		blind.push(
-			`You kept the top pick in ${t.agreed} of ${plural(t.reviewed, 'blind review')}${share}.`
-		);
-		blind.push(`Your choice was in the top 3 in ${t.top3} of ${t.reviewed}.`);
-	}
-	if (t.percent === null || t.percent === undefined) {
-		blind.push(
-			`Not enough reviews yet for a percentage (${t.reviewed} of ${REVIEWS_FOR_PERCENT}).`
-		);
-	}
-	const apart: string[] = [];
-	if (agreement.not_blind.reviewed > 0) {
-		apart.push(
-			`${tallyLine(agreement.not_blind, 'review')} of runs that were not blind, counted apart and never in the percentage.`
-		);
-	}
-	if (agreement.unknown.reviewed > 0) {
-		apart.push(
-			`${tallyLine(agreement.unknown, 'review')} of runs whose profile is not registered, counted apart.`
-		);
-	}
-	return { blind, apart };
+/** The reviews counted apart from the blind ones, one row per group that has any:
+ *  "Not blind: 2 reviews, top pick kept in 1". */
+export function apartRows(agreement: TasteStatus['agreement']): string[] {
+	const rows: string[] = [];
+	const add = (label: string, t: Tally) => {
+		if (t.reviewed > 0) {
+			rows.push(`${label}: ${plural(t.reviewed, 'review')}, top pick kept in ${t.agreed}`);
+		}
+	};
+	add('Not blind', agreement.not_blind);
+	add('Unregistered profile', agreement.unknown);
+	return rows;
 }
 
-function tallyLine(t: Tally, what: string): string {
-	return `${plural(t.reviewed, what)} (top pick kept in ${t.agreed})`;
-}
-
-/** Exemplar counts by state, as one line: "Active: 148 liked, 2 disliked · Superseded: 1". */
+/** Exemplar counts by state, as one line (the System page): "Active: 148 liked, 2 disliked · Superseded: 1". */
 export function exemplarCounts(counts: TasteStatus['exemplars']): string {
 	const order = ['active', 'superseded', 'revoked', 'removed'];
 	const states = Object.keys(counts).sort((a, b) => order.indexOf(a) - order.indexOf(b));
@@ -63,7 +33,7 @@ export function exemplarCounts(counts: TasteStatus['exemplars']): string {
 		.join(' · ');
 }
 
-/** How an exemplar came to be, and what ended it if it did. */
+/** How an exemplar came to be, and what ended it if it did (the taste map's sentence). */
 export function exemplarSource(exemplar: Pick<Exemplar, 'source' | 'event_id'>): string {
 	return exemplar.source === 'seed' ? 'From your library' : `From answer ${exemplar.event_id}`;
 }
@@ -88,7 +58,8 @@ export function exemplarMarker(
 	return exemplar.source === 'feedback' ? 'Answer' : null;
 }
 
-/** Where a poster came from and whether it is still used, in one sentence each. */
+/** Where a poster came from and whether it is still used, in one sentence each (the taste
+ *  map's detail panel). */
 export function exemplarSentence(
 	exemplar: Pick<Exemplar, 'polarity' | 'source' | 'event_id' | 'state' | 'ended_by_event_id'>
 ): string {
@@ -97,14 +68,30 @@ export function exemplarSentence(
 	return `${liked}. ${exemplarSource(exemplar)}. ${ending ? `${ending}.` : 'Still used.'}`;
 }
 
-/** What an answer did, in plain words, without file names. */
+/** The Posters popup's two facts about a poster: where it came from ("Library", "Answer 12")
+ *  and whether it is still used ("In use", "Replaced by answer 3", "Removed"). */
+export function exemplarFacts(
+	exemplar: Pick<Exemplar, 'source' | 'event_id' | 'state' | 'ended_by_event_id'>
+): { source: string; status: string } {
+	const source =
+		exemplar.source === 'seed' ? 'Library' : `Answer ${exemplar.event_id ?? ''}`.trim();
+	let status: string;
+	if (exemplar.state === 'active') status = 'In use';
+	else if (exemplar.state === 'removed') status = 'Removed';
+	else {
+		const how = exemplar.state === 'revoked' ? 'Revoked' : 'Replaced';
+		status = exemplar.ended_by_event_id ? `${how} by answer ${exemplar.ended_by_event_id}` : how;
+	}
+	return { source, status };
+}
+
+/** What an answer did, in a few words, without file names or the movie (the row names it). */
 export function answerAction(
-	item: Pick<FeedbackListItem, 'action' | 'context' | 'revokes_event_id'> &
-		Partial<Pick<FeedbackListItem, 'title'>>
+	item: Pick<FeedbackListItem, 'action' | 'context' | 'revokes_event_id'>
 ): string {
 	switch (item.action) {
 		case 'approval':
-			return 'Kept the top pick';
+			return 'Kept top pick';
 		case 'override':
 			return 'Chose another poster';
 		case 'rank': {
@@ -113,61 +100,52 @@ export function answerAction(
 			return n > 0 ? `Ranked ${plural(n, 'design')}` : 'Ranked the designs';
 		}
 		case 'reject':
-			return 'Refused every design';
+			return 'Rejected all';
 		case 'revoke':
-			return `Undid answer ${item.revokes_event_id ?? ''}`.trim();
-		case 'remove': {
-			const whose = item.title ? `${item.title}’s` : 'a';
+			return `Undo of answer ${item.revokes_event_id ?? ''}`.trim();
+		case 'remove':
 			return item.context?.['polarity'] === 'negative'
-				? `Stopped learning from ${whose} disliked poster`
-				: `Stopped learning from ${whose} poster`;
-		}
+				? 'Stopped learning, disliked poster'
+				: 'Stopped learning';
 	}
 }
 
-/** What an answer changed in the posters the profile learns from, from that movie's
- *  exemplars: those it made (their `event_id` is the answer) and those it ended. */
+/** What an answer changed in the posters the profile learns from, as short badges, from
+ *  that movie's exemplars: those it made (their `event_id` is the answer) and those it
+ *  ended. */
 export function answerChange(
 	item: Pick<FeedbackListItem, 'id' | 'action'> & Partial<Pick<FeedbackListItem, 'context'>>,
 	exemplars: readonly Pick<
 		Exemplar,
 		'polarity' | 'source' | 'event_id' | 'ended_by_event_id' | 'state'
 	>[]
-): string {
+): string[] {
 	const made = exemplars.filter((x) => x.event_id === item.id);
 	const ended = exemplars.filter((x) => x.ended_by_event_id === item.id);
 	if (item.action === 'revoke') {
-		if (ended.length > 0) return `stopped learning from ${plural(ended.length, 'poster')}`;
+		if (ended.length > 0) return [`${ended.length} removed`];
 		const back = item.context?.['reactivated'];
-		return Array.isArray(back) && back.length > 0
-			? `learns from ${plural(back.length, 'poster')} again`
-			: 'nothing changed in the profile';
+		return Array.isArray(back) && back.length > 0 ? [`${back.length} restored`] : ['No change'];
 	}
 	// A removal always took one poster out; once undone, the row is struck through.
-	if (item.action === 'remove') return 'no longer in the profile';
+	if (item.action === 'remove') return ['Removed'];
 	const liked = made.filter((x) => x.polarity === 'positive');
 	const disliked = made.filter((x) => x.polarity === 'negative');
 	const replaced = ended.find((x) => x.polarity === 'positive');
-	const parts: string[] = [];
+	const badges: string[] = [];
 	if (liked.length > 0 && replaced) {
-		parts.push(
-			replaced.source === 'seed'
-				? 'replaced your library poster in the profile'
-				: 'replaced your earlier choice in the profile'
-		);
+		badges.push(replaced.source === 'seed' ? 'Replaced library poster' : 'Replaced earlier choice');
 	} else if (liked.length > 0) {
-		parts.push('now learns from this poster');
+		badges.push('Added');
 	}
-	if (disliked.length > 0) parts.push(`learns to avoid ${plural(disliked.length, 'poster')}`);
-	if (parts.length === 0) {
-		if (ended.length > 0) return `stopped learning from ${plural(ended.length, 'poster')}`;
-		return 'nothing changed in the profile';
-	}
-	return parts.join(' and ');
+	if (disliked.length > 0) badges.push(`${disliked.length} disliked added`);
+	if (badges.length === 0) return [ended.length > 0 ? `${ended.length} removed` : 'No change'];
+	return badges;
 }
 
-/** The learning card: its number, the words after it, the line beneath, and how far along
- *  it is (0 to 1) while it is not in use. */
+/** The Learning tile: its value, the words after it, the line beneath, and how far along it
+ *  is (0 to 1) while it collects answers. Off (SCORER=weighted) has no line: the popup says
+ *  why. */
 export function learningFigure(residual: Residual): {
 	value: string;
 	unit: string | null;
@@ -175,7 +153,7 @@ export function learningFigure(residual: Residual): {
 	progress: number | null;
 } {
 	if (residual.scorer === 'weighted') {
-		return { value: 'Off', unit: null, line: residualLines(residual).state, progress: null };
+		return { value: 'Off', unit: null, line: null, progress: null };
 	}
 	const active = residual.active;
 	if (residual.in_use && active) {
@@ -183,7 +161,7 @@ export function learningFigure(residual: Residual): {
 		const after = active.candidate_accuracy;
 		const line =
 			before != null && after != null
-				? `Held-out accuracy ${Math.round(before * 100)}% → ${Math.round(after * 100)}%`
+				? `Accuracy: ${Math.round(before * 100)}% → ${Math.round(after * 100)}%`
 				: null;
 		return { value: 'On', unit: null, line, progress: null };
 	}
@@ -207,19 +185,12 @@ export function agreementRows(
 }
 
 /** The confirmation for "Stop learning from this". */
-export function removeConfirmation(title: string, liked: boolean): string {
-	const which = liked ? `this poster of ${title}` : `this poster of ${title} you disliked`;
-	return `Marquee stops learning from ${which}. The poster in the movie’s folder is not touched. The taste profile is rebuilt without it, and you can undo this from Your answers.`;
-}
+export const REMOVE_CONFIRMATION =
+	'The profile is rebuilt without this poster. The file in the movie’s folder is not changed. ' +
+	'Undo: Your answers.';
 
-/** What the page says once a removal was recorded. */
-export function removedLines(
-	event: Pick<FeedbackListItem, 'id'>,
-	title: string,
-	status: number
-): string[] {
-	const lines = [`Recorded as answer ${event.id}: stopped learning from ${title}’s poster.`];
-	if (status === 200) lines.push('This had already been recorded; nothing changed.');
-	lines.push('Nothing is written to the movie’s folder.');
-	return lines;
+/** What the page says once a removal was recorded: the answer, or that the same request had
+ *  been recorded before (status 200). */
+export function removedLine(event: Pick<FeedbackListItem, 'id'>, status: number): string {
+	return status === 200 ? `Already recorded: answer ${event.id}` : `Answer ${event.id} recorded`;
 }

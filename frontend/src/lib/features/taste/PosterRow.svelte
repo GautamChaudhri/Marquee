@@ -48,7 +48,7 @@
 	{:else if items === null}
 		<Notice tone="loading" message="Loading the posters…" />
 	{:else if items.length === 0}
-		<Notice message="No posters yet." />
+		<Notice message="No posters" />
 	{:else}
 		<ul class="row" style:--fits={fits} data-testid="poster-row">
 			{#each shown as exemplar (exemplar.id)}

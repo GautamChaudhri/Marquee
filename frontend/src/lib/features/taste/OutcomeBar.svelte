@@ -1,28 +1,40 @@
 <script lang="ts">
 	import type { EvaluationTally } from '#lib/api/types.ts';
-	import { outcomeLabel, outcomeSegments } from './evaluation';
+	import { outcomeLabel, outcomeSegments, percentOf } from './evaluation';
 
 	/** Where the owner's hand-picked posters landed, as one stacked bar and a legend that says
-	 *  every count in words, so colour never carries a number alone. */
-	let { tally }: { tally: EvaluationTally } = $props();
+	 *  every count in words, so colour never carries a number alone. An outcome that counts
+	 *  nothing is left out of the legend. `table` lays the legend out in two columns with each
+	 *  outcome's percent (the popup and the results page); otherwise it is one wrapping line. */
+	let { tally, table = false }: { tally: EvaluationTally; table?: boolean } = $props();
 
-	const segments = $derived(outcomeSegments(tally));
+	const segments = $derived(outcomeSegments(tally).filter((s) => s.count > 0));
 </script>
 
 <div class="bar" role="img" aria-label={outcomeLabel(segments)} data-testid="outcome-bar">
 	{#each segments as segment (segment.key)}
-		{#if segment.count > 0}
-			<span class="segment {segment.key}" style:width="{segment.share * 100}%"></span>
-		{/if}
+		<span class="segment {segment.key}" style:width="{segment.share * 100}%"></span>
 	{/each}
 </div>
-<ul class="legend" data-testid="outcome-legend">
-	{#each segments as segment (segment.key)}
-		<li>
-			<span class="swatch {segment.key}" aria-hidden="true"></span>{segment.label}: {segment.count}
-		</li>
-	{/each}
-</ul>
+{#if table}
+	<dl class="table" style:--rows={Math.ceil(segments.length / 2)} data-testid="outcome-legend">
+		{#each segments as segment (segment.key)}
+			<div class="row">
+				<dt><span class="swatch {segment.key}" aria-hidden="true"></span>{segment.label}</dt>
+				<dd class="count">{segment.count}</dd>
+				<dd class="pct">{percentOf(segment.count, tally.evaluated) ?? 0}%</dd>
+			</div>
+		{/each}
+	</dl>
+{:else}
+	<ul class="legend" data-testid="outcome-legend">
+		{#each segments as segment (segment.key)}
+			<li>
+				<span class="swatch {segment.key}" aria-hidden="true"></span>{segment.label}: {segment.count}
+			</li>
+		{/each}
+	</ul>
+{/if}
 
 <style>
 	.bar {
@@ -53,7 +65,39 @@
 		gap: 7px;
 		white-space: nowrap;
 	}
+	.table {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		/* Down the first column, then the second: the ranked outcomes read together. */
+		grid-template-rows: repeat(var(--rows), auto);
+		grid-auto-flow: column;
+		column-gap: 32px;
+		margin: 14px 0 0;
+		font-size: 13.5px;
+	}
+	.row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 44px 48px;
+		align-items: baseline;
+		padding: 7px 0;
+		border-bottom: 1px solid var(--line);
+		font-variant-numeric: tabular-nums;
+	}
+	dt {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	dd {
+		margin: 0;
+		text-align: right;
+	}
+	.pct {
+		color: var(--muted);
+	}
 	.swatch {
+		flex: none;
 		width: 9px;
 		height: 9px;
 		border-radius: 2px;
@@ -79,5 +123,12 @@
 	}
 	.failed {
 		background: var(--land-failed);
+	}
+	@media (max-width: 560px) {
+		.table {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: none;
+			grid-auto-flow: row;
+		}
 	}
 </style>

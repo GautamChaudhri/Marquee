@@ -446,12 +446,12 @@ test.describe('the taste map', () => {
 		await page.getByTestId('find-poster').press('Enter');
 		await expect(page.getByTestId('detail-title')).toHaveText('Poster 0012');
 		await detail.getByTestId('stop-learning').click();
-		const confirm = page.getByRole('dialog', { name: 'Stop learning from this poster?' });
-		await expect(confirm).toContainText('this poster of Poster 0012');
+		const confirm = page.getByRole('dialog', {
+			name: 'Stop learning from Poster 0012’s poster?'
+		});
+		await expect(confirm).toContainText('The profile is rebuilt without this poster.');
 		await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
-		await expect(detail.getByTestId('removed-result')).toContainText(
-			'stopped learning from Poster 0012’s poster.'
-		);
+		await expect(detail.getByTestId('removed-result')).toContainText(/^Answer \d+ recorded/);
 		await expect(detail.getByTestId('stop-learning')).toHaveCount(0);
 		await expect(detail).toContainText('Liked. From your library. Removed by you.');
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
@@ -497,7 +497,11 @@ test.describe('the taste map’s states', () => {
 		await expect(page.getByText(/The map is being drawn\. Map job \d+/)).toBeVisible();
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60', { timeout: 10_000 });
 		await page.goto('/taste');
-		await expect(page.getByTestId('taste-map-card')).toContainText('60 posters laid out');
+		// Drawn: the picture shows every poster, and no line repeats the count.
+		await expect(
+			page.getByTestId('taste-map-card').getByTestId('taste-map-picture')
+		).toHaveAttribute('data-dots', '60');
+		await expect(page.getByTestId('taste-map-line')).toHaveCount(0);
 	});
 
 	test('the card says the map is not built yet, and is still a link', async ({ page }) => {
@@ -505,7 +509,7 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste');
 		const card = page.getByTestId('taste-map-card');
-		await expect(card).toContainText('Not built yet');
+		await expect(card.getByTestId('taste-map-line')).toHaveText('Not built');
 		await expect(card).toHaveAttribute('href', '/taste/map');
 		await expect(card.getByTestId('taste-map-picture')).toHaveAttribute('data-dots', '0');
 	});

@@ -92,7 +92,7 @@ export class AnswerFeed {
 			return;
 		}
 		this.note = {
-			text: `Answer ${item.id} on ${movieLabel(item)} was undone. The poster in the folder was not put back.`,
+			text: `Answer ${item.id} on ${movieLabel(item)} undone. The poster in the folder is unchanged.`,
 			movieId: item.movie_id
 		};
 		this.forget(item.movie_id);

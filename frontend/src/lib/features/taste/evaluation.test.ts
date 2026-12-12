@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
 import {
-	cardFigure,
-	compareLine,
+	changeSince,
 	duration,
+	gateLabel,
 	gateRows,
-	headline,
-	ordinal,
+	notCharted,
+	outcomeBadge,
 	outcomeLabel,
-	outcomeLine,
 	outcomeSegments,
 	percentOf,
 	progressLine,
-	residualLines,
+	residualAccuracy,
+	residualBadge,
+	residualFeatures,
+	residualWhy,
 	stateLine,
 	trendPoints
 } from './evaluation';
@@ -89,40 +91,15 @@ function result(values: Partial<EvaluationResult>): EvaluationResult {
 }
 
 describe('the evaluation in words', () => {
-	it('says the headline as a sentence', () => {
-		expect(
-			headline(
-				tally({ evaluated: 147, same_design: 61, top3: 98, gated: 12, not_offered: 9, ranked: 126 })
-			)
-		).toBe(
-			'On 147 posters you picked by hand, the blind top pick was your design 61 times (41%); ' +
-				'your design was in the first three 98 times; 12 of your posters were removed by a ' +
-				'gate; 9 are not among TMDB’s candidates.'
-		);
-		expect(headline(tally({ evaluated: 1, same_design: 1, top3: 1, gated: 1, failed: 2 }))).toBe(
-			'On 1 poster you picked by hand, the blind top pick was your design 1 time (100%); your ' +
-				'design was in the first three 1 time; 1 of your posters was removed by a gate; 0 are ' +
-				'not among TMDB’s candidates; 2 runs failed.'
-		);
-		expect(headline(tally())).toBe('No poster you picked by hand was evaluated.');
-	});
-
-	it('compares, follows, and explains a stop', () => {
-		const earlier = evaluation({
-			summary: {
-				seed: tally({ evaluated: 140, same_design: 50, top3: 90 }),
-				feedback: tally(),
-				all: tally()
-			}
-		});
-		expect(compareLine(earlier)).toBe(
-			'Evaluation 3: your design was the top pick 50 of 140 (36%), in the first three 90.'
-		);
+	it('follows a running evaluation and explains a stop', () => {
 		expect(
 			progressLine(
 				evaluation({ state: 'running', results: 11, progress: { succeeded: 11, running: 1 } })
 			)
-		).toBe('11 of 147 movies done, 1 running; 11 with a result so far.');
+		).toBe('11 of 147 movies · 1 running');
+		expect(progressLine(evaluation({ state: 'running', progress: { succeeded: 3 } }))).toBe(
+			'3 of 147 movies'
+		);
 		expect(stateLine(evaluation({ state: 'cancelled', not_run: 40 }))).toBe(
 			'Cancelled: 40 movies not evaluated.'
 		);
@@ -131,36 +108,49 @@ describe('the evaluation in words', () => {
 		expect(duration(1)).toBe('about a minute');
 	});
 
-	it('says what happened to each poster', () => {
-		expect(outcomeLine(result({}))).toBe('Your design was 4th of 16.');
-		expect(outcomeLine(result({ card: 2, cards: 3 }))).toBe('Your design was 2nd of 3.');
-		expect(outcomeLine(result({ pick_is_match: true, same_design: true }))).toBe(
-			'Your poster was the blind pick.'
+	it('gives each poster one badge in its outcome’s colour', () => {
+		expect(outcomeBadge(result({}))).toEqual({
+			label: 'Card 4 of 16',
+			token: '--land-top5',
+			note: null,
+			title: null
+		});
+		expect(outcomeBadge(result({ card: 2, cards: 3 }))).toMatchObject({
+			label: 'Card 2 of 3',
+			token: '--land-top3'
+		});
+		expect(outcomeBadge(result({ card: 9, cards: 30 })).token).toBe('--land-lower');
+		expect(outcomeBadge(result({ pick_is_match: true, same_design: true }))).toMatchObject({
+			label: 'Top pick',
+			token: '--land-top'
+		});
+		expect(outcomeBadge(result({ same_design: true, card: 1 })).label).toBe(
+			'Top pick, other variant'
 		);
-		expect(outcomeLine(result({ same_design: true, card: 1 }))).toBe(
-			'Your design was the blind pick (another variant).'
-		);
-		expect(outcomeLine(result({ outcome: 'gated', stage: 'ocr', reason: 'text_heavy' }))).toBe(
-			'Removed by the text gate: text_heavy.'
-		);
-		expect(outcomeLine(result({ outcome: 'not_offered', best_cosine: 0.912 }))).toBe(
-			'Not among TMDB’s candidates. The closest candidate’s likeness was 0.91.'
-		);
-		expect(outcomeLine(result({ outcome: 'failed', reason: 'TMDB: timed out' }))).toBe(
-			'The run failed: TMDB: timed out.'
-		);
-		expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal)).toEqual([
-			'1st',
-			'2nd',
-			'3rd',
-			'4th',
-			'11th',
-			'12th',
-			'13th',
-			'21st',
-			'22nd',
-			'101st'
-		]);
+		expect(outcomeBadge(result({ outcome: 'gated', stage: 'ocr', reason: 'text_heavy' }))).toEqual({
+			label: 'Excess text',
+			token: '--land-gated',
+			note: null,
+			title: 'Text gate'
+		});
+		expect(
+			outcomeBadge(result({ outcome: 'gated', stage: 'resolution', reason: 'too_small' }))
+		).toMatchObject({ label: 'too_small', title: 'Resolution gate' });
+		expect(outcomeBadge(result({ outcome: 'not_offered', best_cosine: 0.912 }))).toEqual({
+			label: 'Not on TMDB',
+			token: '--land-none',
+			note: 'Closest likeness: 0.91',
+			title: null
+		});
+		expect(outcomeBadge(result({ outcome: 'not_offered', best_cosine: null })).note).toBeNull();
+		expect(outcomeBadge(result({ outcome: 'failed', reason: 'TMDB: timed out' }))).toEqual({
+			label: 'Failed',
+			token: '--land-failed',
+			note: 'TMDB: timed out',
+			title: null
+		});
+		expect(gateLabel('no_title')).toBe('No title found');
+		expect(gateLabel('something_new')).toBe('something_new');
 	});
 });
 
@@ -189,128 +179,95 @@ function residual(values: Partial<Residual> = {}): Residual {
 	};
 }
 
-describe('the residual in words', () => {
-	it('says what is missing when there is too little feedback', () => {
-		const lines = residualLines(residual());
-		expect(lines.state).toBe(
-			'Runs rank with the weighted scorer: the last training changed nothing (too little feedback yet).'
-		);
-		expect(lines.details).toEqual([
-			'Last training 1, from 1 movie and 1 pair.',
-			'It needs feedback on 24 more movies and 199 more pairs (1 of 25 movies, 1 of 200 pairs).'
-		]);
-		expect(lines.features).toEqual([]);
-		const never = residualLines(
-			residual({ last_training: null, why: 'it has not been trained yet; a rebuild trains it' })
-		);
-		expect(never.state).toBe(
-			'Runs rank with the weighted scorer: it has not been trained yet; a rebuild trains it.'
-		);
-		expect(never.details).toEqual([
-			'It needs feedback on 24 more movies and 199 more pairs (1 of 25 movies, 1 of 200 pairs).'
-		]);
+const ACTIVE: Partial<Residual> = {
+	in_use: true,
+	why: 'it was trained for the active taste profile',
+	trained: true,
+	missing: { subjects: 0, pairs: 0 },
+	active: {
+		id: 4,
+		trained_at: '2026-11-24T12:00:00Z',
+		profile_id: 3,
+		subjects: 30,
+		pairs: 900,
+		baseline_accuracy: 0.71,
+		candidate_accuracy: 0.84,
+		held_out_subjects: 6,
+		held_out_pairs: 180,
+		weights: { aesthetic: 0.2, title_colorfulness: 2.5, knn_sim: -0.4, lang_match: 0 }
+	},
+	last_training: {
+		id: 4,
+		at: '2026-11-24T12:00:00Z',
+		outcome: 'activate',
+		reason: null,
+		subjects: 30,
+		pairs: 900,
+		profile_id: 3
+	}
+};
+
+describe('the residual', () => {
+	it('is one badge: in use, not in use, or off', () => {
+		expect(residualBadge(residual())).toEqual({ label: 'Not in use', tone: 'neutral' });
+		expect(residualBadge(residual(ACTIVE))).toEqual({ label: 'In use', tone: 'good' });
+		expect(residualBadge(residual({ scorer: 'weighted' }))).toEqual({
+			label: 'Off',
+			tone: 'neutral'
+		});
 	});
 
-	it('says each fact once and never shows the engine’s reason', () => {
-		const why =
-			'the last training changed nothing (it did not beat the baseline on movies held back ' +
-			'for checking)';
-		const lines = residualLines(
-			residual({
-				why,
-				missing: { subjects: 0, pairs: 0 },
-				last_training: {
-					id: 2,
-					at: '2026-11-24T12:00:00Z',
-					outcome: 'no_change',
-					reason: 'no_held_out_improvement',
-					subjects: 30,
-					pairs: 840,
-					profile_id: 2
-				}
-			})
+	it('gives the API’s reason as one sentence, and never the engine’s code', () => {
+		expect(residualWhy(residual())).toBe(
+			'The last training changed nothing (too little feedback yet).'
 		);
-		const text = [lines.state, ...lines.details].join(' ');
+		expect(
+			residualWhy(residual({ scorer: 'weighted', why: 'SCORER is weighted, which turns it off' }))
+		).toBe('SCORER is weighted, which turns it off.');
+		const text = residualWhy(
+			residual({
+				why:
+					'the last training changed nothing (it did not beat the baseline on movies held back ' +
+					'for checking)'
+			})
+		)!;
 		expect(text).not.toContain('_');
-		expect(text.split('did not beat the baseline').length - 1).toBe(1);
 		expect(text.split('changed nothing').length - 1).toBe(1);
-		expect(lines.details).toEqual(['Last training 2, from 30 movies and 840 pairs.']);
 	});
 
-	it('says why runs do not use it when SCORER is weighted, once', () => {
-		const lines = residualLines(
-			residual({ scorer: 'weighted', why: 'SCORER is weighted, which turns it off' })
+	it('leaves the reason out when the training in use is the last one', () => {
+		expect(residualWhy(residual(ACTIVE))).toBeNull();
+		const newer = residual({
+			...ACTIVE,
+			why: 'the last training changed nothing (it was not better than the one in use)',
+			last_training: { ...ACTIVE.last_training!, id: 5, outcome: 'no_change' }
+		});
+		expect(residualWhy(newer)).toBe(
+			'The last training changed nothing (it was not better than the one in use).'
 		);
-		expect(lines.state).toBe(
-			'Runs rank with the weighted scorer: SCORER is weighted, which turns it off.'
-		);
-		expect([lines.state, ...lines.details].join(' ').split('weighted, which').length - 1).toBe(1);
 	});
 
-	it('says what an active residual leans on and how much better it does', () => {
-		const lines = residualLines(
-			residual({
-				in_use: true,
-				why: 'it was trained for the active taste profile',
-				trained: true,
-				missing: { subjects: 0, pairs: 0 },
-				active: {
-					id: 4,
-					trained_at: '2026-11-24T12:00:00Z',
-					profile_id: 3,
-					subjects: 30,
-					pairs: 900,
-					baseline_accuracy: 0.71,
-					candidate_accuracy: 0.84,
-					held_out_subjects: 6,
-					held_out_pairs: 180,
-					weights: { aesthetic: 0.2, title_colorfulness: 2.5, knn_sim: -0.4, lang_match: 0 }
-				},
-				last_training: {
-					id: 4,
-					at: '2026-11-24T12:00:00Z',
-					outcome: 'activate',
-					reason: null,
-					subjects: 30,
-					pairs: 900,
-					profile_id: 3
-				}
-			})
-		);
-		expect(lines.state).toBe(
-			'Runs rank with the residual: it was trained for the active taste profile.'
-		);
-		expect(lines.details).toEqual([
-			'On 6 held-out movies, it agrees with your order 84% of the time, against 71% without it.',
-			'Trained in training 4, from 30 movies and 900 pairs.'
+	it('gives the held-out agreement without and with it, and what it leans on', () => {
+		expect(residualAccuracy(residual(ACTIVE))).toEqual({ without: 71, with: 84, heldOut: 6 });
+		expect(residualAccuracy(residual())).toBeNull();
+		expect(residualFeatures(residual(ACTIVE))).toEqual([
+			{ name: 'title_colorfulness', weight: 2.5 },
+			{ name: 'knn_sim', weight: -0.4 },
+			{ name: 'aesthetic', weight: 0.2 }
 		]);
-		expect(lines.features.map((f) => f.name)).toEqual([
-			'title_colorfulness',
-			'knn_sim',
-			'aesthetic'
-		]);
+		expect(residualFeatures(residual())).toEqual([]);
 	});
 });
 
-describe('the headline cards', () => {
-	it('gives a percent, the counts, and the earlier figure when there is one', () => {
+describe('the figures', () => {
+	it('gives a percent, and the change since the previous evaluation in points', () => {
 		expect(percentOf(77, 147)).toBe(52);
 		expect(percentOf(1, 0)).toBeNull();
-		expect(cardFigure(109, 147)).toEqual({ value: '74%', line: '109 of 147', trend: null });
-		expect(cardFigure(77, 147, { count: 53, of: 147 })).toEqual({
-			value: '52%',
-			line: '77 of 147 · was 36%',
-			trend: 'up'
-		});
-		expect(cardFigure(50, 147, { count: 53, of: 147 }).trend).toBe('down');
-		expect(cardFigure(53, 147, { count: 53, of: 147 }).trend).toBe('same');
-	});
-
-	it('says how to measure it before any evaluation', () => {
-		expect(cardFigure(0, 0)).toEqual({
-			value: '–',
-			line: 'Run a blind evaluation to measure this',
-			trend: null
+		expect(changeSince(52, 36, 4)).toEqual({ text: '↑ 16 since evaluation 4', tone: 'good' });
+		expect(changeSince(33, 36, 4)).toEqual({ text: '↓ 3 since evaluation 4', tone: 'low' });
+		expect(changeSince(36, 36, 4)).toEqual({
+			text: 'No change since evaluation 4',
+			tone: 'muted'
 		});
 	});
 });
@@ -340,6 +297,13 @@ describe('where the posters landed', () => {
 		expect(outcomeLabel(segments)).toBe(
 			'Top pick: 77, Cards 2–3: 32, Cards 4–5: 12, Lower: 14, Removed by a gate: 11, Not on TMDB: 1'
 		);
+	});
+
+	it('leaves an outcome that counts nothing out of the bar’s label', () => {
+		const segments = outcomeSegments(
+			tally({ evaluated: 3, ranked: 1, top3: 1, top5: 1, gated: 2 })
+		);
+		expect(outcomeLabel(segments)).toBe('Cards 2–3: 1, Removed by a gate: 2');
 	});
 
 	it('keeps an empty outcome in the legend, and "Did not finish" only when a run failed', () => {
@@ -384,6 +348,20 @@ describe('where the posters landed', () => {
 		expect(points).toEqual([
 			{ id: 4, top: 36, top3: 63 },
 			{ id: 5, top: 52, top3: 74 }
+		]);
+	});
+
+	it('lists the evaluations the trend has no point for', () => {
+		expect(
+			notCharted([
+				evaluation({ id: 6, state: 'failed' }),
+				evaluation({ id: 3, state: 'cancelled' }),
+				evaluation({ id: 7, state: 'running' }),
+				evaluation({ id: 5 })
+			])
+		).toEqual([
+			{ id: 3, text: 'evaluation 3 (cancelled)' },
+			{ id: 6, text: 'evaluation 6 (failed)' }
 		]);
 	});
 });
