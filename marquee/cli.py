@@ -226,8 +226,9 @@ def _build_parser() -> argparse.ArgumentParser:
     retention_cmd = commands.add_parser(
         "retention",
         help="delete what the retention rules say has gone stale (see --dry-run)",
-        description="Delete, by the written rules, finished jobs, old runs nothing names, run "
-        "folders with no run, stale cache files, leftovers, and old profile and residual "
+        description="Delete, by the written rules, finished jobs, old runs nothing names, the "
+        "copies left in a run's stage folders, the large copies of a movie's older runs after "
+        "30 days, run folders with no run, stale cache files, leftovers, and old profile and residual "
         "copies. Poster backups, deployments, feedback, exemplars and their images, "
         "evaluations, the seed, models, and database dumps are never deleted. The worker "
         "does this by itself every RETENTION_INTERVAL_HOURS.",
@@ -810,6 +811,8 @@ def _db_restore(file: Path, *, confirmed: bool) -> int:
 _RULE_LABELS = {
     "jobs": "finished jobs and their events",
     "runs": "old runs nothing names (rows, candidates, folders)",
+    "run_copies": "copies in run stage folders",
+    "run_slim": "large copies of older runs",
     "run_folders": "run folders with no run",
     "thumbnails": "poster thumbnails",
     "embeddings": "embedding cache",

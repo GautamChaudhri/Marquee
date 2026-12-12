@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from marquee.artwork import runs
 from marquee.config import settings
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Deployment, Job, JobEvent, JobSchedule, Movie, PosterRun, RunCandidate
@@ -687,3 +688,236 @@ async def test_the_retention_schedule_is_not_due_when_first_seen(
     assert row.next_due_at - now >= timedelta(hours=settings.RETENTION_INTERVAL_HOURS) - timedelta(
         seconds=5
     )
+
+
+# ── Inside run folders: run_copies and run_slim ───────────────────────────
+
+STAGES = runs.STAGE_FOLDERS
+
+
+def _inside(folder: str, when: datetime, *, large_copy: bool = True) -> Path:
+    """Fill a run's folder the way a run leaves it: downloads, archive, log, a folder no rule
+    names, the engine's stage folders (one copy each), and ``large/``."""
+    path = settings.runs_dir / folder
+    _file(path / runs.RUN_ARCHIVE, when, b"{}")
+    _file(path / "pipeline.log", when, b"log")
+    _file(path / "notes" / "keep.txt", when, b"keep")
+    for stage in STAGES:
+        _file(path / stage / "a.jpg", when, b"copy")
+    if large_copy:
+        _file(path / "large" / "a.jpg", when, b"large copy")
+    return path
+
+
+def _left(folder: str) -> list[str]:
+    return sorted(p.name for p in (settings.runs_dir / folder).iterdir())
+
+
+def _stage_names(folder: str) -> list[str]:
+    return [f"runs/{folder}/{stage}" for stage in STAGES]
+
+
+async def test_run_copies_sweep_stage_folders_of_every_run_that_is_not_running(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        _, failed_folder = await _run_row(session, movie, when=RECENT, state="failed")
+        _, masked_folder = await _run_row(session, movie, when=RECENT, masked=True)
+        _, done_folder = await _run_row(session, movie, when=NOW)
+        _, running_folder = await _run_row(session, movie, when=NOW, state="running")
+        await session.commit()
+    for folder in (failed_folder, masked_folder, done_folder, running_folder):
+        _inside(folder, RECENT)
+
+    dry = await _run(sessions, dry_run=True)
+    real = await _run(sessions)
+
+    expected = [
+        *_stage_names(failed_folder),
+        *_stage_names(masked_folder),
+        *_stage_names(done_folder),
+    ]
+    assert _names(dry, "run_copies") == expected
+    assert [(i.rule, i.name, i.size_bytes) for i in dry.items] == [
+        (i.rule, i.name, i.size_bytes) for i in real.items
+    ]
+    assert all(i.size_bytes == 4 and i.rows == 0 for i in real.items)
+    assert real.totals()["run_copies"] == {
+        "count": 3 * len(STAGES),
+        "bytes": 12 * len(STAGES),
+        "rows": 0,
+    }
+    assert _names(real, "run_slim") == []
+    kept = sorted(["a.jpg", runs.RUN_ARCHIVE, "pipeline.log", "notes", "large"])
+    for folder in (failed_folder, masked_folder, done_folder):
+        assert _left(folder) == kept
+        assert (settings.runs_dir / folder / "large" / "a.jpg").read_bytes() == b"large copy"
+    assert set(STAGES) <= set(_left(running_folder))
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(PosterRun)) == 4
+        assert await session.scalar(select(func.count()).select_from(RunCandidate)) == 8
+    assert (await _run(sessions)).items == []
+
+
+async def test_run_copies_leave_a_link_and_say_so(
+    data: Path, sessions: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    _file(outside / "keep.jpg", OLD, b"not the run's")
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        _, linked_stage = await _run_row(session, movie, when=RECENT)
+        _, linked_run = await _run_row(session, movie, when=NOW)
+        await session.commit()
+    _inside(linked_stage, RECENT)
+    gated = settings.runs_dir / linked_stage / "gated"
+    (gated / "a.jpg").unlink()
+    gated.rmdir()
+    gated.symlink_to(outside)
+    real_folder = _inside("elsewhere-run", RECENT)
+    real_target = tmp_path / "linked-run"
+    real_folder.rename(real_target)
+    (settings.runs_dir / linked_run).rename(tmp_path / "unused")
+    (settings.runs_dir / linked_run).symlink_to(real_target)
+
+    report = await _run(sessions)
+
+    assert f"runs/{linked_stage}/gated" not in _names(report, "run_copies")
+    assert len(_names(report, "run_copies")) == len(STAGES) - 1
+    assert any(f"runs/{linked_stage}/gated is a link" in note for note in report.kept)
+    assert any(f"runs/{linked_run} is a link" in note for note in report.kept)
+    assert gated.is_symlink() and (outside / "keep.jpg").read_bytes() == b"not the run's"
+    assert all((real_target / stage).is_dir() for stage in STAGES)
+
+
+async def test_run_slim_drops_large_copies_of_older_product_runs_only(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    day31 = NOW - timedelta(days=31)
+    day29 = NOW - timedelta(days=29)
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        other = await _movie(session, 2)
+        answered, answered_folder = await _run_row(session, movie, when=day31)
+        deployed, deployed_folder = await _run_row(session, movie, when=day31)
+        _, young_folder = await _run_row(session, movie, when=day29)
+        _, masked_folder = await _run_row(session, movie, when=day31, masked=True)
+        _, newest_folder = await _run_row(session, movie, when=OLD - timedelta(days=100))
+        _, only_folder = await _run_row(session, other, when=OLD)
+        session.add(
+            Deployment(
+                movie_id=movie,
+                artwork_kind="poster",
+                action="deploy",
+                initiated_by="owner",
+                run_id=deployed,
+                file_name="poster.jpg",
+                new_sha256=SHA,
+                new_size_bytes=1,
+            )
+        )
+        session.add(
+            PreferenceEvent(
+                movie_id=movie,
+                run_id=answered,
+                action="approval",
+                exposed=[],
+                context={},
+                idempotency_key="slim-1",
+            )
+        )
+        await session.commit()
+    folders = (
+        answered_folder,
+        deployed_folder,
+        young_folder,
+        masked_folder,
+        newest_folder,
+        only_folder,
+    )
+    for folder in folders:
+        _inside(folder, day31)
+
+    dry = await _run(sessions, dry_run=True)
+    real = await _run(sessions)
+
+    expected = [f"runs/{answered_folder}/large", f"runs/{deployed_folder}/large"]
+    assert _names(dry, "run_slim") == _names(real, "run_slim") == expected
+    assert all(i.size_bytes == 10 for i in real.items if i.rule == "run_slim")
+    assert _names(real, "runs") == []
+    for folder in (answered_folder, deployed_folder):
+        assert "large" not in _left(folder)
+        assert {"a.jpg", runs.RUN_ARCHIVE, "pipeline.log", "notes"} <= set(_left(folder))
+    for folder in (young_folder, masked_folder, newest_folder, only_folder):
+        assert (settings.runs_dir / folder / "large" / "a.jpg").is_file()
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(PosterRun)) == 6
+        assert await session.scalar(select(func.count()).select_from(RunCandidate)) == 12
+        assert await session.scalar(select(func.count()).select_from(Deployment)) == 1
+        assert await session.scalar(select(func.count()).select_from(PreferenceEvent)) == 1
+    assert (await _run(sessions)).items == []
+
+
+async def test_a_run_the_runs_rule_deletes_is_listed_once_under_runs(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        stale, stale_folder = await _run_row(session, movie, when=OLD)
+        _, newest_folder = await _run_row(session, movie, when=RECENT)
+        await session.commit()
+    _inside(stale_folder, OLD)
+    _inside(newest_folder, RECENT)
+
+    dry = await _run(sessions, dry_run=True)
+    real = await _run(sessions)
+
+    for report in (dry, real):
+        assert _names(report, "runs") == [f"run {stale} ({stale_folder})"]
+        assert not [name for name in _names(report, "run_copies") if stale_folder in name]
+        assert _names(report, "run_copies") == _stage_names(newest_folder)
+        assert _names(report, "run_slim") == []
+    assert not (settings.runs_dir / stale_folder).exists()
+    assert (await _run(sessions)).items == []
+
+
+async def test_an_item_whose_run_no_longer_meets_the_rule_stays(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        _, old_folder = await _run_row(session, movie, when=NOW - timedelta(days=31))
+        _, newest_folder = await _run_row(session, movie, when=RECENT)
+        await session.commit()
+    _inside(old_folder, RECENT)
+    async with sessions() as session:
+        planned = await retention.plan(session, now=NOW)
+    assert f"runs/{old_folder}/large" in _names(planned, "run_slim")
+    # The run becomes its movie's newest product run: no longer slimmed. The newest is
+    # marked running: its stage folders are no longer swept.
+    async with sessions() as session:
+        await session.execute(
+            text("update poster_runs set masked = true where run_folder = :f"), {"f": newest_folder}
+        )
+        await session.commit()
+    _inside(newest_folder, RECENT)
+    async with sessions() as session:
+        await session.execute(
+            text("update poster_runs set state = 'running' where run_folder = :f"),
+            {"f": newest_folder},
+        )
+        await session.commit()
+        gone = await retention._delete_inside_runs(
+            session,
+            NOW,
+            data,
+            [i for i in planned.items if i.rule in ("run_copies", "run_slim")]
+            + [retention.Item("run_copies", f"runs/{newest_folder}/gated")],
+        )
+
+    assert f"runs/{old_folder}/large" not in [i.name for i in gone]
+    assert (settings.runs_dir / old_folder / "large" / "a.jpg").is_file()
+    assert (settings.runs_dir / newest_folder / "gated").is_dir()
+    # The old run still meets run_copies, so its stage folders went.
+    assert not (settings.runs_dir / old_folder / "gated").exists()

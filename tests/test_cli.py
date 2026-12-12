@@ -254,6 +254,14 @@ def test_retention_dry_run_lists_every_item_per_rule(
     ]
 
 
+def test_every_retention_rule_has_a_label() -> None:
+    from marquee.maintenance import retention
+
+    assert set(cli._RULE_LABELS) == set(retention.RULES)
+    assert cli._RULE_LABELS["run_copies"] == "copies in run stage folders"
+    assert cli._RULE_LABELS["run_slim"] == "large copies of older runs"
+
+
 def test_retention_refusals_exit_1(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
