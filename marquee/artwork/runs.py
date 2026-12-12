@@ -53,6 +53,18 @@ logger = logging.getLogger(__name__)
 RUN_ARCHIVE = "pipeline_run.json"
 """The archive's name, as ``marquee.pipeline.single_run`` writes it (not imported: the engine
 would load with it)."""
+STAGE_FOLDERS = (
+    "1-sha256-rejected",
+    "2-ocr-rejected",
+    "3-phash-rejected",
+    "gated",
+    "ranked",
+    "errored",
+)
+"""The folders the engine sorts copies of a run's candidates into while it runs (the current
+names of ``_GENERATED_DIR_NAMES`` in ``marquee/pipeline/runner.py``, not imported). Each file
+there is a copy of a top-level download, or in ``ranked/`` an original the engine fetched for
+itself; nothing outside the engine reads them, so they go once the run is recorded."""
 RESIDUAL_MARK = "residual_delta"
 """A contribution only the residual scorer writes (``pipeline/scorer.py::ResidualScorer``)."""
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -94,6 +106,34 @@ def run_dir(name: str, runs_dir: Path | None = None) -> Path:
     if not name or name in {".", ".."} or "/" in name or "\0" in name:
         raise RunRecordError(f"{name!r} is not a run folder's name")
     return base / name
+
+
+def remove_stage_folders(name: str, runs_dir: Path | None = None) -> list[str]:
+    """Delete the stage folders (:data:`STAGE_FOLDERS`) in a run's folder; the names removed.
+    Blocking, and safe to repeat.
+
+    The top-level downloads, the archive, the log, ``large/``, and any folder not named
+    there stay. A run folder that is a symbolic link, or a link in a stage folder's place, is
+    left alone. Each deletion goes through :mod:`marquee.fs.boundary`, confined to the runs
+    directory; one that fails is logged and the others still go.
+    """
+    base = runs_dir or settings.runs_dir
+    folder = run_dir(name, base)
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    boundary = boundary_for_roots({"runs": base}, access="read_write", purpose="run folders")
+    removed: list[str] = []
+    for stage in STAGE_FOLDERS:
+        path = folder / stage
+        if path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            boundary.cleanup_directory(boundary.from_key("runs", f"{name}/{stage}"))
+        except (FilesystemBoundaryError, OSError) as exc:
+            logger.warning("RUN | %s/%s stays: %s", name, stage, exc)
+            continue
+        removed.append(stage)
+    return removed
 
 
 def remove_run_folder(name: str, runs_dir: Path | None = None) -> bool:
