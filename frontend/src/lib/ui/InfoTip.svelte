@@ -1,12 +1,19 @@
 <script lang="ts">
 	/** A small "i" that explains, in a bubble shown while it is hovered or has the focus. The
-	 *  text is the button's description, so a screen reader reads it too. */
-	let { label, text, testid }: { label: string; text: string; testid?: string } = $props();
+	 *  text is the button's description, so a screen reader reads it too. `span` opens the
+	 *  bubble across the nearest positioned box around it (a popup's head, say) instead of
+	 *  beside the "i", so it never runs off a phone's screen. */
+	let {
+		label,
+		text,
+		span = false,
+		testid
+	}: { label: string; text: string; span?: boolean; testid?: string } = $props();
 	const uid = $props.id();
 	const id = `mq-tip-${uid}`;
 </script>
 
-<span class="tip" data-testid={testid}>
+<span class="tip" class:span data-testid={testid}>
 	<button type="button" class="i" aria-label={label} aria-describedby={id}>i</button>
 	<span class="bubble" role="tooltip" {id}>{text}</span>
 </span>
@@ -57,6 +64,16 @@
 		visibility: hidden;
 		opacity: 0;
 		transition: opacity 0.12s ease;
+	}
+	.tip.span {
+		position: static;
+	}
+	.span .bubble {
+		top: calc(100% - 4px);
+		left: 16px;
+		right: 16px;
+		width: auto;
+		max-width: none;
 	}
 	.tip:hover .bubble,
 	.i:focus-visible + .bubble,

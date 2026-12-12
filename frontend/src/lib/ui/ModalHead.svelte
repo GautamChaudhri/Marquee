@@ -1,20 +1,31 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import InfoTip from './InfoTip.svelte';
 	import LabelTerm from './LabelTerm.svelte';
 
 	/** A popup's heading: the plain label with its term beneath, an optional count beside it,
-	 *  and the close button. */
+	 *  an optional "i" that says what the popup measures, and the close button. */
 	let {
 		label,
 		term = null,
 		count = null,
+		tip = null,
 		onClose
-	}: { label: string; term?: string | null; count?: string | null; onClose: () => void } = $props();
+	}: {
+		label: string;
+		term?: string | null;
+		count?: string | null;
+		tip?: string | null;
+		onClose: () => void;
+	} = $props();
 </script>
 
 <header class="head">
 	<LabelTerm {label} {term} as="h2" size="lg" />
 	{#if count}<span class="count">{count}</span>{/if}
+	{#if tip}<span class="tip"
+			><InfoTip label="About {label}" text={tip} span testid="head-tip" /></span
+		>{/if}
 	<button class="close" type="button" onclick={onClose} aria-label="Close">
 		<Icon name="x" size={18} />
 	</button>
@@ -22,6 +33,7 @@
 
 <style>
 	.head {
+		position: relative;
 		flex: none;
 		display: flex;
 		align-items: flex-start;
@@ -34,6 +46,9 @@
 		font-size: 14px;
 		padding-top: 1px;
 		font-variant-numeric: tabular-nums;
+	}
+	.tip {
+		padding-top: 2px;
 	}
 	.close {
 		margin-left: auto;
