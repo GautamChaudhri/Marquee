@@ -66,18 +66,23 @@ const FOCUS_MARGIN = 1.15;
 
 const START_YAW = 0.6;
 const START_PITCH = 0.3;
+/** The 3D view starts further out and a little lower than the 2D view, so the whole cloud and
+ *  the floor under it fit on the screen (both layouts reach at most 1 from the origin, and
+ *  the floor's near corner comes closest to the eye). */
+const START_ZOOM_3D = 0.75;
+const START_CY_3D = -0.2;
 
-/** Where the 2D view and the 3D view start: face-on, or turned a little, on the origin (both
- *  layouts are centred there), at zoom 1. Reset view returns exactly here. */
+/** Where the 2D view and the 3D view start: face-on on the origin at zoom 1, or turned a
+ *  little and framed so the floor shows whole. Reset view returns exactly here. */
 export function startCamera(view: '2d' | '3d'): Camera {
 	const three = view === '3d';
 	return {
 		t: three ? 1 : 0,
 		yaw: three ? START_YAW : 0,
 		pitch: three ? START_PITCH : 0,
-		zoom: 1,
+		zoom: three ? START_ZOOM_3D : 1,
 		cx: 0,
-		cy: 0,
+		cy: three ? START_CY_3D : 0,
 		cz: 0
 	};
 }
@@ -250,8 +255,9 @@ export function centreOn(cam: Camera, world: Vec3, bounds: Bounds, zoom = FOCUS_
 	);
 }
 
-/** The camera for the other view, keeping the zoom; centred on the selected poster's place
- *  in that view when there is one, else on the box. */
+/** The camera for the other view, keeping the zoom relative to each view's start (so one
+ *  start leads to the other); centred on the selected poster's place in that view when there
+ *  is one, else where that view starts. */
 export function switchView(
 	cam: Camera,
 	view: '2d' | '3d',
@@ -259,11 +265,10 @@ export function switchView(
 	focus: { pos2: readonly number[]; pos3: readonly number[] } | null
 ): Camera {
 	const start = startCamera(view);
+	const from = startCamera(view === '3d' ? '2d' : '3d');
+	const zoom = (cam.zoom * start.zoom) / from.zoom;
 	const centre = focus ? worldAt(focus.pos2, focus.pos3, start.t) : [start.cx, start.cy, start.cz];
-	return clampCamera(
-		{ ...start, zoom: cam.zoom, cx: centre[0], cy: centre[1], cz: centre[2] },
-		bounds
-	);
+	return clampCamera({ ...start, zoom, cx: centre[0], cy: centre[1], cz: centre[2] }, bounds);
 }
 
 const ease = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
@@ -370,7 +375,7 @@ export interface Floor {
 }
 
 /** The floor under the 3D layout: just below its lowest poster, as wide and deep as the
- *  cloud's footprint (snapped out to whole grid cells), so the start view shows all of it. */
+ *  cloud's footprint and a small margin, so it reads as the cloud's own floor. */
 export function floorOf(points: readonly { pos3: readonly number[] }[]): Floor {
 	if (points.length === 0) return { y: -1, x0: -1, x1: 1, z0: -1, z1: 1 };
 	let y = Infinity;
@@ -385,17 +390,28 @@ export function floorOf(points: readonly { pos3: readonly number[] }[]): Floor {
 		z0 = Math.min(z0, p.pos3[2]);
 		z1 = Math.max(z1, p.pos3[2]);
 	}
-	const out = (v: number) => Math.floor((v - FLOOR_MARGIN) / FLOOR_STEP) * FLOOR_STEP;
-	const up = (v: number) => Math.ceil((v + FLOOR_MARGIN) / FLOOR_STEP) * FLOOR_STEP;
-	return { y: y - FLOOR_GAP, x0: out(x0), x1: up(x1), z0: out(z0), z1: up(z1) };
+	return {
+		y: y - FLOOR_GAP,
+		x0: x0 - FLOOR_MARGIN,
+		x1: x1 + FLOOR_MARGIN,
+		z0: z0 - FLOOR_MARGIN,
+		z1: z1 + FLOOR_MARGIN
+	};
 }
 
-/** The floor grid's lines, as pairs of world points: one line every `FLOOR_STEP` across x and
- *  across z, edges included. */
+/** The floor grid's lines, as pairs of world points: its two edges each way, and a line at
+ *  every multiple of `FLOOR_STEP` between them (so the grid keeps its place in the world). */
 export function floorLines(floor: Floor): [Vec3, Vec3][] {
 	const lines: [Vec3, Vec3][] = [];
-	const steps = (a: number, b: number) =>
-		Array.from({ length: Math.round((b - a) / FLOOR_STEP) + 1 }, (_, i) => a + i * FLOOR_STEP);
+	const steps = (a: number, b: number) => {
+		const at = [a];
+		// A line closer to an edge than a third of a cell would only crowd it.
+		const gap = FLOOR_STEP / 3;
+		for (let k = Math.ceil((a + gap) / FLOOR_STEP); k * FLOOR_STEP <= b - gap; k += 1)
+			at.push(k * FLOOR_STEP);
+		at.push(b);
+		return at;
+	};
 	for (const x of steps(floor.x0, floor.x1))
 		lines.push([
 			[x, floor.y, floor.z0],

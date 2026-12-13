@@ -191,7 +191,7 @@ describe('the camera', () => {
 		expect(startCamera('2d')).toEqual({ t: 0, yaw: 0, pitch: 0, zoom: 1, cx: 0, cy: 0, cz: 0 });
 		const a = startCamera('3d');
 		expect(sameCamera(a, startCamera('3d'))).toBe(true);
-		expect([a.t, a.zoom, a.cx, a.cy, a.cz]).toEqual([1, 1, 0, 0, 0]);
+		expect([a.t, a.zoom, a.cx, a.cy, a.cz]).toEqual([1, 0.75, 0, -0.2, 0]);
 		// Reset after any steering is the starting camera exactly.
 		const steered = zoomAt(turn(startCamera('3d'), 40, 9), VIEW, 100, 80, 3, BOUNDS);
 		expect(sameCamera(steered, a)).toBe(false);
@@ -268,7 +268,8 @@ describe('depth cues for the 3D view', () => {
 
 	it('makes the nearest posters about 2.2 to 2.4 times the size of the farthest', () => {
 		// The real layout's depth at the start view runs from about -1.0 to 0.9.
-		const near = project(startCamera('3d'), VIEW, [0, 0, 0]);
+		const start = startCamera('3d');
+		const near = project(start, VIEW, [start.cx, start.cy, start.cz]);
 		expect(near.k).toBe(1);
 		const k = (d: number) => EYE / (EYE - d);
 		const ratio = k(0.9) / k(-1.0);
@@ -281,31 +282,82 @@ describe('depth cues for the 3D view', () => {
 		expect(atEye.k).toBeLessThanOrEqual(EYE / 0.6 + 1e-9);
 	});
 
-	it('puts the floor just below the lowest poster and around the cloud, in whole cells', () => {
+	it('puts the floor just below the lowest poster and just around the cloud', () => {
 		const floor = floorOf(cloud);
 		expect(floor.y).toBeCloseTo(-0.72 - FLOOR_GAP, 9);
-		expect(floor.x0).toBeLessThan(-0.83);
-		expect(floor.x1).toBeGreaterThan(0.94);
-		expect(floor.z0).toBeLessThan(-0.71);
-		expect(floor.z1).toBeGreaterThan(0.73);
-		for (const v of [floor.x0, floor.x1, floor.z0, floor.z1])
-			expect(Math.abs(v / FLOOR_STEP - Math.round(v / FLOOR_STEP))).toBeLessThan(1e-9);
-		// Not wider than the footprint needs: one cell of slack at most on each side.
-		expect(-0.83 - floor.x0).toBeLessThanOrEqual(FLOOR_STEP + 0.06);
-		expect(floor.x1 - 0.94).toBeLessThanOrEqual(FLOOR_STEP + 0.06);
+		// A small margin past the footprint each way, no more.
+		for (const [edge, foot] of [
+			[floor.x0, -0.83],
+			[floor.x1, 0.94],
+			[floor.z0, -0.71],
+			[floor.z1, 0.73]
+		]) {
+			expect(Math.abs(edge - foot)).toBeGreaterThan(0.02);
+			expect(Math.abs(edge - foot)).toBeLessThan(0.1);
+		}
 	});
 
-	it('draws the floor grid edge to edge, every line on the floor', () => {
+	it('draws the floor grid on whole cells between its edges, every line on the floor', () => {
 		const floor = floorOf(cloud);
 		const lines = floorLines(floor);
-		const across = Math.round((floor.x1 - floor.x0) / FLOOR_STEP) + 1;
-		const deep = Math.round((floor.z1 - floor.z0) / FLOOR_STEP) + 1;
-		expect(lines).toHaveLength(across + deep);
+		const across = lines.filter(([a, b]) => a[0] === b[0]).map(([a]) => a[0]);
+		const deep = lines.filter(([a, b]) => a[2] === b[2]).map(([a]) => a[2]);
+		expect(across.length + deep.length).toBe(lines.length);
+		expect(across[0]).toBe(floor.x0);
+		expect(across.at(-1)).toBe(floor.x1);
+		expect(deep[0]).toBe(floor.z0);
+		expect(deep.at(-1)).toBe(floor.z1);
+		for (const v of [...across.slice(1, -1), ...deep.slice(1, -1)])
+			expect(Math.abs(v / FLOOR_STEP - Math.round(v / FLOOR_STEP))).toBeLessThan(1e-9);
+		// Every inner line keeps a third of a cell from the edges, and no cell is wider than one.
+		for (const at of [across, deep])
+			for (let n = 1; n < at.length; n += 1) {
+				expect(at[n] - at[n - 1]).toBeGreaterThan(FLOOR_STEP / 3 - 1e-9);
+				expect(at[n] - at[n - 1]).toBeLessThanOrEqual(FLOOR_STEP * (4 / 3) + 1e-9);
+			}
 		for (const [a, b] of lines) {
 			expect(a[1]).toBe(floor.y);
 			expect(b[1]).toBe(floor.y);
 		}
 		expect(shadowAt([0.3, 0.5, -0.2], floor)).toEqual([0.3, floor.y, -0.2]);
+	});
+
+	it('starts the 3D view with the whole floor and cloud on a wide and a narrow screen', () => {
+		// The real layout's reach (148 posters): its footprint's four corners, its lowest poster,
+		// and a top at the layout's ceiling of 1.
+		const box = [
+			[-0.83, 0, -0.71],
+			[-0.83, 0, 0.73],
+			[0.94, 0, -0.71],
+			[0.94, 0, 0.73],
+			[0, -0.72, 0],
+			[0, 1, 0]
+		].map((pos3) => ({ pos2: [0, 0], pos3 }));
+		const floor = floorOf(box);
+		const corners: [number, number, number][] = [
+			[floor.x0, floor.y, floor.z0],
+			[floor.x0, floor.y, floor.z1],
+			[floor.x1, floor.y, floor.z0],
+			[floor.x1, floor.y, floor.z1],
+			...box.map((p) => p.pos3 as [number, number, number])
+		];
+		for (const view of [
+			{ width: 1392, height: 640 },
+			{ width: 358, height: 360 }
+		])
+			for (const w of corners) {
+				const at = project(startCamera('3d'), view, w);
+				expect(at.x).toBeGreaterThanOrEqual(0);
+				expect(at.x).toBeLessThanOrEqual(view.width);
+				expect(at.y).toBeGreaterThanOrEqual(0);
+				expect(at.y).toBeLessThanOrEqual(view.height);
+			}
+	});
+
+	it('switches from the 2D start to the 3D start, and back', () => {
+		const to3 = switchView(startCamera('2d'), '3d', BOUNDS, null);
+		expect(sameCamera(to3, startCamera('3d'))).toBe(true);
+		expect(sameCamera(switchView(to3, '2d', BOUNDS, null), startCamera('2d'))).toBe(true);
 	});
 
 	it('shows the floor from above, fades it at level, and hides it from below and in 2D', () => {
