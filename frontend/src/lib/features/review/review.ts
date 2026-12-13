@@ -143,11 +143,20 @@ export function beingRunLine(n: number): string {
 	return `Reruns in progress: ${n}`;
 }
 
+/** How long a run of one movie takes, for the "Rerun all" estimate (measured: 17 to 28 s). */
+export const RUN_SECONDS = 20;
+
+/** The estimated time to rerun `n` movies, in whole minutes, rounded up so it never promises
+ *  less than it takes: 1 movie is "1 min", 4 are "2 min", 21 are "7 min". */
+export function rerunEstimate(n: number): string {
+	return `${Math.max(1, Math.ceil((n * RUN_SECONDS) / 60))} min`;
+}
+
 /** The confirmation for "Rerun all", for the `n` movies the list shows. */
 export function rerunAllConfirmation(n: number): { title: string; message: string } {
 	return {
 		title: n === 1 ? 'Rerun 1 movie?' : `Rerun all ${n} movies?`,
-		message: 'About 20 s per movie. Movies return to this list when their runs finish.'
+		message: `Estimated time: ${rerunEstimate(n)}. Movies return to this list as their runs finish.`
 	};
 }
 

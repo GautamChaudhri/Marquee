@@ -12,7 +12,9 @@ import {
 	recordedLine,
 	rejectConfirmation,
 	replaceConfirmation,
-	rerunAllConfirmation
+	rerunAllConfirmation,
+	rerunEstimate,
+	RUN_SECONDS
 } from './review';
 
 const base = { chosen_source_file: 'a.jpg', revokes_event_id: null, revoked_by: null };
@@ -140,9 +142,24 @@ describe('running movies again', () => {
 	it('asks with the number of movies, and says how long and where they come back', () => {
 		expect(rerunAllConfirmation(21)).toEqual({
 			title: 'Rerun all 21 movies?',
-			message: 'About 20 s per movie. Movies return to this list when their runs finish.'
+			message: 'Estimated time: 7 min. Movies return to this list as their runs finish.'
 		});
-		expect(rerunAllConfirmation(1).title).toBe('Rerun 1 movie?');
+		expect(rerunAllConfirmation(1)).toEqual({
+			title: 'Rerun 1 movie?',
+			message: 'Estimated time: 1 min. Movies return to this list as their runs finish.'
+		});
+	});
+
+	it('estimates 20 s a movie in whole minutes, rounded up', () => {
+		expect(RUN_SECONDS).toBe(20);
+		expect([1, 3, 4, 6, 7, 21].map(rerunEstimate)).toEqual([
+			'1 min',
+			'1 min',
+			'2 min',
+			'2 min',
+			'3 min',
+			'7 min'
+		]);
 	});
 });
 

@@ -199,7 +199,7 @@ test('the gallery shows each run’s top pick alone, opens its review, and is re
 	page
 }) => {
 	await page.goto('/review');
-	const views = page.getByRole('group', { name: 'Show the queue as' });
+	const views = page.getByRole('group', { name: 'View', exact: true });
 	await expect(views.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
 	await views.getByRole('button', { name: 'Gallery' }).click();
 	await expect(views.getByRole('button', { name: 'Gallery' })).toHaveAttribute(
