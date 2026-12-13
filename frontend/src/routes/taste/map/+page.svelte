@@ -39,6 +39,7 @@
 
 	let view = $state<'2d' | '3d'>('2d');
 	let setting = $state<SettingKey>('genre');
+	let sway = $state(true);
 	/** The lit classes by key (null: all lit); the canvas and the legend get indices. */
 	let litKeys = $state<Set<string> | null>(null);
 	let selected = $state<number | null>(null);
@@ -105,6 +106,7 @@
 			);
 			const stored = loadStored(disabled);
 			setting = stored.colour;
+			sway = stored.sway;
 			if (stored.view === '3d') {
 				view = '3d';
 				await tick();
@@ -146,14 +148,14 @@
 	function choose(key: SettingKey) {
 		setting = key;
 		litKeys = null;
-		saveStored({ view, colour: key });
+		saveStored({ view, colour: key, sway });
 	}
 
 	function setView(next: '2d' | '3d') {
 		if (next === view) return;
 		view = next;
 		canvas?.setView(next);
-		saveStored({ view: next, colour: setting });
+		saveStored({ view: next, colour: setting, sway });
 	}
 
 	/** Select a poster; one the legend hides brings every class back. */
@@ -331,6 +333,7 @@
 						{lit}
 						{selected}
 						{ink}
+						{sway}
 						onSelect={select}
 					/>
 				</div>

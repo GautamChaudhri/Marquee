@@ -71,6 +71,10 @@
 	--map-cat-7: #9085e9;
 	--map-cat-8: #e66767;
 	--map-other: #7a7f8b;
+	/* The 3D view's floor grid and the shadows on it: quiet greys, never competing with a
+	   poster's colour. */
+	--map-floor: #2c3140;
+	--map-shadow: #3d4251;
 	--map-seq-1: #6f6fe0;
 	--map-seq-2: #2f9fd0;
 	--map-seq-3: #27b47a;
@@ -152,6 +156,8 @@
 	--map-cat-7: #6250d6;
 	--map-cat-8: #d0393a;
 	--map-other: #7f8592;
+	--map-floor: #dde1e8;
+	--map-shadow: #c2c8d3;
 	--map-seq-1: #b07d00;
 	--map-seq-2: #5a9a1e;
 	--map-seq-3: #118a77;

@@ -8,20 +8,29 @@
 		centreOn,
 		clampCamera,
 		depthAlpha,
+		floorAlpha,
+		floorLines,
+		floorOf,
 		focusZoom,
 		move,
 		pick,
 		POSTER_WIDTH,
 		project,
 		scaleOf,
+		shadowAt,
+		shadowSquash,
 		startCamera,
+		steerSwayed,
+		swayOffset,
 		switchView,
 		THUMB_MIN_PX,
 		turn,
+		withSway,
 		worldAt,
 		zoomAt,
 		type Bounds,
 		type Camera,
+		type Floor,
 		type Hit
 	} from './camera';
 	import type { Colourised } from './colour';
@@ -30,14 +39,17 @@
 
 	/** The taste map's canvas: it draws the points, and the owner steers it. The camera
 	 *  moves only on a gesture, a key, or one of the page's calls below (the 2D/3D switch,
-	 *  Reset view, Find a poster, a nearest poster); nothing else here moves it. It draws only
-	 *  when something changed. */
+	 *  Reset view, Find a poster, a nearest poster); nothing else here moves it. In 3D, while
+	 *  the map sits idle, it may draw the view rocking gently (the sway), a turn added at draw
+	 *  time that never reaches the camera. It draws only when something changed or the sway
+	 *  is moving, and never while the map is off screen. */
 	let {
 		points,
 		colours,
 		lit,
 		selected,
 		ink,
+		sway = true,
 		onSelect
 	}: {
 		points: readonly MapPoint[];
@@ -46,6 +58,8 @@
 		lit: ReadonlySet<number> | null;
 		selected: number | null;
 		ink: Ink;
+		/** The owner's sway switch (kept in the browser by the page). */
+		sway?: boolean;
 		onSelect: (exemplarId: number | null) => void;
 	} = $props();
 
@@ -55,6 +69,10 @@
 	const KEY_PAN = 40;
 	const KEY_TURN = 0.1;
 	const KEY_ZOOM = 1.25;
+	/** After the owner last steered, the sway waits this long, then eases back in over
+	 *  `SWAY_EASE_MS` from where it stopped. */
+	const SWAY_RESUME_MS = 2500;
+	const SWAY_EASE_MS = 1200;
 
 	let wrapper: HTMLDivElement;
 	let canvas: HTMLCanvasElement;
@@ -64,12 +82,23 @@
 	let dpr = 1;
 	let view: '2d' | '3d' = '2d';
 	let bounds: Bounds = boundsOf([]);
+	let floor: Floor = floorOf([]);
 	let camera: Camera = startCamera('2d');
 	let tween: { from: Camera; to: Camera; start: number } | null = null;
 	let hits: Hit[] = [];
 	let hovered: number | null = null;
 	let frame = 0;
 	let reduced = false;
+	// The sway's own clock: its phase advances only while it runs, so stopping and starting
+	// again never jumps; its speed and its gain ease in and out.
+	let swayPhase = 0;
+	let swaySpeed = 0;
+	let swayGain = 0;
+	let swayNow = 0;
+	let lastActive = 0;
+	let lastFrameAt = 0;
+	let visible = true;
+	let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 	const thumbs = new Thumbnails(() => request());
 	/** Each drawn frame's time in ms, newest last (a test reads it). */
 	const frameTimes: number[] = [];
@@ -107,6 +136,7 @@
 
 	function goTo(to: Camera) {
 		stopTween();
+		lastActive = performance.now();
 		if (reduced) {
 			camera = to;
 			tween = null;
@@ -119,6 +149,7 @@
 	/** Apply a gesture: it cancels any animated move and takes effect at once. */
 	function apply(next: Camera) {
 		stopTween();
+		lastActive = performance.now();
 		camera = next;
 		hovered = null;
 		request();
@@ -208,7 +239,21 @@
 			camera = between(tween.from, tween.to, u);
 			if (u >= 1) tween = null;
 		}
-		const cam = camera;
+		const dt = lastFrameAt ? Math.min(100, started - lastFrameAt) : 0;
+		lastFrameAt = started;
+		const wanted = sway && !reduced ? 1 : 0;
+		swayGain = reduced
+			? 0
+			: wanted > swayGain
+				? Math.min(wanted, swayGain + dt / SWAY_EASE_MS)
+				: Math.max(wanted, swayGain - dt / SWAY_EASE_MS);
+		const canSway = swayGain > 0 && camera.t > 0 && visible;
+		const idle = pointers.size === 0 && !tween && started - lastActive >= SWAY_RESUME_MS;
+		swaySpeed = canSway && idle ? Math.min(1, swaySpeed + dt / SWAY_EASE_MS) : 0;
+		swayPhase += dt * swaySpeed;
+		swayNow = swayOffset(camera.t, swayPhase, swayGain);
+		// What is drawn, and so what is hit: the camera with the sway added.
+		const cam = withSway(camera, swayNow);
 		const vp = viewport();
 		const n = points.length;
 		ensureBuffers(n);
@@ -236,6 +281,77 @@
 		const margin = 60;
 		const labelled: number[] = [];
 		let thumbnailsDrawn = 0;
+		const onScreen = (x: number, y: number) =>
+			x >= -margin && y >= -margin && x <= width + margin && y <= height + margin;
+
+		// The 3D view's floor: a grid under the cloud, each poster's shadow on it, and drop
+		// lines from the selected poster and its nearest to theirs. All fade as the tilt
+		// passes level and are gone in 2D.
+		const floorShows = floorAlpha(cam.t, cam.pitch);
+		if (floorShows > 0) {
+			ctx.globalAlpha = floorShows;
+			ctx.strokeStyle = ink.floor;
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			for (const [a, b] of floorLines(floor)) {
+				const pa = project(cam, vp, a);
+				const pb = project(cam, vp, b);
+				ctx.moveTo(pa.x, pa.y);
+				ctx.lineTo(pb.x, pb.y);
+			}
+			ctx.stroke();
+			const squash = shadowSquash(cam.pitch);
+			const shadowRadius = (k: number) =>
+				Math.max(3 * k, Math.min(9 * k, s * POSTER_WIDTH * k * 0.5));
+			ctx.fillStyle = ink.shadow;
+			for (let i = 0; i < n; i += 1) {
+				const p = points[i];
+				const at = project(cam, vp, shadowAt(worldAt(p.pos2, p.pos3, cam.t), floor));
+				if (!onScreen(at.x, at.y)) continue;
+				const dimmed = lit !== null && !lit.has(colours.classOf[i]);
+				// As wide as the poster's own disc would be at the floor's depth.
+				const r = shadowRadius(at.k);
+				ctx.globalAlpha = floorShows * (dimmed ? 0.22 : 0.9);
+				ctx.beginPath();
+				ctx.ellipse(at.x, at.y, r, r * squash, 0, 0, Math.PI * 2);
+				ctx.fill();
+			}
+			if (selectedIndex >= 0) {
+				const drops = [
+					selectedIndex,
+					...points[selectedIndex].nearest
+						.map((m) => byId.get(m.exemplar_id))
+						.filter((j): j is number => j !== undefined)
+				];
+				for (const i of drops) {
+					const p = points[i];
+					const top = { x: sx[i], y: sy[i] };
+					const foot = project(cam, vp, shadowAt(worldAt(p.pos2, p.pos3, cam.t), floor));
+					const own = i === selectedIndex;
+					const colour = own
+						? ink.ring
+						: (colours.classes[colours.classOf[i]]?.colour ?? ink.muted);
+					ctx.globalAlpha = floorShows * (own ? 0.95 : 0.7);
+					ctx.strokeStyle = colour;
+					ctx.lineWidth = own ? 1.5 : 1;
+					ctx.setLineDash(own ? [] : [3, 3]);
+					ctx.beginPath();
+					ctx.moveTo(top.x, top.y);
+					ctx.lineTo(foot.x, foot.y);
+					ctx.stroke();
+					ctx.setLineDash([]);
+					// Its shadow takes the line's colour, so the foot is found at a glance.
+					const r = shadowRadius(foot.k);
+					ctx.fillStyle = colour;
+					ctx.beginPath();
+					ctx.ellipse(foot.x, foot.y, r, r * squash, 0, 0, Math.PI * 2);
+					ctx.fill();
+				}
+			}
+		}
+		// A thin edge in the panel's colour around each poster in 3D, so a near one visibly
+		// sits in front of a far one; none in 2D.
+		const edge = 1.5 * cam.t;
 
 		for (let o = 0; o < n; o += 1) {
 			const i = order[o];
@@ -261,6 +377,10 @@
 					const w = posterWidth;
 					const h = w * 1.5;
 					ctx.globalAlpha = alpha;
+					if (edge > 0) {
+						ctx.fillStyle = ink.background;
+						ctx.fillRect(x - w / 2 - edge, y - h / 2 - edge, w + 2 * edge, h + 2 * edge);
+					}
 					ctx.drawImage(image, x - w / 2, y - h / 2, w, h);
 					ctx.lineWidth = 2;
 					ctx.strokeStyle = klass.colour;
@@ -282,6 +402,11 @@
 			if (!drewThumb) {
 				const r = Math.max(3 * k, Math.min(9 * k, posterWidth * 0.5));
 				ctx.globalAlpha = alpha;
+				if (edge > 0 && !dimmed) {
+					disc(x, y, r + edge, p.liked);
+					ctx.fillStyle = ink.background;
+					ctx.fill();
+				}
 				disc(x, y, r, p.liked);
 				if (dimmed) {
 					ctx.fillStyle = ink.faint;
@@ -346,12 +471,25 @@
 		thumbs.endFrame();
 
 		wrapper.dataset.camera = JSON.stringify(cameraData(camera));
+		wrapper.dataset.sway = swayNow.toFixed(4);
+		wrapper.dataset.swaying = String(swaySpeed > 0);
 		wrapper.dataset.view = view;
 		wrapper.dataset.thumbnails = String(thumbnailsDrawn);
 		wrapper.dataset.drawn = String(Number(wrapper.dataset.drawn ?? 0) + 1);
 		frameTimes.push(performance.now() - started);
 		if (frameTimes.length > 600) frameTimes.splice(0, frameTimes.length - 600);
-		if (tween) request();
+		if (tween || (canSway && idle)) {
+			request();
+		} else if (canSway && !resumeTimer && pointers.size === 0) {
+			// Steered a moment ago: come back when the pause is over.
+			resumeTimer = setTimeout(
+				() => {
+					resumeTimer = null;
+					request();
+				},
+				Math.max(50, lastActive + SWAY_RESUME_MS - performance.now())
+			);
+		}
 	}
 
 	// ── Steering ────────────────────────────────────────────────────────────────
@@ -381,6 +519,7 @@
 	}
 
 	function onPointerDown(e: PointerEvent) {
+		lastActive = performance.now();
 		canvas.focus({ preventScroll: true });
 		canvas.setPointerCapture(e.pointerId);
 		const at = local(e);
@@ -402,8 +541,16 @@
 			pointers.set(e.pointerId, at);
 			if (pointers.size >= 2 && pinch) {
 				const now = pinchOf();
-				let next = zoomAt(camera, viewport(), now.x, now.y, now.distance / pinch.distance, bounds);
-				next = move(next, viewport(), now.x - pinch.x, now.y - pinch.y, bounds);
+				const from = pinch;
+				const next = steerSwayed(camera, swayNow, (c) =>
+					move(
+						zoomAt(c, viewport(), now.x, now.y, now.distance / from.distance, bounds),
+						viewport(),
+						now.x - from.x,
+						now.y - from.y,
+						bounds
+					)
+				);
 				pinch = now;
 				apply(next);
 				return;
@@ -416,7 +563,12 @@
 			press.x = at.x;
 			press.y = at.y;
 			stopTween();
-			apply(press.pan ? move(camera, viewport(), dx, dy, bounds) : turn(camera, dx, dy));
+			const pan = press.pan;
+			apply(
+				steerSwayed(camera, swayNow, (c) =>
+					pan ? move(c, viewport(), dx, dy, bounds) : turn(c, dx, dy)
+				)
+			);
 			return;
 		}
 		const found = pick(hits, at.x, at.y);
@@ -433,6 +585,8 @@
 		pointers.delete(e.pointerId);
 		if (pointers.size < 2) pinch = null;
 		if (pointers.size > 0) return;
+		// The last pointer is up: a frame now lets the sway plan its return.
+		request();
 		const wasClick = press !== null && !press.moved;
 		press = null;
 		if (!wasClick) return;
@@ -460,6 +614,7 @@
 		pointers.delete(e.pointerId);
 		press = null;
 		pinch = null;
+		request();
 	}
 
 	function onDoubleClick(e: MouseEvent) {
@@ -476,12 +631,12 @@
 		const at = local(e);
 		const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
 		const factor = Math.exp(-e.deltaY * lines * 0.0015);
-		apply(zoomAt(target(), viewport(), at.x, at.y, factor, bounds));
+		apply(steerSwayed(target(), swayNow, (c) => zoomAt(c, viewport(), at.x, at.y, factor, bounds)));
 	}
 
 	function onKey(e: KeyboardEvent) {
 		const vp = viewport();
-		const cam = target();
+		const cam = withSway(target(), swayNow);
 		const turning = cam.t >= 0.5 && !e.shiftKey;
 		let next: Camera | null = null;
 		const arrows: Record<string, [number, number]> = {
@@ -512,7 +667,8 @@
 		}
 		if (next) {
 			e.preventDefault();
-			apply(clampCamera(next, bounds));
+			// Worked out in the swayed view (what is drawn); the sway goes back out here.
+			apply(clampCamera({ ...next, yaw: next.yaw - swayNow }, bounds));
 		}
 	}
 
@@ -533,16 +689,22 @@
 	$effect(() => {
 		// A new map keeps the camera: only the box it may move in changes.
 		bounds = boundsOf(points);
+		floor = floorOf(points);
 		void colours;
 		void lit;
 		void selected;
 		void ink;
+		void sway;
 		request();
 	});
 
 	let observer: ResizeObserver | null = null;
+	let seen: IntersectionObserver | null = null;
 	let motion: MediaQueryList | null = null;
-	const onMotion = () => (reduced = motion?.matches ?? false);
+	const onMotion = () => {
+		reduced = motion?.matches ?? false;
+		request();
+	};
 
 	onMount(() => {
 		ctx = canvas.getContext('2d');
@@ -554,12 +716,20 @@
 		canvas.addEventListener('wheel', onWheel, { passive: false });
 		observer = new ResizeObserver(fit);
 		observer.observe(wrapper);
+		// Off screen, the sway stops (no frames); back on screen it carries on.
+		seen = new IntersectionObserver(([entry]) => {
+			visible = entry?.isIntersecting ?? true;
+			if (visible) request();
+		});
+		seen.observe(wrapper);
 		fit();
 	});
 
 	onDestroy(() => {
 		if (frame) cancelAnimationFrame(frame);
+		if (resumeTimer) clearTimeout(resumeTimer);
 		observer?.disconnect();
+		seen?.disconnect();
 		motion?.removeEventListener('change', onMotion);
 		canvas?.removeEventListener('wheel', onWheel);
 	});
