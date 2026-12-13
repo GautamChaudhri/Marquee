@@ -105,6 +105,18 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	await expect(page.getByRole('heading', { name: /Film 05/ })).toBeVisible();
 });
 
+test('the list says when it fails to load, and Try again loads it', async ({ page }) => {
+	await page.goto('/review');
+	await expect(page.getByTestId('review-row')).toHaveCount(4);
+	await failNext('/api/review', 500, 'GET');
+	await page.reload();
+	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await failed.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByTestId('review-row')).toHaveCount(4);
+	await expect(failed).toHaveCount(0);
+});
+
 test('the queue’s cards stand in two columns, facts on top, and every part opens the run', async ({
 	page
 }) => {
