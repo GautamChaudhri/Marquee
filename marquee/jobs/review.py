@@ -8,6 +8,11 @@ because queueing a job is above it.
 
 A refused deploy (the movie has no folder to write to) does not undo the feedback: the
 exemplars are the owner's statement, the deploy is a separate matter. The result says why.
+
+Once an answer is committed, the movie's older runs of the product loop go, rows, candidates,
+and folders (:func:`marquee.artwork.runs.remove_superseded`): an answered movie keeps one
+run. That never fails or undoes the answer; what it cannot delete now, retention's ``runs``
+rule deletes later.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from marquee.artwork import runs
 from marquee.db.models import Job
 from marquee.jobs.handlers.poster_write import WriteRefusedError, add_deploy
 from marquee.jobs.handlers.taste_rebuild import TASTE_REBUILD, add_rebuild
@@ -74,6 +80,20 @@ async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bo
     return result
 
 
+async def _remove_superseded(session: AsyncSession, movie_id: int) -> None:
+    """Delete the runs the answer replaced; a failure is logged and left for retention."""
+    try:
+        await runs.remove_superseded(session, movie_id)
+    except Exception as exc:
+        await session.rollback()
+        logger.warning(
+            "REVIEW | movie %d: older runs stay for retention: %s: %s",
+            movie_id,
+            type(exc).__name__,
+            exc,
+        )
+
+
 async def submit(
     session: AsyncSession,
     *,
@@ -98,10 +118,12 @@ async def submit(
             hated=hated,
             shown=shown,
         )
+        movie_id = outcome.event.movie_id
         if outcome.replayed:
-            return await _replayed(session, outcome)
-        result = await _queue(session, outcome, deploy=deploy)
-        await session.commit()
+            result = await _replayed(session, outcome)
+        else:
+            result = await _queue(session, outcome, deploy=deploy)
+            await session.commit()
     except IntegrityError:
         # The same key, sent twice at once: the other request recorded it first.
         await session.rollback()
@@ -112,6 +134,7 @@ async def submit(
     except BaseException:
         await session.rollback()
         raise
+    await _remove_superseded(session, movie_id)
     return result
 
 

@@ -238,7 +238,8 @@ def test_retention_dry_run_lists_every_item_per_rule(
     out = capsys.readouterr().out
     assert seen == [True]
     assert (
-        "old runs nothing names (rows, candidates, folders): would delete 1, 2,048 bytes, " in out
+        "runs an answer replaced, and old blind evaluation runs: would delete 1, 2,048 bytes, "
+        in out
     )
     assert "  run 12 (00000012-heat)" in out and "  cache/thumbs/x-320.jpg" in out
     assert "finished jobs and their events: would delete 0, 0 bytes" in out
@@ -259,7 +260,7 @@ def test_every_retention_rule_has_a_label() -> None:
 
     assert set(cli._RULE_LABELS) == set(retention.RULES)
     assert cli._RULE_LABELS["run_copies"] == "copies in run stage folders"
-    assert cli._RULE_LABELS["run_slim"] == "large copies of older runs"
+    assert cli._RULE_LABELS["run_slim"] == "large copies of runs answered over 30 days ago"
 
 
 def test_retention_refusals_exit_1(

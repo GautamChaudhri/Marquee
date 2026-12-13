@@ -327,6 +327,39 @@ async def test_a_link_in_place_of_a_stage_folder_is_left(
     assert (outside / "keep.jpg").read_bytes() == b"not the run's"
 
 
+async def test_a_run_that_ends_without_an_answer_deletes_no_older_run(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Only an answer replaces older runs: a new run that completes, fails, or is
+    cancelled leaves the run before it as it was."""
+    movie_id = await _movie(sessions)
+    older = await handler.poster_run(
+        _context(await _job(sessions, 50), {"movie_id": movie_id}, _fake_child([]))
+    )
+
+    async def broken(function: str, payload: dict) -> None:
+        (settings.runs_dir / payload["run_folder"]).mkdir(parents=True)
+        raise RuntimeError("TMDB: 503 Service Unavailable")
+
+    async def cancelled(function: str, payload: dict) -> None:
+        raise JobCancelledError("asked to stop")
+
+    await handler.poster_run(
+        _context(await _job(sessions, 51), {"movie_id": movie_id}, _fake_child([]))
+    )
+    with pytest.raises(RuntimeError):
+        await handler.poster_run(_context(await _job(sessions, 52), {"movie_id": movie_id}, broken))
+    await _job(sessions, 53, cancel_requested=True)
+    with pytest.raises(JobCancelledError):
+        await handler.poster_run(_context(53, {"movie_id": movie_id}, cancelled))
+
+    async with sessions() as session:
+        states = dict((await session.execute(select(PosterRun.id, PosterRun.state))).all())
+    assert states[older["run_id"]] == "completed"
+    assert sorted(states.values()) == ["cancelled", "completed", "completed", "failed"]
+    assert (settings.runs_dir / older["run_folder"] / "a.jpg").is_file()
+
+
 async def test_a_second_attempt_drops_the_stage_folders_again(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:

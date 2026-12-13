@@ -149,6 +149,31 @@ async def _run_row(
     return int(run_id), folder  # type: ignore[arg-type]
 
 
+async def _answer(
+    session: AsyncSession,
+    movie_id: int,
+    run_id: int,
+    when: datetime,
+    key: str,
+    action: str = "approval",
+    revokes: int | None = None,
+) -> int:
+    """An answer on a run (or, with ``revokes``, a revoke of one), recorded at ``when``."""
+    event = PreferenceEvent(
+        movie_id=movie_id,
+        run_id=run_id,
+        action="revoke" if revokes is not None else action,
+        revokes_event_id=revokes,
+        exposed=[],
+        context={},
+        idempotency_key=key,
+        created_at=when,
+    )
+    session.add(event)
+    await session.flush()
+    return event.id
+
+
 # ── Where it may run ──────────────────────────────────────────────────────
 
 
@@ -255,19 +280,22 @@ async def test_a_job_a_deployment_names_goes_and_the_deployment_stays(
 # ── Runs ──────────────────────────────────────────────────────────────────
 
 
-async def test_old_runs_nothing_names_go_with_their_candidates_and_folders(
+async def test_runs_an_answer_replaced_go_whatever_names_them(
     data: Path, sessions: async_sessionmaker[AsyncSession]
 ) -> None:
+    """Every run of the product loop older than an answered run of its movie goes, at any
+    age and whatever names it; the events and deployments that named one keep their rows."""
     async with sessions() as session:
         movie = await _movie(session, 1)
         other = await _movie(session, 2)
-        stale, stale_folder = await _run_row(session, movie)
-        deployed, _ = await _run_row(session, movie)
-        answered, _ = await _run_row(session, movie)
-        newest_completed, _ = await _run_row(session, movie)
-        newest_failed, _ = await _run_row(session, movie, state="failed")
-        only_old, _ = await _run_row(session, other, state="cancelled", when=OLD)
-        recent, _ = await _run_row(session, other, when=RECENT)
+        stale, stale_folder = await _run_row(session, movie, when=OLD)
+        deployed, _ = await _run_row(session, movie, when=OLD)
+        answered_old, _ = await _run_row(session, movie, when=RECENT)
+        failed, _ = await _run_row(session, movie, when=NOW, state="failed")
+        newest, _ = await _run_row(session, movie, when=NOW)
+        later, _ = await _run_row(session, movie, when=NOW, state="cancelled")
+        other_old, _ = await _run_row(session, other, state="cancelled", when=OLD)
+        other_new, _ = await _run_row(session, other, when=OLD)
         session.add(
             Deployment(
                 movie_id=movie,
@@ -280,28 +308,15 @@ async def test_old_runs_nothing_names_go_with_their_candidates_and_folders(
                 new_size_bytes=1,
             )
         )
-        session.add(
-            PreferenceEvent(
-                movie_id=movie,
-                run_id=answered,
-                action="approval",
-                exposed=[],
-                context={},
-                idempotency_key="answer-1",
-            )
-        )
+        old_event = await _answer(session, movie, answered_old, RECENT, "answer-1")
+        await _answer(session, movie, newest, NOW, "answer-2")
         await session.commit()
 
     planned = await _plan(sessions)
     report = await _run(sessions)
 
-    assert _names(planned, "runs") == [
-        f"run {stale} ({stale_folder})",
-        f"run {only_old} ({only_old:08d}-movie-{other})",
-    ]
-    # The other movie's old cancelled run is older than its newest (recent) run: it goes too.
-    went = sorted(int(name.split()[1]) for name in _names(report, "runs"))
-    assert went == sorted([stale, only_old])
+    gone = [stale, deployed, answered_old, failed]
+    assert [int(n.split()[1]) for n in _names(planned, "runs")] == gone
     assert _names(report, "runs") == _names(planned, "runs")
     item = next(i for i in report.items if i.name.startswith(f"run {stale} "))
     assert (item.rows, item.size_bytes) == (3, 4)
@@ -309,10 +324,60 @@ async def test_old_runs_nothing_names_go_with_their_candidates_and_folders(
     async with sessions() as session:
         left = set(await session.scalars(select(PosterRun.id)))
         candidates = set(await session.scalars(select(RunCandidate.run_id)))
-    assert left == {deployed, answered, newest_completed, newest_failed, recent}
+        deployment_run = await session.scalar(select(Deployment.run_id))
+        event_run = await session.scalar(
+            select(PreferenceEvent.run_id).where(PreferenceEvent.id == old_event)
+        )
+    # A newer run than the answered one stays, and a movie with no answer keeps every run.
+    assert left == {newest, later, other_old, other_new}
     assert candidates == left
+    assert deployment_run is None and event_run is None
     for run_id in left:
         assert any(p.name.startswith(f"{run_id:08d}-") for p in settings.runs_dir.iterdir())
+    assert (await _run(sessions)).items == []
+
+
+async def test_a_run_a_deploy_still_needs_stays_until_the_deploy_ends(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        movie = await _movie(session, 1)
+        needed, _ = await _run_row(session, movie)
+        answered, _ = await _run_row(session, movie, when=RECENT)
+        await _answer(session, movie, answered, RECENT, "answer-1")
+        candidate = await session.scalar(
+            select(RunCandidate.id).where(RunCandidate.run_id == needed).limit(1)
+        )
+        deploy = await _job(
+            session,
+            state="queued",
+            kind="poster_deploy",
+            job_class="media_write",
+            payload={"candidate_id": candidate, "movie_id": movie, "initiated_by": "owner"},
+        )
+        lone = await _movie(session, 2)
+        older, _ = await _run_row(session, lone)
+        unanswered, _ = await _run_row(session, lone, when=RECENT)
+        await session.commit()
+
+    first = await _run(sessions)
+    assert _names(first, "runs") == []
+
+    async with sessions() as session:
+        await session.execute(
+            text("update jobs set state = 'succeeded', finished_at = now() where id = :j"),
+            {"j": deploy},
+        )
+        await session.commit()
+    second = await _run(sessions)
+
+    assert [int(n.split()[1]) for n in _names(second, "runs")] == [needed]
+    async with sessions() as session:
+        assert set(await session.scalars(select(PosterRun.id))) == {
+            answered,
+            older,
+            unanswered,
+        }
 
 
 async def test_a_running_run_and_a_movies_newest_runs_stay_however_old(
@@ -645,7 +710,8 @@ async def test_a_dry_run_deletes_nothing_and_lists_exactly_what_then_goes(
     async with sessions() as session:
         movie = await _movie(session, 1)
         await _run_row(session, movie)
-        await _run_row(session, movie)
+        answered, _ = await _run_row(session, movie)
+        await _answer(session, movie, answered, RECENT, "answer-1")
         await _job(session)
         await session.commit()
     _folder(settings.runs_dir / "20261101T000000Z-heat", OLD)
@@ -791,71 +857,56 @@ async def test_run_copies_leave_a_link_and_say_so(
     assert all((real_target / stage).is_dir() for stage in STAGES)
 
 
-async def test_run_slim_drops_large_copies_of_older_product_runs_only(
+async def test_run_slim_drops_large_copies_30_days_after_the_newest_answer(
     data: Path, sessions: async_sessionmaker[AsyncSession]
 ) -> None:
     day31 = NOW - timedelta(days=31)
     day29 = NOW - timedelta(days=29)
     async with sessions() as session:
-        movie = await _movie(session, 1)
-        other = await _movie(session, 2)
-        answered, answered_folder = await _run_row(session, movie, when=day31)
-        deployed, deployed_folder = await _run_row(session, movie, when=day31)
-        _, young_folder = await _run_row(session, movie, when=day29)
-        _, masked_folder = await _run_row(session, movie, when=day31, masked=True)
-        _, newest_folder = await _run_row(session, movie, when=OLD - timedelta(days=100))
-        _, only_folder = await _run_row(session, other, when=OLD)
-        session.add(
-            Deployment(
-                movie_id=movie,
-                artwork_kind="poster",
-                action="deploy",
-                initiated_by="owner",
-                run_id=deployed,
-                file_name="poster.jpg",
-                new_sha256=SHA,
-                new_size_bytes=1,
-            )
-        )
-        session.add(
-            PreferenceEvent(
-                movie_id=movie,
-                run_id=answered,
-                action="approval",
-                exposed=[],
-                context={},
-                idempotency_key="slim-1",
-            )
-        )
+        movies = [await _movie(session, n) for n in range(1, 6)]
+        slim, slim_folder = await _run_row(session, movies[0], when=OLD)
+        await _answer(session, movies[0], slim, day31, "a-31")
+        young, young_folder = await _run_row(session, movies[1], when=OLD)
+        await _answer(session, movies[1], young, day29, "a-29")
+        _, unanswered_folder = await _run_row(session, movies[2], when=OLD - timedelta(days=300))
+        again, again_folder = await _run_row(session, movies[3], when=OLD)
+        await _answer(session, movies[3], again, day31, "a-again-1")
+        await _answer(session, movies[3], again, RECENT, "a-again-2", action="rank")
+        revoked, revoked_folder = await _run_row(session, movies[4], when=OLD)
+        revoked_answer = await _answer(session, movies[4], revoked, day31, "a-rev")
+        await _answer(session, movies[4], revoked, RECENT, "a-rev-r", revokes=revoked_answer)
+        _, masked_folder = await _run_row(session, movies[0], when=day31, masked=True)
         await session.commit()
     folders = (
-        answered_folder,
-        deployed_folder,
+        slim_folder,
         young_folder,
+        unanswered_folder,
+        again_folder,
+        revoked_folder,
         masked_folder,
-        newest_folder,
-        only_folder,
     )
     for folder in folders:
-        _inside(folder, day31)
+        _inside(folder, OLD)
 
     dry = await _run(sessions, dry_run=True)
     real = await _run(sessions)
 
-    expected = [f"runs/{answered_folder}/large", f"runs/{deployed_folder}/large"]
+    expected = [f"runs/{slim_folder}/large", f"runs/{revoked_folder}/large"]
     assert _names(dry, "run_slim") == _names(real, "run_slim") == expected
     assert all(i.size_bytes == 10 for i in real.items if i.rule == "run_slim")
     assert _names(real, "runs") == []
-    for folder in (answered_folder, deployed_folder):
-        assert "large" not in _left(folder)
-        assert {"a.jpg", runs.RUN_ARCHIVE, "pipeline.log", "notes"} <= set(_left(folder))
-    for folder in (young_folder, masked_folder, newest_folder, only_folder):
+    assert "large" not in _left(slim_folder)
+    assert {"a.jpg", runs.RUN_ARCHIVE, "pipeline.log", "notes"} <= set(_left(slim_folder))
+    # A revoke is no answer: it does not restart the 30 days.
+    assert "large" not in _left(revoked_folder)
+    # 29 days after its answer, no answer at any age, a second answer 10 days ago, and a
+    # masked run: each keeps its large copies.
+    for folder in (young_folder, unanswered_folder, again_folder, masked_folder):
         assert (settings.runs_dir / folder / "large" / "a.jpg").is_file()
     async with sessions() as session:
         assert await session.scalar(select(func.count()).select_from(PosterRun)) == 6
         assert await session.scalar(select(func.count()).select_from(RunCandidate)) == 12
-        assert await session.scalar(select(func.count()).select_from(Deployment)) == 1
-        assert await session.scalar(select(func.count()).select_from(PreferenceEvent)) == 1
+        assert await session.scalar(select(func.count()).select_from(PreferenceEvent)) == 6
     assert (await _run(sessions)).items == []
 
 
@@ -864,8 +915,10 @@ async def test_a_run_the_runs_rule_deletes_is_listed_once_under_runs(
 ) -> None:
     async with sessions() as session:
         movie = await _movie(session, 1)
-        stale, stale_folder = await _run_row(session, movie, when=OLD)
-        _, newest_folder = await _run_row(session, movie, when=RECENT)
+        stale, stale_folder = await _run_row(session, movie, when=NOW - timedelta(days=60))
+        newest, newest_folder = await _run_row(session, movie, when=RECENT)
+        await _answer(session, movie, stale, NOW - timedelta(days=50), "answer-old")
+        await _answer(session, movie, newest, RECENT, "answer-new")
         await session.commit()
     _inside(stale_folder, OLD)
     _inside(newest_folder, RECENT)
@@ -876,6 +929,7 @@ async def test_a_run_the_runs_rule_deletes_is_listed_once_under_runs(
     for report in (dry, real):
         assert _names(report, "runs") == [f"run {stale} ({stale_folder})"]
         assert not [name for name in _names(report, "run_copies") if stale_folder in name]
+        assert not [name for name in _names(report, "run_slim") if stale_folder in name]
         assert _names(report, "run_copies") == _stage_names(newest_folder)
         assert _names(report, "run_slim") == []
     assert not (settings.runs_dir / stale_folder).exists()
@@ -887,37 +941,32 @@ async def test_an_item_whose_run_no_longer_meets_the_rule_stays(
 ) -> None:
     async with sessions() as session:
         movie = await _movie(session, 1)
-        _, old_folder = await _run_row(session, movie, when=NOW - timedelta(days=31))
-        _, newest_folder = await _run_row(session, movie, when=RECENT)
+        run_id, folder = await _run_row(session, movie, when=OLD)
+        await _answer(session, movie, run_id, NOW - timedelta(days=31), "answer-1")
+        other = await _movie(session, 2)
+        _, running_folder = await _run_row(session, other, when=RECENT)
         await session.commit()
-    _inside(old_folder, RECENT)
+    _inside(folder, RECENT)
+    _inside(running_folder, RECENT)
     async with sessions() as session:
         planned = await retention.plan(session, now=NOW)
-    assert f"runs/{old_folder}/large" in _names(planned, "run_slim")
-    # The run becomes its movie's newest product run: no longer slimmed. The newest is
-    # marked running: its stage folders are no longer swept.
+    assert f"runs/{folder}/large" in _names(planned, "run_slim")
+    assert _stage_names(running_folder)[0] in _names(planned, "run_copies")
+    # A second answer restarts the 30 days, and the other run is running again: neither
+    # item meets its rule any more when it would go.
     async with sessions() as session:
-        await session.execute(
-            text("update poster_runs set masked = true where run_folder = :f"), {"f": newest_folder}
-        )
-        await session.commit()
-    _inside(newest_folder, RECENT)
-    async with sessions() as session:
+        await _answer(session, movie, run_id, RECENT, "answer-2", action="rank")
         await session.execute(
             text("update poster_runs set state = 'running' where run_folder = :f"),
-            {"f": newest_folder},
+            {"f": running_folder},
         )
         await session.commit()
         gone = await retention._delete_inside_runs(
-            session,
-            NOW,
-            data,
-            [i for i in planned.items if i.rule in ("run_copies", "run_slim")]
-            + [retention.Item("run_copies", f"runs/{newest_folder}/gated")],
+            session, NOW, data, [i for i in planned.items if i.rule in ("run_copies", "run_slim")]
         )
 
-    assert f"runs/{old_folder}/large" not in [i.name for i in gone]
-    assert (settings.runs_dir / old_folder / "large" / "a.jpg").is_file()
-    assert (settings.runs_dir / newest_folder / "gated").is_dir()
-    # The old run still meets run_copies, so its stage folders went.
-    assert not (settings.runs_dir / old_folder / "gated").exists()
+    assert f"runs/{folder}/large" not in [i.name for i in gone]
+    assert (settings.runs_dir / folder / "large" / "a.jpg").is_file()
+    assert (settings.runs_dir / running_folder / "gated").is_dir()
+    # The answered run still meets run_copies, so its stage folders went.
+    assert not (settings.runs_dir / folder / "gated").exists()

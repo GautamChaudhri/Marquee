@@ -10,19 +10,22 @@ is 90 by default):
   of that batch's children (an evaluation's state and the Taste page's headline are read
   from them), and never the last job of a schedule.
 - **runs**: a run (row, candidates, and folder, through
-  :func:`marquee.artwork.runs.delete_runs`) older than ``RETENTION_DAYS`` that is not its
-  movie's newest run or newest completed run, and that no deployment or preference event
-  names. A masked run is kept while its evaluation is the newest one, or the newest that
-  succeeded.
+  :func:`marquee.artwork.runs.delete_runs`). A run of the product loop goes once an answer
+  replaced it (:func:`marquee.artwork.runs.superseded_by_answer`: not running, an older id
+  than an answered run of its movie, and named by no queued or running deploy), at any age;
+  the answer itself deletes these at once, and this rule sweeps what it could not. A masked
+  run goes when it is older than ``RETENTION_DAYS``, unless its evaluation is the newest
+  one or the newest that succeeded.
 - **run_copies**: the stage folders the engine sorts copies of a run's candidates into
   (:data:`marquee.artwork.runs.STAGE_FOLDERS`), in the folder of any run with a row (of any
   kind, masked too) that is not running. The run job deletes them itself once a run is
   recorded; this sweeps what it missed (a failed, cancelled, or crashed run, or one made by
   older code). No age wait.
 - **run_slim**: ``large/`` (the large copies the web app's magnifier shows) of a run of the
-  product loop that is not its movie's newest run of the product loop, is not running, and
-  finished more than ``RUN_SLIM_DAYS`` (30) days ago. Its downloads, archive, and log stay,
-  so its page still works; it shows the 500 px files instead. Never a masked run.
+  product loop that is not running and whose newest answer is more than ``RUN_SLIM_DAYS``
+  (30) days old. Its downloads, archive, and log stay, so its page still works; it shows
+  the 500 px files instead. A run with no answer keeps ``large/`` at any age; a masked run
+  has none.
 - **run_folders**: a folder in ``runs/`` that no run row names, untouched for 7 days.
 - **thumbnails**: a file in ``cache/thumbs/`` untouched for 30 days.
 - **embeddings**: a file in ``cache/embeddings/`` untouched for ``RETENTION_DAYS``. Both
@@ -69,11 +72,11 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from marquee.artwork import large, runs
 from marquee.config import settings
-from marquee.db.models import Deployment, Job, JobEvent, JobSchedule, PosterRun, RunCandidate
+from marquee.db.models import Job, JobEvent, JobSchedule, PosterRun, RunCandidate
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.residual import ResidualTraining
-from marquee.db.models.run import RUN_ACTIVE, RUN_COMPLETED, in_product_loop
+from marquee.db.models.run import RUN_ACTIVE, in_product_loop
 from marquee.db.models.taste import PROFILE_SOURCE_SEED, PreferenceEvent, TasteProfile
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 
@@ -287,14 +290,8 @@ async def _delete_jobs(session: AsyncSession, cutoff: datetime, planned: list[It
 # ── Runs ──────────────────────────────────────────────────────────────────
 
 
-def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
-    """A run that may go: see the module docstring."""
-    newest = select(func.max(PosterRun.id)).where(in_product_loop()).group_by(PosterRun.movie_id)
-    newest_completed = (
-        select(func.max(PosterRun.id))
-        .where(in_product_loop(), PosterRun.state == RUN_COMPLETED)
-        .group_by(PosterRun.movie_id)
-    )
+def _masked_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A masked run that may go: see the module docstring."""
     newest_evaluation = select(func.max(Evaluation.id)).scalar_subquery()
     newest_succeeded = (
         select(func.max(Evaluation.id))
@@ -307,14 +304,17 @@ def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
         EvaluationResult.evaluation_id.in_([newest_evaluation, newest_succeeded]),
     )
     return [
+        PosterRun.masked.is_(True),
         PosterRun.state != RUN_ACTIVE,
         func.coalesce(PosterRun.finished_at, PosterRun.started_at) < cutoff,
-        ~exists(select(Deployment.id).where(Deployment.run_id == PosterRun.id)),
-        ~exists(select(PreferenceEvent.id).where(PreferenceEvent.run_id == PosterRun.id)),
-        PosterRun.id.not_in(newest),
-        PosterRun.id.not_in(newest_completed),
         PosterRun.id.not_in(current_masked),
     ]
+
+
+def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A run that may go: a masked run by age, a run of the product loop once an answer on
+    a newer run of its movie replaced it. See the module docstring."""
+    return [or_(and_(*_masked_conditions(cutoff)), runs.superseded_by_answer())]
 
 
 async def _plan_runs(session: AsyncSession, cutoff: datetime, data: Path) -> list[Item]:
@@ -356,13 +356,21 @@ def _copies_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
 
 
 def _slim_conditions(cutoff: datetime, slim_cutoff: datetime) -> list[ColumnElement[bool]]:
-    """A run whose ``large/`` may go: see the module docstring."""
-    newest = select(func.max(PosterRun.id)).where(in_product_loop()).group_by(PosterRun.movie_id)
+    """A run whose ``large/`` may go: a run of the product loop, not running, whose newest
+    answer is older than ``slim_cutoff``, and that ``runs`` does not delete whole."""
+    newest_answer = (
+        select(func.max(PreferenceEvent.created_at))
+        .where(
+            PreferenceEvent.run_id == PosterRun.id,
+            PreferenceEvent.action.not_in(runs.NOT_ANSWERS),
+        )
+        .scalar_subquery()
+    )
     return [
         in_product_loop(),
         PosterRun.state != RUN_ACTIVE,
-        PosterRun.id.not_in(newest),
-        func.coalesce(PosterRun.finished_at, PosterRun.started_at) < slim_cutoff,
+        runs.answered(),
+        newest_answer < slim_cutoff,
         not_(and_(*_run_conditions(cutoff))),
     ]
 

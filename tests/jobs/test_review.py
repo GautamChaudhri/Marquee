@@ -408,3 +408,244 @@ async def test_two_picks_while_nothing_runs_deploy_the_second(
     async with sessions() as session:
         positive = await exemplars.active_positive(session, ids["movie"])
     assert positive is not None and positive.source_file == "r3.jpg"
+
+
+# ── An answer replaces the movie's older runs ─────────────────────────────
+
+
+async def _add_run(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_id: int,
+    *,
+    state: str = "completed",
+    masked: bool = False,
+) -> dict[str, Any]:
+    """Another run of the movie, newer than every run before it, with three ranked
+    candidates and their files when it completed."""
+    async with sessions() as session:
+        run = PosterRun(
+            movie_id=movie_id, state=state, run_folder="pending", started_at=NOW, masked=masked
+        )
+        session.add(run)
+        await session.flush()
+        run.run_folder = f"{run.id:08d}-dunkirk"
+        folder = settings.runs_dir / run.run_folder
+        folder.mkdir(parents=True)
+        ids: dict[str, Any] = {"run": run.id, "folder": run.run_folder}
+        ledger = []
+        for n in (1, 2, 3):
+            data = f"poster {n} of run {run.id}".encode()
+            (folder / f"r{n}.jpg").write_bytes(data)
+            candidate = RunCandidate(
+                run_id=run.id,
+                source_file=f"r{n}.jpg",
+                sha256=hashlib.sha256(data).hexdigest(),
+                rank=n if state == "completed" else None,
+                final_score=1 - n / 10,
+                is_pick=state == "completed" and n == 1,
+            )
+            session.add(candidate)
+            await session.flush()
+            ids[f"r{n}"] = candidate.id
+            ledger.append({"orig_filename": f"r{n}.jpg", "normalized_features": {"knn_sim": n}})
+        (folder / "pipeline_run.json").write_text(
+            json.dumps({"diagnostic_ledger": {"candidates": ledger}})
+        )
+        await session.commit()
+    return ids
+
+
+async def _run_ids(sessions: async_sessionmaker[AsyncSession]) -> set[int]:
+    async with sessions() as session:
+        return set(await session.scalars(select(PosterRun.id)))
+
+
+async def _answer(
+    sessions: async_sessionmaker[AsyncSession], run_id: int, key: str, **values: Any
+) -> review.ReviewResult:
+    async with sessions() as session:
+        return await review.submit(
+            session,
+            run_id=run_id,
+            action=values.pop("action", "approval"),
+            idempotency_key=key,
+            **values,
+        )
+
+
+def _swept(report: Any) -> list[int]:
+    return [int(item.name.split()[1]) for item in report.items if item.rule == "runs"]
+
+
+async def _sweep(monkeypatch: pytest.MonkeyPatch, sessions: async_sessionmaker[AsyncSession]):
+    from marquee.maintenance import retention
+
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    async with sessions() as session:
+        return await retention.run(session)
+
+
+async def test_an_answer_deletes_the_movies_older_runs_and_nothing_else(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await _run(sessions)
+    movie = first["movie"]
+    failed = await _add_run(sessions, movie, state="failed")
+    masked = await _add_run(sessions, movie, masked=True)
+    running = await _add_run(sessions, movie, state="running")
+    newest = await _add_run(sessions, movie)
+    async with sessions() as session:
+        other = Movie(
+            radarr_id=2,
+            title="Heat",
+            sort_title="heat",
+            radarr_path="/radarr/Heat (1995)",
+            has_file=True,
+            last_seen_at=NOW,
+        )
+        session.add(other)
+        await session.commit()
+        other_id = other.id
+    other_run = await _add_run(sessions, other_id)
+
+    result = await _answer(sessions, newest["run"], "k")
+
+    assert result.created and result.deploy_job is not None
+    left = await _run_ids(sessions)
+    assert left == {masked["run"], running["run"], newest["run"], other_run["run"]}
+    async with sessions() as session:
+        candidate_runs = set(await session.scalars(select(RunCandidate.run_id)))
+    assert candidate_runs == left
+    assert not (settings.runs_dir / "00000001-dunkirk").exists()
+    assert not (settings.runs_dir / failed["folder"]).exists()
+    for kept in (masked, running, newest, other_run):
+        assert (settings.runs_dir / kept["folder"] / "r1.jpg").is_file()
+
+    # The running run ends without an answer; the sweep removes it then, not before.
+    async with sessions() as session:
+        await session.execute(
+            PosterRun.__table__.update()
+            .where(PosterRun.id == running["run"])
+            .values(state="failed", finished_at=NOW)
+        )
+        await session.commit()
+    report = await _sweep(monkeypatch, sessions)
+    assert _swept(report) == [running["run"]]
+    assert (await _sweep(monkeypatch, sessions)).items == []
+
+
+async def test_records_that_named_an_older_run_survive_and_still_work(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    from marquee.taste import agreement
+
+    first = await _run(sessions)
+    movie = first["movie"]
+    old = await _answer(sessions, first["run"], "k1", action="override", candidate_id=first["r2"])
+    async with sessions() as session:
+        made = (
+            await session.scalars(select(Exemplar).where(Exemplar.event_id == old.outcome.event.id))
+        ).one()
+        session.add(
+            Deployment(
+                movie_id=movie,
+                artwork_kind="poster",
+                action="deploy",
+                initiated_by="owner",
+                run_id=first["run"],
+                candidate_id=first["r2"],
+                file_name="poster.jpg",
+                new_sha256="a" * 64,
+                new_size_bytes=1,
+            )
+        )
+        await session.commit()
+        old_exemplar, old_image = made.id, settings.exemplars_dir / made.file_name
+        # Its deploy ran (a queued one would keep the run for the sweep).
+        assert old.deploy_job is not None
+        await session.execute(
+            Job.__table__.update()
+            .where(Job.id == old.deploy_job.id)
+            .values(state="succeeded", finished_at=NOW)
+        )
+        await session.commit()
+    newest = await _add_run(sessions, movie)
+
+    latest = await _answer(sessions, newest["run"], "k2")
+
+    assert await _run_ids(sessions) == {newest["run"]}
+    async with sessions() as session:
+        old_event = await session.get(PreferenceEvent, old.outcome.event.id)
+        deployment = await session.scalar(select(Deployment))
+        assert old_event is not None and old_event.run_id is None
+        assert old_event.exposed and old_event.chosen_source_file == "r2.jpg"
+        assert deployment is not None
+        assert (deployment.run_id, deployment.candidate_id) == (None, None)
+        # The residual trains from the events' own copies of what was shown, and agreement
+        # counts both answers: neither reads a run.
+        rows = await feedback.residual_events(session)
+        assert [r.exposed_candidates for r in rows][0] == old_event.exposed
+        counted = (await agreement.agreement(session)).to_dict()
+        assert sum(counted[k]["reviewed"] for k in ("blind", "not_blind", "unknown")) == 2
+    # The exemplar made from the deleted run keeps its own copy of the image.
+    assert old_image.is_file()
+
+    # Undoing the newest answer brings back what it ended, with no run to read.
+    async with sessions() as session:
+        undone = await review.revoke(session, event_id=latest.outcome.event.id)
+    assert undone.created
+    async with sessions() as session:
+        back = await session.get(Exemplar, old_exemplar)
+        assert back is not None and back.state == "active"
+    assert old_image.is_file()
+
+
+async def test_a_run_a_deploy_still_needs_waits_for_the_sweep(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await _run(sessions)
+    async with sessions() as session:
+        deploy_job, _ = await poster_write.enqueue_deploy(session, first["r3"])
+    newest = await _add_run(sessions, first["movie"])
+
+    await _answer(sessions, newest["run"], "k", deploy=False)
+
+    assert await _run_ids(sessions) == {first["run"], newest["run"]}
+    assert _swept(await _sweep(monkeypatch, sessions)) == []
+    async with sessions() as session:
+        await session.execute(
+            Job.__table__.update()
+            .where(Job.id == deploy_job.id)
+            .values(state="succeeded", finished_at=NOW)
+        )
+        await session.commit()
+    report = await _sweep(monkeypatch, sessions)
+    assert _swept(report) == [first["run"]]
+    assert await _run_ids(sessions) == {newest["run"]}
+
+
+async def test_a_deletion_that_fails_leaves_the_answer_and_the_sweep_finishes(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.artwork import runs
+
+    first = await _run(sessions)
+    newest = await _add_run(sessions, first["movie"])
+    real = runs.remove_superseded
+
+    async def broken(session: AsyncSession, movie_id: int) -> list[int]:
+        raise OSError("the share went away")
+
+    monkeypatch.setattr(runs, "remove_superseded", broken)
+    result = await _answer(sessions, newest["run"], "k")
+
+    assert result.created
+    assert result.deploy_job is not None and result.rebuild_job is not None
+    assert await _count(sessions, PreferenceEvent) == 1
+    assert await _count(sessions, Job) == 2
+    assert await _run_ids(sessions) == {first["run"], newest["run"]}
+
+    monkeypatch.setattr(runs, "remove_superseded", real)
+    report = await _sweep(monkeypatch, sessions)
+    assert _swept(report) == [first["run"]]
+    assert await _run_ids(sessions) == {newest["run"]}

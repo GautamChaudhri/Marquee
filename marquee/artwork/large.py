@@ -9,7 +9,7 @@ with them, and a deploy still fetches its own original and writes those bytes un
 It is best effort. A poster TMDB will not send, or one that does not decode, is left out
 and the web app shows its 500 px file; a run never fails over a large copy. The copies live
 in the run's folder, so they go when the run's folder goes, and retention's ``run_slim`` rule
-removes them from a movie's older runs after 30 days.
+removes them 30 days after the run's newest answer.
 """
 
 from __future__ import annotations
