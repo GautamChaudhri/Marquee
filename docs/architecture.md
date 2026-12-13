@@ -682,7 +682,16 @@ the trainer reads the title for OCR from it. An exemplar is active as soon as it
 recorded, whatever happens to the deploy. A key already used returns the event it made and
 changes nothing. A revoke leaves the library alone; restoring a deployment is how a poster is
 put back. `marquee/jobs/review.py` records the feedback, queues the owner's deploy and, when
-the exemplars' revision changed, a `taste_rebuild`, and commits once.
+the exemplars' revision changed, a `taste_rebuild`, and commits once. Then it deletes the
+movie's older runs of the product loop, rows, candidates, and folders
+(`artwork.runs.remove_superseded`): every run with a lower id than the answered one that is
+not running and that no queued or running `poster_deploy` names (a deploy reads its
+candidate and records its run). A masked run is never one. Events, deployments, and
+evaluation results that named a deleted run keep their rows with a null link, and exemplars
+keep their own image copies, so a revoke, a rebuild, the residual, and agreement read nothing
+from the deleted run. A failure there is logged and never undoes the answer; retention's
+`runs` rule deletes what is left. A revoke or a remove deletes nothing, and a deleted run
+does not come back.
 
 **The revision** is a SHA-256 over the active exemplars (polarity, image hash, weight to six
 places, staged name), sorted: two sets that would build the same profile share it.
@@ -923,9 +932,9 @@ checking each item again just before it goes.
 | Rule | Deletes |
 |---|---|
 | jobs | A top-level job finished more than `RETENTION_DAYS` ago, with its children and their events (they cascade). Never a queued or running job, a batch with a child that is not old enough, a job an evaluation names or its children (the evaluation's state and the Taste page's headline are read from them), or a schedule's `last_job_id` |
-| runs | A run (row, candidates, folder, through `artwork.runs.delete_runs`) older than `RETENTION_DAYS` (by `finished_at`, else `started_at`), not running, not its movie's newest run or newest completed run in the product loop, not named by a deployment or a preference event, and not a masked run of the newest evaluation or the newest that succeeded. A deployment's or result's link to a deleted job or run becomes null; the row stays |
+| runs | A run (row, candidates, folder, through `artwork.runs.delete_runs`). In the product loop: a run an answer replaced (`artwork.runs.superseded_by_answer`: not running, a lower id than a run of the same movie with an answer, and no queued or running `poster_deploy` names one of its candidates), at any age; the answer deletes these itself, and this sweeps what it could not. A masked run: older than `RETENTION_DAYS` (by `finished_at`, else `started_at`), not running, and not a run of the newest evaluation or the newest that succeeded. A deployment's, event's, or result's link to a deleted run becomes null; the row stays |
 | run_copies | The stage folders (`artwork.runs.STAGE_FOLDERS`) in the folder of any run with a row, masked ones included, that is not running and that `runs` does not delete whole in the same pass. No age wait: the run job deletes them itself, and this sweeps a failed, cancelled, or interrupted run, or one made by older code. Rows stay |
-| run_slim | `large/` in the folder of a run of the product loop that is not running, not its movie's newest run of the product loop, finished (`finished_at`, else `started_at`) more than `RUN_SLIM_DAYS` (30) days ago, and not deleted whole by `runs`. Never a masked run (it has no `large/`). The run's downloads, archive, and log stay, so its page and evidence still answer; only `large_image_url` becomes null. Rows, candidates, answers, and deployments stay |
+| run_slim | `large/` in the folder of a run of the product loop that is not running, whose newest answer (a preference event on it that is not a revoke) was recorded more than `RUN_SLIM_DAYS` (30) days ago, and that `runs` does not delete whole. A run with no answer keeps `large/` at any age; a masked run has none. The run's downloads, archive, and log stay, so its page and evidence still answer; only `large_image_url` becomes null. Rows, candidates, answers, and deployments stay |
 | run_folders | A folder in `runs/` that no `poster_runs.run_folder` names, untouched for 7 days |
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
 | leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, a `.part` file in `ml/profiles/` or `ml/residuals/`, and `text_profiles.json.tmp`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
@@ -1229,7 +1238,8 @@ data/
   runs/       one folder per run, named <run id, 8 digits>-<title slug>: the candidates it
               downloaded, pipeline.log, the run archive pipeline_run.json, and large/: a copy
               up to 1500 px wide of each ranked poster, for the web app (retention removes it
-              from a movie's older runs after 30 days). The engine's stage folders (ranked/,
+              30 days after the run's newest answer). An answer deletes the movie's older
+              runs, so an answered movie keeps one run folder. The engine's stage folders (ranked/,
               gated/, ...) exist only while a run runs
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
               database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
