@@ -169,7 +169,7 @@
 				{/if}
 				{#if status.profile}
 					<span class="built">Built: {formatDay(status.profile.created_at)}</span>
-					<button class="link" type="button" onclick={() => (popup = 'profile')}>Details</button>
+					<button class="link" type="button" onclick={() => (popup = 'profile')}>Profile</button>
 				{/if}
 			</div>
 			<div class="actions">

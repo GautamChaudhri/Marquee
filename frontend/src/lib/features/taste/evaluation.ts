@@ -27,6 +27,11 @@ export function stateLine(item: Evaluation): string | null {
 	return null;
 }
 
+/** The posters chosen in a review, counted apart: "1 poster, 1 top pick match". */
+export function chosenLine(tally: Pick<EvaluationTally, 'evaluated' | 'same_design'>): string {
+	return `${plural(tally.evaluated, 'poster')}, ${tally.same_design} top pick match`;
+}
+
 /** About how long an evaluation of `movies` takes, in words. */
 export function duration(movies: number): string {
 	const minutes = Math.max(1, Math.round((movies * SECONDS_PER_MOVIE) / 60));
@@ -167,7 +172,7 @@ export const OUTCOMES: readonly { key: OutcomeKey; label: string; token: string 
 	{ key: 'lower', label: 'Lower', token: '--land-lower' },
 	{ key: 'gated', label: 'Removed by a gate', token: '--land-gated' },
 	{ key: 'not_offered', label: 'Not on TMDB', token: '--land-none' },
-	{ key: 'failed', label: 'Did not finish', token: '--land-failed' }
+	{ key: 'failed', label: 'Failed', token: '--land-failed' }
 ];
 
 const OUTCOME_LABEL = Object.fromEntries(OUTCOMES.map((o) => [o.key, o.label])) as Record<
@@ -209,7 +214,7 @@ export interface OutcomeSegment {
 }
 
 /** Where the owner's posters landed, as the bar's segments in order: the whole is every
- *  poster evaluated. "Did not finish" is there only when a run failed. */
+ *  poster evaluated. "Failed" is there only when a run failed. */
 export function outcomeSegments(tally: EvaluationTally): OutcomeSegment[] {
 	const parts: [OutcomeKey, number][] = [
 		['top', tally.same_design],

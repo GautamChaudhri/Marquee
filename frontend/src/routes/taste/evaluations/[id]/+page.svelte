@@ -2,7 +2,12 @@
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Evaluation, EvaluationResult } from '#lib/api/types.ts';
-	import { outcomeBadge, progressLine, stateLine } from '#lib/features/taste/evaluation.ts';
+	import {
+		chosenLine,
+		outcomeBadge,
+		progressLine,
+		stateLine
+	} from '#lib/features/taste/evaluation.ts';
 	import OutcomeBar from '#lib/features/taste/OutcomeBar.svelte';
 	import { formatWhen } from '#lib/format.ts';
 	import Badge from '#lib/ui/Badge.svelte';
@@ -101,8 +106,7 @@
 		</div>
 		{#if item.summary.feedback.evaluated > 0}
 			<p class="line" data-testid="evaluation-feedback">
-				Chosen in a review: {item.summary.feedback.same_design} of {item.summary.feedback.evaluated} top
-				pick match
+				Chosen in a review: {chosenLine(item.summary.feedback)}
 			</p>
 		{/if}
 	</section>

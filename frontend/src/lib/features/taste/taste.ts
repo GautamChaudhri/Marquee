@@ -1,5 +1,6 @@
 /** What the Taste page says: the profile, agreement, the residual, and exemplars. */
 import type { Exemplar, FeedbackListItem, Residual, TasteStatus, Tally } from '#lib/api/types.ts';
+import { residualBadge } from './evaluation';
 
 function plural(n: number, one: string, many = `${one}s`): string {
 	return `${n} ${n === 1 ? one : many}`;
@@ -144,8 +145,8 @@ export function answerChange(
 }
 
 /** The Learning tile: its value, the words after it, the line beneath, and how far along it
- *  is (0 to 1) while it collects answers. Off (SCORER=weighted) has no line: the popup says
- *  why. */
+ *  is (0 to 1) while it collects answers. Its state is in the popup badge's words ("In use",
+ *  "Not in use", "Off"); Off (SCORER=weighted) has no line: the popup says why. */
 export function learningFigure(residual: Residual): {
 	value: string;
 	unit: string | null;
@@ -163,13 +164,13 @@ export function learningFigure(residual: Residual): {
 			before != null && after != null
 				? `Accuracy: ${Math.round(before * 100)}% → ${Math.round(after * 100)}%`
 				: null;
-		return { value: 'On', unit: null, line, progress: null };
+		return { value: residualBadge(residual).label, unit: null, line, progress: null };
 	}
 	const of = residual.min_subjects;
 	return {
 		value: String(residual.subjects),
 		unit: `of ${of} movies`,
-		line: null,
+		line: residualBadge(residual).label,
 		progress: of > 0 ? Math.min(1, residual.subjects / of) : 1
 	};
 }

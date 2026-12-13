@@ -8,7 +8,7 @@
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
-	import { gateRows, notCharted, stateLine, trendPoints } from './evaluation';
+	import { chosenLine, gateRows, notCharted, stateLine, trendPoints } from './evaluation';
 	import type { EvaluationRun } from './evaluationRun.svelte.ts';
 	import OutcomeBar from './OutcomeBar.svelte';
 	import RunningLine from './RunningLine.svelte';
@@ -82,8 +82,7 @@
 				{/if}
 				{#if latest.summary.feedback.evaluated > 0}
 					<p class="muted" data-testid="evaluation-feedback">
-						Chosen in a review: {latest.summary.feedback.same_design} of {latest.summary.feedback
-							.evaluated} top pick match
+						Chosen in a review: {chosenLine(latest.summary.feedback)}
 					</p>
 				{/if}
 			</section>
@@ -183,6 +182,14 @@
 		color: var(--text);
 		font-size: 12.5px;
 		cursor: default;
+	}
+	/* A gate reason is an outcome too: it carries the gate's colour. */
+	.chip::before {
+		content: '';
+		width: 8px;
+		height: 8px;
+		border-radius: 2px;
+		background: var(--land-gated);
 	}
 	.n {
 		color: var(--muted);

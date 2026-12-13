@@ -263,13 +263,13 @@ describe('the learning card', () => {
 		expect(learningFigure(residual())).toEqual({
 			value: '2',
 			unit: 'of 25 movies',
-			line: null,
+			line: 'Not in use',
 			progress: 0.08
 		});
 		expect(learningFigure(residual({ subjects: 40 })).progress).toBe(1);
 	});
 
-	it('says On with the held-out accuracy, or Off with no line', () => {
+	it('says In use with the held-out accuracy, or Off with no line, as the popup’s badge does', () => {
 		const active = {
 			id: 4,
 			trained_at: '2026-11-24T12:00:00Z',
@@ -283,7 +283,7 @@ describe('the learning card', () => {
 			weights: {}
 		};
 		expect(learningFigure(residual({ in_use: true, trained: true, active }))).toEqual({
-			value: 'On',
+			value: 'In use',
 			unit: null,
 			line: 'Accuracy: 62% → 81%',
 			progress: null

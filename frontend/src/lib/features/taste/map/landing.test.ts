@@ -16,9 +16,7 @@ describe('where it landed, in the detail panel', () => {
 		expect(landingText({ outcome: 'not_offered', card: null, same_design: null })).toBe(
 			'Not on TMDB'
 		);
-		expect(landingText({ outcome: 'failed', card: null, same_design: null })).toBe(
-			'Did not finish'
-		);
+		expect(landingText({ outcome: 'failed', card: null, same_design: null })).toBe('Failed');
 		expect(landingText(null)).toBe('Not evaluated');
 		expect(landingText({ outcome: 'ranked', card: null, same_design: false })).toBe('Lower');
 	});

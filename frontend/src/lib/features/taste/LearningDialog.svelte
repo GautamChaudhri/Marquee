@@ -50,10 +50,24 @@
 			{#if why}<p class="why" data-testid="residual-why">{why}</p>{/if}
 		</div>
 
-		<div class="bars">
-			{@render progress('Movies with answers', residual.subjects, residual.min_subjects)}
-			{@render progress('Poster pairs compared', residual.pairs, residual.min_pairs)}
-		</div>
+		{#if residual.in_use}
+			<!-- In use, the minimums were met long ago: the counts alone say how much it learned from. -->
+			<dl class="counts" data-testid="residual-counts">
+				<div>
+					<dt>Movies with answers:</dt>
+					<dd class="num">{residual.subjects}</dd>
+				</div>
+				<div>
+					<dt>Poster pairs compared:</dt>
+					<dd class="num">{residual.pairs}</dd>
+				</div>
+			</dl>
+		{:else}
+			<div class="bars">
+				{@render progress('Movies with answers', residual.subjects, residual.min_subjects)}
+				{@render progress('Poster pairs compared', residual.pairs, residual.min_pairs)}
+			</div>
+		{/if}
 
 		{#if accuracy}
 			<section data-testid="residual-accuracy">
@@ -135,6 +149,20 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 16px 28px;
+	}
+	.counts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 28px;
+		margin: 0;
+		color: var(--muted);
+	}
+	.counts div {
+		display: flex;
+		gap: 6px;
+	}
+	.counts dd {
+		margin: 0;
 	}
 	.progress {
 		display: flex;

@@ -72,7 +72,7 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 		/primary/
 	);
 	await expect(page.locator('header.status').getByRole('button')).toHaveText([
-		'Details',
+		'Profile',
 		'Rebuild'
 	]);
 
@@ -94,6 +94,7 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 	await expect(learning).toContainText('Learning');
 	await expect(learning).toContainText('0');
 	await expect(learning).toContainText('of 25 movies');
+	await expect(learning).toContainText('Not in use');
 	await expect(learning.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
 
 	// The taste map's card is a link to the map, with a picture of the real layout and no
@@ -137,7 +138,7 @@ test('each popup has one way in, and Escape gives focus back', async ({ page }) 
 	await page.goto('/taste');
 	await opens(
 		page,
-		page.getByRole('button', { name: 'Details', exact: true }),
+		page.getByRole('button', { name: 'Profile', exact: true }),
 		'profile-dialog',
 		async (d) => {
 			const list = d.getByTestId('profile');

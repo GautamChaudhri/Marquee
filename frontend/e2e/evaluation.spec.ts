@@ -43,7 +43,7 @@ test('a finished evaluation: the figures, where the posters landed, and the popu
 	await expect(card.getByTestId('outcome-bar')).toHaveAttribute('aria-label', legend);
 	await expect(card.getByTestId('outcome-legend').locator('li')).toHaveText(legend.split(', '));
 	await expect(card.getByTestId('outcome-legend')).not.toContainText('Top pick');
-	await expect(card.getByTestId('outcome-legend')).not.toContainText('Did not finish');
+	await expect(card.getByTestId('outcome-legend')).not.toContainText('Failed');
 	// The panel's one link into the popup.
 	await expect(card.getByRole('button', { name: 'More' })).toHaveCount(0);
 
@@ -66,7 +66,7 @@ test('a finished evaluation: the figures, where the posters landed, and the popu
 	await expect(gates.first()).toHaveText('Excess text1');
 	await expect(gates.first()).toHaveAttribute('title', 'text_heavy');
 	await expect(dialog.getByTestId('evaluation-feedback')).toHaveText(
-		'Chosen in a review: 1 of 1 top pick match'
+		'Chosen in a review: 1 poster, 1 top pick match'
 	);
 	await expect(dialog.getByTestId('trend')).toHaveAttribute(
 		'aria-label',
@@ -134,7 +134,7 @@ test('the results page lists every poster, filters, and opens a masked run', asy
 		'Cards 2–3: 1, Removed by a gate: 1, Not on TMDB: 1'
 	);
 	await expect(summary.getByTestId('evaluation-feedback')).toHaveText(
-		'Chosen in a review: 1 of 1 top pick match'
+		'Chosen in a review: 1 poster, 1 top pick match'
 	);
 	const rows = page.getByTestId('evaluation-result');
 	await expect(rows).toHaveCount(4);
@@ -258,7 +258,7 @@ test('an active residual says what it leans on and how much better it does', asy
 	await resetBackend({ residual: 'active' });
 	await page.goto('/taste');
 	const tile = page.getByTestId('card-learning');
-	await expect(tile).toContainText('On');
+	await expect(tile).toContainText('In use');
 	await expect(tile).toContainText('Accuracy: 62% → 81%');
 	await expect(tile.getByRole('progressbar')).toHaveCount(0);
 	await tile.click();
@@ -273,6 +273,13 @@ test('an active residual says what it leans on and how much better it does', asy
 	await expect(residual.getByTestId('residual-accuracy')).toContainText(/Without\s*62%/);
 	await expect(residual.getByTestId('residual-accuracy')).toContainText(/With\s*81%/);
 	await expect(residual).not.toContainText('It needs feedback');
+	// In use: the two counts, without bars or the minimums.
+	await expect(residual.getByTestId('residual-counts')).toHaveText(
+		/Movies with answers:\s*30\s*Poster pairs compared:\s*840/
+	);
+	await expect(residual.getByRole('progressbar')).toHaveCount(0);
+	await expect(residual).not.toContainText('of 25');
+	await expect(residual).not.toContainText('of 200');
 	await expect(residual).toContainText('Leans on');
 	const features = residual.getByTestId('residual-features').locator('li');
 	await expect(features).toHaveCount(3);
@@ -289,6 +296,7 @@ test('a training that changed nothing says why once, in plain words', async ({ p
 	await resetBackend({ residual: 'refused' });
 	await page.goto('/taste');
 	await expect(page.getByTestId('card-learning')).toContainText('of 25 movies');
+	await expect(page.getByTestId('card-learning')).toContainText('Not in use');
 	await page.getByTestId('card-learning').click();
 	await expect(page.getByTestId('residual-state')).toHaveText('Not in use');
 	await expect(page.getByTestId('residual-why')).toHaveText(

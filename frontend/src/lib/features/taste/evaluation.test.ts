@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
 import {
 	changeSince,
+	chosenLine,
 	duration,
 	gateLabel,
 	gateRows,
@@ -105,6 +106,8 @@ describe('the evaluation in words', () => {
 		);
 		expect(stateLine(evaluation())).toBeNull();
 		expect(duration(147)).toBe('about 49 minutes');
+		expect(chosenLine({ evaluated: 1, same_design: 1 })).toBe('1 poster, 1 top pick match');
+		expect(chosenLine({ evaluated: 3, same_design: 0 })).toBe('3 posters, 0 top pick match');
 		expect(duration(1)).toBe('about a minute');
 	});
 
@@ -306,12 +309,12 @@ describe('where the posters landed', () => {
 		expect(outcomeLabel(segments)).toBe('Cards 2–3: 1, Removed by a gate: 2');
 	});
 
-	it('keeps an empty outcome in the legend, and "Did not finish" only when a run failed', () => {
+	it('keeps an empty outcome in the segments, and "Failed" only when a run failed', () => {
 		const segments = outcomeSegments(
 			tally({ evaluated: 3, ranked: 1, top3: 1, top5: 1, failed: 2 })
 		);
 		expect(segments.find((s) => s.key === 'top')).toMatchObject({ count: 0, share: 0 });
-		expect(segments.at(-1)).toMatchObject({ label: 'Did not finish', count: 2 });
+		expect(segments.at(-1)).toMatchObject({ label: 'Failed', count: 2 });
 		expect(outcomeSegments(fifth).some((s) => s.key === 'failed')).toBe(false);
 		expect(outcomeSegments(tally()).every((s) => s.share === 0)).toBe(true);
 	});
