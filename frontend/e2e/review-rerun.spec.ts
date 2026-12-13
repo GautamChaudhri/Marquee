@@ -52,6 +52,10 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(4);
 	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	// The top bar's worker badge, in Label: value, the same words in its title.
+	const badge = page.getByTestId('worker-badge');
+	await expect(badge).toHaveText(/^\s*Worker running\s*·\s*Queued: 1$/);
+	await expect(badge).toHaveAttribute('title', 'Worker running · Queued: 1');
 	await atTopRight(page, 'rerun-all', 'main > .top');
 
 	// It asks first, with the number; Cancel sends nothing.

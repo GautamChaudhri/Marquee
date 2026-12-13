@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { WorkerInfo } from '#lib/api/types.ts';
+	import { workerLine } from '#lib/features/jobs/jobs.ts';
 	import { poll } from '#lib/poll.ts';
 
 	const EVERY_MS = 15_000;
@@ -17,36 +18,16 @@
 		}, EVERY_MS)
 	);
 
-	const label = $derived(
-		failed
-			? 'Worker unknown'
-			: info === null
-				? 'Worker…'
-				: info.running
-					? 'Worker running'
-					: 'No worker'
-	);
-	const detail = $derived(
-		info === null
-			? ''
-			: [
-					info.running_jobs ? `${info.running_jobs} running` : '',
-					info.queued ? `${info.queued} queued` : ''
-				]
-					.filter(Boolean)
-					.join(', ')
-	);
+	const line = $derived(workerLine(info, failed));
 </script>
 
-<a
-	class="badge"
-	href="/activity"
-	title={detail ? `${label}: ${detail}` : label}
-	data-testid="worker-badge"
->
+<a class="badge" href="/activity" title={line.title} data-testid="worker-badge">
 	<span class="dot" class:on={info?.running && !failed} class:bad={failed}></span>
-	<span class="label">{label}</span>
-	{#if detail}<span class="detail">{detail}</span>{/if}
+	<span class="label">{line.label}</span>
+	{#if line.detail}
+		<span class="sep" aria-hidden="true">·</span>
+		<span class="detail">{line.detail}</span>
+	{/if}
 </a>
 
 <style>
@@ -80,11 +61,13 @@
 	.dot.bad {
 		background: var(--bad);
 	}
-	.detail {
+	.detail,
+	.sep {
 		color: var(--faint);
 	}
 	@media (max-width: 720px) {
 		.label,
+		.sep,
 		.detail {
 			display: none;
 		}

@@ -1,10 +1,36 @@
 /** What the pages say about a job, and following one until it ends. */
 import { api, call } from '#lib/api/client.ts';
-import type { Job, JobState } from '#lib/api/types.ts';
+import type { Job, JobState, WorkerInfo } from '#lib/api/types.ts';
 import { poll } from '#lib/poll.ts';
 
 export const FINAL_STATES: readonly JobState[] = ['succeeded', 'failed', 'cancelled'];
 export const ACTIVE_STATES: readonly JobState[] = ['queued', 'running'];
+
+/** The top bar's worker badge, in words: the worker's state, then how many jobs run and wait
+ *  as Label: value ("Worker running · Active: 1 · Queued: 5"). `title` is the whole line, the
+ *  badge's only text where it shows just its dot. */
+export function workerLine(
+	info: Pick<WorkerInfo, 'running' | 'running_jobs' | 'queued'> | null,
+	failed: boolean
+): { label: string; detail: string; title: string } {
+	const label = failed
+		? 'Worker unknown'
+		: info === null
+			? 'Worker…'
+			: info.running
+				? 'Worker running'
+				: 'No worker';
+	const detail =
+		info === null
+			? ''
+			: [
+					info.running_jobs ? `Active: ${info.running_jobs}` : '',
+					info.queued ? `Queued: ${info.queued}` : ''
+				]
+					.filter(Boolean)
+					.join(' · ');
+	return { label, detail, title: detail ? `${label} · ${detail}` : label };
+}
 
 export function isFinal(state: JobState): boolean {
 	return FINAL_STATES.includes(state);
