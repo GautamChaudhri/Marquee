@@ -75,20 +75,30 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	await expect(rows.first()).toContainText('Deployed by policy');
 	const film05 = rows.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
-	await expect(film05).toContainText('9 ranked');
-	await expect(film05.getByAltText('The poster in the folder now')).toHaveAttribute(
-		'src',
-		/\/api\/movies\/5\/poster\?width=160&v=/
+	// The facts as the run page gives them: the run, its time, then Label: value.
+	await expect(film05.getByTestId('queue-meta')).toHaveText(
+		/^Run 12 · .+ · Designs: 6 · Posters: 9$/
 	);
-	await expect(film05.getByAltText('The poster in the folder now')).toHaveAttribute(
+	const deployed = film05.getByTestId('queue-current').locator('img');
+	await expect(deployed).toHaveAttribute('src', /\/api\/movies\/5\/poster\?width=160&v=/);
+	await expect(deployed).toHaveAttribute(
 		'srcset',
 		/\/api\/movies\/5\/poster\?width=160&v=\S+ 160w, \/api\/movies\/5\/poster\?width=320&v=\S+ 320w/
 	);
-	await expect(film05.getByAltText('The run’s top pick')).toHaveAttribute(
-		'src',
-		'/api/runs/12/candidates/1201/image'
-	);
+	const pick = film05.getByTestId('queue-design').first().locator('img');
+	await expect(pick).toHaveAttribute('src', '/api/runs/12/candidates/1201/image');
+	// The captions name the posters; the pictures add no second name, and their link is not
+	// read out beside the title and the Review button.
+	await expect(deployed).toHaveAttribute('alt', '');
+	await expect(pick).toHaveAttribute('alt', '');
+	await expect(film05.getByRole('link')).toHaveCount(2);
+	await expect(film05.getByRole('link', { name: /^Review Film 05/ })).toHaveCount(0);
+	// How many wait is the side menu's number, said once on this screen.
 	await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('4');
+	await expect(page.getByText(/Awaiting review/)).toHaveCount(0);
+	await expect(
+		page.getByText('Each answer trains the taste profile.', { exact: true })
+	).toBeVisible();
 
 	await film05.getByRole('link', { name: 'Review', exact: true }).click();
 	await expect(page).toHaveURL(/\/review\/12$/);
@@ -119,7 +129,7 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 	// Run 12 ranks six designs; the fourth was never downloaded. A card this narrow (1280 px
 	// window) has six slots, so the sixth design waits for a wider card.
 	const current = film05.getByTestId('queue-current');
-	await expect(current.locator('figcaption')).toHaveText('Current');
+	await expect(current.locator('figcaption')).toHaveText('Deployed');
 	const designs = film05.getByTestId('queue-design');
 	await expect(designs).toHaveCount(6);
 	await expect(designs.locator('figcaption')).toHaveText([
@@ -132,7 +142,7 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 	]);
 	const images = ['1201', '1202', '1204', null, '1207', '1209'];
 	for (const [i, id] of images.entries()) {
-		if (id === null) await expect(designs.nth(i)).toContainText('No image');
+		if (id === null) await expect(designs.nth(i)).toContainText('File not downloaded');
 		else
 			await expect(designs.nth(i).locator('img')).toHaveAttribute(
 				'src',
@@ -156,19 +166,23 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 	expect(fifth.x + fifth.width).toBeLessThanOrEqual(card.x + card.width);
 
 	// A run with fewer designs shows what it has, the same size, from the same left edge; one
-	// with none ranked shows that it has no pick to show.
+	// that ranked nothing shows no top pick, and says so once, in the row.
 	const film06 = rows.filter({ hasText: 'Film 06' });
 	await expect(film06.getByTestId('queue-design')).toHaveCount(3);
 	const card06 = (await film06.boundingBox())!;
-	const now06 = (await film06.getByAltText('The poster in the folder now').boundingBox())!;
+	const now06 = (await film06.getByTestId('queue-current').locator('img').boundingBox())!;
 	const last06 = (await film06.getByTestId('queue-design').nth(2).boundingBox())!;
 	expect(Math.abs(now06.x - card06.x - (now.x - card.x))).toBeLessThan(1);
 	expect(Math.abs(last06.width - now.width)).toBeLessThan(1);
 	// Two designs short of five: their two slots stay empty at the right.
 	expect(card06.x + card06.width - (last06.x + last06.width)).toBeGreaterThan(2 * now.width);
 	const film08 = rows.filter({ hasText: 'Film 08' });
-	await expect(film08.getByTestId('queue-design')).toHaveCount(1);
-	await expect(film08.getByTestId('queue-design')).toContainText('No image');
+	await expect(film08.getByTestId('queue-design')).toHaveCount(0);
+	await expect(film08.getByTestId('queue-nothing')).toHaveText('No ranked posters');
+	await expect(
+		film08.getByRole('paragraph').filter({ hasText: 'No ranked posters' })
+	).toBeVisible();
+	await expect(film08.getByTestId('queue-meta')).toHaveText(/^Run 17 · [^·]+$/);
 
 	// A wider card has room for seven slots: the sixth design shows, every poster the same
 	// size, still in one row inside the card.
@@ -183,9 +197,9 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 	await page.setViewportSize({ width: 1280, height: 720 });
 
 	for (const part of [
-		film05.getByAltText('The poster in the folder now'),
-		film05.getByAltText('The run’s top pick'),
-		film05.getByAltText('The design ranked 3'),
+		current.locator('img'),
+		designs.nth(0).locator('img'),
+		designs.nth(2).locator('img'),
 		heading.getByRole('link'),
 		button
 	]) {
@@ -210,23 +224,27 @@ test('the gallery shows each run’s top pick alone, opens its review, and is re
 	const tiles = page.getByTestId('review-tile');
 	await expect(tiles).toHaveCount(4);
 	await expect(tiles.first()).toContainText('Film 06');
-	await expect(tiles.first()).toContainText('Written by policy');
+	await expect(tiles.first()).toContainText('Deployed by policy');
+	await expect(tiles.first().locator('.mark.policy')).not.toHaveAttribute('title');
 	const film05 = tiles.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
 	await expect(film05.locator('img')).toHaveCount(1);
 	await expect(film05.locator('img')).toHaveAttribute('src', '/api/runs/12/candidates/1201/image');
-	await expect(tiles.filter({ hasText: 'Film 08' })).toContainText('No image');
+	await expect(tiles.filter({ hasText: 'Film 08' })).toContainText('No ranked posters');
+	// Read out by its title first, then its counts.
+	await expect(film05.getByRole('link')).toHaveAccessibleName(
+		/^Film 05\s*1955\s*Designs: 6\s*Posters: 9/
+	);
 
-	// No dot on the poster here. Under it, above the title: how many groups (designs) the
-	// run's ranked posters make, and how many posters, in two different quiet colours.
+	// No dot on the poster here. Under it, above the title: how many designs the run's
+	// ranked posters make, and how many posters, in two different quiet colours.
 	await expect(film05.getByTestId('ranked-count')).toHaveCount(0);
 	const counts = film05.getByTestId('tile-counts');
-	await expect(counts).toHaveText('6 groups · 9 posters');
-	await expect(tiles.filter({ hasText: 'Film 08' }).getByTestId('tile-counts')).toHaveText(
-		'0 groups · 0 posters'
-	);
+	await expect(counts).toHaveText('Designs: 6 · Posters: 9');
+	// A run that ranked nothing says so in its box, not again as counts of none.
+	await expect(tiles.filter({ hasText: 'Film 08' }).getByTestId('tile-counts')).toHaveCount(0);
 	const colour = (cls: string) => counts.locator(cls).evaluate((el) => getComputedStyle(el).color);
-	expect(await colour('.groups')).not.toBe(await colour('.posters'));
+	expect(await colour('.designs')).not.toBe(await colour('.posters'));
 	const line = (await counts.boundingBox())!;
 	const frame = (await film05.locator('img').boundingBox())!;
 	const name = (await film05.getByText('Film 05').boundingBox())!;

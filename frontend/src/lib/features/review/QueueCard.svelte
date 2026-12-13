@@ -24,31 +24,27 @@
 		})();
 	});
 
-	type Shown = { key: string; url: string | null; alt: string; label: string; extra: boolean };
+	/** The run ranked nothing: no top pick to show, and its row says so instead. */
+	const nothing = $derived((item.ranked ?? 0) === 0);
+
+	type Shown = { key: string; url: string | null; label: string; extra: boolean };
 	const shown = $derived<Shown[]>(
-		designs?.length
-			? designs.map((design, i) => ({
-					key: `c${design.id}`,
-					url: design.image_url ?? null,
-					alt: i === 0 ? 'The run’s top pick' : `The design ranked ${i + 1}`,
-					label: i === 0 ? 'Top pick' : `#${i + 1}`,
-					// The sixth design shows only on a card wide enough for seven posters.
-					extra: i >= 5
-				}))
-			: [
-					{
-						key: 'pick',
-						url: item.pick_image_url ?? null,
-						alt: 'The run’s top pick',
-						label: 'Top pick',
-						extra: false
-					}
-				]
+		nothing
+			? []
+			: designs?.length
+				? designs.map((design, i) => ({
+						key: `c${design.id}`,
+						url: design.image_url ?? null,
+						label: i === 0 ? 'Top pick' : `#${i + 1}`,
+						// The sixth design shows only on a card wide enough for seven posters.
+						extra: i >= 5
+					}))
+				: [{ key: 'pick', url: item.pick_image_url ?? null, label: 'Top pick', extra: false }]
 	);
 </script>
 
 <!-- One run in the list: its facts and the Review button on top, then a row of small posters:
-     the one in the folder now (Current), and the run's best designs in rank order, from the
+     the one in the folder now (Deployed), and the run's best designs in rank order, from the
      left. -->
 <li class="card" data-testid="review-row">
 	<div class="head">
@@ -56,8 +52,10 @@
 			<h2 class="title">
 				<a {href}>{item.title} <span class="year">{item.year ?? ''}</span></a>
 			</h2>
-			<p class="meta">
-				Run {item.run_id} · {item.ranked ?? 0} ranked · {formatWhen(item.finished_at)}
+			<p class="meta" data-testid="queue-meta">
+				Run {item.run_id} · {formatWhen(item.finished_at)}{nothing
+					? ''
+					: ` · Designs: ${item.designs} · Posters: ${item.ranked}`}
 			</p>
 			{#if item.blind || item.policy_deployed}
 				<p class="marks">
@@ -70,45 +68,42 @@
 		</div>
 		<a class="go" {href}>Review</a>
 	</div>
-	<!-- The posters open the review too. Keyboard users reach it through the title and the
-	     button, so the pictures are not a third stop. -->
-	<a class="pictures" {href} tabindex="-1" aria-label="Review {item.title}">
-		<figure class="now" data-testid="queue-current">
-			{#if item.poster}
-				<img
-					src={thumbnailUrl(item.poster, 160)}
-					srcset="{thumbnailUrl(item.poster, 160)} 160w, {thumbnailUrl(item.poster, 320)} 320w"
-					sizes="96px"
-					alt="The poster in the folder now"
-					width="160"
-					height="240"
-					loading="lazy"
-					decoding="async"
-				/>
-			{:else}
-				<div class="none">No poster</div>
-			{/if}
-			<figcaption class="current">Current</figcaption>
-		</figure>
-		<span class="rule" aria-hidden="true"></span>
-		{#each shown as design (design.key)}
-			<figure class:extra={design.extra} data-testid="queue-design">
-				{#if design.url}
+	<!-- The posters open the review too. Keyboard and screen-reader users reach it through the
+	     title and the button, so the pictures are neither a third stop nor a third link read
+	     out; their link takes no box, so the posters lay out in the row itself. -->
+	<div class="pictures">
+		<a class="open" {href} tabindex="-1" aria-hidden="true">
+			<figure class="now" data-testid="queue-current">
+				{#if item.poster}
 					<img
-						src={design.url}
-						alt={design.alt}
-						width="500"
-						height="750"
+						src={thumbnailUrl(item.poster, 160)}
+						srcset="{thumbnailUrl(item.poster, 160)} 160w, {thumbnailUrl(item.poster, 320)} 320w"
+						sizes="96px"
+						alt=""
+						width="160"
+						height="240"
 						loading="lazy"
 						decoding="async"
 					/>
 				{:else}
-					<div class="none">No image</div>
+					<div class="none">None</div>
 				{/if}
-				<figcaption class:pick={design.label === 'Top pick'}>{design.label}</figcaption>
+				<figcaption class="current">Deployed</figcaption>
 			</figure>
-		{/each}
-	</a>
+			<span class="rule" aria-hidden="true"></span>
+			{#each shown as design (design.key)}
+				<figure class:extra={design.extra} data-testid="queue-design">
+					{#if design.url}
+						<img src={design.url} alt="" width="500" height="750" loading="lazy" decoding="async" />
+					{:else}
+						<div class="none">File not downloaded</div>
+					{/if}
+					<figcaption class:pick={design.label === 'Top pick'}>{design.label}</figcaption>
+				</figure>
+			{/each}
+		</a>
+		{#if nothing}<p class="nothing" data-testid="queue-nothing">No ranked posters</p>{/if}
+	</div>
 </li>
 
 <style>
@@ -199,6 +194,15 @@
 		gap: var(--gap);
 		align-self: start;
 	}
+	.open {
+		display: contents;
+	}
+	.nothing {
+		margin: 0;
+		align-self: center;
+		font-size: 12px;
+		color: var(--muted);
+	}
 	figure {
 		--slots: 6;
 		flex: 0 0 min(96px, calc((100% - var(--slots) * var(--gap) - var(--rule)) / var(--slots)));
@@ -235,8 +239,8 @@
 		border: 1px solid var(--line);
 		background: var(--panel2);
 	}
-	.pictures:hover img,
-	.pictures:hover .none {
+	.open:hover img,
+	.open:hover .none {
 		border-color: var(--faint);
 	}
 	.none {
