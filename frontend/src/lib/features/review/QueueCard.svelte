@@ -24,6 +24,9 @@
 		})();
 	});
 
+	/** Between the facts; the spaces are where a narrow card may break the line. */
+	const SEP = ' · ';
+
 	/** The run ranked nothing: no top pick to show, and its row says so instead. */
 	const nothing = $derived((item.ranked ?? 0) === 0);
 
@@ -52,10 +55,13 @@
 			<h2 class="title">
 				<a {href}>{item.title} <span class="year">{item.year ?? ''}</span></a>
 			</h2>
+			<!-- Each Label: value stays on one line when the facts wrap on a narrow card. -->
 			<p class="meta" data-testid="queue-meta">
-				Run {item.run_id} · {formatWhen(item.finished_at)}{nothing
-					? ''
-					: ` · Designs: ${item.designs} · Posters: ${item.ranked}`}
+				<span class="pair">Run {item.run_id}</span>{SEP}<span class="pair"
+					>{formatWhen(item.finished_at)}</span
+				>{#if !nothing}{SEP}<span class="pair">Designs: {item.designs}</span>{SEP}<span class="pair"
+						>Posters: {item.ranked}</span
+					>{/if}
 			</p>
 			{#if item.blind || item.policy_deployed}
 				<p class="marks">
@@ -148,6 +154,9 @@
 		margin: 4px 0 0;
 		font-size: 12px;
 		color: var(--muted);
+	}
+	.pair {
+		white-space: nowrap;
 	}
 	.marks {
 		display: flex;
