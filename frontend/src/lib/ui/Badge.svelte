@@ -61,16 +61,17 @@
 		color: var(--info);
 		border-color: color-mix(in srgb, var(--info) 50%, transparent);
 	}
-	/* A colour token of its own: a dot in that colour, the words in the text colour, so a
-	   light shade still reads. */
+	/* A colour token of its own: a border, a faint wash, and a dot in that colour, the words
+	   in the text colour, so any shade reads in either theme. */
 	.token {
 		color: var(--text);
-		border-color: color-mix(in srgb, var(--badge) 55%, transparent);
+		border-color: color-mix(in srgb, var(--badge) 75%, transparent);
+		background: color-mix(in srgb, var(--badge) 16%, transparent);
 	}
 	.token::before {
 		content: '';
-		width: 7px;
-		height: 7px;
+		width: 8px;
+		height: 8px;
 		border-radius: 2px;
 		background: var(--badge);
 	}

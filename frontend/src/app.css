@@ -76,13 +76,17 @@
 	--map-seq-3: #27b47a;
 	--map-seq-4: #a3c43a;
 	--map-seq-5: #f6d24a;
-	--land-top: #46d18a;
-	--land-top3: #36a46f;
-	--land-top5: #2b7d5a;
-	--land-lower: #8a93a8;
-	--land-gated: #fbbf24;
+	/* Where a poster landed: one hue each (top pick purple, cards 2–3 green, 4–5 blue, lower
+	   yellow, removed by a gate red, not on TMDB grey, failed orange), told apart by lightness
+	   as well as hue so red and green, and purple and blue, stay apart for most colour-blind
+	   readers. */
+	--land-top: #a679f5;
+	--land-top3: #4fd98f;
+	--land-top5: #6cd0fb;
+	--land-lower: #f0dc50;
+	--land-gated: #ef4a55;
 	--land-none: #676d7d;
-	--land-failed: #f87171;
+	--land-failed: #f78c2c;
 	/* The reader's boxes drawn over a poster on the review page: what it took for the title,
 	   and other text. Each is drawn over a dark halo, so it shows on any picture. */
 	--ocr-title: #39d5c4;
@@ -157,13 +161,13 @@
 	--map-seq-3: #118a77;
 	--map-seq-4: #2a63b8;
 	--map-seq-5: #4a2a9a;
-	--land-top: #0f6b38;
-	--land-top3: #1d8a4d;
-	--land-top5: #3f9f6c;
-	--land-lower: #7d8494;
-	--land-gated: #a16c00;
+	--land-top: #8434d6;
+	--land-top3: #1f9d57;
+	--land-top5: #1287c9;
+	--land-lower: #8f7c00;
+	--land-gated: #b8243a;
 	--land-none: #8d93a0;
-	--land-failed: #d4453f;
+	--land-failed: #d96a0c;
 	--ocr-title: #0e9384;
 	--ocr-other: #e11d48;
 	--ocr-uncounted: var(--muted);
