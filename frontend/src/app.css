@@ -76,17 +76,16 @@
 	--map-seq-3: #27b47a;
 	--map-seq-4: #a3c43a;
 	--map-seq-5: #f6d24a;
-	/* Where a poster landed: one hue each (top pick purple, cards 2–3 green, 4–5 blue, lower
-	   yellow, removed by a gate red, not on TMDB grey, failed orange), told apart by lightness
-	   as well as hue so red and green, and purple and blue, stay apart for most colour-blind
-	   readers. */
-	--land-top: #a679f5;
-	--land-top3: #4fd98f;
-	--land-top5: #6cd0fb;
-	--land-lower: #f0dc50;
-	--land-gated: #ef4a55;
+	/* Where a poster landed: one hue each, in the app's own shades (top pick --purple, cards
+	   2–3 --good, 4–5 --info, lower --warn, removed by a gate --bad, not on TMDB grey, failed
+	   --low). Written out as values because the taste map reads them for its canvas. */
+	--land-top: #b794f6;
+	--land-top3: #46d18a;
+	--land-top5: #5ca8fb;
+	--land-lower: #fbbf24;
+	--land-gated: #f87171;
 	--land-none: #676d7d;
-	--land-failed: #f78c2c;
+	--land-failed: #fb923c;
 	/* The reader's boxes drawn over a poster on the review page: what it took for the title,
 	   and other text. Each is drawn over a dark halo, so it shows on any picture. */
 	--ocr-title: #39d5c4;
@@ -161,13 +160,13 @@
 	--map-seq-3: #118a77;
 	--map-seq-4: #2a63b8;
 	--map-seq-5: #4a2a9a;
-	--land-top: #8434d6;
+	--land-top: #7c52e0;
 	--land-top3: #1f9d57;
-	--land-top5: #1287c9;
-	--land-lower: #8f7c00;
-	--land-gated: #b8243a;
+	--land-top5: #2a6fd4;
+	--land-lower: #b9810c;
+	--land-gated: #d4453f;
 	--land-none: #8d93a0;
-	--land-failed: #d96a0c;
+	--land-failed: #d2731a;
 	--ocr-title: #0e9384;
 	--ocr-other: #e11d48;
 	--ocr-uncounted: var(--muted);
