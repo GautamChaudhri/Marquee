@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Candidate } from '#lib/api/types.ts';
-import { blindLabel, deploymentSummary, rankedCandidates, restoreTarget, runSummary } from './runs';
+import {
+	blindLabel,
+	deploymentSummary,
+	rankedCandidates,
+	restoreMessage,
+	restoreTarget,
+	runSummary
+} from './runs';
 
 function candidate(id: number, rank: number | null): Candidate {
 	return {
@@ -41,9 +48,9 @@ describe('runs', () => {
 			error: null,
 			engine_status: 'completed'
 		};
-		expect(runSummary(done)).toBe('12 ranked of 40 considered');
+		expect(runSummary(done)).toBe('Ranked: 12 of 40');
 		expect(runSummary({ ...done, engine_status: 'flagged_manual', ranked_count: 0 })).toBe(
-			'No candidate passed every gate (40 considered)'
+			'Ranked: 0 of 40'
 		);
 		expect(runSummary({ ...done, state: 'failed', error: 'TMDB answered 500' })).toBe(
 			'Failed · TMDB answered 500'
@@ -64,12 +71,12 @@ describe('runs', () => {
 			source_file: 'x.jpg',
 			restores_deployment_id: null
 		};
-		expect(deploymentSummary(deploy)).toBe('Deployed x.jpg');
+		expect(deploymentSummary(deploy)).toBe('Deployed: x.jpg');
 		expect(deploymentSummary({ ...deploy, initiated_by: 'policy' })).toBe(
-			'Deployed x.jpg (by the deploy policy)'
+			'Deployed: x.jpg · Deploy policy'
 		);
 		expect(deploymentSummary({ ...deploy, action: 'restore', restores_deployment_id: 4 })).toBe(
-			'Put back the poster from before deployment 4'
+			'Restored: poster from before deployment 4'
 		);
 		expect(
 			deploymentSummary({
@@ -78,13 +85,15 @@ describe('runs', () => {
 				new_sha256: null,
 				restores_deployment_id: 4
 			})
-		).toBe('Removed the poster, as before deployment 4');
-		expect(restoreTarget(deploy)).toBe('your own poster');
-		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe(
-			'a poster Marquee wrote earlier'
+		).toBe('Removed: poster, as before deployment 4');
+		expect(restoreTarget(deploy)).toBe('Owner’s poster');
+		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe('Marquee’s poster');
+		expect(restoreTarget({ previous_sha256: null, previous_origin: null })).toBe('None');
+		expect(restoreMessage({ ...deploy, id: 2 })).toBe(
+			'Restores: Owner’s poster (before deployment 2). Current poster: backed up first.'
 		);
-		expect(restoreTarget({ previous_sha256: null, previous_origin: null })).toBe(
-			'no poster (the folder had none)'
+		expect(restoreMessage({ id: 2, previous_sha256: null, previous_origin: null })).toBe(
+			'Removes the poster (as before deployment 2). Current poster: backed up first.'
 		);
 	});
 });

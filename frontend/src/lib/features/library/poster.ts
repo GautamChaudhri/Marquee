@@ -12,19 +12,20 @@ export function thumbnailUrl(
 	return `${poster.url}?${params}`;
 }
 
-/** Who chose the poster, as the page says it. A poster Marquee wrote is the owner's choice
- *  when the newest write was theirs (a poster picked in a review, or put back), and Marquee's
- *  pick when the deploy policy wrote it; without the newest write's `initiated_by` the page
- *  only says that Marquee wrote it. */
+/** Where the poster came from, as the page says it. A poster Marquee wrote was chosen by the
+ *  owner when the newest write was theirs (a poster picked in a review, or put back), and by
+ *  the deploy policy when the policy wrote it; without the newest write's `initiated_by` the
+ *  page only names Marquee. With no poster there is no caption (`null`): the empty frame
+ *  already says so. */
 export function originLabel(
 	origin: Poster['origin'] | null | undefined,
 	chosenBy?: Deployment['initiated_by'] | null
-): string {
+): string | null {
 	if (origin === 'marquee') {
-		if (chosenBy === 'owner') return 'Your choice';
-		if (chosenBy === 'policy') return 'Marquee’s pick';
-		return 'Written by Marquee';
+		if (chosenBy === 'owner') return 'Source: Marquee · Chosen by owner';
+		if (chosenBy === 'policy') return 'Source: Marquee · Deploy policy';
+		return 'Source: Marquee';
 	}
-	if (origin === 'library') return 'Your poster';
-	return 'No poster';
+	if (origin === 'library') return 'Source: Owner';
+	return null;
 }

@@ -7,7 +7,7 @@
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
-	import { blindLabel, restoreTarget, runSummary } from '#lib/features/runs/runs.ts';
+	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -24,6 +24,9 @@
 	let history = $state<Deployment[] | null>(null);
 	let historyError = $state<string | null>(null);
 	let posterBroken = $state(false);
+	const origin = $derived(
+		movie ? originLabel(movie.poster_origin, history?.[0]?.initiated_by) : null
+	);
 
 	async function loadMovie(id: number) {
 		movieError = null;
@@ -32,7 +35,7 @@
 		);
 		if (id !== movieId) return;
 		if (!result.ok) {
-			movieError = result.status === 404 ? 'There is no such movie.' : result.message;
+			movieError = result.status === 404 ? 'Movie not found.' : result.message;
 			return;
 		}
 		movie = result.data;
@@ -71,7 +74,7 @@
 		run = null;
 		history = null;
 		if (!Number.isInteger(id) || id < 1) {
-			movieError = 'There is no such movie.';
+			movieError = 'Movie not found.';
 			return;
 		}
 		void loadMovie(id);
@@ -96,7 +99,6 @@
 			return;
 		}
 		runJob = result.data;
-		if (result.status === 200) runNote = `A run of this movie is already ${result.data.state}.`;
 		stopRun();
 		stopRun = followJob(
 			result.data.id,
@@ -104,7 +106,7 @@
 				runJob = job;
 				if (!isFinal(job.state)) return;
 				runBusy = false;
-				toast(`Run job ${job.id}: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
+				toast(`Run: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				void loadMovie(movieId);
 			},
 			(message) => (runNote = message)
@@ -141,10 +143,7 @@
 				restoreJob = job;
 				if (!isFinal(job.state)) return;
 				restoringId = null;
-				toast(
-					`Restore job ${job.id}: ${describeJob(job)}`,
-					job.state === 'succeeded' ? 'good' : 'bad'
-				);
+				toast(`Restore: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				void loadMovie(movieId);
 				void loadHistory(movieId);
 			},
@@ -171,7 +170,7 @@
 		{/snippet}
 	</Notice>
 {:else if !movie}
-	<Notice tone="loading" message="Loading the movie…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<section class="head">
 		<div class="poster">
@@ -186,9 +185,7 @@
 			{:else}
 				<div class="none">{movie.poster ? 'Poster unavailable' : 'No poster'}</div>
 			{/if}
-			<span class="origin" data-testid="poster-origin"
-				>{originLabel(movie.poster_origin, history?.[0]?.initiated_by)}</span
-			>
+			{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
 		</div>
 		<div class="facts">
 			<h1>{movie.title} <span class="year">{movie.year ?? ''}</span></h1>
@@ -203,20 +200,20 @@
 					<dd>{movie.production_companies.join(', ')}</dd>
 				{/if}
 				<dt>File</dt>
-				<dd>{movie.has_file ? formatBytes(movie.file_size_bytes) : 'Wanted; no file yet'}</dd>
+				<dd>{movie.has_file ? formatBytes(movie.file_size_bytes) : 'None'}</dd>
 				<dt>Added</dt>
 				<dd>{formatWhen(movie.added_at)}</dd>
-				<dt>TMDB</dt>
-				<dd>{movie.tmdb_id ?? '—'}</dd>
-				<dt>IMDb</dt>
-				<dd>{movie.imdb_id ?? '—'}</dd>
+				{#if movie.tmdb_id !== null}<dt>TMDB</dt>
+					<dd>{movie.tmdb_id}</dd>{/if}
+				{#if movie.imdb_id}<dt>IMDb</dt>
+					<dd>{movie.imdb_id}</dd>{/if}
 			</dl>
 			<div class="actions">
 				<Button variant="primary" busy={runBusy} onclick={startRun}>Run</Button>
 				{#if runJob}
 					<span class="job" data-testid="run-job">
-						Job {runJob.id}: {describeJob(runJob)}
-						<a href="/activity?job={runJob.id}">Activity</a>
+						Run: job {runJob.id} · {describeJob(runJob)}
+						<a href="/activity?job={runJob.id}">View in Activity</a>
 					</span>
 				{/if}
 			</div>
@@ -227,31 +224,30 @@
 	<section class="block">
 		<h2>Latest run</h2>
 		{#if runError}
-			<Notice tone="bad" message="The run could not be loaded. {runError}">
+			<Notice tone="bad" message="Failed to load: {runError}">
 				{#snippet action()}
 					<Button onclick={() => loadRun(movie?.latest_run_id ?? null)}>Try again</Button>
 				{/snippet}
 			</Notice>
 		{:else if movie.latest_run_id === null}
-			<Notice message="This movie has never been run." />
+			<Notice message="No runs." />
 		{:else if !run || runLoading}
-			<Notice tone="loading" message="Loading the run…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else}
 			<p class="run-meta" data-testid="run-meta">
-				Run {run.id} · {formatWhen(run.started_at)} · took {formatDuration(
+				Run {run.id} · {formatWhen(run.started_at)} · Run time: {formatDuration(
 					run.started_at,
 					run.finished_at
 				)}
-				· {runSummary(run)} · {blindLabel(run.blind)} · {run.reviewed ? 'Reviewed' : 'Not reviewed'}
+				· {runSummary(run)}{run.state === 'completed'
+					? ` · ${run.reviewed ? 'Reviewed' : 'Awaiting review'}`
+					: ''}
 				{#if run.state === 'completed'}
-					<a class="review" href="/review/{run.id}" data-testid="review-this-run">Review this run</a
-					>
+					<a class="review" href="/review/{run.id}" data-testid="review-this-run">Open in Review</a>
 				{/if}
 			</p>
 			{#if run.candidates.some((c) => c.rank !== null)}
-				<CandidateGrid candidates={run.candidates} />
-			{:else}
-				<Notice message="No candidate was ranked in this run." />
+				<CandidateGrid candidates={run.candidates} scoreTip="Score" stackTip="Design" />
 			{/if}
 		{/if}
 	</section>
@@ -259,19 +255,19 @@
 	<section class="block">
 		<h2>Poster history</h2>
 		{#if historyError}
-			<Notice tone="bad" message="The poster history could not be loaded. {historyError}">
+			<Notice tone="bad" message="Failed to load: {historyError}">
 				{#snippet action()}
 					<Button onclick={() => loadHistory(movieId)}>Try again</Button>
 				{/snippet}
 			</Notice>
 		{:else if history === null}
-			<Notice tone="loading" message="Loading the poster history…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else if history.length === 0}
-			<Notice message="Marquee has never written a poster for this movie." />
+			<Notice message="No deployments." />
 		{:else}
 			{#if restoreJob}
 				<p class="note" role="status" data-testid="restore-job">
-					Restore job {restoreJob.id}: {describeJob(restoreJob)}
+					Restore: job {restoreJob.id} · {describeJob(restoreJob)}
 				</p>
 			{/if}
 			{#if restoreNote}<p class="note bad" role="alert">{restoreNote}</p>{/if}
@@ -287,11 +283,9 @@
 
 <ConfirmDialog
 	open={confirming !== null}
-	title="Put back what was there before?"
-	message={confirming
-		? `This writes ${restoreTarget(confirming)} into the movie's folder, as it was before deployment ${confirming.id}. What is there now is backed up first, and this can be undone in turn.`
-		: ''}
-	confirmLabel="Put it back"
+	title="Restore previous poster?"
+	message={confirming ? restoreMessage(confirming) : ''}
+	confirmLabel="Restore"
 	onConfirm={() => confirming && restore(confirming)}
 	onCancel={() => (confirming = null)}
 />

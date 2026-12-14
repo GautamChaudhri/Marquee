@@ -22,10 +22,8 @@ export function runSummary(
 	if (run.state === 'cancelled') return 'Cancelled';
 	const ranked = run.ranked_count ?? 0;
 	const considered = run.candidate_count ?? 0;
-	if (run.engine_status === 'flagged_manual') {
-		return `No candidate passed every gate (${considered} considered)`;
-	}
-	return `${ranked} ranked of ${considered} considered`;
+	if (run.engine_status === 'flagged_manual') return `Ranked: 0 of ${considered}`;
+	return `Ranked: ${ranked} of ${considered}`;
 }
 
 /** One line for what a deployment did. */
@@ -44,15 +42,24 @@ export function deploymentSummary(
 	const wrote =
 		d.action === 'restore'
 			? d.new_sha256
-				? `Put back the poster from before deployment ${d.restores_deployment_id}`
-				: `Removed the poster, as before deployment ${d.restores_deployment_id}`
-			: `Deployed ${d.source_file ?? 'a candidate'}`;
-	const by = d.initiated_by === 'policy' ? ' (by the deploy policy)' : '';
+				? `Restored: poster from before deployment ${d.restores_deployment_id}`
+				: `Removed: poster, as before deployment ${d.restores_deployment_id}`
+			: `Deployed: ${d.source_file ?? 'a candidate'}`;
+	const by = d.initiated_by === 'policy' ? ' · Deploy policy' : '';
 	return `${wrote}${by}`;
 }
 
 /** What a restore of this deployment would put back. */
 export function restoreTarget(d: Pick<Deployment, 'previous_sha256' | 'previous_origin'>): string {
-	if (!d.previous_sha256) return 'no poster (the folder had none)';
-	return d.previous_origin === 'marquee' ? 'a poster Marquee wrote earlier' : 'your own poster';
+	if (!d.previous_sha256) return 'None';
+	return d.previous_origin === 'marquee' ? 'Marquee’s poster' : 'Owner’s poster';
+}
+
+/** The restore confirmation's text: what comes back, and that the current poster is kept. */
+export function restoreMessage(
+	d: Pick<Deployment, 'id' | 'previous_sha256' | 'previous_origin'>
+): string {
+	const backup = 'Current poster: backed up first.';
+	if (!d.previous_sha256) return `Removes the poster (as before deployment ${d.id}). ${backup}`;
+	return `Restores: ${restoreTarget(d)} (before deployment ${d.id}). ${backup}`;
 }

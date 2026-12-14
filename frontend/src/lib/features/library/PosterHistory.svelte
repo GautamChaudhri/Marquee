@@ -4,7 +4,7 @@
 	import { formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 
-	/** A movie's deployments, newest first, each with the button that puts back what was
+	/** A movie's deployments, newest first, each with the button that restores what was
 	 *  there before it. */
 	let {
 		deployments,
@@ -25,8 +25,9 @@
 			<div class="what">
 				<span class="summary">{deploymentSummary(deployment)}</span>
 				<span class="meta">
-					Deployment {deployment.id} · {formatWhen(deployment.created_at)} · before it:
-					{restoreTarget(deployment)}
+					Deployment {deployment.id} · {formatWhen(deployment.created_at)} · Previous: {restoreTarget(
+						deployment
+					)}
 				</span>
 			</div>
 			<Button
@@ -35,7 +36,7 @@
 				disabled={disabled && busyId !== deployment.id}
 				onclick={() => onRestore(deployment)}
 			>
-				Put back what was there before
+				Restore previous
 			</Button>
 		</li>
 	{/each}

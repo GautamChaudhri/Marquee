@@ -85,7 +85,20 @@ test('a movie page shows its poster, facts, latest run, and history', async ({ p
 	await expect(page.getByRole('heading', { name: /Heat/ })).toBeVisible();
 	await expect(page.getByText('A Los Angeles crime saga.')).toBeVisible();
 	await expect(page.getByAltText('Poster of Heat')).toHaveAttribute('src', /width=640/);
-	await expect(page.getByTestId('run-meta')).toContainText('4 ranked of 5 considered');
+	const meta = page.getByTestId('run-meta');
+	await expect(meta).toContainText('Ranked: 4 of 5');
+	await expect(meta).toContainText(/Run time: /);
+	await expect(meta).toContainText(/Ranked: 4 of 5 · (Reviewed|Awaiting review)/);
+	await expect(meta).not.toContainText(/blind/i);
+	await expect(meta.getByRole('link', { name: 'Open in Review' })).toBeVisible();
+	await expect(page.getByTestId('candidates').locator('img').first()).toHaveAttribute(
+		'alt',
+		'Poster ranked 1'
+	);
+	await expect(page.getByTestId('candidates').locator('.score').first()).toHaveAttribute(
+		'title',
+		'Score'
+	);
 	const candidates = page.getByTestId('candidates').locator('li');
 	await expect(candidates).toHaveCount(4);
 	await expect(candidates.first()).toContainText('#1');
@@ -97,15 +110,22 @@ test('a movie page shows its poster, facts, latest run, and history', async ({ p
 
 test('Run follows its job, and a refusal shows its reason', async ({ page }) => {
 	await page.goto('/movies/2');
-	await expect(page.getByText('This movie has never been run.')).toBeVisible();
+	await expect(page.getByText('No runs.', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(page.getByTestId('run-job')).toContainText(/Run: job \d+ · /);
 	await expect(page.getByTestId('run-job')).toContainText('Done', { timeout: 10_000 });
+	await expect(page.getByText('Run: Done')).toBeVisible();
+	await expect(
+		page.getByTestId('run-job').getByRole('link', { name: 'View in Activity' })
+	).toBeVisible();
 	await expect(page.getByTestId('candidates').locator('li')).toHaveCount(4);
 
-	// A run of this movie is already queued: that job is shown, not a second one.
+	// A run of this movie is already queued: that job is shown, not a second one, and its
+	// line says the state once; no note repeats it.
 	await page.goto('/movies/3');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
-	await expect(page.getByTestId('run-note')).toHaveText('A run of this movie is already queued.');
+	await expect(page.getByTestId('run-job')).toContainText(/Run: job \d+ · Queued/);
+	await expect(page.getByTestId('run-note')).toHaveCount(0);
 
 	await page.goto('/movies/4');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
@@ -113,41 +133,47 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 		'Movie 4 (Moon) has no TMDB details yet; sync it first.'
 	);
 	await expect(page.getByText('No poster').first()).toBeVisible();
+	// No poster: the frame says it, and no caption repeats it.
+	await expect(page.getByTestId('poster-origin')).toHaveCount(0);
 });
 
 test('a restore asks first, then follows its job', async ({ page }) => {
 	await page.goto('/movies/1');
-	const buttons = page.getByRole('button', { name: 'Put back what was there before' });
+	await expect(page.getByTestId('poster-history')).toContainText(/Previous: Owner’s poster/);
+	const buttons = page.getByRole('button', { name: 'Restore previous' });
 	await buttons.last().click();
-	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('your own poster');
+	const dialog = page.getByRole('dialog', { name: 'Restore previous poster?' });
+	await expect(dialog).toContainText(/Restores: Owner’s poster \(before deployment \d+\)\./);
+	await expect(dialog).toContainText('Current poster: backed up first.');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toHaveCount(0);
 
 	await buttons.last().click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Put it back' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
+	await expect(page.getByTestId('restore-job')).toContainText(/Restore: job \d+ · /);
 	await expect(page.getByTestId('restore-job')).toContainText('Done', { timeout: 10_000 });
+	await expect(page.getByText('Restore: Done')).toBeVisible();
 });
 
 test('the caption says who chose the poster', async ({ page }) => {
 	// Heat's poster is the owner's own file; Alien's the deploy policy wrote.
 	await page.goto('/movies/1');
-	await expect(page.getByTestId('poster-origin')).toHaveText('Your poster');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Owner');
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
-	await expect(page.getByTestId('poster-origin')).toHaveText('Marquee’s pick');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Deploy policy');
 
 	// The same poster, written because the owner chose it, reads as theirs.
 	await resetBackend({ deployedBy: 'owner' });
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
-	await expect(page.getByTestId('poster-origin')).toHaveText('Your choice');
-	await expect(page.locator('main')).not.toContainText('Marquee’s pick');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Chosen by owner');
+	await expect(page.locator('main')).not.toContainText('Deploy policy');
 });
 
 test('an unknown movie says so in words', async ({ page }) => {
 	await page.goto('/movies/999');
-	await expect(page.getByRole('alert')).toContainText('There is no such movie.');
+	await expect(page.getByRole('alert')).toContainText('Movie not found.');
 	await expect(page.locator('body')).not.toContainText('{');
 });
 

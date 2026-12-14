@@ -8,8 +8,16 @@
 	 *  review page previews it). */
 	let {
 		candidates,
-		onSelect
-	}: { candidates: Candidate[]; onSelect?: (candidateId: number) => void } = $props();
+		onSelect,
+		scoreTip = 'Final score',
+		stackTip = 'Design stack'
+	}: {
+		candidates: Candidate[];
+		onSelect?: (candidateId: number) => void;
+		/** The score's and the design label's tooltips; the movie page names them shorter. */
+		scoreTip?: string;
+		stackTip?: string;
+	} = $props();
 	const ranked = $derived(rankedCandidates(candidates));
 </script>
 
@@ -31,7 +39,7 @@
 						{/if}
 					</button>
 				{:else if candidate.image_url}
-					<img src={candidate.image_url} alt="Candidate ranked {candidate.rank}" loading="lazy" />
+					<img src={candidate.image_url} alt="Poster ranked {candidate.rank}" loading="lazy" />
 				{:else}
 					<div class="none">No image</div>
 				{/if}
@@ -39,8 +47,8 @@
 			</div>
 			<div class="facts">
 				<span class="rank">#{candidate.rank}</span>
-				<span class="score" title="Final score">{formatScore(candidate.final_score)}</span>
-				{#if candidate.stack}<span class="stack" title="Design stack">{candidate.stack}</span>{/if}
+				<span class="score" title={scoreTip}>{formatScore(candidate.final_score)}</span>
+				{#if candidate.stack}<span class="stack" title={stackTip}>{candidate.stack}</span>{/if}
 			</div>
 		</li>
 	{/each}

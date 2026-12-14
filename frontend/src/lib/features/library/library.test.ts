@@ -71,12 +71,13 @@ describe('poster addresses', () => {
 	});
 
 	it('say whose poster it is', () => {
-		expect(originLabel('library')).toBe('Your poster');
-		expect(originLabel('marquee', 'policy')).toBe('Marquee’s pick');
-		expect(originLabel('marquee', 'owner')).toBe('Your choice');
-		expect(originLabel('marquee')).toBe('Written by Marquee');
-		expect(originLabel('marquee', null)).toBe('Written by Marquee');
-		expect(originLabel('library', 'owner')).toBe('Your poster');
-		expect(originLabel(null)).toBe('No poster');
+		expect(originLabel('library')).toBe('Source: Owner');
+		expect(originLabel('marquee', 'policy')).toBe('Source: Marquee · Deploy policy');
+		expect(originLabel('marquee', 'owner')).toBe('Source: Marquee · Chosen by owner');
+		expect(originLabel('marquee')).toBe('Source: Marquee');
+		expect(originLabel('marquee', null)).toBe('Source: Marquee');
+		expect(originLabel('library', 'owner')).toBe('Source: Owner');
+		// No poster, no caption: the empty frame says it.
+		expect(originLabel(null)).toBeNull();
 	});
 });
