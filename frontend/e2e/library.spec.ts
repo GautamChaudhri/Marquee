@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { receivedBodies, resetBackend, signIn } from './helpers';
+import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await resetBackend();
@@ -9,7 +9,19 @@ test.beforeEach(async ({ page }) => {
 test('the Library renders the grid, loads more, and filters', async ({ page }) => {
 	const tiles = page.getByTestId('movie-tile');
 	await expect(tiles).toHaveCount(48);
-	await expect(page.getByText('60 movies')).toBeVisible();
+	await expect(page.getByText('Movies: 60', { exact: true })).toBeVisible();
+	await expect(page.getByLabel('Poster').locator('option')).toHaveText([
+		'Any',
+		'Present',
+		'Missing'
+	]);
+	await expect(page.getByLabel('Source').locator('option')).toHaveText(['Any', 'Owner', 'Marquee']);
+	await expect(page.getByLabel('Runs').locator('option')).toHaveText([
+		'Any',
+		'Has run',
+		'Never run'
+	]);
+	await expect(page.getByRole('button', { name: 'Load more', exact: true })).toBeVisible();
 	const first = tiles.first();
 	await expect(first).toContainText('Alien');
 	await expect(first).toContainText('1979');
@@ -18,6 +30,10 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 		/\/api\/movies\/2\/poster\?width=320&v=[0-9a-f]{12}$/
 	);
 	await expect(first.getByText('Marquee', { exact: true })).toBeVisible();
+	await expect(first.getByText('Marquee', { exact: true })).toHaveAttribute(
+		'title',
+		'Poster source: Marquee'
+	);
 
 	// Moon sorts last, past the first page.
 	await page.getByRole('button', { name: /Load more/ }).click();
@@ -31,10 +47,10 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await page.getByLabel('Search titles').fill('');
 	await expect(tiles).toHaveCount(48);
 
-	await page.getByLabel('Whose').selectOption('marquee');
+	await page.getByLabel('Source').selectOption('marquee');
 	await expect(tiles).toHaveCount(1);
-	await expect(page.getByText('1 movie match')).toBeVisible();
-	await page.getByLabel('Whose').selectOption('any');
+	await expect(page.getByText('Movies: 1', { exact: true })).toBeVisible();
+	await page.getByLabel('Source').selectOption('any');
 
 	await page.getByLabel('Poster').selectOption('no');
 	await expect(tiles).toHaveCount(1);
@@ -46,7 +62,7 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await expect(tiles.first()).toContainText('Heat');
 
 	await page.getByLabel('Search titles').fill('nothing like this');
-	await expect(page.getByText('No movie matches.')).toBeVisible();
+	await expect(page.getByText('No matches.')).toBeVisible();
 	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(tiles).toHaveCount(48);
 });
@@ -54,9 +70,12 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 test('Sync now says what happened and links to Activity', async ({ page }) => {
 	await page.getByRole('button', { name: 'Sync now' }).click();
 	const note = page.getByTestId('sync-note');
-	await expect(note).toContainText(/Sync queued as job \d+\./);
+	await expect(note).toContainText(/Sync: job \d+ · /);
 	await expect(note).toContainText('Done', { timeout: 10_000 });
-	await note.getByRole('link', { name: 'Follow it in Activity' }).click();
+	// The state is said once, and the toast says it the same way.
+	await expect(note).toHaveText(/^Sync: job \d+ · Done\s*View in Activity$/);
+	await expect(page.getByText('Sync: Done')).toBeVisible();
+	await note.getByRole('link', { name: 'View in Activity' }).click();
 	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
 	await expect(page.getByTestId('job-detail')).toContainText('Library sync');
 });
@@ -202,4 +221,15 @@ test('Run missing is disabled with nothing to run', async ({ page }) => {
 	await expect(button).toBeDisabled();
 	await expect(button).toHaveText('Run missing');
 	await expect(button.getByText(/\d/)).toHaveCount(0);
+});
+
+test('a library that fails to load says so, and tries again', async ({ page }) => {
+	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
+	await failNext('/api/movies', 500, 'GET');
+	await page.reload();
+	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await failed.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
+	await expect(failed).toHaveCount(0);
 });

@@ -25,7 +25,7 @@
 			</div>
 		{/if}
 		{#if movie.poster_origin === 'marquee'}
-			<span class="mark" title="A poster Marquee wrote">Marquee</span>
+			<span class="mark" title="Poster source: Marquee">Marquee</span>
 		{/if}
 		{#if movie.awaiting_review}
 			<StatusDot label="Awaiting review" testid="review-dot" />

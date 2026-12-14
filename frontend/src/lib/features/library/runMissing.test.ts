@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RUN_MISSING_SCOPE, runsNote, runsQueuedMessage } from './runMissing.ts';
+import { RUN_MISSING_SCOPE, runsNote, runsQueuedMessage, syncLine } from './runMissing.ts';
 
 const job = {
 	id: 42,
@@ -23,5 +23,10 @@ describe('Run missing', () => {
 	it('names the batch job and its state', () => {
 		expect(runsNote(job)).toBe('Runs: job 42 · Queued');
 		expect(runsNote({ ...job, state: 'succeeded', result: {} })).toBe('Runs: job 42 · Done');
+	});
+
+	it('words the sync note the same way', () => {
+		expect(syncLine(job)).toBe('Sync: job 42 · Queued');
+		expect(syncLine({ ...job, state: 'running' })).toMatch(/^Sync: job 42 · /);
 	});
 });

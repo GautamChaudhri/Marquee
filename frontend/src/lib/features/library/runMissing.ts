@@ -18,3 +18,10 @@ export function runsNote(
 ): string {
 	return `Runs: job ${job.id} · ${describeJob(job)}`;
 }
+
+/** The sync note, in the same form as the runs note. */
+export function syncLine(
+	job: Pick<Job, 'id' | 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>
+): string {
+	return `Sync: job ${job.id} · ${describeJob(job)}`;
+}

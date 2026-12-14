@@ -18,7 +18,8 @@
 		RUN_MISSING_SCOPE,
 		RUN_MISSING_TIP,
 		runsNote,
-		runsQueuedMessage
+		runsQueuedMessage,
+		syncLine
 	} from '#lib/features/library/runMissing.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
@@ -117,23 +118,17 @@
 		const result = await call(api.POST('/api/sync'));
 		syncBusy = false;
 		if (!result.ok) {
+			syncJob = null;
 			syncNote = result.message;
 			toast(result.message, 'bad');
 			return;
 		}
 		syncJob = result.data;
-		syncNote =
-			result.status === 202
-				? `Sync queued as job ${result.data.id}.`
-				: `A sync is already ${result.data.state} (job ${result.data.id}).`;
 		stopFollowing();
 		stopFollowing = followJob(result.data.id, (job) => {
 			syncJob = job;
 			if (isFinal(job.state)) {
-				toast(
-					`Sync job ${job.id}: ${describeJob(job)}`,
-					job.state === 'succeeded' ? 'good' : 'bad'
-				);
+				toast(`Sync: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				if (job.state === 'succeeded') {
 					apply({});
 					void readMissing();
@@ -213,20 +208,20 @@
 				onchange={(e) => apply({ poster: e.currentTarget.value as LibraryFilters['poster'] })}
 			>
 				<option value="any">Any</option>
-				<option value="yes">Has a poster</option>
-				<option value="no">No poster</option>
+				<option value="yes">Present</option>
+				<option value="no">Missing</option>
 			</select>
 		</label>
 		<label class="field">
-			Whose
+			Source
 			<select
 				class="control"
 				value={filters.origin}
 				onchange={(e) => apply({ origin: e.currentTarget.value as LibraryFilters['origin'] })}
 			>
-				<option value="any">Anyone’s</option>
-				<option value="library">Yours</option>
-				<option value="marquee">Marquee’s</option>
+				<option value="any">Any</option>
+				<option value="library">Owner</option>
+				<option value="marquee">Marquee</option>
 			</select>
 		</label>
 		<label class="field">
@@ -237,7 +232,7 @@
 				onchange={(e) => apply({ run: e.currentTarget.value as LibraryFilters['run'] })}
 			>
 				<option value="any">Any</option>
-				<option value="yes">Has a run</option>
+				<option value="yes">Has run</option>
 				<option value="no">Never run</option>
 			</select>
 		</label>
@@ -269,12 +264,13 @@
 	</div>
 </div>
 
-{#if syncNote}
+{#if syncJob || syncNote}
 	<p class="sync-note" role="status" data-testid="sync-note">
-		{syncNote}
 		{#if syncJob}
-			<span class="job-state">{describeJob(syncJob)}</span>
-			<a href="/activity?job={syncJob.id}">Follow it in Activity</a>
+			{syncLine(syncJob)}
+			<a href="/activity?job={syncJob.id}">View in Activity</a>
+		{:else}
+			{syncNote}
 		{/if}
 	</p>
 {/if}
@@ -291,24 +287,17 @@
 {/if}
 
 <p class="count" aria-live="polite">
-	{#if total !== null}
-		{total}
-		{total === 1 ? 'movie' : 'movies'}{isFiltered(filters) ? ' match' : ''}
-	{/if}
+	{#if total !== null}Movies: {total}{/if}
 </p>
 
 {#if failure && movies.length === 0}
-	<Notice tone="bad" message="The library could not be loaded. {failure}">
+	<Notice tone="bad" message="Failed to load: {failure}">
 		{#snippet action()}
 			<Button onclick={() => load(1, filters, generation)}>Try again</Button>
 		{/snippet}
 	</Notice>
 {:else if total === 0}
-	<Notice
-		message={isFiltered(filters)
-			? 'No movie matches.'
-			: 'The library is empty. Sync it from Radarr.'}
-	>
+	<Notice message={isFiltered(filters) ? 'No matches.' : 'No movies. Sync from Radarr.'}>
 		{#snippet action()}
 			{#if isFiltered(filters)}<Button onclick={clearFilters}>Clear filters</Button>{/if}
 		{/snippet}
@@ -325,17 +314,15 @@
 		{/if}
 	</div>
 	{#if loading && movies.length === 0}
-		<p class="sr-only" role="status">Loading the library…</p>
+		<p class="sr-only" role="status">Loading…</p>
 	{/if}
 	{#if failure && movies.length > 0}
-		<Notice tone="bad" message="More movies could not be loaded. {failure}">
+		<Notice tone="bad" message="Failed to load more: {failure}">
 			{#snippet action()}<Button onclick={loadMore}>Try again</Button>{/snippet}
 		</Notice>
 	{:else if hasMore}
 		<div class="more" use:moreWhenVisible>
-			<Button onclick={loadMore} busy={loading}>
-				Load more ({total! - movies.length} left)
-			</Button>
+			<Button onclick={loadMore} busy={loading}>Load more</Button>
 		</div>
 	{/if}
 {/if}
@@ -369,9 +356,6 @@
 		gap: 4px 10px;
 		margin: 0 0 10px;
 		font-size: 13px;
-	}
-	.job-state {
-		color: var(--muted);
 	}
 	.sync-note a {
 		color: var(--gold-copy);
