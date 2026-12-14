@@ -40,6 +40,8 @@
 	let view = $state<'2d' | '3d'>('2d');
 	let setting = $state<SettingKey>('genre');
 	let sway = $state(true);
+	/** The system asks for less motion: the sway stays off, whatever is stored. */
+	let lessMotion = $state(false);
 	/** The lit classes by key (null: all lit); the canvas and the legend get indices. */
 	let litKeys = $state<Set<string> | null>(null);
 	let selected = $state<number | null>(null);
@@ -158,6 +160,11 @@
 		saveStored({ view: next, colour: setting, sway });
 	}
 
+	function toggleSway() {
+		sway = !sway;
+		saveStored({ view, colour: setting, sway });
+	}
+
 	/** Select a poster; one the legend hides brings every class back. */
 	function select(id: number | null) {
 		selected = id;
@@ -187,7 +194,14 @@
 		void load();
 		// Read the colours again once the theme's attribute has changed.
 		const stop = theme.subscribe(() => requestAnimationFrame(readTheme));
-		return stop;
+		const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+		const onMotion = () => (lessMotion = motion.matches);
+		onMotion();
+		motion.addEventListener('change', onMotion);
+		return () => {
+			stop();
+			motion.removeEventListener('change', onMotion);
+		};
 	});
 
 	onDestroy(() => stopFollow());
@@ -268,6 +282,20 @@
 				<button type="button" aria-pressed={view === '2d'} onclick={() => setView('2d')}>2D</button>
 				<button type="button" aria-pressed={view === '3d'} onclick={() => setView('3d')}>3D</button>
 			</div>
+			{#if view === '3d'}
+				<!-- The label says On or Off, so it carries no pressed state of its own. -->
+				<button
+					type="button"
+					class="sway"
+					class:on={sway && !lessMotion}
+					disabled={lessMotion}
+					title={lessMotion
+						? 'Off because your system asks for reduced motion'
+						: 'Rocks the 3D view gently while the map is idle'}
+					onclick={toggleSway}
+					data-testid="sway-switch">Sway: {sway && !lessMotion ? 'On' : 'Off'}</button
+				>
+			{/if}
 			<label class="colour">
 				<span>Colour by</span>
 				<select
@@ -483,6 +511,24 @@
 		background: var(--gold-soft);
 		color: var(--gold-copy);
 		font-weight: 600;
+	}
+	.sway {
+		min-height: 32px;
+		padding: 0 16px;
+		border: 1px solid var(--line2);
+		border-radius: var(--radius-pill);
+		background: var(--panel);
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.sway.on {
+		background: var(--gold-soft);
+		color: var(--gold-copy);
+		font-weight: 600;
+	}
+	.sway:disabled {
+		cursor: not-allowed;
+		opacity: 0.6;
 	}
 	.colour {
 		display: inline-flex;

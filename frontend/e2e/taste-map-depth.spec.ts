@@ -121,4 +121,52 @@ test.describe('the taste map in 3D', () => {
 		await expect(page.getByTestId('map-detail')).toContainText(points[best].title);
 		await expect(canvasOf(page)).toHaveAttribute('data-selected', String(points[best].exemplar_id));
 	});
+
+	test('the sway switch shows in 3D only, says its state, and stops the sway', async ({ page }) => {
+		await page.goto('/taste/map');
+		await expect(canvasOf(page)).toHaveAttribute('data-view', '2d');
+		await expect(page.getByTestId('sway-switch')).toHaveCount(0);
+
+		await page.getByRole('button', { name: '3D' }).click();
+		const swayButton = page.getByRole('button', { name: 'Sway: On' });
+		await expect(swayButton).toBeVisible();
+		await expect(swayButton).not.toHaveAttribute('aria-pressed');
+		await expect(swayButton).toHaveAccessibleDescription(
+			'Rocks the 3D view gently while the map is idle'
+		);
+		await swaying(page);
+
+		await swayButton.click();
+		await expect(page.getByRole('button', { name: 'Sway: Off' })).toBeVisible();
+		await expect.poll(async () => (await drawn(page)).sway, { timeout: 5000 }).toBe(0);
+
+		await page.getByRole('button', { name: '2D' }).click();
+		await expect(page.getByTestId('sway-switch')).toHaveCount(0);
+	});
+
+	test('the sway switch keeps its state through a reload', async ({ page }) => {
+		await open3d(page, true);
+		await page.getByRole('button', { name: 'Sway: On' }).click();
+		await page.reload();
+		await expect(canvasOf(page)).toHaveAttribute('data-view', '3d');
+		await expect(page.getByRole('button', { name: 'Sway: Off' })).toBeVisible();
+		await page.waitForTimeout(3500);
+		expect((await drawn(page)).sway).toBe(0);
+
+		await page.getByRole('button', { name: 'Sway: Off' }).click();
+		await page.reload();
+		await expect(page.getByRole('button', { name: 'Sway: On' })).toBeVisible();
+		await swaying(page);
+	});
+
+	test('under reduced motion the switch is off and cannot be turned on', async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await open3d(page, true);
+		const swayButton = page.getByTestId('sway-switch');
+		await expect(swayButton).toHaveText('Sway: Off');
+		await expect(swayButton).toBeDisabled();
+		await expect(swayButton).toHaveAccessibleDescription(
+			'Off because your system asks for reduced motion'
+		);
+	});
 });
