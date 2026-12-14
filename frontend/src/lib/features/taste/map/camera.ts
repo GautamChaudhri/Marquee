@@ -7,6 +7,8 @@
  *  so up stays up. `zoom` scales the scene about the centre of the screen.
  *
  *  Nothing here moves the camera by itself: each function returns a new camera, and the
+ *  canvas may draw it with a sway added (`withSway`), a turn that never reaches the camera
+ *  object, so Reset view and every reading of the camera see none. Otherwise, the
  *  canvas applies it only on the owner's gesture or a button that says so. */
 
 export type Vec3 = readonly [number, number, number];
@@ -46,9 +48,9 @@ export const ZOOM_MAX = 30;
 export const PITCH_LIMIT = 1.45;
 export const TURN_PER_PIXEL = 0.008;
 /** How far (in world units) the eye is from the centre plane at t = 1. */
-export const EYE = 3.2;
+export const EYE = 2.35;
 /** Depth is clamped this far toward the eye, so a poster never blows up past it. */
-const NEAREST = 2.6;
+const NEAREST = EYE - 0.6;
 /** The share of the shorter side of the screen that a world unit fills at zoom 1. */
 const FILL = 0.42;
 /** The centre may leave the cloud's box by this share of the box's size, no more. */
@@ -64,18 +66,23 @@ const FOCUS_MARGIN = 1.15;
 
 const START_YAW = 0.6;
 const START_PITCH = 0.3;
+/** The 3D view starts further out and a little lower than the 2D view, so the whole cloud and
+ *  the floor under it fit on the screen (both layouts reach at most 1 from the origin, and
+ *  the floor's near corner comes closest to the eye). */
+const START_ZOOM_3D = 0.75;
+const START_CY_3D = -0.2;
 
-/** Where the 2D view and the 3D view start: face-on, or turned a little, on the origin (both
- *  layouts are centred there), at zoom 1. Reset view returns exactly here. */
+/** Where the 2D view and the 3D view start: face-on on the origin at zoom 1, or turned a
+ *  little and framed so the floor shows whole. Reset view returns exactly here. */
 export function startCamera(view: '2d' | '3d'): Camera {
 	const three = view === '3d';
 	return {
 		t: three ? 1 : 0,
 		yaw: three ? START_YAW : 0,
 		pitch: three ? START_PITCH : 0,
-		zoom: 1,
+		zoom: three ? START_ZOOM_3D : 1,
 		cx: 0,
-		cy: 0,
+		cy: three ? START_CY_3D : 0,
 		cz: 0
 	};
 }
@@ -248,8 +255,9 @@ export function centreOn(cam: Camera, world: Vec3, bounds: Bounds, zoom = FOCUS_
 	);
 }
 
-/** The camera for the other view, keeping the zoom; centred on the selected poster's place
- *  in that view when there is one, else on the box. */
+/** The camera for the other view, keeping the zoom relative to each view's start (so one
+ *  start leads to the other); centred on the selected poster's place in that view when there
+ *  is one, else where that view starts. */
 export function switchView(
 	cam: Camera,
 	view: '2d' | '3d',
@@ -257,11 +265,10 @@ export function switchView(
 	focus: { pos2: readonly number[]; pos3: readonly number[] } | null
 ): Camera {
 	const start = startCamera(view);
+	const from = startCamera(view === '3d' ? '2d' : '3d');
+	const zoom = (cam.zoom * start.zoom) / from.zoom;
 	const centre = focus ? worldAt(focus.pos2, focus.pos3, start.t) : [start.cx, start.cy, start.cz];
-	return clampCamera(
-		{ ...start, zoom: cam.zoom, cx: centre[0], cy: centre[1], cz: centre[2] },
-		bounds
-	);
+	return clampCamera({ ...start, zoom, cx: centre[0], cy: centre[1], cz: centre[2] }, bounds);
 }
 
 const ease = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
@@ -345,4 +352,115 @@ export function pick(hits: readonly Hit[], sx: number, sy: number): number | nul
 		if ((h.x - sx) ** 2 + (h.y - sy) ** 2 <= reach * reach) return h.index;
 	}
 	return null;
+}
+
+// ── Depth cues for the 3D view ─────────────────────────────────────────────────
+
+/** How far below the 3D layout's lowest poster the floor lies, in world units. */
+export const FLOOR_GAP = 0.08;
+/** The floor reaches this far past the cloud's footprint on each side. */
+const FLOOR_MARGIN = 0.06;
+/** The floor grid's cell, in world units. */
+export const FLOOR_STEP = 0.25;
+/** The sway: how far the view rocks each way (radians, about 9 degrees), and one cycle. */
+export const SWAY_AMPLITUDE = 0.16;
+export const SWAY_PERIOD_MS = 9_000;
+
+export interface Floor {
+	readonly y: number;
+	readonly x0: number;
+	readonly x1: number;
+	readonly z0: number;
+	readonly z1: number;
+}
+
+/** The floor under the 3D layout: just below its lowest poster, as wide and deep as the
+ *  cloud's footprint and a small margin, so it reads as the cloud's own floor. */
+export function floorOf(points: readonly { pos3: readonly number[] }[]): Floor {
+	if (points.length === 0) return { y: -1, x0: -1, x1: 1, z0: -1, z1: 1 };
+	let y = Infinity;
+	let x0 = Infinity;
+	let x1 = -Infinity;
+	let z0 = Infinity;
+	let z1 = -Infinity;
+	for (const p of points) {
+		y = Math.min(y, p.pos3[1]);
+		x0 = Math.min(x0, p.pos3[0]);
+		x1 = Math.max(x1, p.pos3[0]);
+		z0 = Math.min(z0, p.pos3[2]);
+		z1 = Math.max(z1, p.pos3[2]);
+	}
+	return {
+		y: y - FLOOR_GAP,
+		x0: x0 - FLOOR_MARGIN,
+		x1: x1 + FLOOR_MARGIN,
+		z0: z0 - FLOOR_MARGIN,
+		z1: z1 + FLOOR_MARGIN
+	};
+}
+
+/** The floor grid's lines, as pairs of world points: its two edges each way, and a line at
+ *  every multiple of `FLOOR_STEP` between them (so the grid keeps its place in the world). */
+export function floorLines(floor: Floor): [Vec3, Vec3][] {
+	const lines: [Vec3, Vec3][] = [];
+	const steps = (a: number, b: number) => {
+		const at = [a];
+		// A line closer to an edge than a third of a cell would only crowd it.
+		const gap = FLOOR_STEP / 3;
+		for (let k = Math.ceil((a + gap) / FLOOR_STEP); k * FLOOR_STEP <= b - gap; k += 1)
+			at.push(k * FLOOR_STEP);
+		at.push(b);
+		return at;
+	};
+	for (const x of steps(floor.x0, floor.x1))
+		lines.push([
+			[x, floor.y, floor.z0],
+			[x, floor.y, floor.z1]
+		]);
+	for (const z of steps(floor.z0, floor.z1))
+		lines.push([
+			[floor.x0, floor.y, z],
+			[floor.x1, floor.y, z]
+		]);
+	return lines;
+}
+
+/** How strongly the floor, its shadows, and the drop lines show: fully in 3D seen from above,
+ *  fading out as the tilt passes level, and not at all from underneath or in 2D. */
+export function floorAlpha(t: number, pitch: number): number {
+	const u = Math.max(0, Math.min(1, (pitch + 0.02) / 0.24));
+	return t * u * u * (3 - 2 * u);
+}
+
+/** How much a shadow (a disc lying on the floor) is squashed by the tilt: 1 seen from straight
+ *  above, flatter toward level, never a line. */
+export function shadowSquash(pitch: number): number {
+	return Math.max(0.15, Math.abs(Math.sin(pitch)));
+}
+
+/** Where a poster's shadow lies: straight below it, on the floor. */
+export function shadowAt(world: Vec3, floor: Floor): Vec3 {
+	return [world[0], floor.y, world[2]];
+}
+
+/** The sway's turn at this point of its cycle, in radians: none in 2D (`t` 0), growing with
+ *  `t` toward 3D, scaled by `gain` (0 when the sway is off or the system asks for reduced
+ *  motion). `phaseMs` is the sway's own clock, which stops while the owner steers. */
+export function swayOffset(t: number, phaseMs: number, gain: number): number {
+	if (t <= 0 || gain <= 0) return 0;
+	return t * gain * SWAY_AMPLITUDE * Math.sin((2 * Math.PI * phaseMs) / SWAY_PERIOD_MS);
+}
+
+/** The camera as drawn with a sway: a new camera turned by `offset`; the one given is never
+ *  changed. */
+export function withSway(cam: Camera, offset: number): Camera {
+	return offset === 0 ? cam : { ...cam, yaw: cam.yaw + offset };
+}
+
+/** A gesture applied in the swayed view, so what is under the pointer is what the drawn view
+ *  shows; the sway is taken back out of the camera it returns. */
+export function steerSwayed(cam: Camera, offset: number, gesture: (c: Camera) => Camera): Camera {
+	if (offset === 0) return gesture(cam);
+	const next = gesture(withSway(cam, offset));
+	return { ...next, yaw: next.yaw - offset };
 }

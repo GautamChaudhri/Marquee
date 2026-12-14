@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from marquee.artwork import runs
 from marquee.config import settings
 from marquee.db.models import Deployment, Job, Movie, PosterRun, RunCandidate
 
@@ -509,6 +511,49 @@ async def test_a_large_copy_is_served_when_the_run_kept_one(
     assert (
         await client.get(f"{base}/{ids['pick']}/image/large", headers=headers)
     ).status_code == 404
+
+
+async def test_a_run_answers_the_same_without_its_stage_folders_and_large_copies(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    """What the run job and retention delete inside a run's folder is read by no route:
+    without the stage folders every body is the same, and without ``large/`` only the
+    large copy's address goes."""
+    ids = await _run(db_session, runs_dir)
+    folder = runs_dir / "00000001-alpha"
+    for stage in runs.STAGE_FOLDERS:
+        (folder / stage).mkdir()
+        (folder / stage / "pick.jpg").write_bytes(b"a copy")
+    (folder / "large").mkdir()
+    (folder / "large" / "pick.jpg").write_bytes(b"\xff\xd8large pick")
+    base = f"/api/runs/{ids['run']}"
+    names = ("pick", "other", "never")
+
+    async def bodies() -> tuple[dict, list[dict], list[int]]:
+        detail = (await client.get(base, headers=headers)).json()
+        evidence = [
+            (await client.get(f"{base}/candidates/{ids[n]}/evidence", headers=headers)).json()
+            for n in names
+        ]
+        images = [
+            (await client.get(f"{base}/candidates/{ids[n]}/image", headers=headers)).status_code
+            for n in names
+        ]
+        return detail, evidence, images
+
+    before = await bodies()
+    assert before[0]["candidates"][0]["large_image_url"] is not None
+
+    assert runs.remove_stage_folders(folder.name, runs_dir) == list(runs.STAGE_FOLDERS)
+    assert await bodies() == before
+
+    shutil.rmtree(folder / "large")
+    detail, evidence, images = await bodies()
+    assert (evidence, images) == before[1:]
+    assert all(c["large_image_url"] is None for c in detail["candidates"])
+    for candidate in before[0]["candidates"]:
+        candidate["large_image_url"] = None
+    assert detail == before[0]
 
 
 async def test_a_candidate_image_outside_the_runs_directory_is_refused(

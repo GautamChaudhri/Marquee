@@ -96,8 +96,15 @@ def _context(job_id: int, payload: dict, gpu: Any) -> JobContext:
 
 
 def _fake_child(
-    calls: list[dict], *, pick: str | None = "a.jpg", ledger: list[dict] | None = None
+    calls: list[dict],
+    *,
+    pick: str | None = "a.jpg",
+    ledger: list[dict] | None = None,
+    stages: bool = False,
 ) -> Any:
+    """A child that leaves what the engine leaves; with ``stages``, also its stage folders
+    (copies of the downloads), its log, a ``large/`` folder, and a folder no rule names."""
+
     async def gpu(function: str, payload: dict) -> dict:
         assert function == handler.CHILD_FUNCTION
         calls.append(payload)
@@ -105,6 +112,11 @@ def _fake_child(
         folder.mkdir(parents=True)
         (folder / "a.jpg").write_bytes(b"poster a")
         (folder / "b.jpg").write_bytes(b"poster b")
+        if stages:
+            (folder / "pipeline.log").write_text("log")
+            for name in ("large", "notes", *runs.STAGE_FOLDERS):
+                (folder / name).mkdir()
+                (folder / name / "a.jpg").write_bytes(b"poster a")
         (folder / runs.RUN_ARCHIVE).write_text(
             json.dumps({"diagnostic_ledger": {"candidates": LEDGER if ledger is None else ledger}})
         )
@@ -240,6 +252,132 @@ async def test_failing_to_fetch_large_copies_never_fails_the_run(
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)
     assert run is not None and run.state == "completed"
+
+
+KEPT = ["a.jpg", "b.jpg", "large", "notes", "pipeline.log", runs.RUN_ARCHIVE]
+
+
+def _listing(run_folder: str) -> list[str]:
+    return sorted(path.name for path in (settings.runs_dir / run_folder).iterdir())
+
+
+async def test_a_recorded_run_drops_its_stage_folders_and_keeps_the_rest(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 36)
+
+    result = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _fake_child([], stages=True))
+    )
+
+    assert _listing(result["run_folder"]) == sorted(KEPT)
+    folder = settings.runs_dir / result["run_folder"]
+    assert (folder / "large" / "a.jpg").read_bytes() == b"poster a"
+    async with sessions() as session:
+        run = await runs.run_for_job(session, job_id)
+        assert run is not None and run.state == "completed"
+        assert await session.scalar(select(func.count()).select_from(RunCandidate)) == 2
+
+
+async def test_failing_to_drop_stage_folders_never_fails_the_run(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(name: str, runs_dir: Any = None) -> list[str]:
+        raise OSError("the disk said no")
+
+    monkeypatch.setattr(runs, "remove_stage_folders", broken)
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 37)
+
+    result = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _fake_child([], stages=True))
+    )
+
+    assert result["status"] == "completed" and result["large"] == {"saved": 1, "failed": 0}
+    assert set(runs.STAGE_FOLDERS) <= set(_listing(result["run_folder"]))
+    async with sessions() as session:
+        run = await runs.run_for_job(session, job_id)
+    assert run is not None and run.state == "completed"
+
+
+async def test_a_link_in_place_of_a_stage_folder_is_left(
+    sessions: async_sessionmaker[AsyncSession], tmp_path: Any
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.jpg").write_bytes(b"not the run's")
+    plain = _fake_child([], stages=True)
+
+    async def linked(function: str, payload: dict) -> dict:
+        answer = await plain(function, payload)
+        folder = settings.runs_dir / payload["run_folder"]
+        (folder / "gated" / "a.jpg").unlink()
+        (folder / "gated").rmdir()
+        (folder / "gated").symlink_to(outside)
+        return answer
+
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 38)
+
+    result = await handler.poster_run(_context(job_id, {"movie_id": movie_id}, linked))
+
+    assert _listing(result["run_folder"]) == sorted([*KEPT, "gated"])
+    assert (settings.runs_dir / result["run_folder"] / "gated").is_symlink()
+    assert (outside / "keep.jpg").read_bytes() == b"not the run's"
+
+
+async def test_a_run_that_ends_without_an_answer_deletes_no_older_run(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Only an answer replaces older runs: a new run that completes, fails, or is
+    cancelled leaves the run before it as it was."""
+    movie_id = await _movie(sessions)
+    older = await handler.poster_run(
+        _context(await _job(sessions, 50), {"movie_id": movie_id}, _fake_child([]))
+    )
+
+    async def broken(function: str, payload: dict) -> None:
+        (settings.runs_dir / payload["run_folder"]).mkdir(parents=True)
+        raise RuntimeError("TMDB: 503 Service Unavailable")
+
+    async def cancelled(function: str, payload: dict) -> None:
+        raise JobCancelledError("asked to stop")
+
+    await handler.poster_run(
+        _context(await _job(sessions, 51), {"movie_id": movie_id}, _fake_child([]))
+    )
+    with pytest.raises(RuntimeError):
+        await handler.poster_run(_context(await _job(sessions, 52), {"movie_id": movie_id}, broken))
+    await _job(sessions, 53, cancel_requested=True)
+    with pytest.raises(JobCancelledError):
+        await handler.poster_run(_context(53, {"movie_id": movie_id}, cancelled))
+
+    async with sessions() as session:
+        states = dict((await session.execute(select(PosterRun.id, PosterRun.state))).all())
+    assert states[older["run_id"]] == "completed"
+    assert sorted(states.values()) == ["cancelled", "completed", "completed", "failed"]
+    assert (settings.runs_dir / older["run_folder"] / "a.jpg").is_file()
+
+
+async def test_a_second_attempt_drops_the_stage_folders_again(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 39)
+    first = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _fake_child([], stages=True))
+    )
+    async with sessions() as session:
+        await session.execute(text("update poster_runs set state = 'running'"))
+        await session.commit()
+
+    second = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _fake_child([], stages=True))
+    )
+
+    assert second["run_folder"] == first["run_folder"]
+    assert _listing(second["run_folder"]) == sorted(KEPT)
 
 
 async def test_a_second_attempt_reuses_the_row_and_folder_name(
@@ -540,6 +678,21 @@ async def test_a_movie_without_an_active_positive_cannot_be_masked(
         await handler.masked_run(_context(job_id, {"movie_id": movie_id}, _fake_child([])))
     async with sessions() as session:
         assert await runs.run_for_job(session, job_id) is None
+
+
+async def test_a_masked_run_drops_its_stage_folders(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    movie_id = await _movie(sessions)
+    await _taste(sessions, movie_id)
+    job_id = await _masked_job(sessions, 46)
+
+    result = await handler.masked_run(
+        _context(job_id, {"movie_id": movie_id}, _fake_child([], stages=True))
+    )
+
+    assert result["masked"] is True and result["large"] is None
+    assert _listing(result["run_folder"]) == sorted(KEPT)
 
 
 async def test_a_movie_keeps_only_its_newest_masked_run(

@@ -3,16 +3,31 @@
 
 	let { item }: { item: PendingReview } = $props();
 
-	const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+	/** The run ranked nothing: no top pick to show, and the box says so instead of counts. */
+	const nothing = $derived((item.ranked ?? 0) === 0);
 </script>
 
-<!-- One run in the gallery: only its pick, the top-ranked poster. Under it a quiet line says
-     how many groups (designs) the run's ranked posters make and how many posters there are,
-     then the title and year. -->
+<!-- One run in the gallery: only its pick, the top-ranked poster. Under it a quiet line gives
+     how many designs the run's ranked posters make and how many posters there are, then the
+     title and year. The title comes first in the markup, so the tile is read out by its title;
+     `order` draws the poster and the counts above it. -->
 <li data-testid="review-tile">
 	<a class="tile" href="/review/{item.run_id}">
+		<span class="caption">
+			<span class="name">{item.title}</span>
+			<span class="year">{item.year ?? ''}</span>
+		</span>
+		{#if !nothing}
+			<span class="counts" data-testid="tile-counts">
+				<span class="designs">Designs: {item.designs}</span>
+				<span class="sep" aria-hidden="true">·</span>
+				<span class="posters">Posters: {item.ranked}</span>
+			</span>
+		{/if}
 		<span class="frame">
-			{#if item.pick_image_url}
+			{#if nothing}
+				<span class="none">No ranked posters</span>
+			{:else if item.pick_image_url}
 				<img
 					src={item.pick_image_url}
 					alt=""
@@ -22,25 +37,16 @@
 					decoding="async"
 				/>
 			{:else}
-				<span class="none">No image</span>
+				<span class="none">File not downloaded</span>
 			{/if}
 			{#if item.blind || item.policy_deployed}
 				<span class="marks">
 					{#if item.blind}<span class="mark blind">Blind</span>{/if}
 					{#if item.policy_deployed}
-						<span class="mark policy" title="Deployed by policy"> Written by policy </span>
+						<span class="mark policy">Deployed by policy</span>
 					{/if}
 				</span>
 			{/if}
-		</span>
-		<span class="counts" data-testid="tile-counts">
-			<span class="groups">{count(item.designs, 'group')}</span>
-			<span class="sep" aria-hidden="true">·</span>
-			<span class="posters">{count(item.ranked ?? 0, 'poster')}</span>
-		</span>
-		<span class="caption">
-			<span class="name">{item.title}</span>
-			<span class="year">{item.year ?? ''}</span>
 		</span>
 	</a>
 </li>
@@ -54,6 +60,7 @@
 		color: var(--text);
 	}
 	.frame {
+		order: 0;
 		position: relative;
 		display: block;
 		aspect-ratio: 2 / 3;
@@ -75,8 +82,10 @@
 		display: grid;
 		place-items: center;
 		height: 100%;
+		padding: 6px;
 		color: var(--faint);
 		font-size: 12px;
+		text-align: center;
 	}
 	.marks {
 		position: absolute;
@@ -104,6 +113,7 @@
 	}
 	/* Two quiet tints, so the two numbers read apart without pulling the eye off the poster. */
 	.counts {
+		order: 1;
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0 6px;
@@ -111,7 +121,7 @@
 		line-height: 1.3;
 		font-variant-numeric: tabular-nums;
 	}
-	.groups {
+	.designs {
 		color: color-mix(in srgb, var(--gold) 62%, var(--muted));
 	}
 	.posters {
@@ -121,6 +131,7 @@
 		color: var(--faint);
 	}
 	.caption {
+		order: 2;
 		display: flex;
 		flex-direction: column;
 		gap: 1px;

@@ -8,6 +8,8 @@ database) with a plain JSON payload, then reads the archive the pipeline left in
 folder, hashes the downloads, and completes the record. Every step is safe to repeat: a
 second attempt of the job reuses the run's row and starts its folder over.
 
+Once the run is recorded, the copies the engine sorted into its stage folders are deleted
+(:func:`marquee.artwork.runs.remove_stage_folders`): nothing outside the engine reads them.
 A run of the product loop then fetches a large copy of each ranked poster for the web app
 (:mod:`marquee.artwork.large`). The run is complete by then, and a copy that cannot be
 fetched changes nothing about it.
@@ -160,6 +162,18 @@ async def _policy(
             return {"queued": False, "note": str(exc)}
 
 
+async def _drop_stage_folders(run_id: int, folder: str) -> None:
+    """Delete the copies the engine sorted into stage folders, now that the run is recorded.
+    Never fails the job: a folder left behind is swept by retention's ``run_copies`` rule."""
+    try:
+        removed = await asyncio.to_thread(runs.remove_stage_folders, folder)
+    except Exception as exc:
+        logger.warning("RUN | %d: stage folders stay: %s", run_id, describe_error(exc))
+        return
+    if removed:
+        logger.info("RUN | %d: stage folders removed: %s", run_id, ", ".join(removed))
+
+
 async def _large_copies(run_id: int, folder: str, read: runs.RunFolder) -> dict[str, int] | None:
     """Fetch a large copy of each ranked poster that was downloaded, best first; what the
     result reports. Never fails the job: the run is complete, and the copies are extra."""
@@ -258,6 +272,7 @@ async def _run(
         with contextlib.suppress(Exception):
             await _end_run(sessions, ctx, run_id, exc)
         raise
+    await _drop_stage_folders(run_id, folder)
     deployed = None if masked else await _policy(sessions, movie_id, pick_id)
     copies = None if masked else await _large_copies(run_id, folder, read)
     pick_row = next((row for row in read.ranked if row["file"] == result.pick_file), None)

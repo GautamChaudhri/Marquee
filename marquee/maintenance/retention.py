@@ -10,10 +10,22 @@ is 90 by default):
   of that batch's children (an evaluation's state and the Taste page's headline are read
   from them), and never the last job of a schedule.
 - **runs**: a run (row, candidates, and folder, through
-  :func:`marquee.artwork.runs.delete_runs`) older than ``RETENTION_DAYS`` that is not its
-  movie's newest run or newest completed run, and that no deployment or preference event
-  names. A masked run is kept while its evaluation is the newest one, or the newest that
-  succeeded.
+  :func:`marquee.artwork.runs.delete_runs`). A run of the product loop goes once an answer
+  replaced it (:func:`marquee.artwork.runs.superseded_by_answer`: not running, an older id
+  than an answered run of its movie, and named by no queued or running deploy), at any age;
+  the answer itself deletes these at once, and this rule sweeps what it could not. A masked
+  run goes when it is older than ``RETENTION_DAYS``, unless its evaluation is the newest
+  one or the newest that succeeded.
+- **run_copies**: the stage folders the engine sorts copies of a run's candidates into
+  (:data:`marquee.artwork.runs.STAGE_FOLDERS`), in the folder of any run with a row (of any
+  kind, masked too) that is not running. The run job deletes them itself once a run is
+  recorded; this sweeps what it missed (a failed, cancelled, or crashed run, or one made by
+  older code). No age wait.
+- **run_slim**: ``large/`` (the large copies the web app's magnifier shows) of a run of the
+  product loop that is not running and whose newest answer is more than ``RUN_SLIM_DAYS``
+  (30) days old. Its downloads, archive, and log stay, so its page still works; it shows
+  the 500 px files instead. A run with no answer keeps ``large/`` at any age; a masked run
+  has none.
 - **run_folders**: a folder in ``runs/`` that no run row names, untouched for 7 days.
 - **thumbnails**: a file in ``cache/thumbs/`` untouched for 30 days.
 - **embeddings**: a file in ``cache/embeddings/`` untouched for ``RETENTION_DAYS``. Both
@@ -53,18 +65,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Select, and_, delete, exists, func, or_, select
+from sqlalchemy import Select, and_, delete, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from marquee.artwork import runs
+from marquee.artwork import large, runs
 from marquee.config import settings
-from marquee.db.models import Deployment, Job, JobEvent, JobSchedule, PosterRun, RunCandidate
+from marquee.db.models import Job, JobEvent, JobSchedule, PosterRun, RunCandidate
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.residual import ResidualTraining
-from marquee.db.models.run import RUN_ACTIVE, RUN_COMPLETED, in_product_loop
+from marquee.db.models.run import RUN_ACTIVE, in_product_loop
 from marquee.db.models.taste import PROFILE_SOURCE_SEED, PreferenceEvent, TasteProfile
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 
@@ -73,6 +85,8 @@ logger = logging.getLogger(__name__)
 RULES = (
     "jobs",
     "runs",
+    "run_copies",
+    "run_slim",
     "run_folders",
     "thumbnails",
     "embeddings",
@@ -82,6 +96,7 @@ RULES = (
 )
 FINISHED = ("succeeded", "failed", "cancelled")
 RUN_FOLDER_DAYS = 7
+RUN_SLIM_DAYS = 30
 THUMBNAIL_DAYS = 30
 LEFTOVER_HOURS = 24
 KEEP_COPIES = 20
@@ -275,14 +290,8 @@ async def _delete_jobs(session: AsyncSession, cutoff: datetime, planned: list[It
 # ── Runs ──────────────────────────────────────────────────────────────────
 
 
-def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
-    """A run that may go: see the module docstring."""
-    newest = select(func.max(PosterRun.id)).where(in_product_loop()).group_by(PosterRun.movie_id)
-    newest_completed = (
-        select(func.max(PosterRun.id))
-        .where(in_product_loop(), PosterRun.state == RUN_COMPLETED)
-        .group_by(PosterRun.movie_id)
-    )
+def _masked_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A masked run that may go: see the module docstring."""
     newest_evaluation = select(func.max(Evaluation.id)).scalar_subquery()
     newest_succeeded = (
         select(func.max(Evaluation.id))
@@ -295,14 +304,17 @@ def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
         EvaluationResult.evaluation_id.in_([newest_evaluation, newest_succeeded]),
     )
     return [
+        PosterRun.masked.is_(True),
         PosterRun.state != RUN_ACTIVE,
         func.coalesce(PosterRun.finished_at, PosterRun.started_at) < cutoff,
-        ~exists(select(Deployment.id).where(Deployment.run_id == PosterRun.id)),
-        ~exists(select(PreferenceEvent.id).where(PreferenceEvent.run_id == PosterRun.id)),
-        PosterRun.id.not_in(newest),
-        PosterRun.id.not_in(newest_completed),
         PosterRun.id.not_in(current_masked),
     ]
+
+
+def _run_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A run that may go: a masked run by age, a run of the product loop once an answer on
+    a newer run of its movie replaced it. See the module docstring."""
+    return [or_(and_(*_masked_conditions(cutoff)), runs.superseded_by_answer())]
 
 
 async def _plan_runs(session: AsyncSession, cutoff: datetime, data: Path) -> list[Item]:
@@ -332,6 +344,135 @@ async def _delete_runs(session: AsyncSession, cutoff: datetime, planned: list[It
         return []
     removed = await runs.delete_runs(session, PosterRun.id.in_(by_id), *_run_conditions(cutoff))
     return [by_id[run_id] for run_id, _, _ in sorted(removed)]
+
+
+# ── Inside run folders ────────────────────────────────────────────────────
+
+
+def _copies_conditions(cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A run whose stage folders may go: any run with a row that is not running, and that the
+    ``runs`` rule does not delete whole (``cutoff`` is that rule's)."""
+    return [PosterRun.state != RUN_ACTIVE, not_(and_(*_run_conditions(cutoff)))]
+
+
+def _slim_conditions(cutoff: datetime, slim_cutoff: datetime) -> list[ColumnElement[bool]]:
+    """A run whose ``large/`` may go: a run of the product loop, not running, whose newest
+    answer is older than ``slim_cutoff``, and that ``runs`` does not delete whole."""
+    newest_answer = (
+        select(func.max(PreferenceEvent.created_at))
+        .where(
+            PreferenceEvent.run_id == PosterRun.id,
+            PreferenceEvent.action.not_in(runs.NOT_ANSWERS),
+        )
+        .scalar_subquery()
+    )
+    return [
+        in_product_loop(),
+        PosterRun.state != RUN_ACTIVE,
+        runs.answered(),
+        newest_answer < slim_cutoff,
+        not_(and_(*_run_conditions(cutoff))),
+    ]
+
+
+def _inside_runs(
+    data: Path, rule: str, folders: list[str], names: tuple[str, ...], kept: list[str]
+) -> list[Item]:
+    """An item for each of ``names`` that is a real folder inside one of the run ``folders``.
+    Blocking. A link, in a run folder's place or a named folder's, is said in ``kept``."""
+    items: list[Item] = []
+    for folder in folders:
+        try:
+            run_folder = runs.run_dir(folder)
+        except runs.RunRecordError:
+            continue
+        if run_folder.is_symlink():
+            kept.append(f"{rule}: {_relative(data, run_folder)} is a link; left alone")
+            continue
+        if not run_folder.is_dir():
+            continue
+        for name in names:
+            path = run_folder / name
+            if path.is_symlink():
+                kept.append(f"{rule}: {_relative(data, path)} is a link; left alone")
+            elif path.is_dir():
+                items.append(Item(rule, _relative(data, path), _size(path)))
+    return items
+
+
+async def _plan_inside_runs(
+    session: AsyncSession, now: datetime, data: Path, kept: list[str]
+) -> list[Item]:
+    cutoff = now - timedelta(days=settings.RETENTION_DAYS)
+    slim_cutoff = now - timedelta(days=RUN_SLIM_DAYS)
+    copies = list(
+        await session.scalars(
+            select(PosterRun.run_folder).where(*_copies_conditions(cutoff)).order_by(PosterRun.id)
+        )
+    )
+    slim = list(
+        await session.scalars(
+            select(PosterRun.run_folder)
+            .where(*_slim_conditions(cutoff, slim_cutoff))
+            .order_by(PosterRun.id)
+        )
+    )
+    items = await asyncio.to_thread(
+        _inside_runs, data, "run_copies", copies, runs.STAGE_FOLDERS, kept
+    )
+    items += await asyncio.to_thread(_inside_runs, data, "run_slim", slim, (large.LARGE_DIR,), kept)
+    return items
+
+
+async def _delete_inside_runs(
+    session: AsyncSession, now: datetime, data: Path, planned: list[Item]
+) -> list[Item]:
+    """Delete what was planned, each item checked again just before it goes: its run still
+    has a row that meets the rule, and the path is no link."""
+    if not planned:
+        return []
+    cutoff = now - timedelta(days=settings.RETENTION_DAYS)
+    slim_cutoff = now - timedelta(days=RUN_SLIM_DAYS)
+    allowed = {
+        "run_copies": (
+            set(
+                await session.scalars(
+                    select(PosterRun.run_folder).where(*_copies_conditions(cutoff))
+                )
+            ),
+            set(runs.STAGE_FOLDERS),
+        ),
+        "run_slim": (
+            set(
+                await session.scalars(
+                    select(PosterRun.run_folder).where(*_slim_conditions(cutoff, slim_cutoff))
+                )
+            ),
+            {large.LARGE_DIR},
+        ),
+    }
+    await session.commit()
+    boundary = boundary_for_roots({_ROOT: data}, access="read_write", purpose="retention")
+    gone: list[Item] = []
+    for item in planned:
+        parts = item.name.split("/")
+        folders, names = allowed[item.rule]
+        if (
+            len(parts) != 3
+            or parts[0] != "runs"
+            or parts[1] not in folders
+            or parts[2] not in names
+        ):
+            continue
+        try:
+            deleted = await asyncio.to_thread(_delete_path, boundary, data, item)
+        except (OSError, FilesystemBoundaryError) as exc:
+            logger.warning("RETENTION | %s: one item stays: %s", item.rule, exc)
+            continue
+        if deleted:
+            logger.debug("RETENTION | %s: deleted %s", item.rule, item.name)
+            gone.append(item)
+    return gone
 
 
 # ── Files ─────────────────────────────────────────────────────────────────
@@ -552,6 +693,7 @@ async def plan(session: AsyncSession, *, now: datetime | None = None) -> Report:
     report = Report(now=now, dry_run=True)
     report.items += await _plan_jobs(session, now - days)
     report.items += await _plan_runs(session, now - days, data)
+    report.items += await _plan_inside_runs(session, now, data, report.kept)
     names_with_rows = set(await session.scalars(select(PosterRun.run_folder)))
     folder_cutoff = (now - timedelta(days=RUN_FOLDER_DAYS)).timestamp()
     report.items += await asyncio.to_thread(
@@ -605,6 +747,9 @@ async def run(
         by_rule[item.rule].append(item)
     report.items += await _delete_jobs(session, now - days, by_rule["jobs"])
     report.items += await _delete_runs(session, now - days, by_rule["runs"])
+    report.items += await _delete_inside_runs(
+        session, now, data, by_rule["run_copies"] + by_rule["run_slim"]
+    )
 
     # Files: checked again (still there, still old enough, still no owner) before each goes.
     names_with_rows = set(await session.scalars(select(PosterRun.run_folder)))

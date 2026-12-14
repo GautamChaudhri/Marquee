@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -161,6 +163,103 @@ def test_removing_a_run_folder_never_follows_a_link_inside_it(tmp_path: Path) ->
 
     assert not folder.exists()
     assert (outside / "keep.txt").read_text() == "not the run's"
+
+
+def _engine_stage_names() -> set[str]:
+    """``_GENERATED_DIR_NAMES`` as the engine's source spells it, read without loading it."""
+    source = (Path(runs.__file__).parents[1] / "pipeline" / "runner.py").read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Assign)
+            and any(getattr(t, "id", None) == "_GENERATED_DIR_NAMES" for t in node.targets)
+            and isinstance(node.value, ast.Set)
+        ):
+            return {ast.literal_eval(element) for element in node.value.elts}
+    raise AssertionError("the engine no longer names _GENERATED_DIR_NAMES")
+
+
+def test_every_stage_folder_is_one_the_engine_makes() -> None:
+    names = _engine_stage_names()
+    assert set(runs.STAGE_FOLDERS) <= names
+    assert len(set(runs.STAGE_FOLDERS)) == len(runs.STAGE_FOLDERS)
+    assert runs.RUN_ARCHIVE not in names and "large" not in names
+
+
+def _stage_run(runs_dir: Path, name: str = "00000004-heat") -> Path:
+    folder = runs_dir / name
+    folder.mkdir(parents=True)
+    (folder / "a.jpg").write_bytes(b"poster a")
+    (folder / runs.RUN_ARCHIVE).write_text("{}")
+    (folder / "pipeline.log").write_text("log")
+    (folder / "large").mkdir()
+    (folder / "large" / "a.jpg").write_bytes(b"large a")
+    (folder / "notes").mkdir()
+    (folder / "notes" / "keep.txt").write_text("not a stage folder")
+    for stage in runs.STAGE_FOLDERS:
+        (folder / stage).mkdir()
+        (folder / stage / "a.jpg").write_bytes(b"poster a")
+    return folder
+
+
+def test_removing_stage_folders_keeps_everything_else(tmp_path: Path) -> None:
+    folder = _stage_run(tmp_path)
+
+    assert runs.remove_stage_folders(folder.name, tmp_path) == list(runs.STAGE_FOLDERS)
+
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        ["a.jpg", runs.RUN_ARCHIVE, "pipeline.log", "large", "notes"]
+    )
+    assert (folder / "large" / "a.jpg").read_bytes() == b"large a"
+    assert (folder / "notes" / "keep.txt").is_file()
+    # Safe to repeat, and a run with no folder has nothing to remove.
+    assert runs.remove_stage_folders(folder.name, tmp_path) == []
+    assert runs.remove_stage_folders("00000009-missing", tmp_path) == []
+
+
+def test_a_link_in_place_of_a_stage_folder_is_left_alone(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.jpg").write_bytes(b"not the run's")
+    runs_dir = tmp_path / "runs"
+    folder = _stage_run(runs_dir)
+    (folder / "gated" / "a.jpg").unlink()
+    (folder / "gated").rmdir()
+    (folder / "gated").symlink_to(outside)
+
+    removed = runs.remove_stage_folders(folder.name, runs_dir)
+
+    assert "gated" not in removed and len(removed) == len(runs.STAGE_FOLDERS) - 1
+    assert (folder / "gated").is_symlink()
+    assert (outside / "keep.jpg").read_bytes() == b"not the run's"
+
+
+def test_a_run_folder_that_is_a_link_is_left_alone(tmp_path: Path) -> None:
+    real = _stage_run(tmp_path / "elsewhere")
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / real.name).symlink_to(real)
+
+    assert runs.remove_stage_folders(real.name, runs_dir) == []
+    assert all((real / stage).is_dir() for stage in runs.STAGE_FOLDERS)
+
+
+def test_one_stage_folder_that_cannot_go_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _stage_run(tmp_path)
+    real_rmtree = shutil.rmtree
+
+    def picky(path: object, *args: object, **kwargs: object) -> None:
+        if Path(str(path)).name == "ranked":
+            raise PermissionError("not allowed")
+        real_rmtree(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "rmtree", picky)
+
+    removed = runs.remove_stage_folders(folder.name, tmp_path)
+
+    assert "ranked" not in removed and len(removed) == len(runs.STAGE_FOLDERS) - 1
+    assert (folder / "ranked" / "a.jpg").is_file()
 
 
 def test_read_run_folder_hashes_top_level_downloads_only(tmp_path: Path) -> None:

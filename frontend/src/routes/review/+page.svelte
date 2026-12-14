@@ -99,7 +99,7 @@
 <h1 class="sr-only">Review</h1>
 
 <div class="top">
-	<p class="intro">Runs awaiting review. Each answer trains the taste profile.</p>
+	<p class="intro">Each answer trains the taste profile.</p>
 	{#if items && items.length > 0}
 		<Button onclick={askRerunAll} data-testid="rerun-all">
 			<Icon name="refresh" size={14} />
@@ -117,17 +117,17 @@
 {/if}
 
 {#if error}
-	<Notice tone="bad" message="Review queue failed to load: {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={() => load()}>Try again</Button>{/snippet}
 	</Notice>
 {:else if items === null}
-	<Notice tone="loading" message="Loading the review queue…" />
+	<Notice tone="loading" message="Loading…" />
 {:else if items.length === 0}
 	{#if beingRun === 0}<Notice message="No runs awaiting review." />{/if}
 {:else}
+	<!-- How many runs wait is the side menu's number beside Review, on this screen too. -->
 	<div class="bar">
-		<p class="count">Awaiting review: {items.length}</p>
-		<div class="views" role="group" aria-label="Show the queue as">
+		<div class="views" role="group" aria-label="View">
 			{#each QUEUE_VIEWS as option (option.value)}
 				<button
 					type="button"
@@ -198,18 +198,11 @@
 	.away a:hover {
 		text-decoration: underline;
 	}
+	/* The list's own controls: the view switch, at the right under the page's action. */
 	.bar {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px 14px;
+		justify-content: flex-end;
 		margin-bottom: 12px;
-	}
-	.count {
-		margin: 0;
-		font-size: 12.5px;
-		color: var(--muted);
 	}
 
 	/* The view switch: two buttons in one outline, the chosen one lit. */

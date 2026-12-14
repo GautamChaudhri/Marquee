@@ -52,13 +52,17 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(4);
 	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	// The top bar's worker badge, in Label: value, the same words in its title.
+	const badge = page.getByTestId('worker-badge');
+	await expect(badge).toHaveText(/^\s*Worker running\s*·\s*Queued: 1$/);
+	await expect(badge).toHaveAttribute('title', 'Worker running · Queued: 1');
 	await atTopRight(page, 'rerun-all', 'main > .top');
 
 	// It asks first, with the number; Cancel sends nothing.
 	await page.getByTestId('rerun-all').click();
 	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
 	await expect(dialog).toContainText(
-		'About 20 s per movie. Movies return to this list when their runs finish.'
+		'Estimated time: 2 min. Movies return to this list as their runs finish.'
 	);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toHaveCount(0);
@@ -92,7 +96,7 @@ test('Rerun all works the same in the gallery, at 390 px', async ({ page }) => {
 	await signIn(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/review');
-	const views = page.getByRole('group', { name: 'Show the queue as' });
+	const views = page.getByRole('group', { name: 'View', exact: true });
 	await views.getByRole('button', { name: 'Gallery' }).click();
 	const tiles = page.getByTestId('review-tile');
 	await expect(tiles).toHaveCount(4);

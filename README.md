@@ -348,9 +348,20 @@ does it now. The System page shows what the last pass freed.
 - **Finished jobs** (succeeded, failed, or cancelled) more than `RETENTION_DAYS` (default 90)
   ago, with their events. Never a waiting or running job, never one batch job without the
   rest of its batch, never the jobs of a blind evaluation, and never a schedule's last job.
-- **Runs** older than `RETENTION_DAYS`, with their candidates and folders, but never a
-  movie's newest run or newest completed run, never a run a deployment or one of your
-  answers came from, and never the newest evaluation's runs.
+- **Runs your answer replaced.** When you answer a movie's run (keep the pick, use another
+  poster, save a ranking, or reject all), its older runs are deleted at once, with their
+  candidates and folders, so an answered movie keeps one run. Your answers, deployments,
+  and the posters Marquee learns from keep their own records. A new run that is never
+  answered deletes nothing. Retention deletes what the answer could not (an older run that
+  was still running, or one a deploy still needed), at any age.
+- **Blind evaluation runs** older than `RETENTION_DAYS`, but never the newest evaluation's.
+- **Copies in a run's stage folders**: the engine sorts a copy of every candidate into
+  folders by stage while it runs (`ranked/`, `gated/`, `2-ocr-rejected/`, and so on). A run
+  deletes them itself once it is recorded; retention sweeps any a run left behind (a failed
+  or interrupted run, or one made by an older version), at any age.
+- **Large copies of answered runs**: `large/` in the folder of a run whose newest answer is
+  more than 30 days old (a new answer starts the 30 days again). The run's page still works
+  and shows the 500 px posters instead. A run you have not answered keeps them.
 - **Run folders no run belongs to**, a week after anything in them last changed.
 - **Poster thumbnails** not changed for 30 days, and **cached embeddings** not changed for
   `RETENTION_DAYS`; both are made again when needed.
@@ -454,9 +465,12 @@ table, and the pick (the highest-scoring candidate). `--year` or `--movie-id` pi
 movies that share a title, `--no-wait` queues the run and returns, and `--json` prints the
 summary as JSON. It needs a running worker, unless `--no-wait` is given. Every run is
 recorded in the database with its candidates, and leaves a folder under `data/runs/`, named
-after the run (`00000042-die-hard`): the candidates it downloaded, the ranked posters,
+after the run (`00000042-die-hard`): the candidates it downloaded (500 px wide),
 `pipeline.log`, the run archive `pipeline_run.json`, and `large/`, a copy up to 1500 px wide
-of each ranked poster for looking at one closely in the web app. `marquee runs list` and
+of each ranked poster for looking at one closely in the web app. The copies the engine sorts
+into stage folders while it runs (`ranked/`, `gated/`, and so on) are deleted once the run is
+recorded; answering a run deletes the movie's older runs, and retention removes `large/` 30
+days after the newest answer. `marquee runs list` and
 `marquee runs show <id>` show them, and `marquee runs batch --scope never-run|no-poster|all`
 queues runs of many movies at once (`--limit N` caps it). A movie can be run when Radarr has
 its file and the sync has fetched its TMDB details.

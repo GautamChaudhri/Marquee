@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
 	between,
+	EYE,
+	floorAlpha,
+	floorLines,
+	floorOf,
+	FLOOR_GAP,
+	FLOOR_STEP,
+	shadowAt,
+	shadowSquash,
+	steerSwayed,
+	SWAY_AMPLITUDE,
+	SWAY_PERIOD_MS,
+	swayOffset,
+	withSway,
 	boundsOf,
 	cameraData,
 	centreOn,
@@ -178,7 +191,7 @@ describe('the camera', () => {
 		expect(startCamera('2d')).toEqual({ t: 0, yaw: 0, pitch: 0, zoom: 1, cx: 0, cy: 0, cz: 0 });
 		const a = startCamera('3d');
 		expect(sameCamera(a, startCamera('3d'))).toBe(true);
-		expect([a.t, a.zoom, a.cx, a.cy, a.cz]).toEqual([1, 1, 0, 0, 0]);
+		expect([a.t, a.zoom, a.cx, a.cy, a.cz]).toEqual([1, 0.75, 0, -0.2, 0]);
 		// Reset after any steering is the starting camera exactly.
 		const steered = zoomAt(turn(startCamera('3d'), 40, 9), VIEW, 100, 80, 3, BOUNDS);
 		expect(sameCamera(steered, a)).toBe(false);
@@ -242,5 +255,165 @@ describe('the camera', () => {
 		expect(
 			cameraData({ t: 1, yaw: 0.123456, pitch: -0.1, zoom: 2, cx: 1 / 3, cy: 0, cz: 0 })
 		).toEqual({ t: 1, yaw: 0.1235, pitch: -0.1, zoom: 2, cx: 0.3333, cy: 0, cz: 0 });
+	});
+});
+
+describe('depth cues for the 3D view', () => {
+	// A layout shaped like the real one: about 1.4 wide and deep, lowest poster at -0.72.
+	const cloud = [
+		{ pos2: [0, 0], pos3: [-0.83, -0.72, -0.71] },
+		{ pos2: [0, 0], pos3: [0.94, 0.3, 0.73] },
+		{ pos2: [0, 0], pos3: [0.1, 0.6, -0.2] }
+	];
+
+	it('makes the nearest posters about 2.2 to 2.4 times the size of the farthest', () => {
+		// The real layout's depth at the start view runs from about -1.0 to 0.9.
+		const start = startCamera('3d');
+		const near = project(start, VIEW, [start.cx, start.cy, start.cz]);
+		expect(near.k).toBe(1);
+		const k = (d: number) => EYE / (EYE - d);
+		const ratio = k(0.9) / k(-1.0);
+		expect(ratio).toBeGreaterThan(2.2);
+		expect(ratio).toBeLessThan(2.4);
+		// Never past the clamp: a poster at the eye does not blow up.
+		const cam = { ...startCamera('3d'), yaw: 0, pitch: 0 };
+		const atEye = project(cam, VIEW, [0, 0, 50]);
+		expect(Number.isFinite(atEye.k)).toBe(true);
+		expect(atEye.k).toBeLessThanOrEqual(EYE / 0.6 + 1e-9);
+	});
+
+	it('puts the floor just below the lowest poster and just around the cloud', () => {
+		const floor = floorOf(cloud);
+		expect(floor.y).toBeCloseTo(-0.72 - FLOOR_GAP, 9);
+		// A small margin past the footprint each way, no more.
+		for (const [edge, foot] of [
+			[floor.x0, -0.83],
+			[floor.x1, 0.94],
+			[floor.z0, -0.71],
+			[floor.z1, 0.73]
+		]) {
+			expect(Math.abs(edge - foot)).toBeGreaterThan(0.02);
+			expect(Math.abs(edge - foot)).toBeLessThan(0.1);
+		}
+	});
+
+	it('draws the floor grid on whole cells between its edges, every line on the floor', () => {
+		const floor = floorOf(cloud);
+		const lines = floorLines(floor);
+		const across = lines.filter(([a, b]) => a[0] === b[0]).map(([a]) => a[0]);
+		const deep = lines.filter(([a, b]) => a[2] === b[2]).map(([a]) => a[2]);
+		expect(across.length + deep.length).toBe(lines.length);
+		expect(across[0]).toBe(floor.x0);
+		expect(across.at(-1)).toBe(floor.x1);
+		expect(deep[0]).toBe(floor.z0);
+		expect(deep.at(-1)).toBe(floor.z1);
+		for (const v of [...across.slice(1, -1), ...deep.slice(1, -1)])
+			expect(Math.abs(v / FLOOR_STEP - Math.round(v / FLOOR_STEP))).toBeLessThan(1e-9);
+		// Every inner line keeps a third of a cell from the edges, and no cell is wider than one.
+		for (const at of [across, deep])
+			for (let n = 1; n < at.length; n += 1) {
+				expect(at[n] - at[n - 1]).toBeGreaterThan(FLOOR_STEP / 3 - 1e-9);
+				expect(at[n] - at[n - 1]).toBeLessThanOrEqual(FLOOR_STEP * (4 / 3) + 1e-9);
+			}
+		for (const [a, b] of lines) {
+			expect(a[1]).toBe(floor.y);
+			expect(b[1]).toBe(floor.y);
+		}
+		expect(shadowAt([0.3, 0.5, -0.2], floor)).toEqual([0.3, floor.y, -0.2]);
+	});
+
+	it('starts the 3D view with the whole floor and cloud on a wide and a narrow screen', () => {
+		// The real layout's reach (148 posters): its footprint's four corners, its lowest poster,
+		// and a top at the layout's ceiling of 1.
+		const box = [
+			[-0.83, 0, -0.71],
+			[-0.83, 0, 0.73],
+			[0.94, 0, -0.71],
+			[0.94, 0, 0.73],
+			[0, -0.72, 0],
+			[0, 1, 0]
+		].map((pos3) => ({ pos2: [0, 0], pos3 }));
+		const floor = floorOf(box);
+		const corners: [number, number, number][] = [
+			[floor.x0, floor.y, floor.z0],
+			[floor.x0, floor.y, floor.z1],
+			[floor.x1, floor.y, floor.z0],
+			[floor.x1, floor.y, floor.z1],
+			...box.map((p) => p.pos3 as [number, number, number])
+		];
+		for (const view of [
+			{ width: 1392, height: 640 },
+			{ width: 358, height: 360 }
+		])
+			for (const w of corners) {
+				const at = project(startCamera('3d'), view, w);
+				expect(at.x).toBeGreaterThanOrEqual(0);
+				expect(at.x).toBeLessThanOrEqual(view.width);
+				expect(at.y).toBeGreaterThanOrEqual(0);
+				expect(at.y).toBeLessThanOrEqual(view.height);
+			}
+	});
+
+	it('switches from the 2D start to the 3D start, and back', () => {
+		const to3 = switchView(startCamera('2d'), '3d', BOUNDS, null);
+		expect(sameCamera(to3, startCamera('3d'))).toBe(true);
+		expect(sameCamera(switchView(to3, '2d', BOUNDS, null), startCamera('2d'))).toBe(true);
+	});
+
+	it('shows the floor from above, fades it at level, and hides it from below and in 2D', () => {
+		expect(floorAlpha(1, 0.3)).toBe(1);
+		expect(floorAlpha(1, PITCH_LIMIT)).toBe(1);
+		const level = floorAlpha(1, 0);
+		expect(level).toBeGreaterThan(0);
+		expect(level).toBeLessThan(0.2);
+		expect(floorAlpha(1, -0.05)).toBe(0);
+		expect(floorAlpha(1, -PITCH_LIMIT)).toBe(0);
+		expect(floorAlpha(0, 0.3)).toBe(0);
+		expect(floorAlpha(0.5, 0.3)).toBe(0.5);
+		expect(shadowSquash(Math.PI / 2)).toBeCloseTo(1, 9);
+		expect(shadowSquash(0)).toBeGreaterThan(0);
+	});
+
+	it('sways only in 3D, only with gain, and never changes the camera', () => {
+		const quarter = SWAY_PERIOD_MS / 4;
+		expect(swayOffset(1, quarter, 1)).toBeCloseTo(SWAY_AMPLITUDE, 9);
+		expect(swayOffset(1, 3 * quarter, 1)).toBeCloseTo(-SWAY_AMPLITUDE, 9);
+		expect(swayOffset(0, quarter, 1)).toBe(0); // 2D
+		expect(swayOffset(1, quarter, 0)).toBe(0); // off, or reduced motion
+		expect(swayOffset(0.5, quarter, 1)).toBeCloseTo(SWAY_AMPLITUDE / 2, 9);
+
+		const cam = startCamera('3d');
+		const before = { ...cam };
+		const drawn = withSway(cam, 0.1);
+		expect(drawn.yaw).toBeCloseTo(cam.yaw + 0.1, 12);
+		expect(cam).toEqual(before);
+		expect(cameraData(cam)).toEqual(cameraData(startCamera('3d')));
+		expect(withSway(cam, 0)).toBe(cam);
+	});
+
+	it('steers in the swayed view and takes the sway back out', () => {
+		const cam = { ...startCamera('3d'), zoom: 1.5 };
+		const offset = 0.12;
+		const sx = 600;
+		const sy = 200;
+		const next = steerSwayed(cam, offset, (c) => zoomAt(c, VIEW, sx, sy, 1.6, BOUNDS));
+		// The point of the centre plane under the pointer in the drawn view stays under it.
+		const drawnBefore = withSway(cam, offset);
+		const s = 600 * 0.42 * drawnBefore.zoom;
+		const b = { x: (sx - 450) / s, y: -(sy - 300) / s };
+		const cyw = Math.cos(drawnBefore.yaw);
+		const syw = Math.sin(drawnBefore.yaw);
+		const cp = Math.cos(drawnBefore.pitch);
+		const sp = Math.sin(drawnBefore.pitch);
+		const world = [
+			cam.cx + cyw * b.x + syw * sp * b.y,
+			cam.cy + cp * b.y,
+			cam.cz + syw * b.x - cyw * sp * b.y
+		] as const;
+		const after = project(withSway(next, offset), VIEW, world);
+		expect(Math.abs(after.x - sx)).toBeLessThan(1);
+		expect(Math.abs(after.y - sy)).toBeLessThan(1);
+		// The stored camera's yaw is unswayed.
+		expect(next.yaw).toBeCloseTo(cam.yaw, 12);
 	});
 });

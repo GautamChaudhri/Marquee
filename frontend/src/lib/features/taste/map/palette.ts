@@ -10,6 +10,9 @@ export interface Ink {
 	readonly muted: string;
 	readonly faint: string;
 	readonly ring: string;
+	/** The 3D view's floor grid, and the shadows on it. */
+	readonly floor: string;
+	readonly shadow: string;
 }
 
 function read(style: CSSStyleDeclaration, name: string, fallback: string): string {
@@ -34,7 +37,9 @@ export function readPalette(root: HTMLElement = document.documentElement): {
 			text: read(style, '--text', '#e8e9ef'),
 			muted: read(style, '--muted', '#9096a5'),
 			faint: read(style, '--faint2', '#3f4452'),
-			ring: read(style, '--gold', '#ffc24b')
+			ring: read(style, '--gold', '#ffc24b'),
+			floor: read(style, '--map-floor', '#2c3140'),
+			shadow: read(style, '--map-shadow', '#3d4251')
 		}
 	};
 }

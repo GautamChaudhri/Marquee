@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from marquee.config import settings
@@ -46,6 +47,7 @@ from marquee.db.models.run import (
     RUN_STATES,
     in_product_loop,
 )
+from marquee.db.models.taste import ACTION_REMOVE, ACTION_REVOKE, PreferenceEvent
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,18 @@ logger = logging.getLogger(__name__)
 RUN_ARCHIVE = "pipeline_run.json"
 """The archive's name, as ``marquee.pipeline.single_run`` writes it (not imported: the engine
 would load with it)."""
+STAGE_FOLDERS = (
+    "1-sha256-rejected",
+    "2-ocr-rejected",
+    "3-phash-rejected",
+    "gated",
+    "ranked",
+    "errored",
+)
+"""The folders the engine sorts copies of a run's candidates into while it runs (the current
+names of ``_GENERATED_DIR_NAMES`` in ``marquee/pipeline/runner.py``, not imported). Each file
+there is a copy of a top-level download, or in ``ranked/`` an original the engine fetched for
+itself; nothing outside the engine reads them, so they go once the run is recorded."""
 RESIDUAL_MARK = "residual_delta"
 """A contribution only the residual scorer writes (``pipeline/scorer.py::ResidualScorer``)."""
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -94,6 +108,34 @@ def run_dir(name: str, runs_dir: Path | None = None) -> Path:
     if not name or name in {".", ".."} or "/" in name or "\0" in name:
         raise RunRecordError(f"{name!r} is not a run folder's name")
     return base / name
+
+
+def remove_stage_folders(name: str, runs_dir: Path | None = None) -> list[str]:
+    """Delete the stage folders (:data:`STAGE_FOLDERS`) in a run's folder; the names removed.
+    Blocking, and safe to repeat.
+
+    The top-level downloads, the archive, the log, ``large/``, and any folder not named
+    there stay. A run folder that is a symbolic link, or a link in a stage folder's place, is
+    left alone. Each deletion goes through :mod:`marquee.fs.boundary`, confined to the runs
+    directory; one that fails is logged and the others still go.
+    """
+    base = runs_dir or settings.runs_dir
+    folder = run_dir(name, base)
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    boundary = boundary_for_roots({"runs": base}, access="read_write", purpose="run folders")
+    removed: list[str] = []
+    for stage in STAGE_FOLDERS:
+        path = folder / stage
+        if path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            boundary.cleanup_directory(boundary.from_key("runs", f"{name}/{stage}"))
+        except (FilesystemBoundaryError, OSError) as exc:
+            logger.warning("RUN | %s/%s stays: %s", name, stage, exc)
+            continue
+        removed.append(stage)
+    return removed
 
 
 def remove_run_folder(name: str, runs_dir: Path | None = None) -> bool:
@@ -625,6 +667,77 @@ async def delete_runs(
             gone = False
         removed.append((run_id, folder, gone))
     return removed
+
+
+NOT_ANSWERS = (ACTION_REVOKE, ACTION_REMOVE)
+"""Preference events that are no answer to a run: a revoke carries the run of the event it
+revokes, and a remove names no run."""
+DEPLOY_KIND = "poster_deploy"
+"""The job kind that writes a run's candidate (``marquee.jobs.handlers.poster_write``)."""
+
+
+def answered(run: Any = PosterRun) -> ColumnElement[bool]:
+    """``run`` has an answer: a preference event recorded on it (keep the pick, use
+    another, save a ranking, reject all), revoked or not."""
+    return exists(
+        select(PreferenceEvent.id).where(
+            PreferenceEvent.run_id == run.id, PreferenceEvent.action.not_in(NOT_ANSWERS)
+        )
+    )
+
+
+def named_by_active_deploy() -> ColumnElement[bool]:
+    """A queued or running deploy names one of the run's candidates: the deploy reads the
+    candidate and its run, and records the run in its deployment."""
+    return exists(
+        select(Job.id)
+        .join(RunCandidate, RunCandidate.id == Job.payload["candidate_id"].as_integer())
+        .where(
+            Job.kind == DEPLOY_KIND,
+            Job.state.in_(ACTIVE_STATES),
+            RunCandidate.run_id == PosterRun.id,
+        )
+        .correlate(PosterRun)
+    )
+
+
+def superseded_by_answer() -> ColumnElement[bool]:
+    """A run of the product loop that an answer has replaced: not running, with a lower id
+    than an answered run of the same movie, and named by no queued or running deploy. A
+    masked run never is."""
+    newer = aliased(PosterRun)
+    return and_(
+        in_product_loop(),
+        PosterRun.state != RUN_ACTIVE,
+        exists(
+            select(newer.id).where(
+                newer.movie_id == PosterRun.movie_id,
+                newer.id > PosterRun.id,
+                newer.masked.is_(False),
+                answered(newer),
+            )
+        ),
+        ~named_by_active_deploy(),
+    )
+
+
+async def remove_superseded(session: AsyncSession, movie_id: int) -> list[int]:
+    """Delete the movie's runs an answer has replaced (:func:`superseded_by_answer`), rows,
+    candidates, and folders, and commit. Returns the ids removed; safe to repeat.
+
+    Called once an answer is recorded. Events, deployments, and evaluation results that
+    named a removed run keep their records and lose the link; exemplars keep their own
+    copies of their images. A run a deploy still needs stays, for retention's ``runs`` rule.
+    """
+    rows = await delete_runs(session, PosterRun.movie_id == movie_id, superseded_by_answer())
+    if rows:
+        logger.info(
+            "RUN | movie %d: %d run(s) an answer replaced removed (%s)",
+            movie_id,
+            len(rows),
+            ", ".join(str(run_id) for run_id, _, _ in rows),
+        )
+    return [run_id for run_id, _, _ in rows]
 
 
 async def remove_older_masked(session: AsyncSession, movie_id: int, keep_run_id: int) -> list[int]:
