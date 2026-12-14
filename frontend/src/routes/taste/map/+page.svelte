@@ -539,7 +539,8 @@
 	}
 	.find {
 		position: relative;
-		flex: 1 1 200px;
+		/* Narrow enough to leave room for Reset view on one line at 1100 px with Sway shown. */
+		flex: 1 1 160px;
 		max-width: 320px;
 	}
 	.find input {
