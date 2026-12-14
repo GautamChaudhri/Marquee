@@ -74,6 +74,7 @@ function movieRow(id, title, year, extra = {}) {
 		},
 		poster_origin: 'library',
 		latest_run_id: null,
+		awaiting_review: false,
 		...extra
 	};
 }
@@ -953,6 +954,28 @@ function beingRunAgain() {
 	).length;
 }
 
+/** The movie as the API gives it: `awaiting_review` is whether the review list holds it. */
+function withReview(movie, waiting = new Set(pendingReviews().map((p) => p.movie_id))) {
+	return { ...movie, awaiting_review: waiting.has(movie.id) };
+}
+
+/** The movies a batch of runs would cover, by scope, as `artwork/runs.py` decides. Moon (4)
+ *  has no TMDB details, so no scope covers it. */
+function scopeMovieIds(scope) {
+	const eligible = state.movies.filter((m) => m.id !== 4);
+	const waiting = new Set(pendingReviews().map((p) => p.movie_id));
+	const busy = moviesBeingRun();
+	const ran = (m) => Object.values(state.runs).some((r) => r.movie_id === m.id && !r.masked);
+	const rules = {
+		all: () => true,
+		'never-run': (m) => !ran(m),
+		'no-poster': (m) => m.poster === null,
+		'needs-poster': (m) => m.poster === null && !waiting.has(m.id) && !busy.has(m.id)
+	};
+	const rule = rules[scope];
+	return rule ? eligible.filter(rule).map((m) => m.id) : null;
+}
+
 function pendingReviews() {
 	const away = moviesBeingRun();
 	const movieIds = [...new Set(Object.values(state.runs).map((r) => r.movie_id))].filter(
@@ -1607,7 +1630,11 @@ function listMovies(query) {
 				? b.added_at.localeCompare(a.added_at)
 				: a.sort_title.localeCompare(b.sort_title)
 	);
-	return page(items, query);
+	const waiting = new Set(pendingReviews().map((p) => p.movie_id));
+	return page(
+		items.map((movie) => withReview(movie, waiting)),
+		query
+	);
 }
 
 function route(req, res, url) {
@@ -1617,7 +1644,9 @@ function route(req, res, url) {
 	if (method === 'GET' && path === '/api/movies') return send(res, 200, listMovies(query));
 	if ((m = path.match(/^\/api\/movies\/(\d+)$/)) && method === 'GET') {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
-		return movie ? send(res, 200, movie) : send(res, 404, { detail: 'movie not found' });
+		return movie
+			? send(res, 200, withReview(movie))
+			: send(res, 404, { detail: 'movie not found' });
 	}
 	if ((m = path.match(/^\/api\/movies\/(\d+)\/poster$/)) && method === 'GET') {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
@@ -1685,9 +1714,17 @@ function route(req, res, url) {
 		return send(res, 200, { items: pendingReviews(), being_run: beingRunAgain() });
 	// A batch of runs for the movies named: one parent, and a child for each movie that has no
 	// run queued or running already. The parent finishes with its last child.
+	if (path === '/api/runs/batch/preview' && method === 'GET') {
+		const covered = scopeMovieIds(query.get('scope'));
+		if (covered === null) return send(res, 422, { detail: 'unknown scope' });
+		return send(res, 200, { scope: query.get('scope'), movies: covered.length });
+	}
 	if (path === '/api/runs/batch' && method === 'POST') {
-		const wanted = [...new Set(req.body?.movie_ids ?? [])];
-		if (wanted.length === 0) return send(res, 422, { detail: 'give either scope or movie_ids' });
+		const scoped = req.body?.scope ? scopeMovieIds(req.body.scope) : null;
+		if (req.body?.scope && scoped === null) return send(res, 422, { detail: 'unknown scope' });
+		const wanted = scoped ?? [...new Set(req.body?.movie_ids ?? [])];
+		if (wanted.length === 0 && !scoped)
+			return send(res, 422, { detail: 'give either scope or movie_ids' });
 		const unknown = wanted.filter((id) => !state.movies.some((movie) => movie.id === id));
 		if (unknown.length > 0)
 			return send(res, 422, {
@@ -1697,7 +1734,9 @@ function route(req, res, url) {
 		const parent = addJob(
 			state,
 			'batch',
-			{ movies: wanted.length },
+			req.body?.scope
+				? { scope: req.body.scope, movies: wanted.length }
+				: { movies: wanted.length },
 			{ state: 'running', auto: false }
 		);
 		const children = wanted
@@ -1931,6 +1970,13 @@ createServer((req, res) => {
 			run.candidates.push(...rejected);
 			run.ranked_count = run.candidates.filter((c) => c.rank !== null).length;
 			run.candidate_count = run.candidates.length;
+		}
+		if (url.searchParams.get('noYear') === '1') state.movies.find((m) => m.id === 6).year = null;
+		// Films 40 to 39 + N lose their posters: with no run, they need one.
+		for (let n = 0; n < Number(url.searchParams.get('needsPoster') ?? 0); n += 1) {
+			const film = state.movies.find((m) => m.id === 40 + n);
+			film.poster = null;
+			film.poster_origin = null;
 		}
 		if (url.searchParams.get('noPoster') === '1') {
 			const film05 = state.movies.find((m) => m.id === 5);

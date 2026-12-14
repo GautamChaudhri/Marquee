@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { resetBackend, signIn } from './helpers';
+import { receivedBodies, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await resetBackend();
@@ -130,4 +130,76 @@ test('an unknown movie says so in words', async ({ page }) => {
 	await page.goto('/movies/999');
 	await expect(page.getByRole('alert')).toContainText('There is no such movie.');
 	await expect(page.locator('body')).not.toContainText('{');
+});
+
+test('a tile shows its title over its year, and every tile is one height', async ({ page }) => {
+	await resetBackend({ noYear: true });
+	await page.goto('/');
+	const tiles = page.getByTestId('movie-tile');
+	await expect(tiles).toHaveCount(48);
+	const alien = tiles.first();
+	const title = alien.locator('.title');
+	const year = alien.locator('.year');
+	await expect(title).toHaveText('Alien');
+	await expect(year).toHaveText('1979');
+	const titleBox = (await title.boundingBox())!;
+	const yearBox = (await year.boundingBox())!;
+	// Two lines, both from the tile's left edge; the title takes the tile's full width.
+	expect(yearBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
+	expect(Math.abs(yearBox.x - titleBox.x)).toBeLessThan(1);
+	const tileBox = (await alien.boundingBox())!;
+	expect(Math.abs(titleBox.width - tileBox.width)).toBeLessThan(1);
+	// Film 06 has no year: its second line is empty, and its tile is as tall as the others.
+	await expect(tiles.filter({ hasText: 'Film 06' }).locator('.year')).toHaveText('');
+	const heights = await tiles.evaluateAll((all) =>
+		all.map((t) => t.getBoundingClientRect().height)
+	);
+	expect(new Set(heights.map((h) => Math.round(h))).size).toBe(1);
+});
+
+test('a tile awaiting review carries a dot, and only those tiles do', async ({ page }) => {
+	await page.getByRole('button', { name: /Load more/ }).click();
+	const tiles = page.getByTestId('movie-tile');
+	await expect(tiles).toHaveCount(60);
+	const review = await (await page.request.get('/api/review')).json();
+	const listed: string[] = review.items.map((item: { title: string }) => item.title);
+	expect(listed.length).toBeGreaterThan(0);
+	const dotted = tiles.filter({ has: page.getByTestId('review-dot') });
+	const titles = await dotted.locator('.title').allTextContents();
+	expect(titles.sort()).toEqual([...listed].sort());
+	const dot = tiles.filter({ hasText: titles[0] }).getByTestId('review-dot');
+	await expect(dot).toHaveAttribute('title', 'Awaiting review');
+	await expect(dot).toContainText('Awaiting review');
+	await expect(tiles.filter({ hasText: 'Alien' }).getByTestId('review-dot')).toHaveCount(0);
+});
+
+test('Run missing counts the movies, queues their runs, and follows the batch', async ({
+	page
+}) => {
+	await resetBackend({ needsPoster: 3 });
+	await page.goto('/');
+	const button = page.getByTestId('run-missing');
+	await expect(button).toHaveAttribute('title', 'Movies with no poster and no run awaiting review');
+	await expect(button).toHaveText(/Run missing\s*3/);
+	await expect(button).toBeEnabled();
+
+	await button.click();
+	await expect(page.getByText('Runs queued: 3')).toBeVisible();
+	const sent = await receivedBodies('/api/runs/batch');
+	expect(sent.at(-1)).toEqual({ scope: 'needs-poster' });
+	// The movies being run leave the count: nothing is left, so the button is disabled.
+	await expect(button).toBeDisabled();
+	await expect(button).toHaveText('Run missing');
+	const note = page.getByTestId('runs-note');
+	await expect(note).toContainText(/Runs: job \d+ · /);
+	await expect(note).toContainText('Done', { timeout: 15_000 });
+	await note.getByRole('link', { name: 'View in Activity' }).click();
+	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
+});
+
+test('Run missing is disabled with nothing to run', async ({ page }) => {
+	const button = page.getByTestId('run-missing');
+	await expect(button).toBeDisabled();
+	await expect(button).toHaveText('Run missing');
+	await expect(button.getByText(/\d/)).toHaveCount(0);
 });

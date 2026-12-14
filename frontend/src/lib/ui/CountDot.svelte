@@ -1,10 +1,16 @@
 <script lang="ts">
-	/** A count in a yellow dot at the top right of a poster. Its container must be positioned.
-	 *  `word` says what is counted, for a tooltip and for a screen reader. */
-	let { count, word, testid }: { count: number; word: string; testid?: string } = $props();
+	/** A count in a dot. By default a yellow dot at the top right of a poster, whose container
+	 *  must be positioned; `inline` sets it in the line instead (inside a button, say), in the
+	 *  side menu's gold. `word` says what is counted, for a tooltip and for a screen reader. */
+	let {
+		count,
+		word,
+		testid,
+		inline = false
+	}: { count: number; word: string; testid?: string; inline?: boolean } = $props();
 </script>
 
-<span class="count" title="{count} {word}" data-testid={testid}>
+<span class="count" class:inline title="{count} {word}" data-testid={testid}>
 	<span>{count}</span> <span class="sr-only">{word}</span>
 </span>
 
@@ -30,5 +36,13 @@
 		box-shadow:
 			0 0 0 1.5px var(--poster-shade),
 			0 1px 4px var(--shadow);
+	}
+	.inline {
+		position: static;
+		min-width: 20px;
+		height: 20px;
+		background: var(--gold);
+		color: var(--on-gold);
+		box-shadow: none;
 	}
 </style>

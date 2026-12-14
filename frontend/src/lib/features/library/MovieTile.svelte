@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Movie } from '#lib/api/types.ts';
+	import StatusDot from '#lib/ui/StatusDot.svelte';
 	import { thumbnailUrl } from './poster';
 
 	let { movie }: { movie: Movie } = $props();
@@ -26,10 +27,13 @@
 		{#if movie.poster_origin === 'marquee'}
 			<span class="mark" title="A poster Marquee wrote">Marquee</span>
 		{/if}
+		{#if movie.awaiting_review}
+			<StatusDot label="Awaiting review" testid="review-dot" />
+		{/if}
 	</div>
 	<div class="caption">
 		<span class="title">{movie.title}</span>
-		<span class="year">{movie.year ?? '—'}</span>
+		<span class="year">{movie.year ?? ''}</span>
 	</div>
 </a>
 
@@ -83,21 +87,23 @@
 	}
 	.caption {
 		display: flex;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 6px;
+		flex-direction: column;
+		gap: 1px;
 		min-width: 0;
 	}
 	.title {
 		font-size: 12.5px;
 		font-weight: 550;
+		line-height: 1.35;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* A fixed line height, so a tile with no year is as tall as one with a year. */
 	.year {
-		flex: none;
+		height: 1.35em;
 		font-size: 11.5px;
+		line-height: 1.35;
 		color: var(--muted);
 		font-variant-numeric: tabular-nums;
 	}

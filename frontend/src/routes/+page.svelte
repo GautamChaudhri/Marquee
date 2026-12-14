@@ -14,8 +14,16 @@
 		type LibraryFilters
 	} from '#lib/features/library/filters.ts';
 	import MovieTile from '#lib/features/library/MovieTile.svelte';
+	import {
+		RUN_MISSING_SCOPE,
+		RUN_MISSING_TIP,
+		runsNote,
+		runsQueuedMessage
+	} from '#lib/features/library/runMissing.ts';
+	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import CountDot from '#lib/ui/CountDot.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
 	const filters = $derived(filtersFromParams(page.url.searchParams));
@@ -55,6 +63,12 @@
 		pageLoaded = 0;
 		void load(1, current, generation);
 	});
+
+	/** The first page again, with the filters as they are (after jobs changed the movies). */
+	function reload() {
+		generation += 1;
+		void load(1, filters, generation);
+	}
 
 	function loadMore() {
 		if (!loading && hasMore) void load(pageLoaded + 1, filters, generation);
@@ -120,12 +134,56 @@
 					`Sync job ${job.id}: ${describeJob(job)}`,
 					job.state === 'succeeded' ? 'good' : 'bad'
 				);
-				if (job.state === 'succeeded') apply({});
+				if (job.state === 'succeeded') {
+					apply({});
+					void readMissing();
+				}
 			}
 		});
 	}
 
+	// "Run missing": runs for every movie with no poster and nothing to review.
+	let missing = $state<number | null>(null);
+	let runsJob = $state<Job | null>(null);
+	let runsFailure = $state<string | null>(null);
+	let runsBusy = $state(false);
+	let stopFollowingRuns: () => void = () => {};
+
+	async function readMissing() {
+		const result = await call(
+			api.GET('/api/runs/batch/preview', { params: { query: { scope: RUN_MISSING_SCOPE } } })
+		);
+		if (result.ok) missing = result.data.movies;
+	}
+
+	async function runMissing() {
+		runsBusy = true;
+		runsFailure = null;
+		const result = await call(api.POST('/api/runs/batch', { body: { scope: RUN_MISSING_SCOPE } }));
+		runsBusy = false;
+		if (!result.ok) {
+			runsFailure = result.message;
+			toast(result.message, 'bad');
+			return;
+		}
+		toast(runsQueuedMessage(result.data.queued), 'good');
+		runsJob = result.data.batch;
+		void readMissing();
+		stopFollowingRuns();
+		stopFollowingRuns = followJob(result.data.batch.id, (job) => {
+			runsJob = job;
+			if (isFinal(job.state)) {
+				void readMissing();
+				reload();
+				void refreshPendingReviews();
+			}
+		});
+	}
+
+	void readMissing();
+
 	onDestroy(() => {
+		stopFollowingRuns();
 		stopFollowing();
 		clearTimeout(searchTimer);
 	});
@@ -196,7 +254,17 @@
 			</select>
 		</label>
 	</div>
-	<div class="sync">
+	<div class="actions">
+		<Button
+			busy={runsBusy}
+			disabled={!missing}
+			title={RUN_MISSING_TIP}
+			onclick={runMissing}
+			data-testid="run-missing"
+		>
+			Run missing
+			{#if missing}<CountDot inline count={missing} word="movies" />{/if}
+		</Button>
 		<Button variant="primary" busy={syncBusy} onclick={syncNow}>Sync now</Button>
 	</div>
 </div>
@@ -207,6 +275,17 @@
 		{#if syncJob}
 			<span class="job-state">{describeJob(syncJob)}</span>
 			<a href="/activity?job={syncJob.id}">Follow it in Activity</a>
+		{/if}
+	</p>
+{/if}
+
+{#if runsJob || runsFailure}
+	<p class="sync-note" role="status" data-testid="runs-note">
+		{#if runsJob}
+			{runsNote(runsJob)}
+			<a href="/activity?job={runsJob.id}">View in Activity</a>
+		{:else}
+			{runsFailure}
 		{/if}
 	</p>
 {/if}
@@ -278,7 +357,10 @@
 		flex-wrap: wrap;
 		gap: 8px;
 	}
-	.sync {
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 		margin-left: auto;
 	}
 	.sync-note {
@@ -326,7 +408,7 @@
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 			width: 100%;
 		}
-		.sync {
+		.actions {
 			margin-left: 0;
 		}
 		.grid {
