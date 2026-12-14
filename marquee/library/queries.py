@@ -10,13 +10,14 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Literal
 
-from sqlalchemy import Select, and_, exists, func, select
+from sqlalchemy import Select, Subquery, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from marquee.db.models import ARTWORK_POSTER, Artwork, Movie, PosterRun
-from marquee.db.models.run import in_product_loop
+from marquee.db.models import ARTWORK_POSTER, Artwork, Movie, PosterRun, PreferenceEvent
+from marquee.db.models.run import RUN_COMPLETED, in_product_loop
+from marquee.db.models.taste import ACTION_REVOKE
 
 MovieSort = Literal["title", "year", "added"]
 PosterOrigin = Literal["library", "marquee"]
@@ -27,6 +28,8 @@ class MovieWithPoster:
     movie: Movie
     poster: Artwork | None
     latest_run_id: int | None = None
+    awaiting_review: bool = False
+    """The movie is in the Review list (:func:`awaiting_review`, less the movies being run)."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,52 @@ def _has_run() -> ColumnElement[bool]:
     return exists(select(PosterRun.id).where(PosterRun.movie_id == Movie.id, in_product_loop()))
 
 
+# ── What waits for a review ───────────────────────────────────────────────
+# One definition for the Review list (``taste.agreement.pending_reviews``), the Library
+# page's dot, and the ``needs-poster`` batch scope. Every table is aliased, so a query that
+# selects the same tables cannot correlate these conditions away.
+
+
+def latest_completed_runs() -> Subquery:
+    """Each movie's newest completed run of the product loop: ``movie_id``, ``run_id``."""
+    run = aliased(PosterRun)
+    return (
+        select(run.movie_id, func.max(run.id).label("run_id"))
+        .where(run.state == RUN_COMPLETED, run.masked.is_(False))
+        .group_by(run.movie_id)
+        .subquery()
+    )
+
+
+def has_standing_feedback(run_id: ColumnElement[int]) -> ColumnElement[bool]:
+    """The run has feedback that is not a revoke and is not revoked."""
+    event = aliased(PreferenceEvent)
+    revoker = aliased(PreferenceEvent)
+    revoked = select(revoker.revokes_event_id).where(revoker.revokes_event_id.is_not(None))
+    return exists(
+        select(event.id).where(
+            event.run_id == run_id,
+            event.action != ACTION_REVOKE,
+            event.id.not_in(revoked),
+        )
+    )
+
+
+def awaiting_review(leave_out: Collection[int] = ()) -> ColumnElement[bool]:
+    """The movie's newest completed run of the product loop has no standing feedback.
+
+    ``leave_out`` names movies that never count: the Review list leaves out a movie that is
+    being run again until its new run finishes.
+    """
+    latest = latest_completed_runs()
+    condition = Movie.id.in_(
+        select(latest.c.movie_id).where(~has_standing_feedback(latest.c.run_id))
+    )
+    if leave_out:
+        condition = and_(condition, Movie.id.not_in(list(leave_out)))
+    return condition
+
+
 def _order(sort: MovieSort) -> tuple[ColumnElement, ...]:
     if sort == "year":
         return (Movie.year.desc().nulls_last(), Movie.sort_title, Movie.id)
@@ -66,15 +115,20 @@ def _order(sort: MovieSort) -> tuple[ColumnElement, ...]:
     return (Movie.sort_title, Movie.id)
 
 
-def _with_poster() -> Select[tuple[Movie, Artwork, int | None]]:
+def _with_poster(
+    being_run: Collection[int] = (),
+) -> Select[tuple[Movie, Artwork, int | None, bool]]:
     latest_run = (
         select(func.max(PosterRun.id))
         .where(PosterRun.movie_id == Movie.id, in_product_loop())
         .scalar_subquery()
     )
-    return select(Movie, Artwork, latest_run.label("latest_run_id")).outerjoin(
-        Artwork, _poster_join()
-    )
+    return select(
+        Movie,
+        Artwork,
+        latest_run.label("latest_run_id"),
+        awaiting_review(being_run).label("awaiting_review"),
+    ).outerjoin(Artwork, _poster_join())
 
 
 async def list_movies(
@@ -88,9 +142,11 @@ async def list_movies(
     has_run: bool | None = None,
     include_unavailable: bool = False,
     sort: MovieSort = "title",
+    being_run: Collection[int] = (),
 ) -> MoviePage:
     """One page of movies, with the total that match. ``origin`` keeps movies whose poster
-    has that origin; ``has_run`` those with (or without) any run record."""
+    has that origin; ``has_run`` those with (or without) any run record. ``being_run``
+    names the movies with a run queued or running, which are not awaiting review."""
     conditions: list[ColumnElement[bool]] = [Movie.is_present.is_(True)]
     if not include_unavailable:
         conditions.append(Movie.has_file.is_(True))
@@ -105,7 +161,7 @@ async def list_movies(
 
     total = await session.scalar(select(func.count()).select_from(Movie).where(*conditions))
     rows = await session.execute(
-        _with_poster()
+        _with_poster(being_run)
         .where(*conditions)
         .order_by(*_order(sort))
         .limit(page_size)
@@ -113,18 +169,23 @@ async def list_movies(
     )
     return MoviePage(
         total=total or 0,
-        items=[MovieWithPoster(movie, poster, latest) for movie, poster, latest in rows],
+        items=[
+            MovieWithPoster(movie, poster, latest, bool(waiting))
+            for movie, poster, latest, waiting in rows
+        ],
     )
 
 
-async def get_movie(session: AsyncSession, movie_id: int) -> MovieWithPoster | None:
+async def get_movie(
+    session: AsyncSession, movie_id: int, *, being_run: Collection[int] = ()
+) -> MovieWithPoster | None:
     """One movie Radarr still lists, with or without a file."""
     row = (
         await session.execute(
-            _with_poster().where(Movie.id == movie_id, Movie.is_present.is_(True))
+            _with_poster(being_run).where(Movie.id == movie_id, Movie.is_present.is_(True))
         )
     ).first()
-    return MovieWithPoster(row[0], row[1], row[2]) if row else None
+    return MovieWithPoster(row[0], row[1], row[2], bool(row[3])) if row else None
 
 
 async def posters_of(session: AsyncSession, movie_ids: Collection[int]) -> dict[int, Artwork]:

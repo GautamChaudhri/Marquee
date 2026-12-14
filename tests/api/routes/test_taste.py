@@ -1017,3 +1017,27 @@ async def test_exemplars_are_filtered_by_source(
     assert await sources("seed") == (1, {"seed"})
     unknown = await client.get("/api/taste/exemplars", headers=headers, params={"source": "x"})
     assert unknown.status_code == 422
+
+
+async def test_the_library_marks_exactly_the_movies_the_review_list_holds(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    gamma = await _run(db_session, data_dir, title="Gamma", n=3)
+    answered = await client.post(
+        f"/api/runs/{alpha['run']}/feedback",
+        headers=headers,
+        json={"action": "approval", "idempotency_key": "a", "deploy": False},
+    )
+    assert answered.status_code == 201
+    await enqueue_run(db_session, beta["movie"])
+
+    movies = (await client.get("/api/movies", headers=headers)).json()["items"]
+    marked = {item["title"] for item in movies if item["awaiting_review"]}
+    listed, _ = await _review(client, headers)
+    assert marked == set(listed) == {"Gamma"}
+    one = await client.get(f"/api/movies/{gamma['movie']}", headers=headers)
+    assert one.json()["awaiting_review"] is True
+    other = await client.get(f"/api/movies/{beta['movie']}", headers=headers)
+    assert other.json()["awaiting_review"] is False

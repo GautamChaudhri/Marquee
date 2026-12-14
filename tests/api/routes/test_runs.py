@@ -25,6 +25,7 @@ RADARR_ROOT = "/radarr/movies"
 ROUTES = [
     ("POST", "/api/movies/1/run"),
     ("POST", "/api/runs/batch"),
+    ("GET", "/api/runs/batch/preview?scope=needs-poster"),
     ("GET", "/api/runs"),
     ("GET", "/api/runs/1"),
     ("GET", "/api/runs/1/candidates/1/image"),
@@ -711,3 +712,122 @@ async def test_a_masked_run_is_listed_when_asked_read_only_and_never_deployed_fr
         json={"action": "approval", "idempotency_key": "masked-1", "deploy": False},
     )
     assert answer.status_code == 409 and "masked run" in answer.json()["detail"]
+
+
+# ── The needs-poster scope ────────────────────────────────────────────────
+
+NEEDS_POSTER_STATES = ("none", "waiting", "answered", "revoked", "being_run", "masked")
+"""Review states; a movie needs a poster when it has none, is eligible, and is in one of
+none, answered, or masked (a masked run is not the product loop's)."""
+
+
+async def _scoped_movie(
+    session: AsyncSession, n: int, state: str, *, poster: bool, eligible: bool
+) -> int:
+    from marquee.db.models import Artwork, PreferenceEvent
+    from marquee.jobs.handlers.poster_run import enqueue_run
+
+    movie = _movie(n, f"Movie {n:03d}", **({} if eligible else {"tmdb_enriched_at": None}))
+    session.add(movie)
+    await session.flush()
+    if poster:
+        session.add(
+            Artwork(
+                movie_id=movie.id,
+                artwork_kind="poster",
+                file_name="poster.jpg",
+                sha256=f"{n:064x}",
+                size_bytes=1,
+                file_modified_at=NOW,
+                origin="library",
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+            )
+        )
+    if state != "none":
+        run = PosterRun(
+            movie_id=movie.id,
+            state="completed",
+            run_folder=f"run-{n}",
+            started_at=NOW,
+            finished_at=NOW,
+            masked=state == "masked",
+        )
+        session.add(run)
+        await session.flush()
+        if state in ("answered", "revoked"):
+            answer = PreferenceEvent(
+                movie_id=movie.id,
+                run_id=run.id,
+                action="approval",
+                exposed=[],
+                context={},
+                idempotency_key=f"answer-{n}",
+            )
+            session.add(answer)
+            await session.flush()
+            if state == "revoked":
+                session.add(
+                    PreferenceEvent(
+                        movie_id=movie.id,
+                        run_id=run.id,
+                        action="revoke",
+                        exposed=[],
+                        context={},
+                        revokes_event_id=answer.id,
+                        idempotency_key=f"revoke-{n}",
+                    )
+                )
+    await session.commit()
+    if state == "being_run":
+        await enqueue_run(session, movie.id)
+    return movie.id
+
+
+async def test_needs_poster_covers_eligible_movies_with_no_poster_and_nothing_to_review(
+    client: AsyncClient, db_session: AsyncSession, headers: dict
+) -> None:
+    expected: list[int] = []
+    n = 0
+    for state in NEEDS_POSTER_STATES:
+        for poster in (False, True):
+            for eligible in (False, True):
+                n += 1
+                movie_id = await _scoped_movie(
+                    db_session, n, state, poster=poster, eligible=eligible
+                )
+                if eligible and not poster and state in ("none", "answered", "masked"):
+                    expected.append(movie_id)
+
+    from marquee.jobs.handlers.poster_run import scope_movies
+
+    assert await scope_movies(db_session, "needs-poster") == expected
+    preview = await client.get(
+        "/api/runs/batch/preview", headers=headers, params={"scope": "needs-poster"}
+    )
+    assert preview.status_code == 200
+    assert preview.json() == {"scope": "needs-poster", "movies": len(expected)}
+    # Every scope can be previewed, and counts what a batch of it would cover.
+    for scope in runs.SCOPES:
+        answer = await client.get(
+            "/api/runs/batch/preview", headers=headers, params={"scope": scope}
+        )
+        assert answer.json()["movies"] == len(await scope_movies(db_session, scope))
+    bad = await client.get("/api/runs/batch/preview", headers=headers, params={"scope": "x"})
+    assert bad.status_code == 422
+    assert (await client.get("/api/runs/batch/preview", headers=headers)).status_code == 422
+
+    queued = await client.post("/api/runs/batch", headers=headers, json={"scope": "needs-poster"})
+    assert queued.status_code == 202
+    assert (queued.json()["movies"], queued.json()["queued"]) == (len(expected), len(expected))
+    children = await db_session.scalars(
+        select(Job.payload["movie_id"].as_integer()).where(
+            Job.parent_id == queued.json()["batch"]["id"]
+        )
+    )
+    assert sorted(children) == sorted(expected)
+    # The movies now being run leave the scope: the count falls to nothing.
+    after = await client.get(
+        "/api/runs/batch/preview", headers=headers, params={"scope": "needs-poster"}
+    )
+    assert after.json()["movies"] == 0

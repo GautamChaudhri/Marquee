@@ -93,3 +93,127 @@ async def test_a_masked_run_is_not_a_movies_latest_run(db_session: AsyncSession)
     assert [row.movie.title for row in with_run.items] == ["Heat"]
     without = await queries.list_movies(db_session, has_run=False)
     assert [row.movie.title for row in without.items] == ["Ran"]
+
+
+# ── Awaiting review ───────────────────────────────────────────────────────
+
+
+async def _waiting_movie(session: AsyncSession, n: int, state: str) -> int:
+    """A movie in one review state: none, waiting, answered, revoked, being_run, masked,
+    or failed. ``being_run`` is a waiting movie the caller names as being run."""
+    from marquee.db.models import PosterRun, PreferenceEvent
+
+    now = datetime(2026, 11, 24, tzinfo=UTC)
+    movie = Movie(
+        radarr_id=n,
+        title=f"Movie {n}",
+        sort_title=f"movie {n:03d}",
+        radarr_path=f"/m/Movie {n}",
+        has_file=True,
+        last_seen_at=now,
+    )
+    session.add(movie)
+    await session.flush()
+    if state == "none":
+        return movie.id
+    run = PosterRun(
+        movie_id=movie.id,
+        state="failed" if state == "failed" else "completed",
+        run_folder=f"run-{n}",
+        started_at=now,
+        masked=state == "masked",
+    )
+    session.add(run)
+    await session.flush()
+    if state in ("answered", "revoked"):
+        answer = PreferenceEvent(
+            movie_id=movie.id,
+            run_id=run.id,
+            action="approval",
+            exposed=[],
+            context={},
+            idempotency_key=f"answer-{n}",
+        )
+        session.add(answer)
+        await session.flush()
+        if state == "revoked":
+            session.add(
+                PreferenceEvent(
+                    movie_id=movie.id,
+                    run_id=run.id,
+                    action="revoke",
+                    exposed=[],
+                    context={},
+                    revokes_event_id=answer.id,
+                    idempotency_key=f"revoke-{n}",
+                )
+            )
+            await session.flush()
+    return movie.id
+
+
+REVIEW_STATES = {
+    "none": False,
+    "waiting": True,
+    "answered": False,
+    "revoked": True,
+    "being_run": False,
+    "masked": False,
+    "failed": False,
+}
+
+
+@pytest.mark.db
+async def test_awaiting_review_is_the_review_list(db_session: AsyncSession) -> None:
+    from marquee.taste import agreement
+
+    ids = {
+        state: await _waiting_movie(db_session, n, state)
+        for n, state in enumerate(REVIEW_STATES, start=1)
+    }
+    await db_session.commit()
+    being_run = {ids["being_run"]}
+
+    page = await queries.list_movies(db_session, being_run=being_run)
+    found = {row.movie.id: row.awaiting_review for row in page.items}
+    assert found == {ids[state]: waiting for state, waiting in REVIEW_STATES.items()}
+    pending = await agreement.pending_reviews(db_session, leave_out=being_run)
+    assert {row.movie.id for row in page.items if row.awaiting_review} == {
+        p.movie_id for p in pending
+    }
+    for state, waiting in REVIEW_STATES.items():
+        row = await queries.get_movie(db_session, ids[state], being_run=being_run)
+        assert row is not None and row.awaiting_review is waiting, state
+    # Without the movies being run named, a waiting movie being run again is waiting.
+    alone = await queries.get_movie(db_session, ids["being_run"])
+    assert alone is not None and alone.awaiting_review
+
+
+@pytest.mark.db
+async def test_the_list_takes_the_same_queries_however_long_the_page(db_engine) -> None:
+    from sqlalchemy import event
+
+    from marquee.db.engine import create_session_factory
+
+    sessions = create_session_factory(db_engine)
+
+    async def statements_for(page_size: int) -> int:
+        seen: list[str] = []
+
+        def count(conn: object, cursor: object, statement: str, *args: object) -> None:
+            seen.append(statement)
+
+        async with sessions() as session:
+            event.listen(db_engine.sync_engine, "before_cursor_execute", count)
+            try:
+                page = await queries.list_movies(session, page_size=page_size, being_run={1})
+            finally:
+                event.remove(db_engine.sync_engine, "before_cursor_execute", count)
+        assert len(page.items) == page_size
+        return len(seen)
+
+    async with sessions() as session:
+        for n, state in enumerate(list(REVIEW_STATES) * 3, start=1):
+            await _waiting_movie(session, n, state)
+        await session.commit()
+    assert await statements_for(2) == await statements_for(20) == 2

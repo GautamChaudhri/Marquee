@@ -26,6 +26,7 @@ import logging
 import math
 import re
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -49,6 +50,7 @@ from marquee.db.models.run import (
 )
 from marquee.db.models.taste import ACTION_REMOVE, ACTION_REVOKE, PreferenceEvent
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
+from marquee.library.queries import awaiting_review
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +76,8 @@ RANKED_SHOWN = 10
 SLUG_LENGTH = 60
 ABANDONED = "its job ended without finishing the run"
 
-Scope = Literal["never-run", "no-poster", "all"]
-SCOPES: tuple[Scope, ...] = ("never-run", "no-poster", "all")
+Scope = Literal["never-run", "no-poster", "needs-poster", "all"]
+SCOPES: tuple[Scope, ...] = ("never-run", "no-poster", "needs-poster", "all")
 
 
 class RunRecordError(Exception):
@@ -193,13 +195,27 @@ def eligible() -> ColumnElement[bool]:
     )
 
 
+def _no_poster() -> ColumnElement[bool]:
+    return ~exists(
+        select(Artwork.id).where(
+            Artwork.movie_id == Movie.id, Artwork.artwork_kind == ARTWORK_POSTER
+        )
+    )
+
+
 async def scope_movie_ids(
-    session: AsyncSession, scope: Scope, *, limit: int | None = None
+    session: AsyncSession,
+    scope: Scope,
+    *,
+    limit: int | None = None,
+    being_run: Collection[int] = (),
 ) -> list[int]:
     """The eligible movies a batch of this scope covers, by title.
 
     ``never-run``: no run record of the product loop (a masked run does not count);
-    ``no-poster``: no poster row; ``all``: every one.
+    ``no-poster``: no poster row; ``needs-poster``: no poster row, not awaiting review,
+    and not in ``being_run`` (the movies with a run of the product loop queued or
+    running); ``all``: every one.
     """
     conditions: list[ColumnElement[bool]] = [eligible()]
     if scope == "never-run":
@@ -207,13 +223,11 @@ async def scope_movie_ids(
             ~exists(select(PosterRun.id).where(PosterRun.movie_id == Movie.id, in_product_loop()))
         )
     elif scope == "no-poster":
-        conditions.append(
-            ~exists(
-                select(Artwork.id).where(
-                    Artwork.movie_id == Movie.id, Artwork.artwork_kind == ARTWORK_POSTER
-                )
-            )
-        )
+        conditions.append(_no_poster())
+    elif scope == "needs-poster":
+        conditions += [_no_poster(), ~awaiting_review()]
+        if being_run:
+            conditions.append(Movie.id.not_in(list(being_run)))
     elif scope != "all":
         raise ValueError(f"unknown scope {scope!r}; one of {', '.join(SCOPES)}")
     statement = select(Movie.id).where(*conditions).order_by(Movie.sort_title, Movie.id)

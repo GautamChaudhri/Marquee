@@ -14,7 +14,7 @@ from marquee.db.models import Deployment, PosterRun, RunCandidate
 
 RunState = Literal["running", "completed", "failed", "cancelled"]
 MaskedFilter = Literal["false", "true", "any"]
-Scope = Literal["never-run", "no-poster", "all"]
+Scope = Literal["never-run", "no-poster", "needs-poster", "all"]
 
 
 class RunItem(BaseModel):
@@ -287,6 +287,7 @@ class BatchRequest(BaseModel):
     scope: Scope | None = Field(
         default=None,
         description="never-run: eligible movies with no run; no-poster: with no poster; "
+        "needs-poster: with no poster, no run awaiting review, and no run queued or running; "
         "all: every eligible movie",
     )
     movie_ids: list[int] | None = Field(default=None, min_length=1, max_length=1000)
@@ -299,6 +300,11 @@ class BatchRequest(BaseModel):
         if self.limit is not None and self.scope is None:
             raise ValueError("limit goes with scope")
         return self
+
+
+class BatchPreview(BaseModel):
+    scope: Scope
+    movies: int = Field(description="Movies a batch of this scope would cover now")
 
 
 class BatchQueued(BaseModel):

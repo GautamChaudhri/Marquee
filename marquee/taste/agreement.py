@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import exists, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings
@@ -33,7 +33,7 @@ from marquee.db.models import (
 from marquee.db.models.deployment import INITIATED_BY_POLICY
 from marquee.db.models.run import RUN_COMPLETED, in_product_loop
 from marquee.db.models.taste import ACTION_REJECT, ACTION_REMOVE, ACTION_REVOKE
-from marquee.library.queries import posters_of
+from marquee.library.queries import has_standing_feedback, latest_completed_runs, posters_of
 from marquee.taste import exemplars, feedback, rebuild
 
 MIN_FOR_PERCENT = 10
@@ -176,22 +176,8 @@ async def pending_reviews(
     ``leave_out`` names movies not to list: the review list leaves out a movie that is being
     run again until its new run finishes (:func:`coming_back`).
     """
-    latest = (
-        select(PosterRun.movie_id, func.max(PosterRun.id).label("run_id"))
-        .where(PosterRun.state == RUN_COMPLETED, in_product_loop())
-        .group_by(PosterRun.movie_id)
-        .subquery()
-    )
-    revokes = select(PreferenceEvent.revokes_event_id).where(
-        PreferenceEvent.revokes_event_id.is_not(None)
-    )
-    reviewed = exists(
-        select(PreferenceEvent.id).where(
-            PreferenceEvent.run_id == latest.c.run_id,
-            PreferenceEvent.action != ACTION_REVOKE,
-            PreferenceEvent.id.not_in(revokes),
-        )
-    )
+    latest = latest_completed_runs()
+    reviewed = has_standing_feedback(latest.c.run_id)
     policy = exists(
         select(Deployment.id).where(
             Deployment.run_id == latest.c.run_id,
@@ -305,21 +291,7 @@ async def list_events(
 
 async def run_reviewed(session: AsyncSession, run_id: int) -> bool:
     """Whether the run has feedback that is not revoked."""
-    revokes = select(PreferenceEvent.revokes_event_id).where(
-        PreferenceEvent.revokes_event_id.is_not(None)
-    )
-    found = await session.scalar(
-        select(PreferenceEvent.id)
-        .where(
-            and_(
-                PreferenceEvent.run_id == run_id,
-                PreferenceEvent.action != ACTION_REVOKE,
-                PreferenceEvent.id.not_in(revokes),
-            )
-        )
-        .limit(1)
-    )
-    return found is not None
+    return bool(await session.scalar(select(has_standing_feedback(literal(run_id)))))
 
 
 # ── The status ────────────────────────────────────────────────────────────

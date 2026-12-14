@@ -478,6 +478,9 @@ async def test_scopes_pick_eligible_movies(db_session: AsyncSession) -> None:
     assert await runs.scope_movie_ids(db_session, "never-run") == [has_poster.id, plain.id]
     assert await runs.scope_movie_ids(db_session, "no-poster") == [ran.id, plain.id]
     assert await runs.scope_movie_ids(db_session, "all", limit=1) == [ran.id]
+    # The run of Alien is not completed, so nothing awaits review; being run leaves it out.
+    assert await runs.scope_movie_ids(db_session, "needs-poster") == [ran.id, plain.id]
+    assert await runs.scope_movie_ids(db_session, "needs-poster", being_run={ran.id}) == [plain.id]
 
 
 @pytest.mark.db

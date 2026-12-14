@@ -930,6 +930,63 @@
         }
       }
     },
+    "/api/runs/batch/preview": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Preview Batch",
+        "description": "How many movies a batch of this scope would cover now; queues nothing.",
+        "operationId": "preview_batch_api_runs_batch_preview_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "never-run",
+                "no-poster",
+                "needs-poster",
+                "all"
+              ],
+              "type": "string",
+              "title": "Scope"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/runs/batch": {
       "post": {
         "tags": [
@@ -2880,6 +2937,31 @@
         "title": "BackupsInfo",
         "description": "The database dumps in the data folder's backups/db, and the scheduled dump."
       },
+      "BatchPreview": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "never-run",
+              "no-poster",
+              "needs-poster",
+              "all"
+            ],
+            "title": "Scope"
+          },
+          "movies": {
+            "type": "integer",
+            "title": "Movies",
+            "description": "Movies a batch of this scope would cover now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope",
+          "movies"
+        ],
+        "title": "BatchPreview"
+      },
       "BatchQueued": {
         "properties": {
           "batch": {
@@ -2914,6 +2996,7 @@
                 "enum": [
                   "never-run",
                   "no-poster",
+                  "needs-poster",
                   "all"
                 ]
               },
@@ -2922,7 +3005,7 @@
               }
             ],
             "title": "Scope",
-            "description": "never-run: eligible movies with no run; no-poster: with no poster; all: every eligible movie"
+            "description": "never-run: eligible movies with no run; no-poster: with no poster; needs-poster: with no poster, no run awaiting review, and no run queued or running; all: every eligible movie"
           },
           "movie_ids": {
             "anyOf": [
@@ -6259,6 +6342,11 @@
             ],
             "title": "Latest Run Id",
             "description": "The movie's newest run, if it has one"
+          },
+          "awaiting_review": {
+            "type": "boolean",
+            "title": "Awaiting Review",
+            "description": "The movie is in the Review list: its newest completed run has no standing answer, and no run of it is queued or running"
           }
         },
         "type": "object",
@@ -6279,7 +6367,8 @@
           "tagline",
           "poster",
           "poster_origin",
-          "latest_run_id"
+          "latest_run_id",
+          "awaiting_review"
         ],
         "title": "MovieItem"
       },

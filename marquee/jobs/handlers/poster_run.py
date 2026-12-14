@@ -393,12 +393,20 @@ async def enqueue_runs(
     )
 
 
+async def scope_movies(
+    session: AsyncSession, scope: runs.Scope, *, limit: int | None = None
+) -> list[int]:
+    """The movies a scope covers now; ``needs-poster`` leaves out the movies being run."""
+    being_run = await movies_being_run(session) if scope == "needs-poster" else ()
+    return await runs.scope_movie_ids(session, scope, limit=limit, being_run=being_run)
+
+
 async def enqueue_scope(
     session: AsyncSession, scope: runs.Scope, *, limit: int | None = None
 ) -> tuple[Job, list[Job], int]:
     """Queue a batch of runs for the movies a scope covers; returns the batch, its children,
     and how many movies the scope found."""
-    movie_ids = await runs.scope_movie_ids(session, scope, limit=limit)
+    movie_ids = await scope_movies(session, scope, limit=limit)
     parent, children = await enqueue_runs(
         session, movie_ids, payload={"scope": scope, "movies": len(movie_ids)}
     )

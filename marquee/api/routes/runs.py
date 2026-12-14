@@ -20,6 +20,7 @@ from marquee.api.files import file_response
 from marquee.api.routes.jobs import job_item
 from marquee.api.schemas.jobs import JobItem
 from marquee.api.schemas.runs import (
+    BatchPreview,
     BatchQueued,
     BatchRequest,
     CandidateEvidence,
@@ -29,13 +30,19 @@ from marquee.api.schemas.runs import (
     RunItem,
     RunList,
     RunState,
+    Scope,
 )
 from marquee.api.sessions import Session
 from marquee.artwork import evidence, large, runs
 from marquee.config import settings
 from marquee.db.models import Movie, RunCandidate
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
-from marquee.jobs.handlers.poster_run import enqueue_run, enqueue_runs, enqueue_scope
+from marquee.jobs.handlers.poster_run import (
+    enqueue_run,
+    enqueue_runs,
+    enqueue_scope,
+    scope_movies,
+)
 from marquee.jobs.handlers.poster_write import WriteRefusedError, enqueue_deploy
 from marquee.taste import agreement, feedback
 
@@ -78,6 +85,12 @@ async def queue_run(session: Session, movie_id: int, response: Response) -> JobI
     job, created = await enqueue_run(session, movie_id)
     _accepted(response, created)
     return await job_item(session, job)
+
+
+@router.get("/runs/batch/preview")
+async def preview_batch(session: Session, scope: Annotated[Scope, Query()]) -> BatchPreview:
+    """How many movies a batch of this scope would cover now; queues nothing."""
+    return BatchPreview(scope=scope, movies=len(await scope_movies(session, scope)))
 
 
 @router.post(

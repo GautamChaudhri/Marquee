@@ -24,6 +24,7 @@ from marquee.fs.boundary import (
     boundary_for_roots,
 )
 from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.jobs.handlers.poster_run import movies_being_run
 from marquee.library import queries
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ async def list_movies(
         has_run=has_run,
         include_unavailable=include_unavailable,
         sort=sort,
+        being_run=await movies_being_run(session),
     )
     return MovieList(
         total=result.total,
@@ -86,7 +88,7 @@ async def list_movies(
 
 @router.get("/{movie_id}", responses=_NOT_FOUND)
 async def get_movie(session: Session, movie_id: int) -> MovieItem:
-    row = await queries.get_movie(session, movie_id)
+    row = await queries.get_movie(session, movie_id, being_run=await movies_being_run(session))
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="movie not found")
     return MovieItem.build(row)

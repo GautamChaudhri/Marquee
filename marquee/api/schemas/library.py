@@ -68,6 +68,10 @@ class MovieItem(BaseModel):
         description="Who put the poster there; null when there is none"
     )
     latest_run_id: int | None = Field(description="The movie's newest run, if it has one")
+    awaiting_review: bool = Field(
+        description="The movie is in the Review list: its newest completed run has no "
+        "standing answer, and no run of it is queued or running"
+    )
 
     @classmethod
     def build(cls, row: MovieWithPoster) -> MovieItem:
@@ -91,6 +95,7 @@ class MovieItem(BaseModel):
             poster=poster,
             poster_origin=artwork.origin if artwork is not None else None,  # type: ignore[arg-type]
             latest_run_id=row.latest_run_id,
+            awaiting_review=row.awaiting_review,
         )
 
 
