@@ -110,6 +110,8 @@
 	let syncJob = $state<Job | null>(null);
 	let syncNote = $state<string | null>(null);
 	let syncBusy = $state(false);
+	// The button spins from the press until the sync job ends, not only while it is queued.
+	const syncing = $derived(syncBusy || (syncJob !== null && !isFinal(syncJob.state)));
 	let stopFollowing: () => void = () => {};
 
 	async function syncNow() {
@@ -260,7 +262,9 @@
 			Run missing
 			{#if missing}<CountDot inline count={missing} word="movies" />{/if}
 		</Button>
-		<Button variant="primary" busy={syncBusy} onclick={syncNow}>Sync now</Button>
+		<Button variant="primary" busy={syncing} onclick={syncNow} data-testid="sync-now"
+			>Sync now</Button
+		>
 	</div>
 </div>
 

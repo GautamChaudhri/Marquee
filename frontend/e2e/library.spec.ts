@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
+import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await resetBackend();
@@ -232,4 +232,18 @@ test('a library that fails to load says so, and tries again', async ({ page }) =
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
 	await expect(failed).toHaveCount(0);
+});
+
+test('Sync now spins until its sync job ends', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await page.goto('/');
+	const button = page.getByTestId('sync-now');
+	await button.click();
+	await expect(page.getByTestId('sync-note')).toContainText(/Sync: job \d+ · Queued/);
+	await expect(button).toBeDisabled();
+	await expect(button).toHaveAttribute('aria-busy', 'true');
+	await releaseJobs();
+	await expect(page.getByTestId('sync-note')).toContainText('Done', { timeout: 10_000 });
+	await expect(button).toBeEnabled();
+	await expect(button).not.toHaveAttribute('aria-busy');
 });
