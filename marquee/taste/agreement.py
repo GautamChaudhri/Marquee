@@ -345,9 +345,13 @@ class Status:
         }
 
 
-async def status(session: AsyncSession) -> Status:
+async def status(session: AsyncSession, *, leave_out: Collection[int] = ()) -> Status:
     """Exemplars by state and polarity, the active profile and whether a rebuild is due,
-    agreement, and the residual: what the events give it and its state."""
+    agreement, and the residual: what the events give it and its state.
+
+    ``leave_out`` is passed to :func:`pending_reviews`: the API names the movies being run,
+    so its count is the Review list's.
+    """
     from marquee.ml.residual import build_residual_pairs
     from marquee.taste import residuals
 
@@ -376,6 +380,6 @@ async def status(session: AsyncSession) -> Status:
         residual_pairs=len(pairs),
         residual_min_subjects=pipeline_settings.RESIDUAL_MIN_SUBJECTS,
         residual_min_pairs=pipeline_settings.RESIDUAL_MIN_PAIRS,
-        pending_reviews=len(await pending_reviews(session)),
+        pending_reviews=len(await pending_reviews(session, leave_out=leave_out)),
         residual=await residuals.state(session),
     )

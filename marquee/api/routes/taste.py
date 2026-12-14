@@ -308,7 +308,8 @@ async def _headline(session: Session) -> EvaluationHeadline:
 async def taste_status(session: Session) -> TasteStatus:
     """Exemplars, the active profile, whether a rebuild is due, agreement, the residual's
     state, and the latest blind evaluation's headline."""
-    status_ = (await agreement.status(session)).to_dict()
+    being_run = await movies_being_run(session)
+    status_ = (await agreement.status(session, leave_out=being_run)).to_dict()
     return TasteStatus.model_validate({**status_, "evaluation": await _headline(session)})
 
 

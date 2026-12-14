@@ -342,5 +342,8 @@ class TasteStatus(BaseModel):
     rebuild_due: bool
     agreement: AgreementItem
     residual: ResidualItem
-    pending_reviews: int
+    pending_reviews: int = Field(
+        description="Movies the Review list holds: their newest completed run has no standing "
+        "answer, and no run of them is queued or running"
+    )
     evaluation: EvaluationHeadline

@@ -1041,3 +1041,19 @@ async def test_the_library_marks_exactly_the_movies_the_review_list_holds(
     assert one.json()["awaiting_review"] is True
     other = await client.get(f"/api/movies/{beta['movie']}", headers=headers)
     assert other.json()["awaiting_review"] is False
+
+
+async def test_the_menus_count_leaves_out_a_movie_being_run_again(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    await _run(db_session, data_dir, title="Beta", n=2)
+    await enqueue_run(db_session, alpha["movie"])  # Alpha waits for a review and is run again
+
+    status_count = (await client.get("/api/taste", headers=headers)).json()["pending_reviews"]
+    listed, being_run = await _review(client, headers)
+    movies = (await client.get("/api/movies", headers=headers)).json()["items"]
+    marked = [item["title"] for item in movies if item["awaiting_review"]]
+    assert being_run == 1
+    assert status_count == len(listed) == len(marked) == 1
+    assert set(listed) == set(marked) == {"Beta"}

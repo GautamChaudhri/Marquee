@@ -7954,7 +7954,8 @@
           },
           "pending_reviews": {
             "type": "integer",
-            "title": "Pending Reviews"
+            "title": "Pending Reviews",
+            "description": "Movies the Review list holds: their newest completed run has no standing answer, and no run of them is queued or running"
           },
           "evaluation": {
             "$ref": "#/components/schemas/EvaluationHeadline"
