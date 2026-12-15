@@ -189,8 +189,8 @@ async def test_save_update_and_check(
     )
     assert second.status_code == 409 and "Only one Radarr" in second.json()["detail"]
 
-    # Changing only the address: tested and saved with the stored key, not retyped.
-    other = "http://radarr.other:7878"
+    # Changing only the path: tested and saved with the stored key, not retyped.
+    other = ADDRESS + "/radarr"
     tested = await client.post(
         "/api/connections/test", json={"kind": "radarr", "address": other, "id": connection_id}
     )
@@ -225,6 +225,40 @@ async def test_save_update_and_check(
     _no_secret(listed)
     for secret in SECRETS:
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "elsewhere",
+    ["http://attacker.test:7878", "http://radarr.test:9999", "https://radarr.test:7878"],
+)
+async def test_the_stored_key_goes_only_to_the_address_it_was_saved_for(
+    client: AsyncClient, outside: dict[str, Any], elsewhere: str
+) -> None:
+    created = await client.post(
+        "/api/connections", json={"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY}
+    )
+    connection_id = created.json()["id"]
+    asked = len(outside["asked"])
+    tested = await client.post(
+        "/api/connections/test", json={"kind": "radarr", "address": elsewhere, "id": connection_id}
+    )
+    saved = await client.put(
+        f"/api/connections/{connection_id}", json={"kind": "radarr", "address": elsewhere}
+    )
+    for response in (tested, saved):
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Enter the API key again: the address changed"
+        _no_secret(response)
+    # Nothing was sent anywhere, and nothing changed.
+    assert len(outside["asked"]) == asked
+    listed = (await client.get("/api/connections")).json()["items"][0]
+    assert listed["address"] == ADDRESS
+    # With the key typed again, the new address is fine.
+    retyped = await client.post(
+        "/api/connections/test",
+        json={"kind": "radarr", "address": elsewhere, "api_key": RADARR_KEY, "id": connection_id},
+    )
+    assert retyped.status_code == 200 and outside["asked"][-1] == ("radarr", elsewhere, RADARR_KEY)
 
 
 async def test_an_unknown_connection_is_a_404(client: AsyncClient) -> None:

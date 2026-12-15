@@ -92,6 +92,10 @@ class UnreadableError(ConnectionDetailsError):
     """The stored secret cannot be decrypted (the key file was lost or replaced)."""
 
 
+class AddressChangedError(ConnectionDetailsError):
+    """The typed address is not where the stored key was set for, and no key was typed."""
+
+
 class LimitError(ConnectionDetailsError):
     """The kind already has as many connections as the code allows."""
 
@@ -129,6 +133,36 @@ def normalize_address(text: str) -> str:
     if ":" in parts.hostname:  # an IPv6 literal keeps its brackets
         netloc = f"[{parts.hostname}]" + ("" if port is None else f":{port}")
     return urlunsplit((parts.scheme, netloc, parts.path.rstrip("/"), "", ""))
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(address: str) -> tuple[str, str, int]:
+    parts = urlsplit(address)
+    scheme = parts.scheme.lower()
+    port = parts.port if parts.port is not None else _DEFAULT_PORTS.get(scheme, 0)
+    return scheme, (parts.hostname or "").lower(), port
+
+
+def same_origin(first: str, second: str) -> bool:
+    """Whether two addresses have the same scheme, host, and port (the path may differ)."""
+    try:
+        return _origin(first) == _origin(second)
+    except ValueError:
+        return False
+
+
+ADDRESS_CHANGED = "Enter the API key again: the address changed"
+
+
+def check_reuse(stored: str | None, typed: str | None) -> None:
+    """A stored key goes only to the scheme, host, and port it was saved for: otherwise anyone
+    with a session could send it to an address of theirs and read it. A path may change."""
+    if stored is None and typed is None:
+        return  # TMDB: no address
+    if stored is None or typed is None or not same_origin(stored, typed):
+        raise AddressChangedError(ADDRESS_CHANGED)
 
 
 def check_name(kind: str, text: str | None) -> str:
@@ -542,6 +576,7 @@ async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) ->
     row = await session.get(Connection, row_id)
     if row is None or row.kind != typed.kind:
         raise LookupError(row_id)
+    check_reuse(row.address, typed.address)
     return reveal(row)
 
 
@@ -580,7 +615,10 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
 async def update(
     session: AsyncSession, row: Connection, typed: Draft
 ) -> tuple[Connection | None, Outcome]:
-    """Save new values over ``row`` after a test passes; no secret typed keeps the stored."""
+    """Save new values over ``row`` after a test passes; no secret typed keeps the stored,
+    and only for the same scheme, host, and port (:func:`check_reuse`)."""
+    if typed.secret is None:
+        check_reuse(row.address, typed.address)
     secret = typed.secret if typed.secret is not None else reveal(row)
     outcome = await try_connection(typed.kind, typed.address, secret)
     if not outcome.ok:

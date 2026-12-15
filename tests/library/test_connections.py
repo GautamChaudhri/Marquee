@@ -373,13 +373,36 @@ async def test_a_save_tests_first_and_refuses_a_failure(
     with pytest.raises(connections.LimitError):
         await connections.create(db_session, typed)
 
-    # An update with no key keeps the stored one, and tests with it.
-    renamed = connections.draft("radarr", name="Den", address="http://other.test", secret=None)
+    # An update with no key keeps the stored one, and tests with it, at the same origin.
+    moved = ADDRESS + "/radarr"
+    renamed = connections.draft("radarr", name="Den", address=moved, secret=None)
     saved, _ = await connections.update(db_session, row, renamed)
-    assert (
-        saved is not None and saved.address == "http://other.test" and saved.secret_hint == "4f2a"
-    )
-    assert tested[-1] == ("radarr", "http://other.test", RADARR_KEY)
+    assert saved is not None and saved.address == moved and saved.secret_hint == "4f2a"
+    assert tested[-1] == ("radarr", moved, RADARR_KEY)
+
+    # At another scheme, host, or port the stored key is not sent: it must be typed again.
+    asked = len(tested)
+    elsewhere = connections.draft("radarr", name=None, address="http://attacker.test", secret=None)
+    with pytest.raises(connections.AddressChangedError, match="address changed"):
+        await connections.update(db_session, saved, elsewhere)
+    assert len(tested) == asked
+    assert (await _rows(db_session))[0].address == moved
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed", "same"),
+    [
+        ("http://radarr.test:7878", "http://radarr.test:7878/radarr", True),
+        ("http://radarr.test", "http://radarr.test:80", True),
+        ("https://radarr.test", "https://RADARR.test:443/", True),
+        ("http://radarr.test:7878", "http://evil.test:7878", False),
+        ("http://radarr.test:7878", "http://radarr.test:7879", False),
+        ("http://radarr.test:7878", "https://radarr.test:7878", False),
+        ("http://radarr.test", "http://radarr.test.evil.test", False),
+    ],
+)
+def test_same_origin_is_scheme_host_and_port(stored: str, typed: str, same: bool) -> None:
+    assert connections.same_origin(stored, typed) is same
 
 
 # ── The sync writes the check fields ──────────────────────────────────────
