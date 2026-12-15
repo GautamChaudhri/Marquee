@@ -106,7 +106,8 @@ repository root; `.env.example` lists every setting):
   [Connections](#connections)), the API's key, host, and port, and the
   worker's knobs (`SYNC_INTERVAL_MINUTES`, `GPU_IDLE_SECONDS`, `GPU_CHILD_MAX_RSS_MB`,
   `DB_BACKUP_INTERVAL_HOURS`, `DB_BACKUP_KEEP`, `RETENTION_INTERVAL_HOURS`,
-  `RETENTION_DAYS`). Secrets
+  `RETENTION_DAYS`), of which seven are only starting values (see
+  [Settings the page edits](#settings-the-page-edits)). Secrets
   are pydantic `SecretStr` values and never print; `secret_values()` lists them so error text
   can be scrubbed, together with every connection secret the process has read from the
   database or been sent (`remember_secret()`). It derives every runtime path and both database URLs: `database_url`
@@ -265,6 +266,39 @@ Radarr's address and API key and TMDB's read access token live in the database, 
   by every sync. The schema allows several rows of a kind; the code allows one
   (`MAX_PER_KIND`).
 
+## Settings the page edits
+
+Seven settings can be changed on the Settings page and take effect without a restart: the
+deploy policy (`DEPLOY_POLICY`), new-movie runs (`RUN_NEW_MOVIES`), the three schedule
+intervals (`SYNC_INTERVAL_MINUTES`, `DB_BACKUP_INTERVAL_HOURS`,
+`RETENTION_INTERVAL_HOURS`), the scheduled dumps kept (`DB_BACKUP_KEEP`), and the retention
+days (`RETENTION_DAYS`). A value the page saved lives in the `app_settings` table (migration
+`0010`: `key`, `value` as JSON, `updated_at`) and wins; with none saved, the environment's
+value or the code's default applies, so the `.env` lines are starting values. Unlike
+connections nothing is imported: the table holds only what the page saved.
+
+- **One resolver.** `marquee/library/app_settings.py` (beside `connections.py`, at the
+  library layer, so `maintenance/retention.py` can reach it) reads one value, reads all
+  seven, and saves a partial set. Its `SPECS` is the one place the bounds live (`off`,
+  `missing`, `all`; a boolean; sync 0 to 10080 minutes; backup and retention 0 to 720 hours;
+  1 to 365 dumps; 1 to 3650 days), and the API's request schema is built from them. A save is
+  all or nothing: an unknown key or a bad value raises before anything is written. A stored
+  value this code would refuse is ignored with a warning, so its setting falls back.
+- **No cache.** Every reader asks when it needs the value: `run_due` on every check, the
+  policy deploy when it is queued and again when it writes, the sync job after a sync, the
+  backup job before it prunes, retention on every pass, `GET /api/system`, the doctor's
+  dump line, and `marquee retention`'s header. A test holds that nothing outside the resolver
+  and `marquee/config/` reads these seven names from `settings`.
+- **Schedules.** A save that turns a schedule on from off (0 to an interval) sets its next
+  due time to now plus that interval, in the same transaction, so switching retention back on
+  never deletes at once; a schedule never seen gets its row then. While a schedule is off its
+  row keeps its old due time and the API reports no next time. "Run now"
+  (`schedules.run_now`) queues the schedule's job under its dedupe key at once, whether or not
+  the schedule is on, and does not move its due time.
+- **Not editable.** GPU idle time and memory limit, every engine setting,
+  `RADARR_MOVIE_ROOTS`, the other retention rules (constants), restoring a dump (a command
+  only), and notifications.
+
 ## The Radarr sync
 
 `marquee/library/sync.py`, run by `marquee sync`:
@@ -399,7 +433,8 @@ also finishes it, after locking the parent's row: succeeded if every child did, 
 a cancel was asked for, otherwise failed, with the counts in its result. Cancelling a batch
 cancels its queued children and asks its running ones to stop.
 
-**Schedules** are declared in code (`schedules.py`), with their intervals in settings; the
+**Schedules** are declared in code (`schedules.py`), with their intervals in the settings
+store (see [Settings the page edits](#settings-the-page-edits)), read on every check; the
 table holds only when each is next due. A schedule seen for the first time is due at once,
 unless it is declared to wait one whole interval first. When one is due, its job is queued
 under a dedupe key and its due time moves on by the interval, in one transaction, so a
@@ -1046,6 +1081,12 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/taste/map` | yes | the taste map (see [The taste map](#the-taste-map)): `state` (`ready`, `none`, `too_few`, `no_profile`), `current`, the newest map job while it is queued or running or when it failed after the map shown, the method, when it was built, the profile, the rows tied to no exemplar, every point (exemplar, movie, title, year, genres, liked or disliked, source, image URL, 2D and 3D positions, group, four measured values, the eight nearest by exemplar id, where the movie's hand pick landed), the groups with names, and the evaluation the landings come from. It only reads. An `ETag` over the whole answer, 304 to a match, `Cache-Control: private, no-cache` |
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
+| `GET /api/settings` | yes | the seven editable values in effect (`values`), and for each schedule (`library_sync`, `db_backup`, `retention`) its setting, interval, next due time (null while off), and newest job (id, state, created and finished times) |
+| `PUT /api/settings` | yes | any subset of the seven; all or nothing (422 on an unknown key or a bad value, with no request input in the answer); answers what `GET` answers. A schedule turned on from off is next due one interval from now |
+| `POST /api/schedules/{name}/run` | yes | queues that schedule's job under its dedupe key without moving its due time, even while it is off: 202 with the job; 200 with the one already queued or running; 404 for an unknown name. `POST /api/sync` stays as it is |
+| `GET /api/backups` | yes | every dump in `backups/db`, newest first: file name, kind (`scheduled`, `manual`, `pre-restore`), made-at time, size, schema revision. Names, never paths |
+| `GET /api/retention/preview` | yes | what the next retention pass would delete now (`retention.plan`): counts, bytes, and database rows per rule, the totals, the items kept, and the days used. Never an item's path; deletes nothing; 409 with the reason when retention refuses |
+| `POST /api/storage/thumbnails/clear` | yes | deletes every file directly in `cache/thumbs/` (`maintenance/storage.py`, through the filesystem boundary rooted at the data folder; links, folders, and anything resolving elsewhere stay) and answers the count and bytes; the storage figures' one-minute cache is dropped |
 | `GET /api/connections` | yes | every stored connection, and an entry with `status: "not_set"` for a kind with none: name, address, `key_set`, `key_hint` (the last four characters), the last check's `status`, `detail`, `checked_at`, `app_version`, Radarr's `folders` (Radarr's paths with their state here), and `env_ignored` (the environment still holds lines no longer read; never their values). Imports a kind once from the environment; makes no outside request. Never a secret |
 | `POST /api/connections/test` | yes | `{kind, address, api_key, id}`: tests the typed values without saving; with no `api_key` and an `id`, the stored key with the typed address, only when that address has the stored one's scheme, host, and port (the path may differ). 200 with the outcome either way; 422 for an address the server will not fetch, and 422 "Enter the API key again: the address changed" (nothing sent) for a stored key at another origin |
 | `POST /api/connections` | yes | saves a new connection after the server's own test passes (201 with the entry); 409 with the outcome when the test fails, or past the one-per-kind limit |
@@ -1070,12 +1111,13 @@ queues a job of an arbitrary kind.
 
 **`GET /api/system`** (`marquee/api/system.py`) is read-only and cheap: the version and
 environment; the database's schema revision against the newest in the code; the settings that
-shape behaviour (`DEPLOY_POLICY`, `RUN_NEW_MOVIES`, the sync interval, the movie roots, the
-data directory); library counts (movies, movies with a file, posters by origin, the product
+shape behaviour (the deploy policy, new-movie runs, and the sync interval from the settings
+store; the movie roots; the data directory); library counts (movies, movies with a file, posters by origin, the product
 loop's runs by state, blind evaluations' masked runs by state apart (`masked_runs`),
 deployments, exemplars by state and polarity, preference events); each file the model
 manifest lists, whether it is there and its size (a stat, never a hash); the newest
-`library_sync` job's state and times; and the size of `runs/`, `backups/`, `cache/`, and `ml/`,
+`library_sync` job's state and times; and the size of `runs/`, `backups/`, `cache/`, `ml/`,
+and `models/`, with `cache/thumbs/`, `backups/posters/`, and `backups/db/` on their own,
 measured off the event loop and kept for a minute. Every field is named: nothing serialises
 the settings object, so no key, token, password, database URL, or environment variable can
 reach the answer; a test sets every secret and looks for each in it. It never runs the
@@ -1168,7 +1210,7 @@ it sends one.
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details (method, profile, when built, rows left out, the evaluation the landings come from), the toolbar (2D or 3D, Colour by, Find a poster, Reset view), the map on a canvas beside a detail panel (the poster, what it is, where it landed, its group and measured values, its eight nearest posters, Open the movie), and the legend under the map; at 900 px and below the panel goes under the legend. The view and the colour setting are kept in the browser (`marquee:taste-map`, checked when read) | Build the map (when there is none), Try again (after a failed build), Rebuild map in Details (drawn again from scratch, behind a confirmation); a running build is followed and the map loads when it ends |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events and error | Cancel and Retry where the API allows |
-| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, or `?tab=system`; anything else opens Connections). **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its date and time), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status and Checked. No key line at rest: the edit form's key field tells which key is stored ("Unchanged, ends in 4f2a"). A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables (without the last sync and the movie counts, which Radarr's card shows), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged, ends in …" when one is stored; required again, with a line saying why, when the address moves to another scheme, host, or port), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `backups`, or `system`; anything else opens Connections). **Automation**: "After a run" (Deploy policy: Off, Missing, All, with one line explaining the one chosen, in the bad colour for All; Run new movies, a switch) and "Schedules" (Library sync, Database backup, Retention: "Next: …" or "Next: Off", "Last:" the newest job's state and time, an interval select of presets with a stored value that is not a preset kept as one more choice, and Run now). **Backups and storage**: "Database backups" (Back up now, Scheduled dumps kept, the newest five dumps with kind, size, and time and "Show all", "Manual dumps: never deleted", "Restore: Command line only" with `marquee db restore`), "Retention" (Jobs and masked runs, in days; Never deleted; Preview next pass with its totals and per-rule counts), and "Storage" (Runs, Models, Taste data, Poster backups, Database dumps, Thumbnails with Clear, Measured). Both tabs end in "No changes" or "Unsaved changes" with Revert and Save, disabled until something differs; one `PUT` per Save with only what changed; saving the policy All asks first. **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its date and time), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status and Checked. No key line at rest: the edit form's key field tells which key is stored ("Unchanged, ends in 4f2a"). A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables, each fact shown once (the last sync and the movie counts are on Radarr's card; the policy, intervals, kept count, retention days, the last backup and retention jobs, and storage on the two tabs above), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged, ends in …" when one is stored; required again, with a line saying why, when the address moves to another scheme, host, or port), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). Run now and Back up now follow their job to its end (shared with Sync now, `lib/features/jobs/jobAction.svelte.ts`), and Run now on Retention asks first; Clear needs no confirmation, its toast gives the count and bytes. A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
 the shell loads and after each answer), Taste, Activity, and System; on a narrow screen it

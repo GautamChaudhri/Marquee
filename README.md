@@ -290,9 +290,11 @@ runs and their candidates, deployments, your answers, exemplar records, taste pr
 records, evaluations, jobs) with PostgreSQL's `pg_dump` into the data folder, under
 `backups/db/`, as `marquee-<UTC time>-<schema revision>.dump`. It makes the first dump
 when it starts, then one every `DB_BACKUP_INTERVAL_HOURS` (default 24; 0 turns it off), and
-keeps the newest `DB_BACKUP_KEEP` (default 14) of these. A dump counts only once it has been
-read back; each is readable by its owner only. The System page shows the newest dump and
-lists it under "Needs attention" when it is older than two intervals, or when the last
+keeps the newest `DB_BACKUP_KEEP` (default 14) of these; the Settings page changes both
+(Automation, and Backups and storage), and "Back up now" there runs the same job at once.
+A dump counts only once it has been read back; each is readable by its owner only.
+Restoring stays a command. The Settings page lists the dumps, and its System tab lists
+the newest under "Needs attention" when it is older than two intervals, or when the last
 backup job failed; `marquee doctor` reports its age too.
 
 - `marquee db backup` makes a dump now, in the command's own process: no worker or job is
@@ -342,8 +344,9 @@ in step 3, then start the stack.
 
 ### What Marquee deletes by itself
 
-Once a day (`RETENTION_INTERVAL_HOURS`, default 24; 0 turns it off) the worker deletes what
-has gone stale, by these rules. The first pass comes one whole interval after the worker
+Once a day (`RETENTION_INTERVAL_HOURS`, default 24; 0 turns it off; both it and
+`RETENTION_DAYS` can be changed on the Settings page, where "Preview next pass" lists the
+counts without deleting) the worker deletes what has gone stale, by these rules. The first pass comes one whole interval after the worker
 first runs with it, never at once, so you can look first: `marquee retention --dry-run`
 lists, rule by rule, everything that would go, with counts and sizes; `marquee retention`
 does it now. The System page shows what the last pass freed.
@@ -544,7 +547,11 @@ evaluation [ID] [--results]` prints the summary, and one line per movie. Those r
 appear in the review list and nothing is deployed from them. `EVAL_MATCH_MIN_COSINE` (0.95)
 is how alike a candidate must be to your poster to count as it when no TMDB file name says so.
 
-Two settings decide what happens without you asking. `DEPLOY_POLICY` (default `off`) makes a
+Two settings decide what happens without you asking; both are on the Settings page's
+Automation tab, which saves them in the database. The `.env` lines below are starting
+values, and a value saved on the page wins, with no restart (the same holds for the three
+schedule intervals, the scheduled dumps kept, and the retention days). `DEPLOY_POLICY`
+(default `off`) makes a
 finished run deploy its pick by itself: `missing` only where the folder has no poster, or
 over the poster the policy itself deployed last, never over one you chose (your own file, a
 design you picked in a review, a poster you put back or replaced by hand); `all` everywhere,
