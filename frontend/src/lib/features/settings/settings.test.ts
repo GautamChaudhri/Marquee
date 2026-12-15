@@ -4,8 +4,10 @@ import {
 	canSave,
 	formFingerprint,
 	isDirty,
+	keyRequired,
 	needsAttention,
 	resultLine,
+	sameOrigin,
 	secretLine,
 	statusView,
 	tabFromParam,
@@ -119,5 +121,27 @@ describe('the side menu mark', () => {
 		expect(needsAttention([radarr({ status: 'unchecked' })])).toBe(false);
 		// A kind with nothing stored is a fresh install, not a failure.
 		expect(needsAttention([radarr({ id: null, status: 'not_set' })])).toBe(false);
+	});
+});
+
+describe('a stored key is reused only at its own address', () => {
+	it('compares scheme, host, and port, not the path', () => {
+		expect(sameOrigin('http://radarr.test:7878', 'http://radarr.test:7878/radarr')).toBe(true);
+		expect(sameOrigin('http://radarr.test', 'http://radarr.test:80/')).toBe(true);
+		expect(sameOrigin('http://radarr.test:7878', 'http://other.test:7878')).toBe(false);
+		expect(sameOrigin('http://radarr.test:7878', 'http://radarr.test:7879')).toBe(false);
+		expect(sameOrigin('http://radarr.test:7878', 'https://radarr.test:7878')).toBe(false);
+		expect(sameOrigin('http://radarr.test', 'not an address')).toBe(false);
+	});
+
+	it('asks for the key again when the address moves', () => {
+		const stored = radarr();
+		const form = { name: 'Radarr', address: 'http://radarr.test:7878/radarr', key: '' };
+		expect(keyRequired(form, stored)).toBe(false);
+		expect(keyRequired({ ...form, address: 'http://other.test:7878' }, stored)).toBe(true);
+		expect(keyRequired(form, { ...stored, key_set: false })).toBe(true);
+		expect(keyRequired({ ...form, address: '' }, { ...stored, kind: 'tmdb', address: null })).toBe(
+			false
+		);
 	});
 });

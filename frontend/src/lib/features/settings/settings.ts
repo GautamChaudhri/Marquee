@@ -94,6 +94,29 @@ export function canSave(
 	return true;
 }
 
+/** Whether two addresses have the same scheme, host, and port (the path may differ). A
+ *  stored key is sent only to the origin it was saved for, as the server rules. */
+export function sameOrigin(first: string, second: string): boolean {
+	try {
+		const a = new URL(first.trim());
+		const b = new URL(second.trim());
+		return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
+	} catch {
+		return false;
+	}
+}
+
+/** Whether the key must be typed: none is stored, or Radarr's address now points at another
+ *  scheme, host, or port than the one the stored key was saved for. */
+export function keyRequired(
+	form: ConnectionForm,
+	connection: Pick<Connection, 'kind' | 'key_set' | 'address'>
+): boolean {
+	if (!connection.key_set) return true;
+	if (connection.kind !== 'radarr') return false;
+	return !sameOrigin(form.address, connection.address ?? '');
+}
+
 /** Whether the form differs from what is stored. */
 export function isDirty(form: ConnectionForm, connection: Connection): boolean {
 	return (

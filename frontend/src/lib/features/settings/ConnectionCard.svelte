@@ -16,6 +16,7 @@
 		folderWord,
 		formFingerprint,
 		isDirty,
+		keyRequired,
 		resultLine,
 		secretLabel,
 		secretLine,
@@ -66,7 +67,11 @@
 	let failure = $state<string | null>(null);
 
 	const view = $derived(statusView(checking ? 'checking' : connection.status));
-	const saveAllowed = $derived(canSave(form, passed, { needsKey: !connection.key_set }));
+	const needsKey = $derived(keyRequired(form, connection));
+	/** The address moved to another origin: the stored key will not be sent there. */
+	const addressMoved = $derived(connection.key_set && needsKey);
+	const testAllowed = $derived(!needsKey || form.key !== '');
+	const saveAllowed = $derived(canSave(form, passed, { needsKey }));
 	const hasChanges = $derived(
 		stored ? isDirty(form, connection) : form.key !== '' || form.address !== ''
 	);
@@ -242,10 +247,18 @@
 				type="password"
 				autocomplete="off"
 				spellcheck="false"
-				placeholder={connection.key_set ? 'Unchanged' : ''}
+				placeholder={needsKey ? '' : 'Unchanged'}
+				required={needsKey}
+				aria-describedby={addressMoved ? `${prefix}-key-why` : undefined}
 				bind:value={form.key}
 				data-testid="{kind}-key"
 			/>
+
+			{#if addressMoved}
+				<p class="why" id="{prefix}-key-why" data-testid="{kind}-key-why">
+					The address changed: enter the API key again.
+				</p>
+			{/if}
 
 			<div class="outcome" role="status" aria-live="polite" data-testid="{kind}-result">
 				{#if failure}
@@ -261,7 +274,9 @@
 
 			<div class="buttons">
 				{#if stored}<Button onclick={cancel} data-testid="{kind}-cancel">Cancel</Button>{/if}
-				<Button busy={testing} onclick={test} data-testid="{kind}-test">Test</Button>
+				<Button busy={testing} disabled={!testAllowed} onclick={test} data-testid="{kind}-test"
+					>Test</Button
+				>
 				<Button
 					type="submit"
 					variant="primary"
@@ -398,6 +413,12 @@
 		outline: 2px solid var(--gold);
 		outline-offset: 1px;
 	}
+	.why {
+		grid-column: 2;
+		margin: -4px 0 0;
+		font-size: 12px;
+		color: var(--warn-copy);
+	}
 	.outcome {
 		grid-column: 1 / -1;
 		font-size: 13px;
@@ -431,6 +452,9 @@
 		}
 		.edit label {
 			margin-bottom: -6px;
+		}
+		.why {
+			grid-column: 1;
 		}
 		.buttons {
 			margin-left: 0;

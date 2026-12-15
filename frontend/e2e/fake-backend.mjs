@@ -347,6 +347,18 @@ function connectionRefusal(body, needsKey) {
 	return null;
 }
 
+/** The real API's rule: a stored key is reused only for the same scheme, host, and port. */
+function sameOrigin(first, second) {
+	try {
+		const a = new URL(first);
+		const b = new URL(second);
+		return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
+	} catch {
+		return false;
+	}
+}
+const ADDRESS_CHANGED = 'Enter the API key again: the address changed';
+
 function routeConnections(req, res, path, method) {
 	const body = req.body ?? {};
 	if (path === '/api/connections' && method === 'GET')
@@ -354,6 +366,9 @@ function routeConnections(req, res, path, method) {
 	if (path === '/api/connections/test' && method === 'POST') {
 		const refusal = connectionRefusal(body, body.id == null);
 		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
+		const stored = state.connections.find((c) => c.id === body.id);
+		if (stored?.kind === 'radarr' && !body.api_key && !sameOrigin(stored.address, body.address))
+			return answerConnection(res, path, 422, { detail: ADDRESS_CHANGED });
 		return answerConnection(res, path, 200, connectionOutcome(body.kind));
 	}
 	const saved = (entry, outcome, status) => {
@@ -399,6 +414,8 @@ function routeConnections(req, res, path, method) {
 	if (!match[2] && method === 'PUT') {
 		const refusal = connectionRefusal(body, false);
 		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
+		if (entry.kind === 'radarr' && !body.api_key && !sameOrigin(entry.address, body.address))
+			return answerConnection(res, path, 422, { detail: ADDRESS_CHANGED });
 		const outcome = connectionOutcome(entry.kind);
 		if (outcome.status !== 'connected') return refused(outcome);
 		entry.name = body.name?.trim() || entry.name;

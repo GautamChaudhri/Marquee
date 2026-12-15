@@ -106,6 +106,35 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	await expect(page.locator('body')).not.toContainText(KEY);
 });
 
+test('A new address needs the key again before anything is sent', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings');
+	await page.getByTestId('radarr-edit').click();
+	const key = page.getByTestId('radarr-key');
+	const why = page.getByTestId('radarr-key-why');
+	const testButton = page.getByTestId('radarr-test');
+
+	// Only the path changes: the stored key may be used.
+	await page.getByTestId('radarr-address').fill('http://radarr.example:7878/radarr');
+	await expect(key).toHaveAttribute('placeholder', 'Unchanged');
+	await expect(why).toHaveCount(0);
+	await expect(testButton).toBeEnabled();
+
+	// Another host: the key must be typed again, and Test waits for it.
+	await page.getByTestId('radarr-address').fill('http://elsewhere.example:7878');
+	await expect(key).toHaveAttribute('placeholder', '');
+	await expect(key).toHaveAttribute('required', '');
+	await expect(why).toHaveText('The address changed: enter the API key again.');
+	await expect(testButton).toBeDisabled();
+	await key.fill(KEY);
+	await expect(testButton).toBeEnabled();
+	await testButton.click();
+	await expect(page.getByTestId('radarr-result')).toHaveText('Connected. Version: 7.0.3');
+	const sent = await receivedBodies('/api/connections/test');
+	expect(sent.at(-1)).toMatchObject({ address: 'http://elsewhere.example:7878', api_key: KEY });
+});
+
 test('A save the server refuses says why and keeps the form', async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
