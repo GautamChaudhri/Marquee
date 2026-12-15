@@ -1,0 +1,205 @@
+import { expect, test } from './fixtures';
+import { answeredBodies, connectionOutcome, receivedBodies, resetBackend, signIn } from './helpers';
+
+const KEY = 'e2e-radarr-key-0123456789-7c3d';
+
+test('Settings opens on Connections with Radarr and TMDB at a glance', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings');
+	await expect(page.getByRole('tab', { name: 'Connections' })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	const radarr = page.getByTestId('connection-radarr');
+	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
+	await expect(radarr).toContainText('http://radarr.example:7878');
+	await expect(radarr).toContainText('7.0.3');
+	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 4f2a');
+	await expect(page.getByTestId('radarr-movies')).toContainText('with a file');
+	await expect(page.getByTestId('radarr-last-sync').getByRole('link')).toHaveAttribute(
+		'href',
+		/\/activity\?job=\d+/
+	);
+	await expect(page.getByTestId('radarr-folders').locator('li')).toHaveCount(2);
+	await expect(page.getByTestId('radarr-folders')).toContainText('Readable');
+	await expect(page.getByTestId('radarr-env-note')).toHaveText(
+		'RADARR_URL and RADARR_API_KEY in .env are no longer read.'
+	);
+	await expect(page.getByTestId('tmdb-secret')).toHaveText('Set, ends in 9c1e');
+	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
+	await expect(page.locator('main')).toContainText('Later: more Radarr instances, Sonarr.');
+	// Opening the tab checked each stored connection again.
+	expect(await answeredBodies('/api/connections/1/check')).toHaveLength(1);
+	expect(await answeredBodies('/api/connections/2/check')).toHaveLength(1);
+	// The tab is in the address; an unknown tab falls back to Connections.
+	await page.getByRole('tab', { name: 'System' }).click();
+	await expect(page).toHaveURL(/\/settings\?tab=system$/);
+	await expect(page.getByTestId('models')).toBeVisible();
+	await page.goto('/settings?tab=engine');
+	await expect(page.getByTestId('settings-connections')).toBeVisible();
+});
+
+test('The old System address opens the System tab', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/system');
+	await expect(page).toHaveURL(/\/settings\?tab=system$/);
+	await expect(page.getByTestId('settings-system')).toBeVisible();
+	await expect(
+		page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings/ })
+	).toHaveAttribute('aria-current', 'page');
+});
+
+test('Save waits for a passed test of the values in the form, and a key goes out only to the server', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings');
+	await page.getByTestId('radarr-edit').click();
+	const key = page.getByTestId('radarr-key');
+	const save = page.getByTestId('radarr-save');
+	await expect(key).toHaveValue('');
+	await expect(key).toHaveAttribute('type', 'password');
+	await expect(key).toHaveAttribute('placeholder', 'Unchanged');
+	await expect(save).toBeDisabled();
+
+	await key.fill(KEY);
+	await page.getByTestId('radarr-test').click();
+	await expect(page.getByTestId('radarr-result')).toHaveText('Connected. Version: 7.0.3');
+	await expect(save).toBeEnabled();
+
+	// Any edit clears the pass.
+	await page.getByTestId('radarr-address').fill('http://radarr.example:7879');
+	await expect(save).toBeDisabled();
+	await expect(page.getByTestId('radarr-result')).toHaveText('Test the connection to enable Save.');
+	await page.getByTestId('radarr-test').click();
+	await expect(save).toBeEnabled();
+	await save.click();
+
+	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 7c3d');
+	await expect(page.getByTestId('connection-radarr')).toContainText('http://radarr.example:7879');
+	await expect(page.getByTestId('radarr-key')).toHaveCount(0);
+
+	// The key went to the server with the two tests and the save, and came back in no answer.
+	const tests = await receivedBodies('/api/connections/test');
+	expect(tests.map((body) => body.api_key)).toEqual([KEY, KEY]);
+	expect((await receivedBodies('/api/connections/1')).map((body) => body.api_key)).toEqual([KEY]);
+	for (const path of [
+		'/api/connections',
+		'/api/connections/test',
+		'/api/connections/1',
+		'/api/connections/1/check'
+	]) {
+		for (const answer of await answeredBodies(path)) expect(answer).not.toContain(KEY);
+	}
+	// Nor is it anywhere the browser keeps things.
+	const kept = await page.evaluate(() =>
+		JSON.stringify({
+			local: { ...localStorage },
+			session: { ...sessionStorage },
+			url: location.href
+		})
+	);
+	expect(kept).not.toContain(KEY);
+	await expect(page.locator('body')).not.toContainText(KEY);
+});
+
+test('A save the server refuses says why and keeps the form', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings');
+	await page.getByTestId('radarr-edit').click();
+	await page.getByTestId('radarr-key').fill(KEY);
+	await page.getByTestId('radarr-test').click();
+	await expect(page.getByTestId('radarr-save')).toBeEnabled();
+	// Radarr changes its mind between the test and the save; the server tests again.
+	await connectionOutcome('key_refused');
+	await page.getByTestId('radarr-save').click();
+	await expect(page.getByTestId('radarr-result')).toHaveText(
+		'Not saved. Key refused: Radarr refused the API key (HTTP 401).'
+	);
+	await expect(page.getByTestId('radarr-save')).toBeDisabled();
+	await expect(page.getByTestId('radarr-key')).toBeVisible();
+
+	// A failed test leaves Save off.
+	await page.getByTestId('radarr-test').click();
+	await expect(page.getByTestId('radarr-result')).toHaveText(
+		'Key refused: Radarr refused the API key (HTTP 401)'
+	);
+	await expect(page.getByTestId('radarr-save')).toBeDisabled();
+});
+
+test('With no Radarr the card opens in its form, and a save connects it', async ({ page }) => {
+	await resetBackend({ connections: 'not_set' });
+	await signIn(page);
+	await page.goto('/settings');
+	await expect(page.getByTestId('radarr-status')).toHaveText('Not set');
+	await expect(page.getByTestId('radarr-address')).toBeVisible();
+	await expect(page.getByTestId('radarr-key')).toHaveAttribute('placeholder', '');
+	await expect(page.getByTestId('radarr-cancel')).toHaveCount(0);
+	await page.getByTestId('radarr-address').fill('http://radarr.example:7878');
+	await page.getByTestId('radarr-key').fill(KEY);
+	await page.getByTestId('radarr-test').click();
+	await page.getByTestId('radarr-save').click();
+	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
+	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 7c3d');
+	await expect(page.getByTestId('radarr-sync')).toBeEnabled();
+});
+
+test('Leaving with edits not saved asks first', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings');
+	await page.getByTestId('radarr-edit').click();
+	await page.getByTestId('radarr-key').fill(KEY);
+
+	await page.getByRole('tab', { name: 'System' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Discard changes?' });
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: 'Keep editing' }).click();
+	await expect(page).toHaveURL(/\/settings$/);
+	await expect(page.getByTestId('radarr-key')).toHaveValue(KEY);
+
+	await page
+		.getByRole('navigation', { name: 'Main' })
+		.getByRole('link', { name: /^Library/ })
+		.click();
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: 'Discard' }).click();
+	await expect(page).toHaveURL(/\/$/);
+
+	// With nothing changed, nothing is asked.
+	await page.goto('/settings');
+	await page.getByTestId('radarr-edit').click();
+	await page.getByRole('tab', { name: 'System' }).click();
+	await expect(page).toHaveURL(/tab=system$/);
+	await expect(dialog).toHaveCount(0);
+});
+
+test('The menu marks Settings while Radarr fails its check', async ({ page }) => {
+	await resetBackend({ connections: 'unreachable' });
+	await connectionOutcome('unreachable');
+	await signIn(page);
+	const nav = page.getByRole('navigation', { name: 'Main' });
+	await expect(nav.getByTestId('nav-alert')).toBeVisible();
+	await expect(nav.getByTestId('nav-alert')).toHaveAttribute(
+		'title',
+		'A connection needs attention'
+	);
+	await page.goto('/settings');
+	await expect(page.getByTestId('radarr-status')).toHaveText('Unreachable');
+	await expect(page.getByTestId('connection-radarr')).toContainText('No answer at this address');
+	await expect(page.getByTestId('radarr-sync')).toBeDisabled();
+
+	// Radarr answers again: a test clears the mark.
+	await connectionOutcome('connected');
+	await page.getByTestId('radarr-check').click();
+	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
+	// The fake's outcome is every service's: TMDB's check on opening failed too.
+	await expect(nav.getByTestId('nav-alert')).toBeVisible();
+	await page.getByTestId('tmdb-check').click();
+	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
+	await expect(nav.getByTestId('nav-alert')).toHaveCount(0);
+});

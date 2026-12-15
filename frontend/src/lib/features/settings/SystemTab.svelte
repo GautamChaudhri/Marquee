@@ -20,7 +20,9 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
-	/** What this installation is and how it is set. Read-only: nothing here changes a setting. */
+	/** The Settings page's System tab: what this installation is and how it is set. Read-only:
+	 *  nothing here changes a setting. Radarr's facts (the last sync, the movie counts) are on
+	 *  the Connections tab. */
 	let system = $state<SystemInfo | null>(null);
 	let worker = $state<WorkerInfo | null>(null);
 	let error = $state<string | null>(null);
@@ -46,8 +48,6 @@
 	const found = $derived(system ? problems(system, worker) : []);
 	const inContainers = $derived(system ? pathsNote(system.environment) !== null : false);
 </script>
-
-<svelte:head><title>System · Marquee</title></svelte:head>
 
 {#if error}
 	<Notice tone="bad" message="The system summary could not be loaded. {error}">
@@ -95,18 +95,6 @@
 								running, {worker.failed} failed
 							{:else}
 								Not running; {worker.queued} queued
-							{/if}
-						</td>
-					</tr>
-					<tr>
-						<th>Last sync</th>
-						<td>
-							{#if system.last_sync}
-								<a href="/activity?job={system.last_sync.job_id}">Job {system.last_sync.job_id}</a>
-								<StateBadge state={system.last_sync.state} />
-								{formatWhen(system.last_sync.finished_at ?? system.last_sync.created_at)}
-							{:else}
-								Never
 							{/if}
 						</td>
 					</tr>
@@ -176,8 +164,6 @@
 			<h2>Library</h2>
 			<table data-testid="library">
 				<tbody>
-					<tr><th>Movies</th><td>{system.library.movies}</td></tr>
-					<tr><th>With a file</th><td>{system.library.movies_with_file}</td></tr>
 					<tr><th>Posters</th><td>{countsLine(system.library.posters)}</td></tr>
 					<tr><th>Runs</th><td>{countsLine(system.library.runs)}</td></tr>
 					<tr>

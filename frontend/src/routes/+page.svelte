@@ -4,7 +4,7 @@
 	import { onDestroy } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Job, Movie } from '#lib/api/types.ts';
-	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
+	import { followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		DEFAULT_FILTERS,
 		filtersFromParams,
@@ -14,6 +14,7 @@
 		type LibraryFilters
 	} from '#lib/features/library/filters.ts';
 	import MovieTile from '#lib/features/library/MovieTile.svelte';
+	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import {
 		RUN_MISSING_SCOPE,
 		RUN_MISSING_TIP,
@@ -106,35 +107,14 @@
 		return { destroy: () => observer.disconnect() };
 	}
 
-	// "Sync now"
-	let syncJob = $state<Job | null>(null);
-	let syncNote = $state<string | null>(null);
-	let syncBusy = $state(false);
-	// The button spins from the press until the sync job ends, not only while it is queued.
-	const syncing = $derived(syncBusy || (syncJob !== null && !isFinal(syncJob.state)));
-	let stopFollowing: () => void = () => {};
+	// "Sync now": shared with the Settings page's Radarr card.
+	const sync = new SyncNow();
 
-	async function syncNow() {
-		syncBusy = true;
-		syncNote = null;
-		const result = await call(api.POST('/api/sync'));
-		syncBusy = false;
-		if (!result.ok) {
-			syncJob = null;
-			syncNote = result.message;
-			toast(result.message, 'bad');
-			return;
-		}
-		syncJob = result.data;
-		stopFollowing();
-		stopFollowing = followJob(result.data.id, (job) => {
-			syncJob = job;
-			if (isFinal(job.state)) {
-				toast(`Sync: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
-				if (job.state === 'succeeded') {
-					apply({});
-					void readMissing();
-				}
+	function syncNow() {
+		void sync.start((job) => {
+			if (job.state === 'succeeded') {
+				apply({});
+				void readMissing();
 			}
 		});
 	}
@@ -181,7 +161,7 @@
 
 	onDestroy(() => {
 		stopFollowingRuns();
-		stopFollowing();
+		sync.stop();
 		clearTimeout(searchTimer);
 	});
 </script>
@@ -262,19 +242,19 @@
 			Run missing
 			{#if missing}<CountDot inline count={missing} word="movies" />{/if}
 		</Button>
-		<Button variant="primary" busy={syncing} onclick={syncNow} data-testid="sync-now"
+		<Button variant="primary" busy={sync.syncing} onclick={syncNow} data-testid="sync-now"
 			>Sync now</Button
 		>
 	</div>
 </div>
 
-{#if syncJob || syncNote}
+{#if sync.job || sync.note}
 	<p class="sync-note" role="status" data-testid="sync-note">
-		{#if syncJob}
-			{syncLine(syncJob)}
-			<a href="/activity?job={syncJob.id}">View in Activity</a>
+		{#if sync.job}
+			{syncLine(sync.job)}
+			<a href="/activity?job={sync.job.id}">View in Activity</a>
 		{:else}
-			{syncNote}
+			{sync.note}
 		{/if}
 	</p>
 {/if}

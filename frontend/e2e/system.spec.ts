@@ -1,10 +1,12 @@
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
-test('System shows the installation in plain tables, and nothing is wrong', async ({ page }) => {
+test('The System tab shows the installation in plain tables, and nothing is wrong', async ({
+	page
+}) => {
 	await resetBackend();
 	await signIn(page);
-	await page.goto('/system');
+	await page.goto('/settings?tab=system');
 	await expect(page.getByTestId('no-problems')).toHaveText('Nothing needs attention.');
 	await expect(page.getByTestId('schema')).toContainText('0005 (the newest)');
 	await expect(page.getByTestId('worker')).toContainText('Running since');
@@ -21,10 +23,6 @@ test('System shows the installation in plain tables, and nothing is wrong', asyn
 	await expect(page.getByTestId('masked-runs')).toHaveText('completed 147, failed 1');
 	await expect(page.getByTestId('models').locator('tbody tr')).toHaveCount(3);
 	await expect(page.getByTestId('storage')).toContainText('706.7 MB');
-	await expect(page.getByRole('link', { name: 'Job 31' })).toHaveAttribute(
-		'href',
-		'/activity?job=31'
-	);
 	// The database dump and retention, in the installation and settings tables.
 	await expect(page.getByTestId('backup')).toContainText('(2.9 MB); 3 dumps, 8.6 MB in all');
 	await expect(page.getByRole('link', { name: 'Job 40' })).toHaveAttribute(
@@ -34,18 +32,22 @@ test('System shows the installation in plain tables, and nothing is wrong', asyn
 	await expect(page.getByTestId('retention')).toContainText('deleted 12 items, 4.0 MB');
 	await expect(settings).toContainText('Every 24 h; the newest 14 kept');
 	await expect(settings).toContainText('finished jobs and unneeded runs after 90 days');
-	// No raw JSON anywhere, and nothing on the page changes a setting.
-	await expect(page.locator('main')).not.toContainText('{');
-	await expect(page.locator('main').getByRole('button')).toHaveCount(0);
-	await expect(page.locator('main select, main input')).toHaveCount(0);
+	// No raw JSON anywhere, and nothing on the tab changes a setting.
+	const panel = page.getByTestId('settings-system');
+	await expect(panel).not.toContainText('{');
+	await expect(panel.getByRole('button')).toHaveCount(0);
+	await expect(panel.locator('select, input')).toHaveCount(0);
+	// Radarr's facts are on the Connections tab, not repeated here.
+	await expect(panel).not.toContainText('Last sync');
+	await expect(page.getByTestId('library')).not.toContainText('With a file');
 });
 
-test('System marks a schema behind, a missing model, a stopped worker, an overdue dump, and failed maintenance in words', async ({
+test('The System tab marks a schema behind, a missing model, a stopped worker, an overdue dump, and failed maintenance in words', async ({
 	page
 }) => {
 	await resetBackend({ problems: true });
 	await signIn(page);
-	await page.goto('/system');
+	await page.goto('/settings?tab=system');
 	const problems = page.getByTestId('problems').locator('li');
 	await expect(problems).toHaveCount(6);
 	await expect(problems.nth(0)).toHaveText(
@@ -68,10 +70,10 @@ test('System marks a schema behind, a missing model, a stopped worker, an overdu
 	await expect(page.getByTestId('worker')).toContainText('Not running');
 });
 
-test('System says the paths are the containers’ in the Compose stack', async ({ page }) => {
+test('The System tab says the paths are the containers’ in the Compose stack', async ({ page }) => {
 	await resetBackend({ production: true });
 	await signIn(page);
-	await page.goto('/system');
+	await page.goto('/settings?tab=system');
 	const settings = page.getByTestId('settings');
 	await expect(settings).toContainText('Movie folders (in the containers)');
 	await expect(settings).toContainText('Data directory (in the containers)');
@@ -81,10 +83,12 @@ test('System says the paths are the containers’ in the Compose stack', async (
 	);
 });
 
-test('System credits TMDB with its logo and the notice its terms ask for', async ({ page }) => {
+test('The System tab credits TMDB with its logo and the notice its terms ask for', async ({
+	page
+}) => {
 	await resetBackend();
 	await signIn(page);
-	await page.goto('/system');
+	await page.goto('/settings?tab=system');
 	const credits = page.getByTestId('credits');
 	await expect(credits).toContainText(
 		'This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.'

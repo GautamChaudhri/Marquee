@@ -17,7 +17,9 @@ import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
  *  how many liked posters a removal must leave (1 by default), `noPoster` that Film 05 has
  *  no poster in its folder, `oldReader` that run evidence comes from the older reader
  *  (nothing drawable), and `needsPoster` how many films from Film 40 on lose their posters
- *  (with no run, each needs one), and `noYear` that Film 06 has no year. */
+ *  (with no run, each needs one), `noYear` that Film 06 has no year, and `connections` the
+ *  stored connections (`connected` by default; `not_set` has no Radarr, `unreachable` a
+ *  Radarr whose last check failed). */
 export async function resetBackend(
 	options: {
 		review?: 'none' | 'many';
@@ -44,6 +46,7 @@ export async function resetBackend(
 		oldReader?: boolean;
 		needsPoster?: number;
 		noYear?: boolean;
+		connections?: 'connected' | 'not_set' | 'unreachable';
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -62,8 +65,24 @@ export async function resetBackend(
 	if (options.oldReader) params.set('oldReader', '1');
 	if (options.noYear) params.set('noYear', '1');
 	if (options.needsPoster) params.set('needsPoster', String(options.needsPoster));
+	if (options.connections) params.set('connections', options.connections);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
+}
+
+/** What the fake's next test, save, or check of a connection finds. */
+export async function connectionOutcome(
+	status: 'connected' | 'key_refused' | 'unreachable' | 'error'
+): Promise<void> {
+	const response = await fetch(`${FAKE_URL}/__fake/connection-outcome?status=${status}`, {
+		method: 'POST'
+	});
+	expect(response.ok).toBe(true);
+}
+
+/** Every answer the fake's connection routes sent for `path`, as text, oldest first. */
+export async function answeredBodies(path: string): Promise<string[]> {
+	return (await fetch(`${FAKE_URL}/__fake/answered?path=${encodeURIComponent(path)}`)).json();
 }
 
 /** Let the jobs `resetBackend({ hold: true })` kept move on by themselves. */

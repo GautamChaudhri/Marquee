@@ -234,12 +234,179 @@ function initialState() {
 		// How many liked posters a rebuild needs (the real TASTE_SEEDING_MIN_POSTERS), and the
 		// movies of map points the fake library does not have, by id.
 		minLiked: 1,
-		otherMovies: {}
+		otherMovies: {},
+		// The connections: what is stored (never a key: the hint only), what the next test,
+		// save, or check of a connection finds, and every answer the connection routes sent.
+		connections: connectionsState('connected'),
+		connectionOutcome: 'connected',
+		answered: {}
 	};
 	addJob(state, 'poster_run', { movie_id: 1 }, { state: 'succeeded', auto: false, finished: true });
 	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
 	addJob(state, 'poster_run', { movie_id: 3 }, { state: 'queued', auto: false });
 	return state;
+}
+
+// ── Connections ───────────────────────────────────────────────────────────
+
+const RADARR_FOLDERS = [
+	{ path: '/plunder/movies/1080p', state: 'readable' },
+	{ path: '/plunder/movies/4K', state: 'readable' }
+];
+
+/** The stored connections. `mode`: `connected` (both checked and connected), `not_set` (no
+ *  Radarr yet), or `unreachable` (Radarr's last check found nothing at its address). */
+function connectionsState(mode) {
+	const checked = iso(NOW - 600_000);
+	const radarr = {
+		id: 1,
+		kind: 'radarr',
+		name: 'Radarr',
+		address: 'http://radarr.example:7878',
+		key_set: true,
+		key_hint: '4f2a',
+		status: mode === 'unreachable' ? 'unreachable' : 'connected',
+		detail: mode === 'unreachable' ? 'No answer at this address' : null,
+		checked_at: checked,
+		app_version: '7.0.3',
+		folders: RADARR_FOLDERS,
+		env_ignored: true
+	};
+	const tmdb = {
+		id: 2,
+		kind: 'tmdb',
+		name: 'TMDB',
+		address: null,
+		key_set: true,
+		key_hint: '9c1e',
+		status: 'connected',
+		detail: null,
+		checked_at: checked,
+		app_version: null,
+		folders: null,
+		env_ignored: false
+	};
+	return mode === 'not_set' ? [tmdb] : [radarr, tmdb];
+}
+
+const NOT_SET = (kind) => ({
+	id: null,
+	kind,
+	name: kind === 'radarr' ? 'Radarr' : 'TMDB',
+	address: null,
+	key_set: false,
+	key_hint: null,
+	status: 'not_set',
+	detail: null,
+	checked_at: null,
+	app_version: null,
+	folders: null,
+	env_ignored: false
+});
+
+const OUTCOME_DETAIL = {
+	connected: null,
+	key_refused: 'Radarr refused the API key (HTTP 401)',
+	unreachable: 'No answer at this address',
+	error: 'Radarr answered HTTP 500'
+};
+const STATUS_WORD = {
+	connected: 'Connected',
+	key_refused: 'Key refused',
+	unreachable: 'Unreachable',
+	error: 'Error'
+};
+
+function connectionOutcome(kind) {
+	const status = state.connectionOutcome;
+	return {
+		status,
+		detail: OUTCOME_DETAIL[status],
+		app_version: status === 'connected' && kind === 'radarr' ? '7.0.3' : null,
+		folders: status === 'connected' && kind === 'radarr' ? RADARR_FOLDERS : null
+	};
+}
+
+function connectionList() {
+	return ['radarr', 'tmdb'].map(
+		(kind) => state.connections.find((c) => c.kind === kind) ?? NOT_SET(kind)
+	);
+}
+
+/** Answer a connection route, and keep what was answered so a test can look at it. */
+function answerConnection(res, path, status, body) {
+	(state.answered[path] ??= []).push(JSON.stringify(body));
+	return send(res, status, body);
+}
+
+/** The typed values, checked as the real API checks them; an error message, or null. */
+function connectionRefusal(body, needsKey) {
+	if (body?.kind === 'radarr' && !/^https?:\/\/[^\s/@]+/.test(body.address ?? ''))
+		return 'The address must start with http:// or https://';
+	if (needsKey && !body?.api_key) return 'Enter the key';
+	return null;
+}
+
+function routeConnections(req, res, path, method) {
+	const body = req.body ?? {};
+	if (path === '/api/connections' && method === 'GET')
+		return answerConnection(res, path, 200, { items: connectionList() });
+	if (path === '/api/connections/test' && method === 'POST') {
+		const refusal = connectionRefusal(body, body.id == null);
+		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
+		return answerConnection(res, path, 200, connectionOutcome(body.kind));
+	}
+	const saved = (entry, outcome, status) => {
+		Object.assign(entry, {
+			status: outcome.status,
+			detail: outcome.detail,
+			checked_at: iso(Date.now()),
+			app_version: outcome.app_version,
+			folders: outcome.folders
+		});
+		return answerConnection(res, path, status, entry);
+	};
+	const refused = (outcome) =>
+		answerConnection(res, path, 409, {
+			detail: `Not saved. ${STATUS_WORD[outcome.status]}: ${outcome.detail}`,
+			outcome
+		});
+	if (path === '/api/connections' && method === 'POST') {
+		if (state.connections.some((c) => c.kind === body.kind))
+			return answerConnection(res, path, 409, {
+				detail: 'Only one Radarr connection is supported for now'
+			});
+		const refusal = connectionRefusal(body, true);
+		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
+		const outcome = connectionOutcome(body.kind);
+		if (outcome.status !== 'connected') return refused(outcome);
+		const entry = {
+			...NOT_SET(body.kind),
+			id: 10 + state.connections.length,
+			name: body.name?.trim() || NOT_SET(body.kind).name,
+			address: body.kind === 'radarr' ? body.address.trim().replace(/\/+$/, '') : null,
+			key_set: true,
+			key_hint: body.api_key.slice(-4)
+		};
+		state.connections.push(entry);
+		return saved(entry, outcome, 201);
+	}
+	const match = path.match(/^\/api\/connections\/(\d+)(\/check)?$/);
+	if (!match) return null;
+	const entry = state.connections.find((c) => c.id === Number(match[1]));
+	if (!entry) return answerConnection(res, path, 404, { detail: `no connection ${match[1]}` });
+	if (match[2] && method === 'POST') return saved(entry, connectionOutcome(entry.kind), 200);
+	if (!match[2] && method === 'PUT') {
+		const refusal = connectionRefusal(body, false);
+		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
+		const outcome = connectionOutcome(entry.kind);
+		if (outcome.status !== 'connected') return refused(outcome);
+		entry.name = body.name?.trim() || entry.name;
+		if (entry.kind === 'radarr') entry.address = body.address.trim().replace(/\/+$/, '');
+		if (body.api_key) entry.key_hint = body.api_key.slice(-4);
+		return saved(entry, outcome, 200);
+	}
+	return null;
 }
 
 // ── Review: runs to answer ────────────────────────────────────────────────
@@ -1855,6 +2022,10 @@ function route(req, res, url) {
 		return send(res, 202, publicJob(addJob(state, 'taste_map', payload)));
 	}
 	if (path === '/api/system' && method === 'GET') return send(res, 200, systemInfo());
+	if (path.startsWith('/api/connections')) {
+		const answered = routeConnections(req, res, path, method);
+		if (answered !== null) return answered;
+	}
 	if (path === '/api/deployments' && method === 'GET') {
 		const movieId = query.get('movie_id');
 		const items = state.deployments.filter(
@@ -2012,6 +2183,7 @@ createServer((req, res) => {
 				error: 'the taste map’s process died (signal 9, SIGKILL)'
 			});
 		state.residual = url.searchParams.get('residual') ?? 'none';
+		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
 		return send(res, 200, { ok: true });
 	}
 	// Held jobs move on by themselves from now on, as a worker would run them.
@@ -2020,6 +2192,16 @@ createServer((req, res) => {
 		for (const job of state.jobs.filter((j) => j.held))
 			Object.assign(job, { auto: true, held: false });
 		return send(res, 200, { ok: true });
+	}
+	// What the next test, save, or check of a connection finds: connected, key_refused,
+	// unreachable, or error.
+	if (url.pathname === '/__fake/connection-outcome' && req.method === 'POST') {
+		state.connectionOutcome = url.searchParams.get('status') ?? 'connected';
+		return send(res, 200, { ok: true });
+	}
+	// Every answer a connection route sent, as text, oldest first: a test looks for a key in it.
+	if (url.pathname === '/__fake/answered') {
+		return send(res, 200, state.answered[url.searchParams.get('path') ?? ''] ?? []);
 	}
 	// Every JSON body the fake received for a path, oldest first.
 	if (url.pathname === '/__fake/received') {

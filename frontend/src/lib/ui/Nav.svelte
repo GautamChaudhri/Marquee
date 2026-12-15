@@ -7,11 +7,15 @@
 		active: boolean;
 		/** A number to show beside the label, such as how many reviews wait; none when null. */
 		count?: number | null;
+		/** A small bad-coloured dot beside the label, saying something there needs attention;
+		 *  the text is its tooltip and what a screen reader hears. None when null. */
+		alert?: string | null;
 	}
 </script>
 
 <script lang="ts">
 	import Icon from './Icon.svelte';
+	import StatusDot from './StatusDot.svelte';
 
 	let { items }: { items: NavItem[] } = $props();
 </script>
@@ -29,6 +33,9 @@
 				>
 					<Icon name={item.icon} size={17} />
 					<span class="label">{item.label}</span>
+					{#if item.alert}<span class="alert"
+							><StatusDot inline tone="bad" label={item.alert} testid="nav-alert" /></span
+						>{/if}
 					{#if item.count}<span class="count" aria-label="{item.count} waiting">{item.count}</span
 						>{/if}
 				</a>
@@ -75,6 +82,10 @@
 		color: var(--text);
 		background: var(--gold-soft);
 	}
+	.alert {
+		margin-left: auto;
+		display: inline-flex;
+	}
 	.count {
 		margin-left: auto;
 		min-width: 20px;
@@ -110,6 +121,11 @@
 			overflow: hidden;
 			clip-path: inset(50%);
 			white-space: nowrap;
+		}
+		/* Beside the icon on a narrow screen, where the label is hidden. */
+		.alert {
+			margin-left: -2px;
+			align-self: flex-start;
 		}
 		.count {
 			min-width: 16px;

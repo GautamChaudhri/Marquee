@@ -1,0 +1,88 @@
+<script lang="ts">
+	/** Settings: connections to outside services, and what this installation is. The tab is
+	 *  in the address (`?tab=`), so a link opens it; edits not saved are asked about before a
+	 *  tab change or leaving the page loses them. */
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import ConnectionsTab from '#lib/features/settings/ConnectionsTab.svelte';
+	import { TABS, tabFromParam, type SettingsTab } from '#lib/features/settings/settings.ts';
+	import SystemTab from '#lib/features/settings/SystemTab.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Tabs from '#lib/ui/Tabs.svelte';
+
+	const active = $derived(tabFromParam(page.url.searchParams.get('tab')));
+	let dirty = $state(false);
+	/** Where to go once the owner agrees to lose the edits; null while nothing is asked. */
+	let pending = $state<string | null>(null);
+
+	function hrefFor(tab: SettingsTab): string {
+		return `/settings?tab=${tab}`;
+	}
+
+	function choose(tab: SettingsTab) {
+		if (tab === active) return;
+		void goto(hrefFor(tab), { replace: true, reset: false });
+	}
+
+	beforeNavigate((navigation) => {
+		if (!dirty || pending !== null) return;
+		if (navigation.type === 'leave') {
+			// Closing or reloading the page: only the browser's own question can ask.
+			navigation.cancel();
+			return;
+		}
+		const to = navigation.to?.url;
+		if (!to) return;
+		navigation.cancel();
+		pending = `${to.pathname}${to.search}`;
+	});
+
+	async function discard() {
+		const target = pending;
+		dirty = false;
+		pending = null;
+		if (target) await goto(target, { replace: target.startsWith('/settings') });
+	}
+</script>
+
+<svelte:head><title>Settings · Marquee</title></svelte:head>
+
+<div class="tabs">
+	<Tabs
+		tabs={TABS.map((tab) => ({ key: tab.key, label: tab.label }))}
+		{active}
+		label="Settings"
+		idPrefix="settings"
+		onChange={choose}
+	/>
+</div>
+
+<div
+	role="tabpanel"
+	id="settings-panel-{active}"
+	aria-labelledby="settings-tab-{active}"
+	data-testid="settings-{active}"
+>
+	{#if active === 'connections'}
+		<ConnectionsTab bind:dirty />
+	{:else}
+		<SystemTab />
+	{/if}
+</div>
+
+<ConfirmDialog
+	open={pending !== null}
+	title="Discard changes?"
+	message="The connection details being edited are not saved."
+	confirmLabel="Discard"
+	cancelLabel="Keep editing"
+	tone="bad"
+	onConfirm={discard}
+	onCancel={() => (pending = null)}
+/>
+
+<style>
+	.tabs {
+		margin-bottom: 18px;
+	}
+</style>

@@ -104,13 +104,21 @@ for (const width of [390, 1440]) {
 		await expect(page.getByTestId('recent-feedback')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 
-		await page.goto('/system');
+		await page.goto('/settings');
+		await expect(page.getByTestId('radarr-folders')).toBeVisible();
+		expect(await overflowsSideways(page)).toBe(false);
+		await page.getByTestId('radarr-edit').click();
+		await expect(page.getByTestId('radarr-key')).toBeVisible();
+		expect(await overflowsSideways(page)).toBe(false);
+		await page.getByTestId('radarr-cancel').click();
+
+		await page.goto('/settings?tab=system');
 		await expect(page.getByTestId('models')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 
 		// Every page is in the navigation, and at this width it fits.
 		const nav = page.getByRole('navigation', { name: 'Main' });
-		for (const name of ['Library', 'Review', 'Taste', 'Activity', 'System']) {
+		for (const name of ['Library', 'Review', 'Taste', 'Activity', 'Settings']) {
 			await expect(nav.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
 		}
 	});

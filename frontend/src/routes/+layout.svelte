@@ -2,8 +2,9 @@
 	import '../app.css';
 	import '#lib/ui/controls.css';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import WorkerBadge from '#lib/features/jobs/WorkerBadge.svelte';
+	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
 	import { pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
 	import Nav from '#lib/ui/Nav.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
@@ -19,7 +20,7 @@
 		'/review/[runId]': 'Review',
 		'/taste': 'Taste',
 		'/activity': 'Activity',
-		'/system': 'System'
+		'/settings': 'Settings'
 	};
 
 	const bare = $derived(page.route.id === '/signin' || page.route.id === null);
@@ -40,12 +41,24 @@
 		},
 		{ href: '/taste', label: 'Taste', icon: 'taste', active: route === '/taste' },
 		{ href: '/activity', label: 'Activity', icon: 'activity', active: route === '/activity' },
-		{ href: '/system', label: 'System', icon: 'settings', active: route === '/system' }
+		{
+			href: '/settings',
+			label: 'Settings',
+			icon: 'settings',
+			active: route === '/settings',
+			alert: $connectionsAttention ? 'A connection needs attention' : null
+		}
 	]);
 
-	// The Review entry's number: read when the shell loads, and after each answer.
-	onMount(() => {
-		if (!bare) void refreshPendingReviews();
+	// The Review entry's number and the Settings entry's mark: read when the shell first shows
+	// (after sign-in, too: the sign-in page is bare, and the layout stays mounted), and again
+	// after each answer, or each sync, save, or check.
+	$effect(() => {
+		if (bare) return;
+		untrack(() => {
+			void refreshPendingReviews();
+			void refreshConnections();
+		});
 	});
 </script>
 
