@@ -39,8 +39,12 @@ async def run_single_subject(
     feature_extractor: FeatureExtractor | None = None,
     residual_path: Path | None = None,
     residual_context: ResidualRuntimeContext | None = None,
+    tmdb_token: str | None = None,
 ) -> PosterPipelineOutput:
-    """Run ``subject`` inside ``run_dir`` (created here; it must not exist yet)."""
+    """Run ``subject`` inside ``run_dir`` (created here; it must not exist yet).
+
+    ``tmdb_token`` is the caller's TMDB token; without one the pipeline reads the setting.
+    """
     run_dir.mkdir(parents=True, exist_ok=False)
     # The run log is attached first so it also records the extractor's preflight
     # decisions (which optional features are active, and why).
@@ -60,6 +64,7 @@ async def run_single_subject(
             residual_path=residual_path,
             residual_context=residual_context,
             personalization_mode="personalized",
+            tmdb_token=tmdb_token,
         )
         runner.write_run_json(run_dir / RUN_ARCHIVE, output.payload)
     finally:

@@ -629,38 +629,68 @@ async def sync_library(
 async def sync_from_settings(
     *, dry_run: bool = False, cancel: CancellationSignal | None = None
 ) -> SyncReport:
-    """One sync with the configured database, Radarr, TMDB, and movie roots."""
+    """One sync with the configured database, the stored Radarr and TMDB details, and the
+    movie roots.
+
+    Radarr's details come from the connections table (:mod:`marquee.library.connections`),
+    imported once from the environment. Every sync writes Radarr's check fields: before it
+    starts, Radarr's status and root folders are read (a refused key or no answer is
+    recorded and ends the sync), and a sync that loses Radarr part way records that too.
+    """
     from marquee.config import settings
     from marquee.db.engine import create_engine, create_session_factory
     from marquee.integrations.arr import RadarrClient
     from marquee.integrations.tmdb.client import TMDBClient
+    from marquee.library import connections
 
-    if not settings.RADARR_URL or settings.RADARR_API_KEY is None:
-        raise SyncError("RADARR_URL and RADARR_API_KEY must be set")
     try:
         mapper = PathMapper.from_settings(settings)
     except PathMappingError as exc:
         raise SyncPathError(str(exc)) from exc
 
-    token = settings.TMDB_READ_ACCESS_TOKEN
-    radarr = RadarrClient(settings.RADARR_URL, settings.RADARR_API_KEY.get_secret_value())
-    tmdb = TMDBClient(read_access_token=token.get_secret_value()) if token else None
     engine = create_engine()
+    sessions = create_session_factory(engine)
     try:
-        await radarr.connect()
-        if tmdb is not None:
-            await tmdb.connect()
-        return await sync_library(
-            session_factory=create_session_factory(engine),
-            radarr=radarr,
-            mapper=mapper,
-            movie_roots=settings.MOVIE_ROOTS,
-            tmdb=tmdb,
-            dry_run=dry_run,
-            cancel=cancel,
-        )
+        async with sessions() as session:
+            try:
+                details = await connections.resolve_radarr(session)
+                token = await connections.resolve_tmdb_token(session)
+            except connections.ConnectionDetailsError as exc:
+                raise SyncError(str(exc)) from exc
+        radarr = RadarrClient(details.address, details.api_key)
+        tmdb = TMDBClient(read_access_token=token) if token else None
+        try:
+            await radarr.connect()
+            if tmdb is not None:
+                await tmdb.connect()
+            outcome = await connections.probe_radarr(radarr, mapper)
+            if not dry_run:
+                async with sessions() as session:
+                    await connections.record_by_id(session, details.id, outcome)
+            if outcome.status == connections.STATUS_UNREACHABLE:
+                raise SyncUnavailableError(f"Radarr did not answer: {outcome.detail}")
+            if not outcome.ok:
+                raise SyncError(f"Radarr: {outcome.detail}")
+            try:
+                return await sync_library(
+                    session_factory=sessions,
+                    radarr=radarr,
+                    mapper=mapper,
+                    movie_roots=settings.MOVIE_ROOTS,
+                    tmdb=tmdb,
+                    dry_run=dry_run,
+                    cancel=cancel,
+                )
+            except SyncUnavailableError as exc:
+                if not dry_run and isinstance(exc.__cause__, ArrConnectionError):
+                    async with sessions() as session:
+                        await connections.record_by_id(
+                            session, details.id, connections.radarr_failure(exc.__cause__)
+                        )
+                raise
+        finally:
+            await radarr.disconnect()
+            if tmdb is not None:
+                await tmdb.disconnect()
     finally:
-        await radarr.disconnect()
-        if tmdb is not None:
-            await tmdb.disconnect()
         await engine.dispose()

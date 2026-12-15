@@ -704,6 +704,26 @@ async def test_the_taste_maps_and_the_numba_cache_are_never_listed(
     assert all(p.exists() for p in kept)
 
 
+async def test_the_connection_key_is_never_listed(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """The key that decrypts the stored connection secrets: losing it means retyping every
+    key, so no rule names its folder, however old the files in it."""
+    kept = [
+        _file(data / "secrets" / "connections.key", OLD),
+        _file(data / "secrets" / ".connections.key.0123456789abcdef", OLD),
+    ]
+
+    async with sessions() as session:
+        planned = await retention.plan(session, now=NOW)
+    report = await _run(sessions)
+
+    for listed in (planned.items, report.items):
+        assert not [i for i in listed if "secrets" in i.name or "connections" in i.name]
+    assert report.items == []
+    assert all(p.exists() for p in kept)
+
+
 async def test_a_dry_run_deletes_nothing_and_lists_exactly_what_then_goes(
     data: Path, sessions: async_sessionmaker[AsyncSession]
 ) -> None:

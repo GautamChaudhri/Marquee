@@ -22,10 +22,21 @@ class ArrClient:
     error wrapping. A client for one service subclasses it and adds its endpoints.
     """
 
-    def __init__(self, base_url: str, api_key: str, service_name: str):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        service_name: str,
+        *,
+        timeout: httpx.Timeout | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.service_name = service_name
+        self._timeout = timeout or httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0)
+        # Tests hand in a stub transport; nothing else does.
+        self._transport = transport
         self._client: httpx.AsyncClient | None = None
 
     # ── Lifecycle ────────────────────────────────────────────────────
@@ -35,8 +46,9 @@ class ArrClient:
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             headers={"X-Api-Key": self.api_key, "Accept": "application/json"},
-            timeout=httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0),
+            timeout=self._timeout,
             follow_redirects=False,
+            transport=self._transport,
         )
 
     async def disconnect(self) -> None:

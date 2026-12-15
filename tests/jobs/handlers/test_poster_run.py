@@ -50,6 +50,15 @@ def _test_database(database_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def tmdb_token(monkeypatch: pytest.MonkeyPatch) -> str:
+    """TMDB's starting value; the first run imports it into the connections table."""
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(settings, "TMDB_READ_ACCESS_TOKEN", SecretStr("tmdb-token-for-runs"))
+    return "tmdb-token-for-runs"
+
+
+@pytest.fixture(autouse=True)
 def large_copies(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
     """No test here reaches TMDB: the fetch of large copies is recorded instead."""
     calls: list[tuple[str, list[str]]] = []
@@ -183,6 +192,7 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
     (payload,) = calls
     assert payload == {
         "run_folder": result["run_folder"],
+        "tmdb_token": "tmdb-token-for-runs",
         "movie_id": movie_id,
         "title": "Die Hard",
         "tmdb_id": 562,
@@ -664,9 +674,47 @@ async def test_a_normal_run_hands_the_child_no_mask(
     (payload,) = calls
     assert "mask" not in payload
     assert payload["profile"]["sha256"] == PROFILE_SHA
+    # Read from the connections table for this run, and handed to the child only.
+    assert payload["tmdb_token"] == "tmdb-token-for-runs"
+    async with sessions() as session:
+        job = await session.get(Job, job_id)
+        assert job is not None and "tmdb-token-for-runs" not in json.dumps(job.payload)
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)
         assert run is not None and not run.masked
+
+
+async def test_a_run_reads_the_token_saved_after_the_import(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A token changed on the Settings page reaches the next run; the environment's is no
+    longer read once the row exists."""
+    from marquee.db.models import Connection
+    from marquee.fs.secrets import SecretCipher
+
+    movie_id = await _movie(sessions)
+    calls: list[dict] = []
+    first = await _job(sessions, 43)
+    await handler.poster_run(_context(first, {"movie_id": movie_id}, _fake_child(calls)))
+    async with sessions() as session:
+        row = (await session.scalars(select(Connection))).one()
+        row.secret = SecretCipher.from_key_file().encrypt("a-newer-token")
+        await session.commit()
+    second = await _job(sessions, 44)
+    await handler.poster_run(_context(second, {"movie_id": movie_id}, _fake_child(calls)))
+    assert [payload["tmdb_token"] for payload in calls] == ["tmdb-token-for-runs", "a-newer-token"]
+
+
+async def test_a_run_without_a_tmdb_token_fails_before_it_starts(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "TMDB_READ_ACCESS_TOKEN", None)
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 45)
+    with pytest.raises(PermanentJobError, match="TMDB is not set"):
+        await handler.poster_run(_context(job_id, {"movie_id": movie_id}, _fake_child([])))
+    async with sessions() as session:
+        assert await runs.run_for_job(session, job_id) is None
 
 
 async def test_a_movie_without_an_active_positive_cannot_be_masked(

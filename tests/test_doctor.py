@@ -11,6 +11,12 @@ from marquee import doctor
 from marquee.doctor import CheckResult
 
 
+@pytest.fixture(autouse=True)
+def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No doctor test reads connections from a database unless it says which."""
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
+
+
 def _make_library(root: Path) -> None:
     for group, titles in {"1080p": ["A (2001)", "B (2002)"], "4K": ["C (2003)"]}.items():
         for title in titles:
@@ -74,11 +80,21 @@ def test_settings_from_the_environment_still_warn_when_unset(
 ) -> None:
     monkeypatch.setattr(doctor, "ENV_FILE", None)
     _configure_every_optional_setting(monkeypatch)
-    monkeypatch.setattr(doctor.settings, "RADARR_URL", None)
+    monkeypatch.setattr(doctor.settings, "API_KEY", None)
     result = doctor.check_settings()
     assert result.status == "WARN"
     assert "settings come from the environment" in result.detail
-    assert "unset: RADARR_URL" in result.detail
+    assert "unset: API_KEY" in result.detail
+
+
+def test_settings_do_not_ask_for_the_connection_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Radarr's and TMDB's details are stored in the database; the environment's lines are
+    only starting values, so their absence is not a warning."""
+    monkeypatch.setattr(doctor, "ENV_FILE", None)
+    _configure_every_optional_setting(monkeypatch)
+    for name in ("RADARR_URL", "RADARR_API_KEY", "TMDB_READ_ACCESS_TOKEN"):
+        monkeypatch.setattr(doctor.settings, name, None)
+    assert doctor.check_settings().status == "PASS"
 
 
 def test_settings_file_found_or_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -96,10 +112,36 @@ def test_settings_file_found_or_missing(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 def test_unconfigured_services_warn(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor.settings, "TMDB_READ_ACCESS_TOKEN", None)
-    monkeypatch.setattr(doctor.settings, "RADARR_URL", None)
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
     assert doctor.check_tmdb().status == "WARN"
     assert doctor.check_radarr().status == "WARN"
+
+
+def test_the_services_are_checked_with_the_stored_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The doctor reads the stored details, not the environment's starting values."""
+    import httpx
+
+    from marquee.library.connections import RadarrDetails
+
+    stored = RadarrDetails(1, "http://radarr.stored:7878", "stored-radarr-key")
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (stored, "stored-tmdb-token"))
+    monkeypatch.setattr(doctor.settings, "RADARR_URL", "http://radarr.env:7878")
+    seen: list[tuple[str, str]] = []
+
+    def fake_get(self: httpx.Client, url: str, headers: dict[str, str]) -> httpx.Response:
+        seen.append((url, next(iter(headers.values()))))
+        body = {"version": "7.0.3"} if "radarr" in url else {}
+        return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    assert doctor.check_radarr().detail == "authenticated; Radarr 7.0.3"
+    assert doctor.check_tmdb().status == "PASS"
+    assert seen == [
+        ("http://radarr.stored:7878/api/v3/system/status", "stored-radarr-key"),
+        ("https://api.themoviedb.org/3/authentication", "Bearer stored-tmdb-token"),
+    ]
 
 
 def test_main_exit_code_and_json(
@@ -305,7 +347,7 @@ def test_database_passes_at_the_newest_schema(
     _point_settings_at(monkeypatch, database_url)
     result = doctor.check_database()
     assert result.status == "PASS"
-    assert "schema at 0008 (newest)" in result.detail
+    assert "schema at 0009 (newest)" in result.detail
 
 
 @pytest.mark.db
@@ -315,13 +357,15 @@ def test_database_warns_when_not_migrated(
     _point_settings_at(monkeypatch, empty_database_url)
     result = doctor.check_database()
     assert result.status == "WARN"
-    assert "schema at no revision, newest is 0008" in result.detail
+    assert "schema at no revision, newest is 0009" in result.detail
     assert "marquee db upgrade" in result.detail
 
 
 def _radarr_configured(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    monkeypatch.setattr(doctor.settings, "RADARR_URL", "http://radarr.invalid:7878")
-    monkeypatch.setattr(doctor.settings, "RADARR_API_KEY", SecretStr("radarr-key"))
+    from marquee.library.connections import RadarrDetails
+
+    stored = RadarrDetails(1, "http://radarr.invalid:7878", "radarr-key")
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (stored, None))
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [root])
     monkeypatch.setattr(doctor.settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
 
@@ -334,7 +378,7 @@ def test_path_mapping_passes_and_shows_only_a_count(
     monkeypatch.setattr(
         doctor,
         "_radarr_root_folders",
-        lambda: [{"path": "/data/movies/1080p"}, {"path": "/data/movies/4K"}],
+        lambda _radarr: [{"path": "/data/movies/1080p"}, {"path": "/data/movies/4K"}],
     )
     result = doctor.check_path_mapping()
     assert (result.status, result.detail) == ("PASS", "2 Radarr root folders map to folders here")
@@ -345,7 +389,9 @@ def test_path_mapping_fails_when_a_folder_is_missing(
 ) -> None:
     _make_library(tmp_path)
     _radarr_configured(monkeypatch, tmp_path)
-    monkeypatch.setattr(doctor, "_radarr_root_folders", lambda: [{"path": "/data/movies/720p"}])
+    monkeypatch.setattr(
+        doctor, "_radarr_root_folders", lambda _radarr: [{"path": "/data/movies/720p"}]
+    )
     result = doctor.check_path_mapping()
     assert result.status == "FAIL"
     assert "RADARR_MOVIE_ROOTS" in result.detail
@@ -356,7 +402,7 @@ def test_path_mapping_fails_when_radarr_does_not_answer(
 ) -> None:
     _radarr_configured(monkeypatch, tmp_path)
 
-    def unreachable() -> object:
+    def unreachable(_radarr: object) -> object:
         raise ConnectionError("refused, key radarr-key")
 
     monkeypatch.setattr(doctor, "_radarr_root_folders", unreachable)
@@ -366,7 +412,7 @@ def test_path_mapping_fails_when_radarr_does_not_answer(
 
 
 def test_path_mapping_warns_without_radarr(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor.settings, "RADARR_URL", None)
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
     assert doctor.check_path_mapping().status == "WARN"
 
 

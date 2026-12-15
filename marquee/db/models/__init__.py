@@ -9,6 +9,7 @@ from marquee.db.models.artwork import (
     SUBJECT_MOVIE,
     Artwork,
 )
+from marquee.db.models.connection import Connection
 from marquee.db.models.deployment import Deployment
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import Job, JobEvent, JobSchedule
@@ -23,6 +24,7 @@ __all__ = [
     "ORIGIN_MARQUEE",
     "SUBJECT_MOVIE",
     "Artwork",
+    "Connection",
     "Deployment",
     "Evaluation",
     "EvaluationResult",

@@ -248,8 +248,13 @@ async def run_poster_pipeline(
     residual_path: Path | None = None,
     residual_context: ResidualRuntimeContext | None = None,
     personalization_mode: str = "personalized",
+    tmdb_token: str | None = None,
 ) -> PosterPipelineOutput:
-    """Run the real pipeline for one subject inside ``out_dir`` and summarize it."""
+    """Run the real pipeline for one subject inside ``out_dir`` and summarize it.
+
+    ``tmdb_token`` is the caller's TMDB token (the worker reads it from the database); when
+    it is not given, the setting is read as before.
+    """
     if personalization_mode not in {"collecting", "personalized"}:
         raise ValueError(f"Unsupported personalization mode: {personalization_mode}")
     run_id = run_id or uuid.uuid4().hex
@@ -263,8 +268,9 @@ async def run_poster_pipeline(
         else None
     )
 
-    tmdb_secret = settings.TMDB_READ_ACCESS_TOKEN
-    tmdb_token = tmdb_secret.get_secret_value() if tmdb_secret is not None else None
+    if tmdb_token is None:
+        tmdb_secret = settings.TMDB_READ_ACCESS_TOKEN
+        tmdb_token = tmdb_secret.get_secret_value() if tmdb_secret is not None else None
     if source.mode != "fixture" and not tmdb_token:
         raise RuntimeError(
             "TMDB_READ_ACCESS_TOKEN is not configured; the poster pipeline cannot fetch candidates"

@@ -77,6 +77,7 @@ def test_gpu_selftest_loads_once_per_process(monkeypatch: pytest.MonkeyPatch) ->
 def _run_payload(**values: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "run_folder": "00000007-die-hard",
+        "tmdb_token": "token-from-the-worker",
         "movie_id": 7,
         "title": "Die Hard",
         "tmdb_id": 562,
@@ -133,6 +134,15 @@ def test_poster_run_hands_the_engine_the_gate_fields_by_its_names(
     assert result["stages"] == [{"stage": "fetch", "survivors": 3, "seconds": 0.5}]
     assert result["profile_sha256"] == hashlib.sha256(b"a profile").hexdigest()
     assert progress == [(None, None, "fetch end")]
+    # The token the worker read from the database, not the environment's.
+    assert child_setup["tmdb_token"] == "token-from-the-worker"
+
+
+def test_poster_run_needs_the_token_from_the_worker(child_setup: dict[str, Any]) -> None:
+    payload = _run_payload()
+    del payload["tmdb_token"]
+    with pytest.raises(PermanentJobError, match="TMDB is not set"):
+        gpu.poster_run(payload, threading.Event(), lambda *_: None)
 
 
 def test_poster_run_gives_no_studios_as_an_empty_list(child_setup: dict[str, Any]) -> None:

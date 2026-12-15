@@ -45,6 +45,7 @@ from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.library import connections
 from marquee.taste import evaluation, exemplars, rebuild
 
 logger = logging.getLogger(__name__)
@@ -223,6 +224,17 @@ async def _recorded(session: AsyncSession, run: PosterRun, movie: Movie) -> dict
     }
 
 
+async def _tmdb_token(session: AsyncSession) -> str:
+    """TMDB's token as stored now; a run without one cannot fetch a single candidate."""
+    try:
+        token = await connections.resolve_tmdb_token(session)
+    except connections.ConnectionDetailsError as exc:
+        raise PermanentJobError(f"TMDB: {exc}") from exc
+    if not token:
+        raise PermanentJobError("TMDB is not set: enter its token on the Settings page")
+    return token
+
+
 async def _run(
     ctx: JobContext, sessions: async_sessionmaker[AsyncSession], *, masked: bool
 ) -> dict[str, Any]:
@@ -247,9 +259,13 @@ async def _run(
         profile, residual = await identities(session)
         if masked and profile is None:
             raise PermanentJobError("there is no active taste profile to mask")
+        token = await _tmdb_token(session)
         run = await runs.start(session, job_id=ctx.job_id, movie=movie, masked=masked)
         run_id, folder, title = run.id, run.run_folder, movie.title
         payload = child_payload(movie, folder, profile=profile, residual=residual, mask=mask)
+        # Read for each run, so a token saved on the Settings page reaches the next run; it
+        # goes to the child through the pipe only, never into a stored payload or a log.
+        payload["tmdb_token"] = token
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,

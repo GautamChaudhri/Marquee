@@ -27,7 +27,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
@@ -83,12 +83,11 @@ def check_python() -> CheckResult:
     return CheckResult("Python", "FAIL", f"{version}; Marquee needs 3.12 (run through uv)")
 
 
+# Radarr's and TMDB's details are not here: they are stored in the database (the Settings
+# page), and the environment's lines are only their starting values.
 _OPTIONAL_SETTINGS = (
     "POSTGRES_PASSWORD",
     "MOVIE_ROOTS",
-    "TMDB_READ_ACCESS_TOKEN",
-    "RADARR_URL",
-    "RADARR_API_KEY",
     "API_KEY",
 )
 
@@ -698,24 +697,48 @@ def _http_check(
     return CheckResult(name, "PASS", describe(response))
 
 
+def _stored_connections() -> tuple[Any, str | None]:
+    """Radarr's stored details and TMDB's stored token (imported once from the environment
+    when the database has none). Either is None when not set or not readable."""
+    import asyncio
+
+    from marquee.library.connections import resolve_with_own_engine
+
+    try:
+        return asyncio.run(resolve_with_own_engine())
+    except Exception:  # noqa: BLE001 - doctor reports, never raises; Database says why
+        return None, None
+
+
+def _connections() -> tuple[Any, str | None]:
+    """The stored details, each secret remembered so every error text here blanks it."""
+    from marquee.config import remember_secret
+
+    radarr, token = _stored_connections()
+    remember_secret(token)
+    if radarr is not None:
+        remember_secret(radarr.api_key)
+    return radarr, token
+
+
 def check_tmdb() -> CheckResult:
-    token = settings.TMDB_READ_ACCESS_TOKEN
+    _, token = _connections()
     return _http_check(
         "TMDB",
         token is not None,
         lambda client: client.get(
             "https://api.themoviedb.org/3/authentication",
-            headers={"Authorization": f"Bearer {token.get_secret_value()}"},  # type: ignore[union-attr]
+            headers={"Authorization": f"Bearer {token}"},
         ),
         lambda _response: "authenticated",
     )
 
 
-def _arr_check(name: str, url: str | None, api_key: object) -> CheckResult:
+def _arr_check(name: str, url: str | None, api_key: str | None) -> CheckResult:
     def request(client: httpx.Client) -> httpx.Response:
         return client.get(
             f"{url.rstrip('/')}/api/v3/system/status",  # type: ignore[union-attr]
-            headers={"X-Api-Key": api_key.get_secret_value()},  # type: ignore[attr-defined]
+            headers={"X-Api-Key": api_key or ""},
         )
 
     def describe(response: httpx.Response) -> str:
@@ -726,15 +749,17 @@ def _arr_check(name: str, url: str | None, api_key: object) -> CheckResult:
 
 
 def check_radarr() -> CheckResult:
-    return _arr_check("Radarr", settings.RADARR_URL, settings.RADARR_API_KEY)
+    radarr, _ = _connections()
+    if radarr is None:
+        return _arr_check("Radarr", None, None)
+    return _arr_check("Radarr", radarr.address, radarr.api_key)
 
 
-def _radarr_root_folders() -> object:
+def _radarr_root_folders(radarr: Any) -> object:
     """Radarr's root folders, as Radarr reports them."""
     with httpx.Client(timeout=NETWORK_TIMEOUT_S, follow_redirects=False) as client:
         response = client.get(
-            f"{settings.RADARR_URL.rstrip('/')}/api/v3/rootfolder",  # type: ignore[union-attr]
-            headers={"X-Api-Key": settings.RADARR_API_KEY.get_secret_value()},  # type: ignore[union-attr]
+            f"{radarr.address}/api/v3/rootfolder", headers={"X-Api-Key": radarr.api_key}
         )
     response.raise_for_status()
     return response.json()
@@ -746,14 +771,15 @@ def check_path_mapping() -> CheckResult:
     from marquee.library.sync import SyncPathError, check_root_folders
 
     name = "Path mapping"
-    if not settings.RADARR_URL or settings.RADARR_API_KEY is None:
+    radarr, _ = _connections()
+    if radarr is None:
         return CheckResult(name, "WARN", "Radarr not configured")
     try:
         mapper = PathMapper.from_settings(settings)
     except PathMappingError as exc:
         return CheckResult(name, "FAIL", _error_text(exc))
     try:
-        root_folders = _radarr_root_folders()
+        root_folders = _radarr_root_folders(radarr)
     except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
         return CheckResult(name, "FAIL", f"cannot list Radarr's root folders: {_error_text(exc)}")
     try:

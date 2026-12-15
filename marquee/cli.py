@@ -482,7 +482,7 @@ def _print_sync_report(report: Any) -> None:
         f"{report.posters_replaced_by_hand} of Marquee's replaced by hand"
     )
     if report.tmdb_skipped:
-        print("tmdb      skipped: TMDB_READ_ACCESS_TOKEN is not set")
+        print("tmdb      skipped: TMDB is not set (Settings page)")
     else:
         print(f"tmdb      {report.tmdb_enriched} enriched, {report.tmdb_failed} failed")
     print(f"folders on disk with no Radarr movie: {len(report.folders_without_movie)}")

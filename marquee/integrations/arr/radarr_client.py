@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import httpx
+
 from .base_client import ArrClient
 
 
 class RadarrClient(ArrClient):
     """HTTP client for Radarr's v3 API."""
 
-    def __init__(self, base_url: str, api_key: str):
-        super().__init__(base_url, api_key, service_name="Radarr")
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        timeout: httpx.Timeout | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ):
+        super().__init__(
+            base_url, api_key, service_name="Radarr", timeout=timeout, transport=transport
+        )
 
     async def get_movies(self) -> list[dict]:
         """Fetch all movies in the Radarr library."""

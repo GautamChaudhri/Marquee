@@ -150,7 +150,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     context it must match (the scorer weights, the profile's checksum and id); the engine
     decides whether it ranks, and falls back to the weighted scorer when it does not.
     """
-    from marquee.config import pipeline_settings, settings
+    from marquee.config import pipeline_settings, remember_secret, settings
     from marquee.integrations.tmdb.exceptions import TMDBError
     from marquee.ml.residual import baseline_signature
     from marquee.pipeline.orchestrator import PosterSubjectInput
@@ -167,9 +167,13 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     active = _identity(payload, "profile")
     residual = _identity(payload, "residual")
     mask = _mask(payload)
-    token = settings.TMDB_READ_ACCESS_TOKEN
-    if token is None or not token.get_secret_value():
-        raise PermanentJobError("TMDB_READ_ACCESS_TOKEN is not set")
+    # The worker reads TMDB's token from the database for each run and hands it over here,
+    # so a token changed on the Settings page reaches the next run without a restart. It
+    # travels only through the pipe to this process, never in the job's stored payload.
+    token = payload.get("tmdb_token")
+    if not isinstance(token, str) or not token:
+        raise PermanentJobError("TMDB is not set: enter its token on the Settings page")
+    remember_secret(token)
     profile = Path(pipeline_settings.TASTE_PROFILE_PATH)
     if not profile.is_file():
         raise PermanentJobError("there is no taste profile; run `marquee taste seed` first")
@@ -242,6 +246,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                 feature_extractor=extractor,
                 residual_path=residual_path,
                 residual_context=residual_context,
+                tmdb_token=token,
             )
         )
     except TMDBError as exc:
