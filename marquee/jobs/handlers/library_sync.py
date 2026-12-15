@@ -4,16 +4,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs.handlers.poster_run import enqueue_scope
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
-from marquee.library import sync
+from marquee.library import app_settings, sync
+
+
+async def _run_new_movies() -> bool:
+    """The "run new movies" setting, read now from the settings store."""
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            value = bool(await app_settings.read(session, "run_new_movies"))
+            await session.commit()
+            return value
+    finally:
+        await engine.dispose()
 
 
 async def queue_new_movie_runs() -> dict[str, Any] | None:
-    """With ``RUN_NEW_MOVIES``, a batch of runs for the movies never run, if there are any."""
-    if not settings.RUN_NEW_MOVIES:
+    """With "run new movies" on, a batch of runs for the movies never run, if there are
+    any. The setting is read now, so a change on the Settings page applies to the next
+    sync."""
+    if not await _run_new_movies():
         return None
     engine = create_engine()
     try:
@@ -31,7 +44,7 @@ async def library_sync(ctx: JobContext) -> dict[str, Any]:
     not map or do not exist are permanent: retrying cannot mount a share or fix a setting.
     A share or Radarr that did not answer in time is an ordinary failure, so the job's
     retries with backoff apply (a share can take a while to answer after the host wakes).
-    A sync that ran then queues runs of new movies when ``RUN_NEW_MOVIES`` is on.
+    A sync that ran then queues runs of new movies when "run new movies" is on.
     """
     try:
         report = await sync.sync_from_settings(cancel=ctx.cancel)

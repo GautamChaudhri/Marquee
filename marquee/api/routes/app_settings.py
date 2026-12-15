@@ -1,0 +1,161 @@
+"""The Settings page's editable settings, schedules, dumps, retention preview, and
+thumbnail clear. Needs the API key.
+
+No answer carries a local path, a database URL, or a secret: dumps are named by file name,
+and the retention preview gives counts and bytes per rule.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from marquee.api import system
+from marquee.api.routes.jobs import job_item
+from marquee.api.schemas.jobs import JobItem
+from marquee.api.schemas.settings import (
+    AppSettingsInfo,
+    AppSettingsUpdate,
+    AppSettingsValues,
+    BackupDump,
+    BackupList,
+    RetentionPreview,
+    RetentionRuleTotal,
+    ScheduleState,
+    ThumbnailsCleared,
+)
+from marquee.api.sessions import Session
+from marquee.db.models import Job, JobSchedule
+from marquee.jobs import schedules
+from marquee.jobs.registry import default_registry
+from marquee.library import app_settings
+from marquee.maintenance import dumps, retention, storage
+
+router = APIRouter(tags=["settings"])
+
+
+async def _schedule_states(session: AsyncSession, values: dict[str, Any]) -> list[ScheduleState]:
+    rows = {
+        row.name: row.next_due_at
+        for row in await session.scalars(
+            select(JobSchedule).where(JobSchedule.name.in_([s.name for s in schedules.SCHEDULES]))
+        )
+    }
+    found = []
+    for schedule in schedules.SCHEDULES:
+        key = app_settings.INTERVAL_OF_SCHEDULE[schedule.name]
+        value = int(values[key])
+        newest = await session.scalar(
+            select(Job).where(Job.kind == schedule.kind).order_by(Job.id.desc()).limit(1)
+        )
+        found.append(
+            ScheduleState(
+                name=schedule.name,  # type: ignore[arg-type]
+                setting=key,
+                interval=value,
+                next_due_at=rows.get(schedule.name) if value > 0 else None,
+                last_job=system._maintenance_job(newest),
+            )
+        )
+    return found
+
+
+async def _info(session: AsyncSession, values: dict[str, Any]) -> AppSettingsInfo:
+    info = AppSettingsInfo(
+        values=AppSettingsValues(**values), schedules=await _schedule_states(session, values)
+    )
+    await session.commit()
+    return info
+
+
+@router.get("/settings")
+async def get_settings(session: Session) -> AppSettingsInfo:
+    """The seven editable values in effect, and each schedule's interval, next due time,
+    and newest job."""
+    return await _info(session, await app_settings.read_all(session))
+
+
+@router.put("/settings", responses={422: {"description": "A value is out of bounds"}})
+async def put_settings(session: Session, body: AppSettingsUpdate) -> AppSettingsInfo:
+    """Save any subset of the seven, all or nothing; answers what ``GET`` answers. A
+    schedule turned on from off is next due one interval from now."""
+    try:
+        values = await app_settings.save(session, body.model_dump(exclude_unset=True))
+    except app_settings.SettingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return await _info(session, values)
+
+
+@router.post(
+    "/schedules/{name}/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        200: {"description": "The schedule's job was already queued or running; that job"},
+        404: {"description": "No such schedule"},
+    },
+)
+async def run_schedule(session: Session, name: str, response: Response) -> JobItem:
+    """Queue a schedule's job now (202), or return the one already queued or running
+    (200). The schedule's next due time does not move; it works while the schedule is
+    off."""
+    schedule = schedules.by_name(name)
+    if schedule is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No schedule {name}")
+    job, created = await schedules.run_now(session, schedule, default_registry())
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return await job_item(session, job)
+
+
+@router.get("/backups")
+async def list_backups() -> BackupList:
+    """Every database dump in the data folder's backups/db, newest first, by file name."""
+    found = await asyncio.to_thread(dumps.list_dumps)
+    return BackupList(
+        dumps=[
+            BackupDump(
+                name=dump.name,
+                kind=dump.kind,
+                made_at=dump.made_at,
+                size_bytes=dump.size_bytes,
+                revision=dump.revision,
+            )
+            for dump in found
+        ]
+    )
+
+
+@router.get(
+    "/retention/preview",
+    responses={409: {"description": "Retention refuses to run here, and why"}},
+)
+async def preview_retention(session: Session) -> RetentionPreview:
+    """What the next retention pass would delete now, as counts and bytes per rule. It
+    deletes nothing."""
+    try:
+        report = await retention.plan(session)
+    except retention.RetentionRefusedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    result = report.to_result()
+    return RetentionPreview(
+        days=report.days or 0,
+        rules=[RetentionRuleTotal(rule=rule, **totals) for rule, totals in report.totals().items()],
+        count=result["count"],
+        bytes=result["bytes"],
+        kept=result["kept"],
+    )
+
+
+@router.post("/storage/thumbnails/clear")
+async def clear_thumbnails() -> ThumbnailsCleared:
+    """Delete every thumbnail in the data folder's cache/thumbs; each is made again when a
+    page asks for it. Answers what went."""
+    cleared = await asyncio.to_thread(storage.clear_thumbnails)
+    system.storage_cache.drop()
+    return ThumbnailsCleared(count=cleared.count, bytes=cleared.bytes)

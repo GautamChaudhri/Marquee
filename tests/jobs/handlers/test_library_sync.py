@@ -17,10 +17,22 @@ from marquee.jobs.handlers import KINDS
 from marquee.jobs.handlers.library_sync import library_sync
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
 from marquee.jobs.worker import Worker
-from marquee.library import sync
+from marquee.library import app_settings, sync
 
 # The package re-exports the handler function under the module's name, so reach the module.
 handler = importlib.import_module("marquee.jobs.handlers.library_sync")
+_read_run_new_movies = handler._run_new_movies
+
+
+@pytest.fixture(autouse=True)
+def _nothing_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setting is read from the settings store; with nothing saved there it is the
+    environment's, which these tests set. The tests at the end read a real store."""
+
+    async def from_the_environment() -> bool:
+        return bool(app_settings.fallback("run_new_movies"))
+
+    monkeypatch.setattr(handler, "_run_new_movies", from_the_environment)
 
 
 def _context() -> JobContext:
@@ -177,3 +189,39 @@ async def test_with_the_setting_off_nothing_reaches_the_database(
 ) -> None:
     monkeypatch.setattr(settings, "RUN_NEW_MOVIES", False)
     assert await handler.queue_new_movie_runs() is None
+
+
+def _store_on(monkeypatch: pytest.MonkeyPatch, database_url: str) -> None:
+    from marquee.db.engine import create_engine as real
+
+    monkeypatch.setattr(handler, "_run_new_movies", _read_run_new_movies)
+    monkeypatch.setattr(handler, "create_engine", lambda url=None: real(database_url))
+
+
+@pytest.mark.db
+async def test_a_saved_value_wins_over_the_environment(
+    monkeypatch: pytest.MonkeyPatch, database_url: str, db_engine: AsyncEngine
+) -> None:
+    _store_on(monkeypatch, database_url)
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", True)
+    async with create_session_factory(db_engine)() as session:
+        await app_settings.save(session, {"run_new_movies": False})
+
+    assert await handler._run_new_movies() is False
+    assert await handler.queue_new_movie_runs() is None
+
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", False)
+    async with create_session_factory(db_engine)() as session:
+        await app_settings.save(session, {"run_new_movies": True})
+    assert await handler._run_new_movies() is True
+
+
+@pytest.mark.db
+async def test_with_nothing_saved_the_environment_applies(
+    monkeypatch: pytest.MonkeyPatch, database_url: str, db_engine: AsyncEngine
+) -> None:
+    _store_on(monkeypatch, database_url)
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", True)
+    assert await handler._run_new_movies() is True
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", False)
+    assert await handler._run_new_movies() is False

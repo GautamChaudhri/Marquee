@@ -107,6 +107,14 @@ class StorageInfo(BaseModel):
     backups: int
     cache: int
     ml: int
+    models: int = Field(default=0, description="models/")
+    thumbnails: int = Field(
+        default=0, description="cache/thumbs/: small poster copies for the web app"
+    )
+    poster_backups: int = Field(
+        default=0, description="backups/posters/: every poster a write replaced"
+    )
+    db_dumps: int = Field(default=0, description="backups/db/: the database dumps")
     measured_at: datetime
 
 

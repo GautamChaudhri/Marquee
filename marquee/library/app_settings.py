@@ -1,0 +1,236 @@
+"""Settings the owner edits on the Settings page: one store and one resolver.
+
+Seven settings (the deploy policy, new-movie runs, the three schedule intervals, the dumps
+kept, and the retention days) are read here and nowhere else. A value the page saved, in
+the ``app_settings`` table, wins; with none saved, the environment's value or the code's
+default applies, so an installation that never opened the page behaves as before. Every
+reader asks when it needs the value, so a save takes effect without a restart; nothing is
+kept between reads.
+
+A save is all or nothing: every value is checked against :data:`SPECS` (the one place the
+bounds live; the API's schema uses the same ones) before anything is written. A save that
+turns a schedule on from off moves its next due time one interval ahead, in the same
+transaction, so switching retention back on never deletes at once.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from marquee.config import settings
+from marquee.db.models import AppSetting, JobSchedule
+
+logger = logging.getLogger(__name__)
+
+# pg_advisory_xact_lock key for a save, so two saves never read the same "before".
+_SAVE_LOCK = 0x4D51_1000
+
+DEPLOY_POLICIES = ("off", "missing", "all")
+
+
+@dataclass(frozen=True)
+class Spec:
+    """One editable setting: its key, the ``Settings`` field it falls back to, and its
+    bounds."""
+
+    key: str
+    env: str
+    kind: Literal["choice", "bool", "int"]
+    choices: tuple[str, ...] = ()
+    low: int = 0
+    high: int = 0
+    unit: timedelta | None = None
+    """For an interval: what one step of it is. 0 turns its schedule off."""
+    schedule: str | None = None
+    """For an interval: the name of the schedule it drives."""
+
+
+_MINUTE = timedelta(minutes=1)
+_HOUR = timedelta(hours=1)
+
+SPECS: dict[str, Spec] = {
+    spec.key: spec
+    for spec in (
+        Spec("deploy_policy", "DEPLOY_POLICY", "choice", choices=DEPLOY_POLICIES),
+        Spec("run_new_movies", "RUN_NEW_MOVIES", "bool"),
+        Spec(
+            "sync_interval_minutes",
+            "SYNC_INTERVAL_MINUTES",
+            "int",
+            low=0,
+            high=10080,
+            unit=_MINUTE,
+            schedule="library_sync",
+        ),
+        Spec(
+            "db_backup_interval_hours",
+            "DB_BACKUP_INTERVAL_HOURS",
+            "int",
+            low=0,
+            high=720,
+            unit=_HOUR,
+            schedule="db_backup",
+        ),
+        Spec("db_backup_keep", "DB_BACKUP_KEEP", "int", low=1, high=365),
+        Spec(
+            "retention_interval_hours",
+            "RETENTION_INTERVAL_HOURS",
+            "int",
+            low=0,
+            high=720,
+            unit=_HOUR,
+            schedule="retention",
+        ),
+        Spec("retention_days", "RETENTION_DAYS", "int", low=1, high=3650),
+    )
+}
+KEYS: tuple[str, ...] = tuple(SPECS)
+INTERVAL_OF_SCHEDULE: dict[str, str] = {
+    spec.schedule: spec.key for spec in SPECS.values() if spec.schedule is not None
+}
+
+
+class SettingError(ValueError):
+    """A value the store refuses; the message names the setting and says why, in words."""
+
+    def __init__(self, key: str, message: str) -> None:
+        super().__init__(message)
+        self.key = key
+
+
+def validate(key: str, value: Any) -> Any:
+    """``value`` if it is allowed for ``key``; otherwise :class:`SettingError`."""
+    spec = SPECS.get(key)
+    if spec is None:
+        raise SettingError(key, f"Unknown setting: {key}")
+    if spec.kind == "choice":
+        if value not in spec.choices:
+            raise SettingError(key, f"{key}: one of {', '.join(spec.choices)}")
+        return value
+    if spec.kind == "bool":
+        if not isinstance(value, bool):
+            raise SettingError(key, f"{key}: true or false")
+        return value
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SettingError(key, f"{key}: a whole number")
+    if not spec.low <= value <= spec.high:
+        raise SettingError(key, f"{key}: from {spec.low} to {spec.high}")
+    return value
+
+
+def fallback(key: str) -> Any:
+    """The value with nothing saved: the environment's, or the code's default."""
+    return getattr(settings, SPECS[key].env)
+
+
+def fallbacks() -> dict[str, Any]:
+    return {key: fallback(key) for key in KEYS}
+
+
+def interval(key: str, value: int) -> timedelta:
+    """An interval setting's value as a duration; 0 (off) is ``timedelta(0)``."""
+    unit = SPECS[key].unit
+    if unit is None:
+        raise SettingError(key, f"{key} is not an interval")
+    return unit * value
+
+
+def fallback_interval(key: str) -> timedelta:
+    return interval(key, fallback(key))
+
+
+async def stored(session: AsyncSession) -> dict[str, Any]:
+    """What the page saved. A row this code would refuse (an older bound, a hand edit) is
+    left out, so its setting falls back instead of breaking a reader."""
+    rows = await session.execute(
+        select(AppSetting.key, AppSetting.value).where(AppSetting.key.in_(KEYS))
+    )
+    found: dict[str, Any] = {}
+    for key, value in rows:
+        try:
+            found[key] = validate(key, value)
+        except SettingError as exc:
+            logger.warning("SETTINGS | stored %s ignored: %s", key, exc)
+    return found
+
+
+async def read_all(session: AsyncSession) -> dict[str, Any]:
+    """The seven effective values: saved, else the fallback."""
+    return {**fallbacks(), **(await stored(session))}
+
+
+async def read(session: AsyncSession, key: str) -> Any:
+    if key not in SPECS:
+        raise SettingError(key, f"Unknown setting: {key}")
+    value = await session.scalar(select(AppSetting.value).where(AppSetting.key == key))
+    if value is None:
+        return fallback(key)
+    try:
+        return validate(key, value)
+    except SettingError as exc:
+        logger.warning("SETTINGS | stored %s ignored: %s", key, exc)
+        return fallback(key)
+
+
+async def interval_of(session: AsyncSession, key: str) -> timedelta:
+    return interval(key, await read(session, key))
+
+
+async def save(session: AsyncSession, changes: Mapping[str, Any]) -> dict[str, Any]:
+    """Save ``changes`` (any subset of the seven) and return the effective values.
+
+    All or nothing: an unknown key or a bad value raises :class:`SettingError` before
+    anything is written. A schedule turned on from off is next due one interval from now,
+    in the same transaction. It commits.
+    """
+    checked = {key: validate(key, value) for key, value in changes.items()}
+    if not checked:
+        return await read_all(session)
+    await session.execute(select(func.pg_advisory_xact_lock(_SAVE_LOCK)))
+    before = await read_all(session)
+    for key, value in checked.items():
+        await session.execute(
+            insert(AppSetting)
+            .values(key=key, value=value)
+            .on_conflict_do_update(
+                index_elements=[AppSetting.key],
+                set_={"value": value, "updated_at": func.now()},
+            )
+        )
+        schedule = SPECS[key].schedule
+        if schedule is not None and before[key] <= 0 < value:
+            due = func.now() + interval(key, value)
+            await session.execute(
+                insert(JobSchedule)
+                .values(name=schedule, next_due_at=due)
+                .on_conflict_do_update(index_elements=[JobSchedule.name], set_={"next_due_at": due})
+            )
+    await session.commit()
+    logger.info("SETTINGS | saved %s", ", ".join(sorted(checked)))
+    return await read_all(session)
+
+
+async def read_all_with_own_engine() -> dict[str, Any]:
+    """The effective values with an engine of its own, for a command (the doctor, the
+    CLI). With the database not answering, the fallbacks."""
+    from marquee.db.engine import create_engine, create_session_factory
+
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            values = await read_all(session)
+            await session.commit()
+            return values
+    except Exception as exc:
+        logger.debug("SETTINGS | not read from the database: %s", exc)
+        return fallbacks()
+    finally:
+        await engine.dispose()

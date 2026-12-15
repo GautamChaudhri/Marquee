@@ -417,18 +417,31 @@ def _age(delta: timedelta) -> str:
     return f"{hours:.1f} h" if hours < 48 else f"{hours / 24:.1f} days"
 
 
+def _saved_settings() -> dict[str, Any]:
+    """The Settings page's values (saved, else the environment's); the environment's alone
+    when the database does not answer."""
+    import asyncio
+
+    from marquee.library import app_settings
+
+    try:
+        return asyncio.run(app_settings.read_all_with_own_engine())
+    except Exception:  # noqa: BLE001 - doctor reports, never raises; Database says why
+        return app_settings.fallbacks()
+
+
 def check_db_dumps(now: datetime | None = None) -> CheckResult:
-    """The newest database dump and its age, against DB_BACKUP_INTERVAL_HOURS."""
+    """The newest database dump and its age, against the backup interval."""
     from marquee.maintenance import dumps
 
     name = "Database dumps"
-    interval = settings.DB_BACKUP_INTERVAL_HOURS
+    interval = int(_saved_settings()["db_backup_interval_hours"])
     folder = settings.db_backups_dir
     try:
         found = dumps.list_dumps()
     except OSError as exc:
         return CheckResult(name, "WARN", f"cannot list {folder}: {_error_text(exc)}")
-    off = "the scheduled dump is off (DB_BACKUP_INTERVAL_HOURS=0)"
+    off = "the scheduled dump is off (backup interval 0)"
     if not found:
         if interval <= 0:
             return CheckResult(name, "WARN", f"none in {folder}, and {off}")

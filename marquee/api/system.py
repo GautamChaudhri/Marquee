@@ -44,6 +44,7 @@ from marquee.db.models import (
     PreferenceEvent,
 )
 from marquee.db.models.run import in_product_loop
+from marquee.library import app_settings
 from marquee.maintenance import dumps
 from marquee.ml import model_manifest
 
@@ -63,12 +64,17 @@ def folder_size(path: Path) -> int:
 
 
 def measure_storage(data_dir: Path) -> StorageInfo:
-    """Blocking: the size of runs/, backups/, cache/, and ml/ under ``data_dir``."""
+    """Blocking: the size of runs/, backups/, cache/, ml/, and models/ under ``data_dir``,
+    with the thumbnails, poster backups, and database dumps on their own."""
     return StorageInfo(
         runs=folder_size(data_dir / "runs"),
         backups=folder_size(data_dir / "backups"),
         cache=folder_size(data_dir / "cache"),
         ml=folder_size(data_dir / "ml"),
+        models=folder_size(data_dir / "models"),
+        thumbnails=folder_size(data_dir / "cache" / "thumbs"),
+        poster_backups=folder_size(data_dir / "backups" / "posters"),
+        db_dumps=folder_size(data_dir / "backups" / "db"),
         measured_at=datetime.now(UTC),
     )
 
@@ -91,6 +97,10 @@ class StorageCache:
         found = await asyncio.to_thread(self.measure, data_dir)
         self._kept[data_dir] = (self.clock(), found)
         return found
+
+    def drop(self) -> None:
+        """Forget every measurement, so the next read measures again."""
+        self._kept.clear()
 
 
 storage_cache = StorageCache()
@@ -195,14 +205,16 @@ def _maintenance_job(job: Job | None) -> MaintenanceJob | None:
 async def backups_info(session: AsyncSession, now: datetime | None = None) -> BackupsInfo:
     found = await asyncio.to_thread(dumps.list_dumps)
     newest = found[0] if found else None
+    values = await app_settings.read_all(session)
+    interval_hours = int(values["db_backup_interval_hours"])
     return BackupsInfo(
-        interval_hours=settings.DB_BACKUP_INTERVAL_HOURS,
-        keep=settings.DB_BACKUP_KEEP,
+        interval_hours=interval_hours,
+        keep=values["db_backup_keep"],
         count=len(found),
         total_bytes=sum(dump.size_bytes for dump in found),
         newest_at=newest.made_at if newest else None,
         newest_size_bytes=newest.size_bytes if newest else None,
-        stale=dumps.stale(newest, settings.DB_BACKUP_INTERVAL_HOURS, now or datetime.now(UTC)),
+        stale=dumps.stale(newest, interval_hours, now or datetime.now(UTC)),
         last_job=_maintenance_job(await _newest_job(session, "db_backup")),
     )
 
@@ -217,9 +229,10 @@ async def retention_info(session: AsyncSession) -> RetentionInfo:
     result = (
         succeeded.result if succeeded is not None and isinstance(succeeded.result, dict) else {}
     )
+    values = await app_settings.read_all(session)
     return RetentionInfo(
-        interval_hours=settings.RETENTION_INTERVAL_HOURS,
-        days=settings.RETENTION_DAYS,
+        interval_hours=values["retention_interval_hours"],
+        days=values["retention_days"],
         last_job=_maintenance_job(await _newest_job(session, "retention")),
         freed_items=result.get("count") if succeeded is not None else None,
         freed_bytes=result.get("bytes") if succeeded is not None else None,
@@ -230,14 +243,15 @@ async def retention_info(session: AsyncSession) -> RetentionInfo:
 async def summary(session: AsyncSession, head_revision: str) -> SystemInfo:
     current = await session.run_sync(lambda sync: migrate.current_revision(sync.connection()))
     data_dir = settings.DATA_DIR
+    values = await app_settings.read_all(session)
     return SystemInfo(
         version=__version__,
         environment=settings.MARQUEE_ENVIRONMENT,
         schema=SchemaInfo(current=current, head=head_revision, at_head=current == head_revision),
         settings=SettingsInfo(
-            deploy_policy=settings.DEPLOY_POLICY,
-            run_new_movies=settings.RUN_NEW_MOVIES,
-            sync_interval_minutes=settings.SYNC_INTERVAL_MINUTES,
+            deploy_policy=values["deploy_policy"],
+            run_new_movies=values["run_new_movies"],
+            sync_interval_minutes=values["sync_interval_minutes"],
             movie_roots=[str(root) for root in settings.MOVIE_ROOTS],
             data_dir=str(data_dir),
         ),

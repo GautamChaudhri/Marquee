@@ -183,3 +183,69 @@ def test_the_backup_schedule_follows_the_setting_and_fires_at_once(
     )
     monkeypatch.setattr(settings, "DB_BACKUP_INTERVAL_HOURS", 0)
     assert backup.interval() == timedelta(0)
+
+
+def _stored(name: str = "every", kind: str = "fake_sync") -> schedules.Schedule:
+    """A schedule whose interval is the sync setting, read from the settings store."""
+    return schedules.Schedule(
+        name,
+        kind=kind,
+        interval=lambda: timedelta(hours=99),
+        setting="sync_interval_minutes",
+    )
+
+
+async def test_a_saved_interval_is_followed_with_no_restart(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.library import app_settings
+
+    monkeypatch.setattr(settings, "SYNC_INTERVAL_MINUTES", 360)
+    await schedules.run_due(session, [_stored()], REGISTRY)
+    row = await _row(session)
+    assert row is not None and row.next_due_at - datetime.now(UTC) > timedelta(minutes=300)
+
+    await app_settings.save(session, {"sync_interval_minutes": 5})
+    before = datetime.now(UTC)
+    await schedules.run_due(session, [_stored()], REGISTRY)
+    row = await _row(session)
+    assert row is not None and (row.next_due_at - before).total_seconds() <= 5 * 60 + 1
+
+    await app_settings.save(session, {"sync_interval_minutes": 0})
+    await session.execute(update(JobSchedule).values(next_due_at=func.now() - timedelta(hours=1)))
+    await session.commit()
+    assert await schedules.run_due(session, [_stored()], REGISTRY) == []
+    assert len(await _jobs(session)) == 1
+
+
+async def test_run_now_queues_once_and_does_not_move_the_due_time(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "SYNC_INTERVAL_MINUTES", 0)  # works while off, too
+    due = datetime(2027, 1, 1, tzinfo=UTC)
+    session.add(JobSchedule(name="every", next_due_at=due))
+    await session.commit()
+
+    first, created = await schedules.run_now(session, _stored(), REGISTRY)
+    again, created_again = await schedules.run_now(session, _stored(), REGISTRY)
+
+    assert created is True and created_again is False and again.id == first.id
+    assert first.dedupe_key == "fake_sync" and first.state == "queued"
+    row = await _row(session)
+    assert row is not None and row.next_due_at == due
+    assert len(await _jobs(session)) == 1
+
+
+async def test_run_now_of_an_unknown_kind_is_refused(session: AsyncSession) -> None:
+    with pytest.raises(LookupError):
+        await schedules.run_now(session, _stored(kind="nope"), REGISTRY)
+
+
+def test_the_builtin_schedules_read_the_store() -> None:
+    assert [(s.name, s.setting) for s in schedules.SCHEDULES] == [
+        ("library_sync", "sync_interval_minutes"),
+        ("db_backup", "db_backup_interval_hours"),
+        ("retention", "retention_interval_hours"),
+    ]
+    assert schedules.by_name("retention") is schedules.SCHEDULES[2]
+    assert schedules.by_name("nope") is None

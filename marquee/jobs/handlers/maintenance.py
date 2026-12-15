@@ -5,24 +5,37 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
+from marquee.library import app_settings
 from marquee.maintenance import dumps, retention
 
 
-def _backup(ctx: JobContext) -> dict[str, Any]:
+def _backup(ctx: JobContext, keep: int) -> dict[str, Any]:
     result = dumps.make_dump("scheduled", cancel=ctx.cancel)
-    deleted = dumps.prune(settings.DB_BACKUP_KEEP, "scheduled")
-    return {**result.to_dict(), "deleted": deleted, "keep": settings.DB_BACKUP_KEEP}
+    deleted = dumps.prune(keep, "scheduled")
+    return {**result.to_dict(), "deleted": deleted, "keep": keep}
+
+
+async def _keep() -> int:
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            keep = int(await app_settings.read(session, "db_backup_keep"))
+            await session.commit()
+            return keep
+    finally:
+        await engine.dispose()
 
 
 async def db_backup(ctx: JobContext) -> dict[str, Any]:
-    """Dump the database, check the dump reads back, then keep the newest
-    ``DB_BACKUP_KEEP`` scheduled dumps. Missing or old client tools are permanent; anything
+    """Dump the database, check the dump reads back, then keep the newest scheduled dumps
+    as many as the settings say (read now, so a change applies to the next dump). Missing
+    or old client tools are permanent; anything
     else (the database not answering, a full disk) is retried."""
     try:
-        return await asyncio.to_thread(_backup, ctx)
+        keep = await _keep()
+        return await asyncio.to_thread(_backup, ctx, keep)
     except dumps.DumpToolsError as exc:
         raise PermanentJobError(str(exc)) from exc
     except dumps.DumpError as exc:

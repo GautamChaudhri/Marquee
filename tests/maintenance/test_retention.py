@@ -990,3 +990,20 @@ async def test_an_item_whose_run_no_longer_meets_the_rule_stays(
     assert (settings.runs_dir / running_folder / "gated").is_dir()
     # The answered run still meets run_copies, so its stage folders went.
     assert not (settings.runs_dir / folder / "gated").exists()
+
+
+async def test_a_saved_retention_days_value_is_followed(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    from marquee.library import app_settings
+
+    async with sessions() as session:
+        ten_days = await _job(session, finished=RECENT)
+        await session.commit()
+    assert _names(await _plan(sessions), "jobs") == []
+
+    async with sessions() as session:
+        await app_settings.save(session, {"retention_days": 7})
+    report = await _plan(sessions)
+    assert _names(report, "jobs") == [f"job {ten_days}"]
+    assert report.days == 7

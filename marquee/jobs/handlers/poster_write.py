@@ -52,6 +52,7 @@ from marquee.fs.paths import PathMappingError
 from marquee.jobs import queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
+from marquee.library import app_settings
 
 POSTER_RESTORE_KIND = "poster_restore"
 WRITE_KINDS = ("poster_deploy", POSTER_RESTORE_KIND)
@@ -263,9 +264,16 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
         if initiated_by == INITIATED_BY_POLICY:
             if not candidate.is_pick:
                 raise PermanentJobError("a deploy the policy queued accepts only the run's pick")
-            if settings.DEPLOY_POLICY == "off":
-                return {"skipped": True, "note": "DEPLOY_POLICY is off now", "movie_id": movie.id}
-            guard = missing_guard if settings.DEPLOY_POLICY == "missing" else None
+            async with sessions() as session:
+                policy = await app_settings.read(session, "deploy_policy")
+                await session.commit()
+            if policy == "off":
+                return {
+                    "skipped": True,
+                    "note": "the deploy policy is off now",
+                    "movie_id": movie.id,
+                }
+            guard = missing_guard if policy == "missing" else None
         base = {"movie_id": movie.id, "run_id": run.id, "candidate_id": candidate.id}
         try:
             done = await deploy.already_deployed(sessions, movie, candidate.id)
@@ -444,14 +452,14 @@ async def enqueue_restore(session: AsyncSession, deployment_id: int) -> tuple[Jo
 async def queue_policy_deploy(
     session: AsyncSession, movie_id: int, pick_id: int
 ) -> dict[str, Any] | None:
-    """After a run completes with a pick: queue the deploy ``DEPLOY_POLICY`` calls for.
+    """After a run completes with a pick: queue the deploy the deploy policy calls for.
 
     ``off`` queues nothing; ``missing`` only when the movie has no poster or its poster is
     the one the policy itself deployed last (:func:`policy_owns`), never one the owner
     chose; ``all`` whatever is there. Returns what was done, or ``None`` for ``off``. The
     write checks ``missing`` again on the folder itself.
     """
-    policy = settings.DEPLOY_POLICY
+    policy = await app_settings.read(session, "deploy_policy")
     if policy == "off":
         return None
     if policy == "missing":

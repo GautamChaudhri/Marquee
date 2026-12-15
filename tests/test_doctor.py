@@ -9,12 +9,15 @@ from pydantic import SecretStr
 
 from marquee import doctor
 from marquee.doctor import CheckResult
+from marquee.library import app_settings
 
 
 @pytest.fixture(autouse=True)
 def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     """No doctor test reads connections from a database unless it says which."""
     monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
+    # Nor the Settings page's values: with nothing saved, the environment's apply.
+    monkeypatch.setattr(doctor, "_saved_settings", app_settings.fallbacks)
 
 
 def _make_library(root: Path) -> None:
@@ -347,7 +350,7 @@ def test_database_passes_at_the_newest_schema(
     _point_settings_at(monkeypatch, database_url)
     result = doctor.check_database()
     assert result.status == "PASS"
-    assert "schema at 0009 (newest)" in result.detail
+    assert "schema at 0010 (newest)" in result.detail
 
 
 @pytest.mark.db
@@ -357,7 +360,7 @@ def test_database_warns_when_not_migrated(
     _point_settings_at(monkeypatch, empty_database_url)
     result = doctor.check_database()
     assert result.status == "WARN"
-    assert "schema at no revision, newest is 0009" in result.detail
+    assert "schema at no revision, newest is 0010" in result.detail
     assert "marquee db upgrade" in result.detail
 
 

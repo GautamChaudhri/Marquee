@@ -150,7 +150,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "poster_run job for it, and follow it to the end: the worker ranks the movie's TMDB "
         "posters against the taste profile and records the run, its candidates, and the "
         "pick. Needs a running worker unless --no-wait is given. Writes nothing to the "
-        "media library unless DEPLOY_POLICY says so.",
+        "media library unless the deploy policy (Settings page) says so.",
     )
     run.add_argument("title", help='the title as Radarr lists it, e.g. "Die Hard"')
     run.add_argument("--year", type=int, help="the year, when several movies share a title")
@@ -231,7 +231,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "copies of a run 30 days after its newest answer, run folders with no run, stale cache files, leftovers, and old profile and residual "
         "copies. Poster backups, deployments, feedback, exemplars and their images, "
         "evaluations, the seed, models, and database dumps are never deleted. The worker "
-        "does this by itself every RETENTION_INTERVAL_HOURS.",
+        "does this by itself at the retention interval (Settings page).",
     )
     retention_cmd.add_argument(
         "--dry-run", action="store_true", help="list what would go, per rule; delete nothing"
@@ -852,7 +852,8 @@ def _retention(args: argparse.Namespace) -> int:
     verb = "would delete" if report.dry_run else "deleted"
     print(f"database  {_database_target()}")
     print(f"data      {settings.DATA_DIR}")
-    print(f"now       {report.now.isoformat()}  (RETENTION_DAYS {settings.RETENTION_DAYS})")
+    days = f"  (retention days {report.days})" if report.days is not None else ""
+    print(f"now       {report.now.isoformat()}{days}")
     for rule, total in report.totals().items():
         rows = f", {total['rows']} database row(s)" if total["rows"] else ""
         print(f"{_RULE_LABELS[rule]}: {verb} {total['count']}, {total['bytes']:,} bytes{rows}")

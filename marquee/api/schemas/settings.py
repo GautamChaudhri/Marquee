@@ -1,0 +1,99 @@
+"""The Settings page's editable settings, the schedules they drive, the database dumps,
+the retention preview, and the thumbnail clear. The bounds come from the settings store
+(``library/app_settings.py``), the one place they live."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+
+from marquee.api.schemas.system import MaintenanceJob
+from marquee.library.app_settings import SPECS
+
+DeployPolicy = Literal["off", "missing", "all"]
+
+
+def _bounds(key: str) -> dict[str, int]:
+    return {"ge": SPECS[key].low, "le": SPECS[key].high}
+
+
+class AppSettingsValues(BaseModel):
+    """The seven effective values: saved on the page, else the environment's or the code's
+    default."""
+
+    deploy_policy: DeployPolicy
+    run_new_movies: bool
+    sync_interval_minutes: int = Field(description="0: the scheduled sync is off")
+    db_backup_interval_hours: int = Field(description="0: the scheduled dump is off")
+    db_backup_keep: int = Field(description="Scheduled dumps kept")
+    retention_interval_hours: int = Field(description="0: retention is off")
+    retention_days: int = Field(description="Finished jobs and masked runs older go")
+
+
+class AppSettingsUpdate(BaseModel):
+    """Any subset of the seven. All or nothing: one bad value refuses the whole save."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deploy_policy: DeployPolicy | None = None
+    run_new_movies: StrictBool | None = None
+    sync_interval_minutes: StrictInt | None = Field(
+        default=None, **_bounds("sync_interval_minutes")
+    )
+    db_backup_interval_hours: StrictInt | None = Field(
+        default=None, **_bounds("db_backup_interval_hours")
+    )
+    db_backup_keep: StrictInt | None = Field(default=None, **_bounds("db_backup_keep"))
+    retention_interval_hours: StrictInt | None = Field(
+        default=None, **_bounds("retention_interval_hours")
+    )
+    retention_days: StrictInt | None = Field(default=None, **_bounds("retention_days"))
+
+
+class ScheduleState(BaseModel):
+    name: Literal["library_sync", "db_backup", "retention"]
+    setting: str = Field(description="The setting that holds its interval")
+    interval: int = Field(description="In the setting's unit (minutes or hours); 0: off")
+    next_due_at: datetime | None = Field(description="Null while the schedule is off")
+    last_job: MaintenanceJob | None = Field(description="The newest job of its kind")
+
+
+class AppSettingsInfo(BaseModel):
+    values: AppSettingsValues
+    schedules: list[ScheduleState]
+
+
+class BackupDump(BaseModel):
+    name: str = Field(description="The file's name in the data folder's backups/db")
+    kind: Literal["scheduled", "manual", "pre-restore"]
+    made_at: datetime
+    size_bytes: int
+    revision: str | None = Field(description="The schema revision the dump holds")
+
+
+class BackupList(BaseModel):
+    dumps: list[BackupDump] = Field(description="Newest first")
+
+
+class RetentionRuleTotal(BaseModel):
+    rule: str
+    count: int
+    bytes: int
+    rows: int = Field(description="Database rows that would go with the items")
+
+
+class RetentionPreview(BaseModel):
+    """What the next retention pass would delete now. Counts and bytes, never a path."""
+
+    days: int
+    rules: list[RetentionRuleTotal]
+    count: int
+    bytes: int
+    kept: int = Field(description="Items a rule names but keeps")
+
+
+class ThumbnailsCleared(BaseModel):
+    count: int
+    bytes: int

@@ -3078,6 +3078,227 @@
           }
         }
       }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Settings",
+        "description": "The seven editable values in effect, and each schedule's interval, next due time,\nand newest job.",
+        "operationId": "get_settings_api_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSettingsInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Settings",
+        "description": "Save any subset of the seven, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now.",
+        "operationId": "put_settings_api_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSettingsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is out of bounds"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/schedules/{name}/run": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Run Schedule",
+        "description": "Queue a schedule's job now (202), or return the one already queued or running\n(200). The schedule's next due time does not move; it works while the schedule is\noff.",
+        "operationId": "run_schedule_api_schedules__name__run_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobItem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The schedule's job was already queued or running; that job"
+          },
+          "404": {
+            "description": "No such schedule"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/backups": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "List Backups",
+        "description": "Every database dump in the data folder's backups/db, newest first, by file name.",
+        "operationId": "list_backups_api_backups_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/retention/preview": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Preview Retention",
+        "description": "What the next retention pass would delete now, as counts and bytes per rule. It\ndeletes nothing.",
+        "operationId": "preview_retention_api_retention_preview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPreview"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Retention refuses to run here, and why"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/storage/thumbnails/clear": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Clear Thumbnails",
+        "description": "Delete every thumbnail in the data folder's cache/thumbs; each is made again when a\npage asks for it. Answers what went.",
+        "operationId": "clear_thumbnails_api_storage_thumbnails_clear_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThumbnailsCleared"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3120,6 +3341,245 @@
           "unknown"
         ],
         "title": "AgreementItem"
+      },
+      "AppSettingsInfo": {
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/AppSettingsValues"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleState"
+            },
+            "type": "array",
+            "title": "Schedules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "values",
+          "schedules"
+        ],
+        "title": "AppSettingsInfo"
+      },
+      "AppSettingsUpdate": {
+        "properties": {
+          "deploy_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "missing",
+                  "all"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploy Policy"
+          },
+          "run_new_movies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run New Movies"
+          },
+          "sync_interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Interval Minutes"
+          },
+          "db_backup_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 720.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Backup Interval Hours"
+          },
+          "db_backup_keep": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Backup Keep"
+          },
+          "retention_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 720.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Interval Hours"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AppSettingsUpdate",
+        "description": "Any subset of the seven. All or nothing: one bad value refuses the whole save."
+      },
+      "AppSettingsValues": {
+        "properties": {
+          "deploy_policy": {
+            "type": "string",
+            "enum": [
+              "off",
+              "missing",
+              "all"
+            ],
+            "title": "Deploy Policy"
+          },
+          "run_new_movies": {
+            "type": "boolean",
+            "title": "Run New Movies"
+          },
+          "sync_interval_minutes": {
+            "type": "integer",
+            "title": "Sync Interval Minutes",
+            "description": "0: the scheduled sync is off"
+          },
+          "db_backup_interval_hours": {
+            "type": "integer",
+            "title": "Db Backup Interval Hours",
+            "description": "0: the scheduled dump is off"
+          },
+          "db_backup_keep": {
+            "type": "integer",
+            "title": "Db Backup Keep",
+            "description": "Scheduled dumps kept"
+          },
+          "retention_interval_hours": {
+            "type": "integer",
+            "title": "Retention Interval Hours",
+            "description": "0: retention is off"
+          },
+          "retention_days": {
+            "type": "integer",
+            "title": "Retention Days",
+            "description": "Finished jobs and masked runs older go"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deploy_policy",
+          "run_new_movies",
+          "sync_interval_minutes",
+          "db_backup_interval_hours",
+          "db_backup_keep",
+          "retention_interval_hours",
+          "retention_days"
+        ],
+        "title": "AppSettingsValues",
+        "description": "The seven effective values: saved on the page, else the environment's or the code's\ndefault."
+      },
+      "BackupDump": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The file's name in the data folder's backups/db"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "manual",
+              "pre-restore"
+            ],
+            "title": "Kind"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Made At"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "The schema revision the dump holds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "made_at",
+          "size_bytes",
+          "revision"
+        ],
+        "title": "BackupDump"
+      },
+      "BackupList": {
+        "properties": {
+          "dumps": {
+            "items": {
+              "$ref": "#/components/schemas/BackupDump"
+            },
+            "type": "array",
+            "title": "Dumps",
+            "description": "Newest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dumps"
+        ],
+        "title": "BackupList"
       },
       "BackupsInfo": {
         "properties": {
@@ -7651,6 +8111,73 @@
         "title": "RetentionInfo",
         "description": "What retention deleted the last time it ran."
       },
+      "RetentionPreview": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/RetentionRuleTotal"
+            },
+            "type": "array",
+            "title": "Rules"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept",
+            "description": "Items a rule names but keeps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "rules",
+          "count",
+          "bytes",
+          "kept"
+        ],
+        "title": "RetentionPreview",
+        "description": "What the next retention pass would delete now. Counts and bytes, never a path."
+      },
+      "RetentionRuleTotal": {
+        "properties": {
+          "rule": {
+            "type": "string",
+            "title": "Rule"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows",
+            "description": "Database rows that would go with the items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule",
+          "count",
+          "bytes",
+          "rows"
+        ],
+        "title": "RetentionRuleTotal"
+      },
       "RevokeRequest": {
         "properties": {
           "idempotency_key": {
@@ -8176,6 +8703,62 @@
         ],
         "title": "RunList"
       },
+      "ScheduleState": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "library_sync",
+              "db_backup",
+              "retention"
+            ],
+            "title": "Name"
+          },
+          "setting": {
+            "type": "string",
+            "title": "Setting",
+            "description": "The setting that holds its interval"
+          },
+          "interval": {
+            "type": "integer",
+            "title": "Interval",
+            "description": "In the setting's unit (minutes or hours); 0: off"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At",
+            "description": "Null while the schedule is off"
+          },
+          "last_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MaintenanceJob"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest job of its kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "setting",
+          "interval",
+          "next_due_at",
+          "last_job"
+        ],
+        "title": "ScheduleState"
+      },
       "SchemaInfo": {
         "properties": {
           "current": {
@@ -8301,6 +8884,30 @@
           "ml": {
             "type": "integer",
             "title": "Ml"
+          },
+          "models": {
+            "type": "integer",
+            "title": "Models",
+            "description": "models/",
+            "default": 0
+          },
+          "thumbnails": {
+            "type": "integer",
+            "title": "Thumbnails",
+            "description": "cache/thumbs/: small poster copies for the web app",
+            "default": 0
+          },
+          "poster_backups": {
+            "type": "integer",
+            "title": "Poster Backups",
+            "description": "backups/posters/: every poster a write replaced",
+            "default": 0
+          },
+          "db_dumps": {
+            "type": "integer",
+            "title": "Db Dumps",
+            "description": "backups/db/: the database dumps",
+            "default": 0
           },
           "measured_at": {
             "type": "string",
@@ -8609,6 +9216,24 @@
         ],
         "title": "ThumbnailWidth",
         "description": "The widths a thumbnail is made at (:data:`marquee.artwork.thumbnails.WIDTHS`)."
+      },
+      "ThumbnailsCleared": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "bytes"
+        ],
+        "title": "ThumbnailsCleared"
       },
       "ValidationError": {
         "properties": {

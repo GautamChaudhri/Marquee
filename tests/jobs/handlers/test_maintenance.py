@@ -10,11 +10,27 @@ from typing import Any
 import pytest
 
 from marquee.config import settings
+from marquee.jobs.handlers import maintenance as maintenance_handler
 from marquee.jobs.handlers.maintenance import DB_BACKUP, db_backup
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
+from marquee.library import app_settings
 from marquee.maintenance import dumps
 
 NOON = datetime(2026, 11, 26, 12, 0, 0, tzinfo=UTC)
+
+
+_read_keep = maintenance_handler._keep
+
+
+@pytest.fixture(autouse=True)
+def _nothing_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kept count is read from the settings store; with nothing saved there it is the
+    environment's, which these tests set. The test at the end reads a real store."""
+
+    async def from_the_environment() -> int:
+        return int(app_settings.fallback("db_backup_keep"))
+
+    monkeypatch.setattr(maintenance_handler, "_keep", from_the_environment)
 
 
 def _context() -> JobContext:
@@ -164,3 +180,27 @@ class _FakeSessions:
 
     async def __aexit__(self, *_: object) -> None:
         return None
+
+
+@pytest.mark.db
+async def test_the_kept_count_follows_a_saved_value(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, database_url: str, db_engine: Any
+) -> None:
+    from marquee.db.engine import create_engine as real
+    from marquee.db.engine import create_session_factory
+
+    monkeypatch.setattr(maintenance_handler, "_keep", _read_keep)
+    monkeypatch.setattr(maintenance_handler, "create_engine", lambda url=None: real(database_url))
+    older = [dumps.dump_name("scheduled", NOON + timedelta(days=d), "0006") for d in (0, 1)]
+    for name in older:
+        (folder / name).write_bytes(b"old")
+    monkeypatch.setattr(settings, "DB_BACKUP_KEEP", 14)
+    async with create_session_factory(db_engine)() as session:
+        await app_settings.save(session, {"db_backup_keep": 1})
+    _fake_dump(monkeypatch)
+
+    result = await db_backup(_context())
+
+    assert result["keep"] == 1
+    assert sorted(result["deleted"]) == sorted(older)
+    assert [p.name for p in folder.iterdir()] == ["marquee-20261128T120000Z-0007.dump"]

@@ -1,8 +1,9 @@
 """Retention: delete, by written rules, what has gone stale.
 
 One pass, :func:`run`, plans what each rule would delete and, unless it is a dry run, deletes
-exactly that, checking each item again just before it goes. The rules (``RETENTION_DAYS``
-is 90 by default):
+exactly that, checking each item again just before it goes. The rules (``RETENTION_DAYS``,
+read on every pass from the settings store in ``library/app_settings.py``, is 90 by
+default):
 
 - **jobs**: a job finished (succeeded, failed, or cancelled) more than ``RETENTION_DAYS``
   ago, with its events. Never a queued or running job, never a batch whose child is kept
@@ -79,6 +80,7 @@ from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.run import RUN_ACTIVE, in_product_loop
 from marquee.db.models.taste import PROFILE_SOURCE_SEED, PreferenceEvent, TasteProfile
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
+from marquee.library import app_settings
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,8 @@ class Report:
     items: list[Item] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
     """What a rule would have named but keeps, and why (said, not deleted)."""
+    days: int | None = None
+    """The retention days the pass used."""
 
     def totals(self) -> dict[str, dict[str, int]]:
         found = {rule: {"count": 0, "bytes": 0, "rows": 0} for rule in RULES}
@@ -401,9 +405,13 @@ def _inside_runs(
 
 
 async def _plan_inside_runs(
-    session: AsyncSession, now: datetime, data: Path, kept: list[str]
+    session: AsyncSession,
+    now: datetime,
+    data: Path,
+    kept: list[str],
+    days: timedelta | None = None,
 ) -> list[Item]:
-    cutoff = now - timedelta(days=settings.RETENTION_DAYS)
+    cutoff = now - (days or await _days(session))
     slim_cutoff = now - timedelta(days=RUN_SLIM_DAYS)
     copies = list(
         await session.scalars(
@@ -425,13 +433,17 @@ async def _plan_inside_runs(
 
 
 async def _delete_inside_runs(
-    session: AsyncSession, now: datetime, data: Path, planned: list[Item]
+    session: AsyncSession,
+    now: datetime,
+    data: Path,
+    planned: list[Item],
+    days: timedelta | None = None,
 ) -> list[Item]:
     """Delete what was planned, each item checked again just before it goes: its run still
     has a row that meets the rule, and the path is no link."""
     if not planned:
         return []
-    cutoff = now - timedelta(days=settings.RETENTION_DAYS)
+    cutoff = now - (days or await _days(session))
     slim_cutoff = now - timedelta(days=RUN_SLIM_DAYS)
     allowed = {
         "run_copies": (
@@ -684,16 +696,21 @@ async def _kept_copies(session: AsyncSession) -> tuple[set[str], set[str]]:
 # ── The pass ──────────────────────────────────────────────────────────────
 
 
+async def _days(session: AsyncSession) -> timedelta:
+    """The retention days, read from the settings store on every pass."""
+    return timedelta(days=int(await app_settings.read(session, "retention_days")))
+
+
 async def plan(session: AsyncSession, *, now: datetime | None = None) -> Report:
     """What each rule would delete now, and what it keeps and why. Deletes nothing."""
     check_folders(settings.DATA_DIR, settings.MOVIE_ROOTS)
     data = settings.DATA_DIR
     now = now or datetime.now(UTC)
-    days = timedelta(days=settings.RETENTION_DAYS)
-    report = Report(now=now, dry_run=True)
+    days = await _days(session)
+    report = Report(now=now, dry_run=True, days=days.days)
     report.items += await _plan_jobs(session, now - days)
     report.items += await _plan_runs(session, now - days, data)
-    report.items += await _plan_inside_runs(session, now, data, report.kept)
+    report.items += await _plan_inside_runs(session, now, data, report.kept, days)
     names_with_rows = set(await session.scalars(select(PosterRun.run_folder)))
     folder_cutoff = (now - timedelta(days=RUN_FOLDER_DAYS)).timestamp()
     report.items += await asyncio.to_thread(
@@ -738,17 +755,17 @@ async def run(
     if dry_run:
         return planned
     now = planned.now
-    days = timedelta(days=settings.RETENTION_DAYS)
+    days = await _days(session)
     check_folders(settings.DATA_DIR, settings.MOVIE_ROOTS)
     data = settings.DATA_DIR
-    report = Report(now=now, dry_run=False, kept=planned.kept)
+    report = Report(now=now, dry_run=False, kept=planned.kept, days=days.days)
     by_rule: dict[str, list[Item]] = {rule: [] for rule in RULES}
     for item in planned.items:
         by_rule[item.rule].append(item)
     report.items += await _delete_jobs(session, now - days, by_rule["jobs"])
     report.items += await _delete_runs(session, now - days, by_rule["runs"])
     report.items += await _delete_inside_runs(
-        session, now, data, by_rule["run_copies"] + by_rule["run_slim"]
+        session, now, data, by_rule["run_copies"] + by_rule["run_slim"], days
     )
 
     # Files: checked again (still there, still old enough, still no owner) before each goes.

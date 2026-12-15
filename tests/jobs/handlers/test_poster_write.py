@@ -21,6 +21,7 @@ from marquee.db.engine import create_session_factory
 from marquee.db.models import Artwork, Deployment, Job, Movie, PosterRun, RunCandidate
 from marquee.jobs.handlers import poster_write as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
+from marquee.library import app_settings
 from marquee.library.sync import stat_poster
 
 pytestmark = pytest.mark.db
@@ -980,4 +981,46 @@ async def test_nothing_is_deployed_from_a_masked_run(
         await _deploy(sessions, ids)
     assert not (library / "poster.jpg").exists()
     assert fetched == []
+    assert await _deployment_count(sessions) == 0
+
+
+async def test_a_saved_policy_wins_at_queue_time(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await _setup(sessions, library, owners_poster=True)
+    monkeypatch.setattr(settings, "DEPLOY_POLICY", "all")
+    async with sessions() as session:
+        await app_settings.save(session, {"deploy_policy": "off"})
+    async with sessions() as session:
+        assert await handler.queue_policy_deploy(session, ids["movie"], ids["pick"]) is None
+
+    monkeypatch.setattr(settings, "DEPLOY_POLICY", "off")
+    async with sessions() as session:
+        await app_settings.save(session, {"deploy_policy": "all"})
+    async with sessions() as session:
+        result = await handler.queue_policy_deploy(session, ids["movie"], ids["pick"])
+    assert result is not None and result["policy"] == "all" and result["queued"] is True
+
+
+async def test_a_saved_policy_wins_at_write_time(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    fetched: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await _setup(sessions, library, owners_poster=True)
+    monkeypatch.setattr(settings, "DEPLOY_POLICY", "all")
+    async with sessions() as session:
+        await app_settings.save(session, {"deploy_policy": "off"})
+
+    off = await _deploy(sessions, ids, by="policy")
+    assert off["skipped"] is True and "off" in off["note"]
+    assert (library / "poster.jpg").read_bytes() == OWNERS
+
+    async with sessions() as session:
+        await app_settings.save(session, {"deploy_policy": "missing"})
+    owners = await _deploy(sessions, ids, by="policy")
+    assert owners["skipped"] is True and "not Marquee's" in owners["note"]
     assert await _deployment_count(sessions) == 0

@@ -26,6 +26,7 @@ from marquee import __version__
 from marquee.api.auth import require_api_key
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.api.routes import (
+    app_settings,
     connections,
     deployments,
     health,
@@ -112,6 +113,7 @@ def create_app(
     api.include_router(taste_map.router)
     api.include_router(system.router)
     api.include_router(connections.router)
+    api.include_router(app_settings.router)
     app.include_router(api)
     return app
 

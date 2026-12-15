@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0009"
+    assert after.current == migrate.head_revision() == "0010"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -101,6 +101,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
         *TASTE_TABLES,
         *LEARNING_TABLES,
         "connections",
+        "app_settings",
     }
 
 
@@ -162,7 +163,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0009"
+        assert migrate.upgrade(url=empty_database_url).current == "0010"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -213,7 +214,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0009"
+    assert migrate.status(url=empty_database_url).current == "0010"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -524,7 +525,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0010"
+    assert migrate._next_revision_id() == "0011"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1103,7 +1104,7 @@ async def test_a_result_outlives_its_run_and_goes_with_its_evaluation(
 def test_the_connections_migration_adds_one_table_and_downgrades(empty_database_url: str) -> None:
     migrate.upgrade("0008", url=empty_database_url)
     tables = _tables(empty_database_url)
-    assert migrate.upgrade(url=empty_database_url).current == "0009"
+    assert migrate.upgrade("0009", url=empty_database_url).current == "0009"
     assert _tables(empty_database_url) == tables | {"connections"}
     assert _columns(empty_database_url, "connections") == {
         "id",
@@ -1123,5 +1124,16 @@ def test_the_connections_migration_adds_one_table_and_downgrades(empty_database_
     assert "'radarr'::text" in _check_definition(empty_database_url, "ck_connections_kind")
     assert "'key_refused'::text" in _check_definition(empty_database_url, "ck_connections_status")
     assert migrate.downgrade("0008", url=empty_database_url).current == "0008"
+    assert _tables(empty_database_url) == tables
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_settings_migration_adds_one_table_and_downgrades(empty_database_url: str) -> None:
+    migrate.upgrade("0009", url=empty_database_url)
+    tables = _tables(empty_database_url)
+    assert migrate.upgrade(url=empty_database_url).current == "0010"
+    assert _tables(empty_database_url) == tables | {"app_settings"}
+    assert _columns(empty_database_url, "app_settings") == {"key", "value", "updated_at"}
+    assert migrate.downgrade("0009", url=empty_database_url).current == "0009"
     assert _tables(empty_database_url) == tables
     assert migrate.upgrade(url=empty_database_url).at_head

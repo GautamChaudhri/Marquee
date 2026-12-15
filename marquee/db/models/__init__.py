@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from marquee.db.models.app_setting import AppSetting
 from marquee.db.models.artwork import (
     ARTWORK_POSTER,
     ORIGIN_LIBRARY,
@@ -23,6 +24,7 @@ __all__ = [
     "ORIGIN_LIBRARY",
     "ORIGIN_MARQUEE",
     "SUBJECT_MOVIE",
+    "AppSetting",
     "Artwork",
     "Connection",
     "Deployment",

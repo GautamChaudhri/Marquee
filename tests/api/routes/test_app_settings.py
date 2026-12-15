@@ -1,0 +1,215 @@
+"""The Settings page's routes: the editable settings, "Run now", the dumps, the retention
+preview, and the thumbnail clear. No answer holds a local path."""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from marquee.api import system
+from marquee.config import settings
+from marquee.db.engine import create_session_factory
+from marquee.db.models import AppSetting, Job, JobSchedule
+from marquee.maintenance import dumps
+
+pytestmark = pytest.mark.db
+
+NOON = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _signed_in(client: AsyncClient, api_key: str) -> None:
+    client.headers["X-Api-Key"] = api_key
+
+
+@pytest.fixture
+def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "data"
+    folder.mkdir()
+    movies = tmp_path / "movies"
+    movies.mkdir()
+    monkeypatch.setattr(settings, "DATA_DIR", folder)
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [movies])
+    system.storage_cache.drop()
+    return folder
+
+
+async def _stored(db_engine: AsyncEngine) -> dict[str, object]:
+    async with create_session_factory(db_engine)() as session:
+        return {row.key: row.value for row in await session.scalars(select(AppSetting))}
+
+
+async def test_get_answers_the_values_in_effect_and_the_schedules(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, db_engine: AsyncEngine
+) -> None:
+    monkeypatch.setattr(settings, "DEPLOY_POLICY", "missing")
+    monkeypatch.setattr(settings, "RETENTION_INTERVAL_HOURS", 0)
+    async with create_session_factory(db_engine)() as session:
+        session.add(JobSchedule(name="library_sync", next_due_at=NOON))
+        session.add(JobSchedule(name="retention", next_due_at=NOON))
+        session.add(Job(kind="db_backup", job_class="maintenance", state="succeeded"))
+        await session.commit()
+
+    response = await client.get("/api/settings")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["values"]["deploy_policy"] == "missing"
+    assert body["values"]["retention_interval_hours"] == 0
+    by_name = {item["name"]: item for item in body["schedules"]}
+    assert list(by_name) == ["library_sync", "db_backup", "retention"]
+    assert by_name["library_sync"]["next_due_at"] is not None
+    assert by_name["library_sync"]["last_job"] is None
+    assert by_name["retention"]["next_due_at"] is None  # off: no next time
+    assert by_name["db_backup"]["last_job"]["state"] == "succeeded"
+    assert by_name["db_backup"]["setting"] == "db_backup_interval_hours"
+
+
+async def test_put_saves_a_subset_and_answers_what_get_answers(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> None:
+    response = await client.put(
+        "/api/settings", json={"deploy_policy": "all", "retention_days": 30}
+    )
+    assert response.status_code == 200
+    assert response.json()["values"]["deploy_policy"] == "all"
+    assert response.json() == (await client.get("/api/settings")).json()
+    assert await _stored(db_engine) == {"deploy_policy": "all", "retention_days": 30}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"db_backup_keep": 0},
+        {"retention_days": 30, "sync_interval_minutes": 99999},
+        {"deploy_policy": "sometimes"},
+        {"run_new_movies": "yes"},
+        {"sync_interval_minutes": True},
+        {"retention_days": None},
+        {"gpu_idle_seconds": 60},
+    ],
+)
+async def test_a_bad_value_refuses_the_whole_save(
+    client: AsyncClient, db_engine: AsyncEngine, body: dict[str, object]
+) -> None:
+    response = await client.put("/api/settings", json=body)
+    assert response.status_code == 422
+    assert "99999" not in response.text and "sometimes" not in response.text
+    assert await _stored(db_engine) == {}
+
+
+async def test_run_now_queues_once_and_does_not_move_the_due_time(
+    client: AsyncClient, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "RETENTION_INTERVAL_HOURS", 0)
+    async with create_session_factory(db_engine)() as session:
+        session.add(JobSchedule(name="retention", next_due_at=NOON))
+        await session.commit()
+
+    first = await client.post("/api/schedules/retention/run")
+    again = await client.post("/api/schedules/retention/run")
+
+    assert first.status_code == 202 and again.status_code == 200
+    assert first.json()["id"] == again.json()["id"]
+    assert first.json()["kind"] == "retention"
+    async with create_session_factory(db_engine)() as session:
+        due = await session.scalar(
+            select(JobSchedule.next_due_at).where(JobSchedule.name == "retention")
+        )
+    assert due == NOON
+
+
+async def test_run_now_of_an_unknown_schedule_is_404(client: AsyncClient) -> None:
+    assert (await client.post("/api/schedules/nope/run")).status_code == 404
+
+
+async def test_the_backups_list_holds_names_never_paths(client: AsyncClient, data: Path) -> None:
+    folder = settings.db_backups_dir
+    folder.mkdir(parents=True)
+    (folder / dumps.dump_name("scheduled", NOON, "0010")).write_bytes(b"x" * 10)
+    (folder / dumps.dump_name("manual", datetime(2026, 12, 1, tzinfo=UTC), "0009")).write_bytes(
+        b"y"
+    )
+    (folder / "notes.txt").write_bytes(b"not a dump")
+
+    response = await client.get("/api/backups")
+
+    assert response.status_code == 200
+    found = response.json()["dumps"]
+    assert [(d["name"], d["kind"], d["size_bytes"], d["revision"]) for d in found] == [
+        ("marquee-20261215T120000Z-0010.dump", "scheduled", 10, "0010"),
+        ("manual-20261201T000000Z-0009.dump", "manual", 1, "0009"),
+    ]
+    assert str(data) not in response.text
+
+
+async def test_the_retention_preview_gives_counts_and_no_path(
+    client: AsyncClient, data: Path
+) -> None:
+    thumbs = data / "cache" / "thumbs"
+    thumbs.mkdir(parents=True)
+    old = thumbs / ("a" * 64 + "-320.jpg")
+    old.write_bytes(b"12345")
+    os.utime(old, (0, 0))
+
+    response = await client.get("/api/retention/preview")
+
+    assert response.status_code == 200
+    body = response.json()
+    by_rule = {item["rule"]: item for item in body["rules"]}
+    assert by_rule["thumbnails"] == {"rule": "thumbnails", "count": 1, "bytes": 5, "rows": 0}
+    assert body["count"] == 1 and body["bytes"] == 5 and body["days"] == settings.RETENTION_DAYS
+    assert "thumbs" not in response.text and str(data) not in response.text
+    assert old.exists()  # a preview deletes nothing
+
+
+async def test_a_refused_retention_preview_is_409(
+    client: AsyncClient, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [data.parent])
+    response = await client.get("/api/retention/preview")
+    assert response.status_code == 409
+
+
+async def test_clearing_thumbnails_stays_inside_the_thumbnail_folder(
+    client: AsyncClient, data: Path, tmp_path: Path
+) -> None:
+    thumbs = data / "cache" / "thumbs"
+    thumbs.mkdir(parents=True)
+    for name in ("a-160.jpg", "b-320.jpg"):
+        (thumbs / name).write_bytes(b"123")
+    (thumbs / "inner").mkdir()
+    (thumbs / "inner" / "kept.jpg").write_bytes(b"x")
+    outside = tmp_path / "outside.jpg"
+    outside.write_bytes(b"mine")
+    (thumbs / "link.jpg").symlink_to(outside)
+    neighbour = data / "cache" / "embeddings" / "e.npy"
+    neighbour.parent.mkdir(parents=True)
+    neighbour.write_bytes(b"keep")
+    before = (await client.get("/api/system")).json()["storage"]["thumbnails"]
+
+    response = await client.post("/api/storage/thumbnails/clear")
+
+    assert response.status_code == 200
+    assert response.json() == {"count": 2, "bytes": 6}
+    assert sorted(p.name for p in thumbs.iterdir()) == ["inner", "link.jpg"]
+    assert outside.read_bytes() == b"mine" and neighbour.exists()
+    after = (await client.get("/api/system")).json()["storage"]["thumbnails"]
+    assert before > after
+
+
+async def test_the_system_summary_follows_saved_values(client: AsyncClient) -> None:
+    await client.put(
+        "/api/settings",
+        json={"deploy_policy": "missing", "db_backup_keep": 3, "retention_days": 45},
+    )
+    body = (await client.get("/api/system")).json()
+    assert body["settings"]["deploy_policy"] == "missing"
+    assert body["backups"]["keep"] == 3
+    assert body["retention"]["days"] == 45

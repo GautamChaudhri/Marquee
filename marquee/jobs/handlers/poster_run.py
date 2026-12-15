@@ -152,7 +152,7 @@ async def _end_run(
 async def _policy(
     sessions: async_sessionmaker[AsyncSession], movie_id: int, pick_id: int | None
 ) -> dict[str, Any] | None:
-    """Queue the deploy DEPLOY_POLICY calls for. The run is already complete, so a refusal is
+    """Queue the deploy the deploy policy calls for. The run is already complete, so a refusal is
     reported in the result rather than failing the run."""
     if pick_id is None:
         return None
