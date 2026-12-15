@@ -151,6 +151,26 @@ async def test_radarr_failures_are_outcomes(
     assert RADARR_KEY not in outcome.detail
 
 
+async def test_slow_root_folders_leave_radarr_connected(tmp_path: Path) -> None:
+    """Radarr answered and took the key; only its folder listing failed."""
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/rootfolder"):
+            raise httpx.ReadTimeout("slow")
+        return httpx.Response(200, json={"appName": "Radarr", "version": "7.0.3"})
+
+    outcome = await connections.try_radarr(
+        ADDRESS, RADARR_KEY, mapper=_mapper(tmp_path), transport=httpx.MockTransport(handle)
+    )
+    assert (outcome.status, outcome.app_version, outcome.folders) == ("connected", "7.0.3", None)
+    assert outcome.detail is not None and "root folders could not be read" in outcome.detail
+    # The listing has a longer limit than the 5 s for reaching Radarr.
+    assert seen[1].extensions["timeout"]["read"] == connections.ROOT_FOLDERS_TIMEOUT_S
+    assert seen[0].extensions["timeout"]["read"] == connections.TEST_TIMEOUT_S
+
+
 def test_folder_states_without_a_mapping_are_not_mapped() -> None:
     assert folder_states([{"path": "/a"}, {"nope": 1}, "x"], None) == [
         {"path": "/a", "state": "not_mapped"}

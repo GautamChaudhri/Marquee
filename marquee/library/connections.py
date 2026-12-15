@@ -63,6 +63,7 @@ NAME_MAX = 60
 SECRET_MAX = 512
 ADDRESS_MAX = 2000
 TEST_TIMEOUT_S = 5.0
+ROOT_FOLDERS_TIMEOUT_S = 30.0
 FOLDER_TIMEOUT_S = 10.0
 TMDB_CHECK_URL = "https://api.themoviedb.org/3/authentication"
 # pg_advisory_xact_lock keys for the one-time import, one per kind.
@@ -258,9 +259,17 @@ async def probe_radarr(client: RadarrClient, mapper: PathMapper | None) -> Outco
             return Outcome(STATUS_ERROR, _scrub(f"This address is {app[:40]}, not Radarr"))
         version = status.get("version")
         version = version[:40] if isinstance(version, str) else None
-        root_folders = await client.get_root_folders()
     except Exception as exc:  # noqa: BLE001 - every failure is an outcome
         return radarr_failure(exc)
+    # Radarr answered and took the key: it is connected whatever its root folders say. The
+    # listing can be slow (Radarr measures each folder), so it has a longer limit of its own.
+    try:
+        root_folders = await client.get_root_folders(timeout=ROOT_FOLDERS_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - every failure is an outcome
+        reason = radarr_failure(exc).detail or "no answer"
+        return Outcome(
+            STATUS_CONNECTED, f"Its root folders could not be read: {reason}", version, None
+        )
     folders = await _checked_folders(root_folders, mapper)
     return Outcome(STATUS_CONNECTED, None, version, folders)
 
