@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { Connection } from '#lib/api/types.ts';
+import type { AppSettings, Connection } from '#lib/api/types.ts';
 import {
+	AUTOMATION_KEYS,
+	BACKUP_KEYS,
+	changes,
+	clearedLine,
+	intervalLabel,
+	intervalOptions,
+	needsAllConfirm,
+	POLICY_LINES,
+	previewSummary,
+	TABS,
+	validNumber,
 	canSave,
 	formFingerprint,
 	isDirty,
@@ -146,5 +157,92 @@ describe('a stored key is reused only at its own address', () => {
 		expect(keyRequired({ ...form, address: '' }, { ...stored, kind: 'tmdb', address: null })).toBe(
 			false
 		);
+	});
+});
+
+describe('the Automation and Backups tabs', () => {
+	const stored: AppSettings = {
+		deploy_policy: 'off',
+		run_new_movies: false,
+		sync_interval_minutes: 360,
+		db_backup_interval_hours: 24,
+		db_backup_keep: 14,
+		retention_interval_hours: 24,
+		retention_days: 90
+	};
+
+	it('opens each new tab from the address', () => {
+		expect(tabFromParam('automation')).toBe('automation');
+		expect(tabFromParam('backups')).toBe('backups');
+		expect(TABS.map((tab) => tab.label)).toEqual([
+			'Connections',
+			'Automation',
+			'Backups and storage',
+			'System'
+		]);
+	});
+
+	it('sends only the keys of its own tab that changed', () => {
+		const form = { ...stored, deploy_policy: 'missing' as const, retention_days: 30 };
+		expect(changes(stored, form, AUTOMATION_KEYS)).toEqual({ deploy_policy: 'missing' });
+		expect(changes(stored, form, BACKUP_KEYS)).toEqual({ retention_days: 30 });
+		expect(changes(stored, { ...stored }, AUTOMATION_KEYS)).toEqual({});
+	});
+
+	it('asks before a save turns the policy to All, and only then', () => {
+		expect(needsAllConfirm(stored, { deploy_policy: 'all' })).toBe(true);
+		expect(needsAllConfirm(stored, { deploy_policy: 'missing' })).toBe(false);
+		expect(needsAllConfirm({ ...stored, deploy_policy: 'all' }, { deploy_policy: 'all' })).toBe(
+			false
+		);
+		expect(needsAllConfirm(stored, { retention_days: 5 })).toBe(false);
+	});
+
+	it('names intervals in the units a reader expects', () => {
+		expect(intervalLabel('library_sync', 0)).toBe('Off');
+		expect(intervalLabel('library_sync', 60)).toBe('Every 1 h');
+		expect(intervalLabel('library_sync', 90)).toBe('Every 90 min');
+		expect(intervalLabel('db_backup', 24)).toBe('Every 24 h');
+		expect(intervalLabel('db_backup', 48)).toBe('Every 2 days');
+		expect(intervalLabel('retention', 168)).toBe('Every 7 days');
+	});
+
+	it('keeps a stored interval that is not a preset as one more choice', () => {
+		expect(intervalOptions('retention', 24).map((o) => o.label)).toEqual([
+			'Off',
+			'Every 24 h',
+			'Every 7 days'
+		]);
+		expect(intervalOptions('library_sync', 90).map((o) => o.value)).toEqual([
+			0, 60, 90, 180, 360, 720, 1440
+		]);
+	});
+
+	it('accepts whole numbers within bounds only', () => {
+		expect(validNumber('db_backup_keep', 14)).toBe(true);
+		expect(validNumber('db_backup_keep', 0)).toBe(false);
+		expect(validNumber('db_backup_keep', 366)).toBe(false);
+		expect(validNumber('retention_days', 2.5)).toBe(false);
+		expect(validNumber('retention_days', null)).toBe(false);
+	});
+
+	it('sums up a retention preview, naming only rules that delete', () => {
+		const rules = [
+			{ rule: 'jobs', count: 4, bytes: 0, rows: 9 },
+			{ rule: 'thumbnails', count: 2, bytes: 2048, rows: 0 },
+			{ rule: 'runs', count: 0, bytes: 0, rows: 0 }
+		];
+		expect(previewSummary({ days: 90, rules, count: 6, bytes: 2048, kept: 0 })).toEqual({
+			total: 'Deletes: 6 items · Frees: 2.0 KB',
+			rules: ['Finished jobs: 4', 'Thumbnails: 2']
+		});
+		expect(previewSummary({ days: 90, rules: [], count: 0, bytes: 0, kept: 0 }).total).toBe(
+			'Nothing to delete'
+		);
+	});
+
+	it('words a clear with the button’s verb', () => {
+		expect(clearedLine(1, 2048)).toBe('Cleared: 1 thumbnail, 2.0 KB');
+		expect(POLICY_LINES.all).toContain('replacing posters chosen by the owner');
 	});
 });

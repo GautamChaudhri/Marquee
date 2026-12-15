@@ -47,6 +47,7 @@ export async function resetBackend(
 		needsPoster?: number;
 		noYear?: boolean;
 		connections?: 'connected' | 'not_set' | 'unreachable';
+		retentionRefused?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -66,6 +67,7 @@ export async function resetBackend(
 	if (options.noYear) params.set('noYear', '1');
 	if (options.needsPoster) params.set('needsPoster', String(options.needsPoster));
 	if (options.connections) params.set('connections', options.connections);
+	if (options.retentionRefused) params.set('retentionRefused', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

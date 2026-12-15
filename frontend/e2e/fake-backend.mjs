@@ -239,12 +239,166 @@ function initialState() {
 		// save, or check of a connection finds, and every answer the connection routes sent.
 		connections: connectionsState('connected'),
 		connectionOutcome: 'connected',
-		answered: {}
+		answered: {},
+		// The Settings page's store: the values in effect, each schedule's next due time, the
+		// database dumps, and the thumbnail cache's bytes.
+		appSettings: { ...DEFAULT_SETTINGS },
+		scheduleDue: {
+			library_sync: iso(NOW + 2 * 3_600_000),
+			db_backup: iso(NOW + 10 * 3_600_000),
+			retention: iso(NOW + 10 * 3_600_000)
+		},
+		dumps: fakeDumps(),
+		thumbBytes: 6_000_000
 	};
 	addJob(state, 'poster_run', { movie_id: 1 }, { state: 'succeeded', auto: false, finished: true });
 	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
 	addJob(state, 'poster_run', { movie_id: 3 }, { state: 'queued', auto: false });
 	return state;
+}
+
+// ── Settings store ────────────────────────────────────────────────────────
+
+const DEFAULT_SETTINGS = {
+	deploy_policy: 'off',
+	run_new_movies: false,
+	sync_interval_minutes: 360,
+	db_backup_interval_hours: 24,
+	db_backup_keep: 14,
+	retention_interval_hours: 24,
+	retention_days: 90
+};
+const SETTING_BOUNDS = {
+	sync_interval_minutes: [0, 10080],
+	db_backup_interval_hours: [0, 720],
+	db_backup_keep: [1, 365],
+	retention_interval_hours: [0, 720],
+	retention_days: [1, 3650]
+};
+const SCHEDULE_SETTING = {
+	library_sync: ['sync_interval_minutes', 60_000],
+	db_backup: ['db_backup_interval_hours', 3_600_000],
+	retention: ['retention_interval_hours', 3_600_000]
+};
+
+/** Seven dumps, newest first: more than the card lists before "Show all". */
+function fakeDumps() {
+	const dumps = [];
+	for (let n = 0; n < 6; n += 1) {
+		const at = new Date(NOW - n * 86_400_000);
+		dumps.push({ kind: 'scheduled', at, revision: '0010', size: 3_100_000 - n * 10_000 });
+	}
+	dumps.push({
+		kind: 'manual',
+		at: new Date(NOW - 9 * 86_400_000),
+		revision: '0009',
+		size: 3_000_000
+	});
+	return dumps.map(({ kind, at, revision, size }) => {
+		const stamp = at
+			.toISOString()
+			.replace(/[-:]/g, '')
+			.replace(/\.\d+Z$/, 'Z');
+		const prefix = kind === 'scheduled' ? 'marquee' : kind;
+		return {
+			name: `${prefix}-${stamp}-${revision}.dump`,
+			kind,
+			made_at: at.toISOString(),
+			size_bytes: size,
+			revision
+		};
+	});
+}
+
+function settingsInfo() {
+	const schedules = Object.entries(SCHEDULE_SETTING).map(([name, [key]]) => {
+		const newest = state.jobs.filter((j) => j.kind === name).sort((a, b) => b.id - a.id)[0] ?? null;
+		const interval = state.appSettings[key];
+		return {
+			name,
+			setting: key,
+			interval,
+			next_due_at: interval > 0 ? state.scheduleDue[name] : null,
+			last_job: newest && {
+				job_id: newest.id,
+				state: newest.state,
+				created_at: newest.created_at,
+				finished_at: newest.finished_at
+			}
+		};
+	});
+	return { values: { ...state.appSettings }, schedules };
+}
+
+/** The server's rule: all or nothing, unknown keys and bad values refused. */
+function settingsRefusal(body) {
+	for (const [key, value] of Object.entries(body ?? {})) {
+		if (!(key in DEFAULT_SETTINGS)) return `${key}: extra inputs are not permitted`;
+		if (key === 'deploy_policy' && !['off', 'missing', 'all'].includes(value))
+			return 'deploy_policy: one of off, missing, all';
+		if (key === 'run_new_movies' && typeof value !== 'boolean')
+			return 'run_new_movies: true or false';
+		const bounds = SETTING_BOUNDS[key];
+		if (bounds && !(Number.isInteger(value) && value >= bounds[0] && value <= bounds[1]))
+			return `${key}: from ${bounds[0]} to ${bounds[1]}`;
+	}
+	return null;
+}
+
+function routeSettings(req, res, path, method) {
+	let m;
+	if (path === '/api/settings' && method === 'GET') return send(res, 200, settingsInfo());
+	if (path === '/api/settings' && method === 'PUT') {
+		const refusal = settingsRefusal(req.body);
+		if (refusal) return send(res, 422, { detail: refusal });
+		for (const [name, [key, unit]] of Object.entries(SCHEDULE_SETTING)) {
+			const value = req.body[key];
+			if (value !== undefined && state.appSettings[key] <= 0 && value > 0)
+				state.scheduleDue[name] = new Date(Date.now() + value * unit).toISOString();
+		}
+		Object.assign(state.appSettings, req.body);
+		return send(res, 200, settingsInfo());
+	}
+	if ((m = path.match(/^\/api\/schedules\/([a-z_]+)\/run$/)) && method === 'POST') {
+		if (!(m[1] in SCHEDULE_SETTING)) return send(res, 404, { detail: `No schedule ${m[1]}` });
+		const active = state.jobs.find(
+			(j) => j.kind === m[1] && ['queued', 'running'].includes(j.state)
+		);
+		if (active) return send(res, 200, publicJob(active));
+		return send(res, 202, publicJob(addJob(state, m[1], {})));
+	}
+	if (path === '/api/backups' && method === 'GET') return send(res, 200, { dumps: state.dumps });
+	if (path === '/api/retention/preview' && method === 'GET') {
+		if (state.retentionRefused)
+			return send(res, 409, { detail: 'the data folder is inside a movie root' });
+		const rules = [
+			'jobs',
+			'runs',
+			'run_copies',
+			'run_slim',
+			'run_folders',
+			'thumbnails',
+			'embeddings',
+			'leftovers',
+			'profiles',
+			'residuals'
+		].map((rule) => ({ rule, count: 0, bytes: 0, rows: 0 }));
+		rules[0] = { rule: 'jobs', count: 4, bytes: 0, rows: 9 };
+		rules[5] = { rule: 'thumbnails', count: 212, bytes: 34_000_000, rows: 0 };
+		return send(res, 200, {
+			days: state.appSettings.retention_days,
+			rules,
+			count: 216,
+			bytes: 34_000_000,
+			kept: 1
+		});
+	}
+	if (path === '/api/storage/thumbnails/clear' && method === 'POST') {
+		const cleared = { count: state.thumbBytes > 0 ? 180 : 0, bytes: state.thumbBytes };
+		state.thumbBytes = 0;
+		return send(res, 200, cleared);
+	}
+	return null;
 }
 
 // ── Connections ───────────────────────────────────────────────────────────
@@ -1552,9 +1706,9 @@ function systemInfo() {
 		environment: state.production ? 'production' : 'development',
 		schema: { current: problems ? '0004' : '0005', head: '0005', at_head: !problems },
 		settings: {
-			deploy_policy: 'off',
-			run_new_movies: false,
-			sync_interval_minutes: 360,
+			deploy_policy: state.appSettings.deploy_policy,
+			run_new_movies: state.appSettings.run_new_movies,
+			sync_interval_minutes: state.appSettings.sync_interval_minutes,
 			// In the Compose stack the API reports the paths inside its container.
 			movie_roots: state.production
 				? ['/media/movies/1080p', '/media/movies/4K']
@@ -1608,8 +1762,8 @@ function systemInfo() {
 			finished_at: iso(NOW - 580_000)
 		},
 		backups: {
-			interval_hours: 24,
-			keep: 14,
+			interval_hours: state.appSettings.db_backup_interval_hours,
+			keep: state.appSettings.db_backup_keep,
 			count: 3,
 			total_bytes: 9_000_000,
 			newest_at: iso(NOW - (problems ? 72 : 3) * 3_600_000),
@@ -1623,8 +1777,8 @@ function systemInfo() {
 			}
 		},
 		retention: {
-			interval_hours: 24,
-			days: 90,
+			interval_hours: state.appSettings.retention_interval_hours,
+			days: state.appSettings.retention_days,
 			last_job: {
 				job_id: problems ? 43 : 41,
 				state: problems ? 'failed' : 'succeeded',
@@ -1640,6 +1794,10 @@ function systemInfo() {
 			backups: 2_000_000,
 			cache: 520_000_000,
 			ml: 161_000_000,
+			models: 572_000_000,
+			thumbnails: state.thumbBytes,
+			poster_backups: 48_000_000,
+			db_dumps: 21_000_000,
 			measured_at: iso(NOW)
 		}
 	};
@@ -2039,6 +2197,10 @@ function route(req, res, url) {
 		return send(res, 202, publicJob(addJob(state, 'taste_map', payload)));
 	}
 	if (path === '/api/system' && method === 'GET') return send(res, 200, systemInfo());
+	{
+		const answered = routeSettings(req, res, path, method);
+		if (answered !== null) return answered;
+	}
 	if (path.startsWith('/api/connections')) {
 		const answered = routeConnections(req, res, path, method);
 		if (answered !== null) return answered;
@@ -2201,6 +2363,7 @@ createServer((req, res) => {
 			});
 		state.residual = url.searchParams.get('residual') ?? 'none';
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
+		state.retentionRefused = url.searchParams.get('retentionRefused') === '1';
 		return send(res, 200, { ok: true });
 	}
 	// Held jobs move on by themselves from now on, as a worker would run them.

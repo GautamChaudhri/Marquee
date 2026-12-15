@@ -1,9 +1,12 @@
 <script lang="ts">
-	/** Settings: connections to outside services, and what this installation is. The tab is
+	/** Settings: connections to outside services, what runs by itself, backups and storage,
+	 *  and what this installation is. The tab is
 	 *  in the address (`?tab=`), so a link opens it; edits not saved are asked about before a
 	 *  tab change or leaving the page loses them. */
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import AutomationTab from '#lib/features/settings/AutomationTab.svelte';
+	import BackupsTab from '#lib/features/settings/BackupsTab.svelte';
 	import ConnectionsTab from '#lib/features/settings/ConnectionsTab.svelte';
 	import { TABS, tabFromParam, type SettingsTab } from '#lib/features/settings/settings.ts';
 	import SystemTab from '#lib/features/settings/SystemTab.svelte';
@@ -65,6 +68,10 @@
 >
 	{#if active === 'connections'}
 		<ConnectionsTab bind:dirty />
+	{:else if active === 'automation'}
+		<AutomationTab bind:dirty />
+	{:else if active === 'backups'}
+		<BackupsTab bind:dirty />
 	{:else}
 		<SystemTab />
 	{/if}
@@ -73,7 +80,7 @@
 <ConfirmDialog
 	open={pending !== null}
 	title="Discard changes?"
-	message="The connection details being edited are not saved."
+	message="The changes on this tab are not saved."
 	confirmLabel="Discard"
 	cancelLabel="Keep editing"
 	tone="bad"

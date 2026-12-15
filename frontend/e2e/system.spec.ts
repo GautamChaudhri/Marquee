@@ -11,8 +11,6 @@ test('The System tab shows the installation in plain tables, and nothing is wron
 	await expect(page.getByTestId('schema')).toContainText('0005 (the newest)');
 	await expect(page.getByTestId('worker')).toContainText('Running since');
 	const settings = page.getByTestId('settings');
-	await expect(settings).toContainText('Off: a run’s top pick is written only when you choose it');
-	await expect(settings).toContainText('Every 6 h');
 	await expect(settings).toContainText('/srv/media/movies/4K');
 	await expect(settings).toContainText('/srv/marquee/data');
 	// On the host the paths are this machine's: no note about containers.
@@ -22,16 +20,6 @@ test('The System tab shows the installation in plain tables, and nothing is wron
 	// A blind evaluation's runs are counted on their own line, never among the runs.
 	await expect(page.getByTestId('masked-runs')).toHaveText('completed 147, failed 1');
 	await expect(page.getByTestId('models').locator('tbody tr')).toHaveCount(3);
-	await expect(page.getByTestId('storage')).toContainText('706.7 MB');
-	// The database dump and retention, in the installation and settings tables.
-	await expect(page.getByTestId('backup')).toContainText('(2.9 MB); 3 dumps, 8.6 MB in all');
-	await expect(page.getByRole('link', { name: 'Job 40' })).toHaveAttribute(
-		'href',
-		'/activity?job=40'
-	);
-	await expect(page.getByTestId('retention')).toContainText('deleted 12 items, 4.0 MB');
-	await expect(settings).toContainText('Every 24 h; the newest 14 kept');
-	await expect(settings).toContainText('finished jobs and unneeded runs after 90 days');
 	// No raw JSON anywhere, and nothing on the tab changes a setting.
 	const panel = page.getByTestId('settings-system');
 	await expect(panel).not.toContainText('{');
@@ -40,6 +28,11 @@ test('The System tab shows the installation in plain tables, and nothing is wron
 	// Radarr's facts are on the Connections tab, not repeated here.
 	await expect(panel).not.toContainText('Last sync');
 	await expect(page.getByTestId('library')).not.toContainText('With a file');
+	// The policy, the schedules, the dumps, retention, and storage are on their own tabs.
+	for (const moved of ['Deploy policy', 'Library sync', 'Database backup', 'Retention', 'Storage'])
+		await expect(panel).not.toContainText(moved);
+	await expect(page.getByTestId('backup')).toHaveCount(0);
+	await expect(page.getByTestId('storage')).toHaveCount(0);
 });
 
 test('The System tab marks a schema behind, a missing model, a stopped worker, an overdue dump, and failed maintenance in words', async ({
@@ -64,7 +57,6 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 	await expect(problems.nth(5)).toHaveText(
 		'The last retention pass (job 43) failed. Its error is on the Activity page.'
 	);
-	await expect(page.getByTestId('backup')).toHaveClass(/bad/);
 	await expect(page.getByTestId('schema')).toContainText('behind: this code needs 0005');
 	await expect(page.getByTestId('models')).toContainText('Missing');
 	await expect(page.getByTestId('worker')).toContainText('Not running');

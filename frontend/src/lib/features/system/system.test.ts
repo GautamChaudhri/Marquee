@@ -54,7 +54,17 @@ function system(overrides: Partial<SystemInfo> = {}): SystemInfo {
 			freed_bytes: null,
 			freed_at: null
 		},
-		storage: { runs: 0, backups: 0, cache: 0, ml: 0, measured_at: '2026-11-24T12:00:00Z' },
+		storage: {
+			runs: 0,
+			backups: 0,
+			cache: 0,
+			ml: 0,
+			models: 0,
+			thumbnails: 0,
+			poster_backups: 0,
+			db_dumps: 0,
+			measured_at: '2026-11-24T12:00:00Z'
+		},
 		...overrides
 	};
 }

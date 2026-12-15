@@ -2,27 +2,16 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { SystemInfo, WorkerInfo } from '#lib/api/types.ts';
-	import StateBadge from '#lib/features/jobs/StateBadge.svelte';
-	import {
-		backupLine,
-		backupSettingLine,
-		countsLine,
-		TMDB_NOTICE,
-		deployPolicyLine,
-		pathsNote,
-		problems,
-		retentionLine,
-		retentionSettingLine,
-		syncLine
-	} from '#lib/features/system/system.ts';
+	import { countsLine, TMDB_NOTICE, pathsNote, problems } from '#lib/features/system/system.ts';
 	import { exemplarCounts } from '#lib/features/taste/taste.ts';
 	import { formatBytes, formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
-	/** The Settings page's System tab: what this installation is and how it is set. Read-only:
-	 *  nothing here changes a setting. Radarr's facts (the last sync, the movie counts) are on
-	 *  the Connections tab. */
+	/** The Settings page's System tab: what this installation is. Read-only. Each fact is on
+	 *  one tab only: Radarr's (the last sync, the movie counts) on Connections; the deploy
+	 *  policy, the schedules, and their last jobs on Automation; the dumps, retention, and
+	 *  storage on Backups and storage. */
 	let system = $state<SystemInfo | null>(null);
 	let worker = $state<WorkerInfo | null>(null);
 	let error = $state<string | null>(null);
@@ -98,46 +87,14 @@
 							{/if}
 						</td>
 					</tr>
-					<tr>
-						<th>Database backup</th>
-						<td data-testid="backup" class:bad={system.backups.stale}>
-							{backupLine(system.backups)}
-							{#if system.backups.last_job}
-								<br /><a href="/activity?job={system.backups.last_job.job_id}"
-									>Job {system.backups.last_job.job_id}</a
-								>
-								<StateBadge state={system.backups.last_job.state} />
-							{/if}
-						</td>
-					</tr>
-					<tr>
-						<th>Retention</th>
-						<td data-testid="retention">
-							{retentionLine(system.retention)}
-							{#if system.retention.last_job}
-								<br /><a href="/activity?job={system.retention.last_job.job_id}"
-									>Job {system.retention.last_job.job_id}</a
-								>
-								<StateBadge state={system.retention.last_job.state} />
-							{/if}
-						</td>
-					</tr>
 				</tbody>
 			</table>
 		</section>
 
 		<section>
-			<h2>Settings</h2>
+			<h2>Folders</h2>
 			<table data-testid="settings">
 				<tbody>
-					<tr><th>Deploy policy</th><td>{deployPolicyLine(system.settings.deploy_policy)}</td></tr>
-					<tr>
-						<th>Run new movies</th>
-						<td>{system.settings.run_new_movies ? 'Yes, after each sync' : 'No'}</td>
-					</tr>
-					<tr><th>Library sync</th><td>{syncLine(system.settings.sync_interval_minutes)}</td></tr>
-					<tr><th>Database backup</th><td>{backupSettingLine(system.backups)}</td></tr>
-					<tr><th>Retention</th><td>{retentionSettingLine(system.retention)}</td></tr>
 					<tr>
 						<th>Movie folders{inContainers ? ' (in the containers)' : ''}</th>
 						<td>
@@ -173,19 +130,6 @@
 					<tr><th>Deployments</th><td>{system.library.deployments}</td></tr>
 					<tr><th>Exemplars</th><td>{exemplarCounts(system.library.exemplars)}</td></tr>
 					<tr><th>Answers</th><td>{system.library.preference_events}</td></tr>
-				</tbody>
-			</table>
-		</section>
-
-		<section>
-			<h2>Storage</h2>
-			<table data-testid="storage">
-				<tbody>
-					<tr><th>Runs</th><td>{formatBytes(system.storage.runs)}</td></tr>
-					<tr><th>Backups</th><td>{formatBytes(system.storage.backups)}</td></tr>
-					<tr><th>Caches</th><td>{formatBytes(system.storage.cache)}</td></tr>
-					<tr><th>Taste data</th><td>{formatBytes(system.storage.ml)}</td></tr>
-					<tr><th>Measured</th><td>{formatWhen(system.storage.measured_at)}</td></tr>
 				</tbody>
 			</table>
 		</section>
@@ -299,10 +243,6 @@
 	td.bad,
 	tr.bad td {
 		color: var(--bad);
-	}
-	td a {
-		color: var(--gold-copy);
-		margin-right: 6px;
 	}
 	code {
 		font-family: var(--font-mono);
