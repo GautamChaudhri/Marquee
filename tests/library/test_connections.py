@@ -95,7 +95,7 @@ def _radarr(
 
 
 def _mapper(root: Path) -> PathMapper:
-    return PathMapper([RootMapping(PurePosixPath("/plunder/movies"), root)])
+    return PathMapper([RootMapping(PurePosixPath("/movies"), root)])
 
 
 async def test_radarr_connected_reports_its_version_and_folders(tmp_path: Path) -> None:
@@ -103,8 +103,8 @@ async def test_radarr_connected_reports_its_version_and_folders(tmp_path: Path) 
     seen: list[httpx.Request] = []
     transport = _radarr(
         folders=[
-            {"path": "/plunder/movies/1080p"},
-            {"path": "/plunder/movies/4K"},
+            {"path": "/movies/1080p"},
+            {"path": "/movies/4K"},
             {"path": "/elsewhere/movies"},
         ],
         seen=seen,
@@ -114,8 +114,8 @@ async def test_radarr_connected_reports_its_version_and_folders(tmp_path: Path) 
     )
     assert (outcome.status, outcome.app_version, outcome.detail) == ("connected", "7.0.3", None)
     assert outcome.folders == [
-        {"path": "/plunder/movies/1080p", "state": "readable"},
-        {"path": "/plunder/movies/4K", "state": "not_readable"},
+        {"path": "/movies/1080p", "state": "readable"},
+        {"path": "/movies/4K", "state": "not_readable"},
         {"path": "/elsewhere/movies", "state": "not_mapped"},
     ]
     # Reading only: two GETs, the key in the header and never in the address.
@@ -399,7 +399,7 @@ def sync_setup(
     env_values()
     (tmp_path / "1080p").mkdir()
     monkeypatch.setattr(settings, "MOVIE_ROOTS", [tmp_path])
-    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/plunder/movies")])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/movies")])
     real_engine = engine_module.create_engine
     monkeypatch.setattr(engine_module, "create_engine", lambda url=None: real_engine(database_url))
     real_client = arr.RadarrClient
@@ -427,7 +427,7 @@ async def test_a_sync_records_radarr_connected(
 ) -> None:
     from marquee.library import sync
 
-    sync_setup(_radarr(folders=[{"path": "/plunder/movies/1080p"}]))
+    sync_setup(_radarr(folders=[{"path": "/movies/1080p"}]))
 
     async def fake_sync(**kwargs: Any) -> sync.SyncReport:
         return sync.SyncReport(dry_run=False)
@@ -436,7 +436,7 @@ async def test_a_sync_records_radarr_connected(
     await sync.sync_from_settings()
     row = await _radarr_row(db_engine)
     assert (row.status, row.app_version, row.checked_at is not None) == ("connected", "7.0.3", True)
-    assert row.folders == [{"path": "/plunder/movies/1080p", "state": "readable"}]
+    assert row.folders == [{"path": "/movies/1080p", "state": "readable"}]
 
 
 @pytest.mark.db

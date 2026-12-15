@@ -250,8 +250,8 @@ function initialState() {
 // ── Connections ───────────────────────────────────────────────────────────
 
 const RADARR_FOLDERS = [
-	{ path: '/plunder/movies/1080p', state: 'readable' },
-	{ path: '/plunder/movies/4K', state: 'readable' }
+	{ path: '/movies/1080p', state: 'readable' },
+	{ path: '/movies/4K', state: 'readable' }
 ];
 
 /** The stored connections. `mode`: `connected` (both checked and connected), `not_set` (no

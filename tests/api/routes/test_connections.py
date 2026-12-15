@@ -38,7 +38,7 @@ def outside(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """What the stub outside world answers next, and every test it was asked for."""
     state: dict[str, Any] = {
         "next": connections.Outcome(
-            "connected", None, "7.0.3", [{"path": "/plunder/movies/4K", "state": "readable"}]
+            "connected", None, "7.0.3", [{"path": "/movies/4K", "state": "readable"}]
         ),
         "asked": [],
     }
@@ -108,7 +108,7 @@ async def test_a_test_says_how_it_went_and_saves_nothing(
         "status": "connected",
         "detail": None,
         "app_version": "7.0.3",
-        "folders": [{"path": "/plunder/movies/4K", "state": "readable"}],
+        "folders": [{"path": "/movies/4K", "state": "readable"}],
     }
     assert outside["asked"] == [("radarr", ADDRESS, RADARR_KEY)]
     outside["next"] = connections.Outcome("key_refused", "Radarr refused the API key (HTTP 401)")
