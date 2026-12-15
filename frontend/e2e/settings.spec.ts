@@ -15,18 +15,22 @@ test('Settings opens on Connections with Radarr and TMDB at a glance', async ({ 
 	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
 	await expect(radarr).toContainText('http://radarr.example:7878');
 	await expect(radarr).toContainText('7.0.3');
-	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 4f2a');
 	await expect(page.getByTestId('radarr-movies')).toContainText('with a file');
-	await expect(page.getByTestId('radarr-last-sync').getByRole('link')).toHaveAttribute(
-		'href',
-		/\/activity\?job=\d+/
-	);
+	// Last sync: the date and time only, no job link or state.
+	const lastSync = page.getByTestId('radarr-last-sync');
+	await expect(lastSync).toHaveText(/\d{4}/);
+	await expect(lastSync).not.toContainText('Job');
+	await expect(lastSync.getByRole('link')).toHaveCount(0);
+	// The key is not shown at rest, not even its last characters; the form tells them.
+	await expect(radarr).not.toContainText('API key');
+	await expect(radarr).not.toContainText('4f2a');
 	await expect(page.getByTestId('radarr-folders').locator('li')).toHaveCount(2);
 	await expect(page.getByTestId('radarr-folders')).toContainText('Readable');
 	await expect(page.getByTestId('radarr-env-note')).toHaveText(
 		'RADARR_URL and RADARR_API_KEY in .env are no longer read.'
 	);
-	await expect(page.getByTestId('tmdb-secret')).toHaveText('Set, ends in 9c1e');
+	await expect(page.getByTestId('connection-tmdb')).not.toContainText('Read access token');
+	await expect(page.getByTestId('connection-tmdb')).not.toContainText('9c1e');
 	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
 	await expect(page.locator('main')).toContainText('Later: more Radarr instances, Sonarr.');
 	// Opening the tab checked each stored connection again.
@@ -62,7 +66,7 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	const save = page.getByTestId('radarr-save');
 	await expect(key).toHaveValue('');
 	await expect(key).toHaveAttribute('type', 'password');
-	await expect(key).toHaveAttribute('placeholder', 'Unchanged');
+	await expect(key).toHaveAttribute('placeholder', 'Unchanged, ends in 4f2a');
 	await expect(save).toBeDisabled();
 
 	await key.fill(KEY);
@@ -78,9 +82,15 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	await expect(save).toBeEnabled();
 	await save.click();
 
-	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 7c3d');
 	await expect(page.getByTestId('connection-radarr')).toContainText('http://radarr.example:7879');
 	await expect(page.getByTestId('radarr-key')).toHaveCount(0);
+	// The edit form tells which key is stored now.
+	await page.getByTestId('radarr-edit').click();
+	await expect(page.getByTestId('radarr-key')).toHaveAttribute(
+		'placeholder',
+		'Unchanged, ends in 7c3d'
+	);
+	await page.getByTestId('radarr-cancel').click();
 
 	// The key went to the server with the two tests and the save, and came back in no answer.
 	const tests = await receivedBodies('/api/connections/test');
@@ -117,7 +127,7 @@ test('A new address needs the key again before anything is sent', async ({ page 
 
 	// Only the path changes: the stored key may be used.
 	await page.getByTestId('radarr-address').fill('http://radarr.example:7878/radarr');
-	await expect(key).toHaveAttribute('placeholder', 'Unchanged');
+	await expect(key).toHaveAttribute('placeholder', 'Unchanged, ends in 4f2a');
 	await expect(why).toHaveCount(0);
 	await expect(testButton).toBeEnabled();
 
@@ -173,8 +183,12 @@ test('With no Radarr the card opens in its form, and a save connects it', async 
 	await page.getByTestId('radarr-test').click();
 	await page.getByTestId('radarr-save').click();
 	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
-	await expect(page.getByTestId('radarr-secret')).toHaveText('Set, ends in 7c3d');
 	await expect(page.getByTestId('radarr-sync')).toBeEnabled();
+	await page.getByTestId('radarr-edit').click();
+	await expect(page.getByTestId('radarr-key')).toHaveAttribute(
+		'placeholder',
+		'Unchanged, ends in 7c3d'
+	);
 });
 
 test('Leaving with edits not saved asks first', async ({ page }) => {

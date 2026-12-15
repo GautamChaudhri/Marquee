@@ -5,7 +5,6 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Connection, SystemInfo } from '#lib/api/types.ts';
-	import StateBadge from '#lib/features/jobs/StateBadge.svelte';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import { formatWhen } from '#lib/format.ts';
 	import { markConnections } from '#lib/stores/connections.ts';
@@ -120,11 +119,8 @@
 						<dt>Last sync</dt>
 						<dd data-testid="radarr-last-sync">
 							{#if sync.job}
-								<a href="/activity?job={sync.job.id}">Job {sync.job.id}</a>
-								<StateBadge state={sync.job.state} />
+								{formatWhen(sync.job.finished_at ?? sync.job.started_at ?? sync.job.created_at)}
 							{:else if system?.last_sync}
-								<a href="/activity?job={system.last_sync.job_id}">Job {system.last_sync.job_id}</a>
-								<StateBadge state={system.last_sync.state} />
 								{formatWhen(system.last_sync.finished_at ?? system.last_sync.created_at)}
 							{:else if system}
 								Never

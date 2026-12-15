@@ -57,10 +57,14 @@ export function secretLabel(kind: ConnectionKind): string {
 	return kind === 'radarr' ? 'API key' : 'Read access token';
 }
 
-/** "Set, ends in 4f2a", "Set", or "Not set". Never the secret itself. */
-export function secretLine(connection: Pick<Connection, 'key_set' | 'key_hint'>): string {
-	if (!connection.key_set) return 'Not set';
-	return connection.key_hint ? `Set, ends in ${connection.key_hint}` : 'Set';
+/** The key field's placeholder in the edit form, which tells which key is stored:
+ *  "Unchanged, ends in 4f2a". Empty when a key must be typed. Never the secret itself. */
+export function keyPlaceholder(
+	connection: Pick<Connection, 'key_set' | 'key_hint'>,
+	needsKey: boolean
+): string {
+	if (needsKey || !connection.key_set) return '';
+	return connection.key_hint ? `Unchanged, ends in ${connection.key_hint}` : 'Unchanged';
 }
 
 /** The environment lines a kind no longer reads, named for the card's note. */

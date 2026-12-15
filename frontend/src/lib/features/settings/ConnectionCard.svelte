@@ -16,10 +16,10 @@
 		folderWord,
 		formFingerprint,
 		isDirty,
+		keyPlaceholder,
 		keyRequired,
 		resultLine,
 		secretLabel,
-		secretLine,
 		statusView,
 		type ConnectionForm
 	} from './settings.ts';
@@ -197,8 +197,6 @@
 				<dd>{connection.app_version ?? 'Unknown'}</dd>
 			{/if}
 			{#if facts}{@render facts()}{/if}
-			<dt>{secretLabel(kind)}</dt>
-			<dd data-testid="{kind}-secret">{secretLine(connection)}</dd>
 			<dt>Checked</dt>
 			<dd>{connection.checked_at ? formatWhen(connection.checked_at) : 'Never'}</dd>
 			{#if isRadarr && connection.folders && connection.folders.length > 0}
@@ -247,7 +245,7 @@
 				type="password"
 				autocomplete="off"
 				spellcheck="false"
-				placeholder={needsKey ? '' : 'Unchanged'}
+				placeholder={keyPlaceholder(connection, needsKey)}
 				required={needsKey}
 				aria-describedby={addressMoved ? `${prefix}-key-why` : undefined}
 				bind:value={form.key}

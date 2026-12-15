@@ -8,7 +8,7 @@ import {
 	needsAttention,
 	resultLine,
 	sameOrigin,
-	secretLine,
+	keyPlaceholder,
 	statusView,
 	tabFromParam,
 	type ConnectionForm
@@ -53,9 +53,12 @@ describe('a status in words', () => {
 	});
 
 	it('shows only the last four characters of a secret', () => {
-		expect(secretLine({ key_set: true, key_hint: '4f2a' })).toBe('Set, ends in 4f2a');
-		expect(secretLine({ key_set: true, key_hint: null })).toBe('Set');
-		expect(secretLine({ key_set: false, key_hint: null })).toBe('Not set');
+		const stored = { key_set: true, key_hint: '4f2a' };
+		expect(keyPlaceholder(stored, false)).toBe('Unchanged, ends in 4f2a');
+		expect(keyPlaceholder({ key_set: true, key_hint: null }, false)).toBe('Unchanged');
+		// A key must be typed: no stored key, or the address moved elsewhere.
+		expect(keyPlaceholder({ key_set: false, key_hint: null }, true)).toBe('');
+		expect(keyPlaceholder(stored, true)).toBe('');
 	});
 
 	it('says a test result in one line', () => {
