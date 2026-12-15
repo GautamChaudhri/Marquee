@@ -43,6 +43,8 @@ dependencies = [
     # Run only in the map job's own process, never by the engine.
     "umap-learn>=0.6,<0.7",
     "scikit-learn>=1.9,<2.0",
+    # Fernet, for the connection secrets stored in the database (marquee.fs.secrets).
+    "cryptography==50.0.2",
 ]
 
 [project.optional-dependencies]

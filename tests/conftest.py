@@ -52,6 +52,16 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _forget_remembered_secrets() -> Iterator[None]:
+    """Secrets a test's code remembered for scrubbing (``remember_secret``) are per process;
+    forget them after each test so no test sees another's."""
+    yield
+    from marquee.config import app
+
+    app._remembered.clear()
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     from marquee.config import settings
 

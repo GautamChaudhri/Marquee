@@ -34,6 +34,20 @@ def _resolve_env_file() -> Path | None:
 ENV_FILE = _resolve_env_file()
 
 
+# Secrets that do not come from the environment (a connection's key read from the database,
+# or one typed on the Settings page), so every scrubber that reads secret_values() blanks
+# them too. Per process; it only grows.
+_remembered: list[str] = []
+# Shorter values are not secrets worth scrubbing, and would blank ordinary words.
+_MIN_REMEMBERED = 4
+
+
+def remember_secret(value: str | None) -> None:
+    """Have every scrubber blank ``value`` from now on in this process."""
+    if value and len(value) >= _MIN_REMEMBERED and value not in _remembered:
+        _remembered.append(value)
+
+
 class Settings(BaseSettings):
     """Application and infrastructure settings."""
 
@@ -62,6 +76,9 @@ class Settings(BaseSettings):
     # marquee.fs.paths uses it, to turn a path from Radarr into a local one.
     RADARR_MOVIE_ROOTS: Annotated[list[PurePosixPath], NoDecode] = Field(default_factory=list)
 
+    # Starting values only. The first process that needs a connection copies these into the
+    # database (marquee.library.connections), and from then on the Settings page's stored
+    # details are what is used; these lines are no longer read for that connection.
     TMDB_READ_ACCESS_TOKEN: SecretStr | None = None
     RADARR_URL: str | None = None
     RADARR_API_KEY: SecretStr | None = None
@@ -256,16 +273,29 @@ class Settings(BaseSettings):
         return self.cache_dir / "deploys"
 
     @property
+    def secrets_dir(self) -> Path:
+        """Keys Marquee made for itself (mode 700). Retention never lists it."""
+        return self.DATA_DIR / "secrets"
+
+    @property
+    def connections_key_path(self) -> Path:
+        """The key that encrypts the stored connection secrets (mode 600)."""
+        return self.secrets_dir / "connections.key"
+
+    @property
     def text_profiles_path(self) -> Path:
         return self.DATA_DIR / "text_profiles.json"
 
     def secret_values(self) -> list[str]:
-        """Every secret value currently set, so text can be scrubbed before it is shown."""
+        """Every secret value this process knows, so text can be scrubbed before it is shown:
+        the ones set in the environment, and every stored or typed connection secret this
+        process has handled (:func:`remember_secret`)."""
         values = []
         for name in type(self).model_fields:
             value = getattr(self, name)
             if isinstance(value, SecretStr) and value.get_secret_value():
                 values.append(value.get_secret_value())
+        values.extend(value for value in _remembered if value not in values)
         return values
 
     # Database URLs. They embed the password: never log or print them.
