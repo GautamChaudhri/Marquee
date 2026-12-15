@@ -18,12 +18,24 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI, Request
-from fastapi.responses import Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 
 from marquee import __version__
 from marquee.api.auth import require_api_key
 from marquee.api.rate_limit import WrongKeyLimiter
-from marquee.api.routes import deployments, health, jobs, library, runs, system, taste, taste_map
+from marquee.api.routes import (
+    connections,
+    deployments,
+    health,
+    jobs,
+    library,
+    runs,
+    system,
+    taste,
+    taste_map,
+)
 from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
@@ -80,6 +92,16 @@ def create_app(
                 (time.perf_counter() - started) * 1000,
             )
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default answer repeats what was sent ("input"), and a body may hold a
+        # key or token (the connection routes). Say where and why, never what.
+        errors = [
+            {key: value for key, value in error.items() if key not in {"input", "ctx", "url"}}
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
     app.include_router(health.router)
     api = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
     api.include_router(library.router)
@@ -89,6 +111,7 @@ def create_app(
     api.include_router(taste.router)
     api.include_router(taste_map.router)
     api.include_router(system.router)
+    api.include_router(connections.router)
     app.include_router(api)
     return app
 

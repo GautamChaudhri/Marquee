@@ -1,0 +1,243 @@
+"""The connection routes: no answer ever carries a secret, a save tests first, and only one
+Radarr is allowed. The outside world is a stub (``try_connection``)."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import pytest
+from httpx import AsyncClient
+from pydantic import SecretStr
+
+from marquee.config import settings
+from marquee.library import connections
+
+pytestmark = pytest.mark.db
+
+RADARR_KEY = "route-radarr-key-0123456789-4f2a"
+NEW_KEY = "route-radarr-new-key-98765-7b7b"
+TMDB_TOKEN = "route-tmdb-token-abcdefghijk-9c1e"
+ADDRESS = "http://radarr.test:7878"
+SECRETS = (RADARR_KEY, NEW_KEY, TMDB_TOKEN)
+
+
+@pytest.fixture(autouse=True)
+def _signed_in(client: AsyncClient, api_key: str) -> None:
+    client.headers["X-Api-Key"] = api_key
+
+
+@pytest.fixture(autouse=True)
+def no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("RADARR_URL", "RADARR_API_KEY", "TMDB_READ_ACCESS_TOKEN"):
+        monkeypatch.setattr(settings, name, None)
+
+
+@pytest.fixture
+def outside(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """What the stub outside world answers next, and every test it was asked for."""
+    state: dict[str, Any] = {
+        "next": connections.Outcome(
+            "connected", None, "7.0.3", [{"path": "/plunder/movies/4K", "state": "readable"}]
+        ),
+        "asked": [],
+    }
+
+    async def fake(kind: str, address: str | None, secret: str) -> connections.Outcome:
+        state["asked"].append((kind, address, secret))
+        return state["next"]
+
+    monkeypatch.setattr(connections, "try_connection", fake)
+    return state
+
+
+def _no_secret(response: Any) -> None:
+    text = response.text
+    for secret in SECRETS:
+        assert secret not in text
+
+
+async def test_with_nothing_stored_both_kinds_are_not_set(client: AsyncClient) -> None:
+    response = await client.get("/api/connections")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert [(i["kind"], i["status"], i["id"], i["key_set"]) for i in items] == [
+        ("radarr", "not_set", None, False),
+        ("tmdb", "not_set", None, False),
+    ]
+
+
+async def test_the_list_imports_the_environment_and_never_shows_a_key(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "RADARR_URL", ADDRESS)
+    monkeypatch.setattr(settings, "RADARR_API_KEY", SecretStr(RADARR_KEY))
+    monkeypatch.setattr(settings, "TMDB_READ_ACCESS_TOKEN", SecretStr(TMDB_TOKEN))
+    response = await client.get("/api/connections")
+    _no_secret(response)
+    radarr, tmdb = response.json()["items"]
+    assert radarr | {"id": 0, "checked_at": None} == {
+        "id": 0,
+        "kind": "radarr",
+        "name": "Radarr",
+        "address": ADDRESS,
+        "key_set": True,
+        "key_hint": "4f2a",
+        "status": "unchecked",
+        "detail": None,
+        "checked_at": None,
+        "app_version": None,
+        "folders": None,
+        "env_ignored": True,
+    }
+    assert (tmdb["kind"], tmdb["key_hint"], tmdb["address"], tmdb["folders"]) == (
+        "tmdb",
+        "9c1e",
+        None,
+        None,
+    )
+
+
+async def test_a_test_says_how_it_went_and_saves_nothing(
+    client: AsyncClient, outside: dict[str, Any]
+) -> None:
+    body = {"kind": "radarr", "address": ADDRESS + "/", "api_key": RADARR_KEY}
+    response = await client.post("/api/connections/test", json=body)
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "connected",
+        "detail": None,
+        "app_version": "7.0.3",
+        "folders": [{"path": "/plunder/movies/4K", "state": "readable"}],
+    }
+    assert outside["asked"] == [("radarr", ADDRESS, RADARR_KEY)]
+    outside["next"] = connections.Outcome("key_refused", "Radarr refused the API key (HTTP 401)")
+    refused = await client.post("/api/connections/test", json=body)
+    assert refused.status_code == 200 and refused.json()["status"] == "key_refused"
+    _no_secret(refused)
+    listed = (await client.get("/api/connections")).json()["items"]
+    assert listed[0]["status"] == "not_set"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ({"kind": "radarr", "address": "ftp://x", "api_key": RADARR_KEY}, "http://"),
+        ({"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY}, "password"),
+        ({"kind": "radarr", "address": ADDRESS}, "Enter the key"),
+        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "not a key"),
+    ],
+)
+async def test_a_refused_address_or_key_is_a_422_with_a_reason(
+    client: AsyncClient, outside: dict[str, Any], body: dict, reason: str
+) -> None:
+    response = await client.post("/api/connections/test", json=body)
+    assert response.status_code == 422
+    assert reason in response.json()["detail"]
+    assert outside["asked"] == []
+
+
+async def test_a_malformed_body_does_not_echo_the_key(client: AsyncClient) -> None:
+    body = {"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY, "extra": RADARR_KEY}
+    response = await client.post("/api/connections/test", json=body)
+    assert response.status_code == 422
+    _no_secret(response)
+    response = await client.post("/api/connections", json={"kind": "sonarr", "api_key": RADARR_KEY})
+    assert response.status_code == 422
+    _no_secret(response)
+
+
+async def test_save_refuses_a_failed_test(client: AsyncClient, outside: dict[str, Any]) -> None:
+    outside["next"] = connections.Outcome("unreachable", "No answer at this address")
+    body = {"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY}
+    response = await client.post("/api/connections", json=body)
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Not saved. Unreachable: No answer at this address",
+        "outcome": {
+            "status": "unreachable",
+            "detail": "No answer at this address",
+            "app_version": None,
+            "folders": None,
+        },
+    }
+    _no_secret(response)
+    assert (await client.get("/api/connections")).json()["items"][0]["status"] == "not_set"
+
+
+async def test_save_update_and_check(
+    client: AsyncClient, outside: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    created = await client.post(
+        "/api/connections",
+        json={"kind": "radarr", "name": "Home", "address": ADDRESS, "api_key": RADARR_KEY},
+    )
+    assert created.status_code == 201
+    _no_secret(created)
+    entry = created.json()
+    assert (entry["name"], entry["status"], entry["key_hint"], entry["app_version"]) == (
+        "Home",
+        "connected",
+        "4f2a",
+        "7.0.3",
+    )
+    connection_id = entry["id"]
+
+    second = await client.post(
+        "/api/connections", json={"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY}
+    )
+    assert second.status_code == 409 and "Only one Radarr" in second.json()["detail"]
+
+    # Changing only the address: tested and saved with the stored key, not retyped.
+    other = "http://radarr.other:7878"
+    tested = await client.post(
+        "/api/connections/test", json={"kind": "radarr", "address": other, "id": connection_id}
+    )
+    assert tested.json()["status"] == "connected"
+    updated = await client.put(
+        f"/api/connections/{connection_id}",
+        json={"kind": "radarr", "name": "Home", "address": other},
+    )
+    assert updated.status_code == 200 and updated.json()["address"] == other
+    assert outside["asked"][-2:] == [("radarr", other, RADARR_KEY)] * 2
+
+    # A new key that fails is refused and the stored one stays.
+    outside["next"] = connections.Outcome("key_refused", "Radarr refused the API key (HTTP 401)")
+    refused = await client.put(
+        f"/api/connections/{connection_id}",
+        json={"kind": "radarr", "address": other, "api_key": NEW_KEY},
+    )
+    assert refused.status_code == 409
+    _no_secret(refused)
+    checked = await client.post(f"/api/connections/{connection_id}/check")
+    assert checked.json()["status"] == "key_refused"
+    assert outside["asked"][-1] == ("radarr", other, RADARR_KEY)
+
+    outside["next"] = connections.Outcome("connected", None, "7.1.0", [])
+    saved = await client.put(
+        f"/api/connections/{connection_id}",
+        json={"kind": "radarr", "address": other, "api_key": NEW_KEY},
+    )
+    assert saved.json()["key_hint"] == "7b7b" and saved.json()["status"] == "connected"
+    _no_secret(saved)
+    listed = await client.get("/api/connections")
+    _no_secret(listed)
+    for secret in SECRETS:
+        assert secret not in caplog.text
+
+
+async def test_an_unknown_connection_is_a_404(client: AsyncClient) -> None:
+    assert (await client.post("/api/connections/99/check")).status_code == 404
+    response = await client.put("/api/connections/99", json={"kind": "radarr", "address": ADDRESS})
+    assert response.status_code == 404
+
+
+async def test_tmdb_is_saved_with_its_token_alone(
+    client: AsyncClient, outside: dict[str, Any]
+) -> None:
+    response = await client.post("/api/connections", json={"kind": "tmdb", "api_key": TMDB_TOKEN})
+    assert response.status_code == 201
+    assert (response.json()["address"], response.json()["key_hint"]) == (None, "9c1e")
+    assert outside["asked"] == [("tmdb", None, TMDB_TOKEN)]
+    _no_secret(response)
