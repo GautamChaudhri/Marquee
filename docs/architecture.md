@@ -18,10 +18,11 @@ marquee/
   db/              the SQLAlchemy async engine, the declarative Base, the ORM models (movies,
                    artwork, jobs, poster_runs, run_candidates, deployments,
                    preference_events, exemplars, taste_profiles, residual_trainings,
-                   evaluations, evaluation_results), the Alembic migrations, and
+                   evaluations, evaluation_results, connections), the Alembic migrations, and
                    migrate.py, which applies them
   fs/              filesystem safety: confined roots, symlink rejection, download validation,
-                   and paths.py, the only place a path from Radarr becomes a local path
+                   paths.py, the only place a path from Radarr becomes a local path, and
+                   secrets.py, the key file and cipher for stored connection secrets
   integrations/    thin HTTP clients: arr/ (Radarr), tmdb/
   ml/              model wrappers (CLIP, aesthetic head, faces, people, DINOv2, zero-shot axes),
                    hardware and execution-provider selection, the taste store, calibration,
@@ -30,8 +31,9 @@ marquee/
                    normalisation, scoring, design stacking, run output, text profiles, and
                    single_run.py, which runs one subject and leaves a complete run folder
   library/         the movie library: a read-only scan of the movie folders (folders.py, used
-                   by the seed), the Radarr sync (sync.py), and the read queries over the
-                   library (queries.py)
+                   by the seed), the Radarr sync (sync.py), the read queries over the
+                   library (queries.py), and the connections to Radarr and TMDB: stored
+                   details, the one resolver, and testing a connection (connections.py)
   artwork/         what Marquee chooses and writes: the run record (runs.py), poster backups
                    (backup.py), the one path that writes poster.jpg into a movie folder,
                    for a deploy and for a restore (deploy.py), and the small copies of
@@ -100,12 +102,14 @@ repository root; `.env.example` lists every setting):
 
 - `Settings` (`marquee/config/app.py`): environment name, debug and log level, the data
   directory, PostgreSQL connection parts, the movie roots and how Radarr sees them
-  (`RADARR_MOVIE_ROOTS`), integration credentials, the API's key, host, and port, and the
+  (`RADARR_MOVIE_ROOTS`), the starting values of the Radarr and TMDB details (see
+  [Connections](#connections)), the API's key, host, and port, and the
   worker's knobs (`SYNC_INTERVAL_MINUTES`, `GPU_IDLE_SECONDS`, `GPU_CHILD_MAX_RSS_MB`,
   `DB_BACKUP_INTERVAL_HOURS`, `DB_BACKUP_KEEP`, `RETENTION_INTERVAL_HOURS`,
   `RETENTION_DAYS`). Secrets
   are pydantic `SecretStr` values and never print; `secret_values()` lists them so error text
-  can be scrubbed. It derives every runtime path and both database URLs: `database_url`
+  can be scrubbed, together with every connection secret the process has read from the
+  database or been sent (`remember_secret()`). It derives every runtime path and both database URLs: `database_url`
   (`postgresql+psycopg://`, used by SQLAlchemy's async engine and by Alembic) and
   `database_url_sync` (a plain libpq URL, for `psycopg.connect`). psycopg 3 is the only
   database driver. A database URL holds the password, so neither is ever logged or printed.
@@ -220,6 +224,43 @@ Translation is lexical: it matches whole path components (`/movies2` is not unde
 result outside its root, rather than collapse or guess. Nothing opens, stats, or lists a
 path from Radarr before it has been translated, and files are opened through
 `fs/boundary.py`, which refuses symbolic links.
+
+## Connections
+
+Radarr's address and API key and TMDB's read access token live in the database, in the
+`connections` table (migration `0009`), and the Settings page edits them
+(`marquee/library/connections.py`, routes in `marquee/api/routes/connections.py`).
+
+- **How a secret is kept.** The key or token is stored encrypted with Fernet
+  (`cryptography`), in `connections.secret`; the key that encrypts it is a file of its own,
+  `<data>/secrets/connections.key` (folder mode 700, file mode 600), made the first time it
+  is needed (written under a temporary name and hard-linked into place, so the API and the
+  worker starting together share one key). A database dump alone therefore holds no usable
+  secret; a dump restored without that file leaves each connection "Key unreadable: enter it
+  again", which a save with a new key fixes. Retention never lists `secrets/`. The last four
+  characters are kept beside the secret (`secret_hint`) so the page can show them without
+  decrypting.
+- **Write-only.** A request may carry a key; no answer ever does, in any field. The API's
+  answer to a body it cannot validate never repeats what was sent.
+- **The environment is a starting value.** `RADARR_URL`, `RADARR_API_KEY`, and
+  `TMDB_READ_ACCESS_TOKEN` are read once: the first resolve of a kind with no row (the
+  Settings page's list, a sync, a run, the doctor) copies them in under an advisory lock, and
+  after that the environment is not read for that kind. `RADARR_MOVIE_ROOTS` stays in the
+  environment: the host and a container see the library at different paths.
+- **One resolver.** Every reader goes through `resolve_radarr` or `resolve_tmdb_token`: the
+  sync, the doctor, and a poster run. A run's token is read by the worker for each job and
+  handed to the GPU child through the pipe only (never in a stored payload), and the engine
+  takes it as a parameter, so a token saved on the page reaches the next run without a
+  restart. Each secret read is remembered for scrubbing in that process.
+- **Testing a connection** makes read-only requests and gives `connected`, `unreachable`,
+  `key_refused`, or `error`: for Radarr its system status (5 s), then its root folders
+  (30 s; Radarr measures each one), each checked against the path mapping as readable, not
+  readable, or not mapped, by looking only; for TMDB one authenticated request. The address
+  is fetched by the server, so only `http` and `https` addresses without a user or password
+  are taken, and no redirect is followed. A save tests again on the server and refuses a
+  failure (409). The last check is kept on the row, written by a test of the stored row and
+  by every sync. The schema allows several rows of a kind; the code allows one
+  (`MAX_PER_KIND`).
 
 ## The Radarr sync
 
@@ -1002,6 +1043,11 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/taste/map` | yes | the taste map (see [The taste map](#the-taste-map)): `state` (`ready`, `none`, `too_few`, `no_profile`), `current`, the newest map job while it is queued or running or when it failed after the map shown, the method, when it was built, the profile, the rows tied to no exemplar, every point (exemplar, movie, title, year, genres, liked or disliked, source, image URL, 2D and 3D positions, group, four measured values, the eight nearest by exemplar id, where the movie's hand pick landed), the groups with names, and the evaluation the landings come from. It only reads. An `ETag` over the whole answer, 304 to a match, `Cache-Control: private, no-cache` |
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
+| `GET /api/connections` | yes | every stored connection, and an entry with `status: "not_set"` for a kind with none: name, address, `key_set`, `key_hint` (the last four characters), the last check's `status`, `detail`, `checked_at`, `app_version`, Radarr's `folders` (Radarr's paths with their state here), and `env_ignored` (the environment still holds lines no longer read; never their values). Imports a kind once from the environment; makes no outside request. Never a secret |
+| `POST /api/connections/test` | yes | `{kind, address, api_key, id}`: tests the typed values without saving; with no `api_key` and an `id`, the stored key with the typed address. 200 with the outcome either way; 422 for an address the server will not fetch |
+| `POST /api/connections` | yes | saves a new connection after the server's own test passes (201 with the entry); 409 with the outcome when the test fails, or past the one-per-kind limit |
+| `PUT /api/connections/{id}` | yes | saves new values after the server's own test passes; no `api_key` keeps the stored one; 409 with the outcome when the test fails |
+| `POST /api/connections/{id}/check` | yes | tests the stored connection as it is, records the outcome on it, and answers the entry |
 
 Every `/api` route requires the key in `API_KEY`, as `Authorization: Bearer <key>` or
 `X-Api-Key: <key>`, compared in constant time: missing or wrong is 401, and with no key
@@ -1119,7 +1165,7 @@ it sends one.
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details (method, profile, when built, rows left out, the evaluation the landings come from), the toolbar (2D or 3D, Colour by, Find a poster, Reset view), the map on a canvas beside a detail panel (the poster, what it is, where it landed, its group and measured values, its eight nearest posters, Open the movie), and the legend under the map; at 900 px and below the panel goes under the legend. The view and the colour setting are kept in the browser (`marquee:taste-map`, checked when read) | Build the map (when there is none), Try again (after a failed build), Rebuild map in Details (drawn again from scratch, behind a confirmation); a running build is followed and the map loads when it ends |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events and error | Cancel and Retry where the API allows |
-| `/system` | plain tables of `GET /api/system` and `GET /api/worker` (blind runs on their own line); in production the paths are labelled as the containers' and the settings that hold the host's folders are named; a schema behind the code, a missing model file or manifest, and a worker that is not running are listed first as problems, in words; at the foot, Credits: TMDB's logo and the notice its terms ask for | nothing: it changes no setting |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, or `?tab=system`; anything else opens Connections). **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its job, linked), API key ("Set, ends in 4f2a"), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status, Read access token, Checked. A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables (without the last sync and the movie counts, which Radarr's card shows), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged" when one is stored), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
 the shell loads and after each answer), Taste, Activity, and System; on a narrow screen it
@@ -1241,6 +1287,8 @@ data/
               30 days after the run's newest answer). An answer deletes the movie's older
               runs, so an answered movie keeps one run folder. The engine's stage folders (ranked/,
               gated/, ...) exist only while a run runs
+  secrets/    connections.key: the key that encrypts the stored connection secrets (mode 700
+              and 600; never listed by retention)
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
               database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
               manual-... from `marquee db backup`, pre-restore-<UTC time>.dump from a restore)

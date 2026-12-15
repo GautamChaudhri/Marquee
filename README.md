@@ -94,7 +94,10 @@ cp .env.example .env
 #      Radarr root folders, such as 1080p/ and 4K/)
 #    - RADARR_MOVIE_ROOTS: that same folder as Radarr sees it, if Radarr sees it at another
 #      path (Radarr in a container, or on another machine)
-#    - TMDB_READ_ACCESS_TOKEN, RADARR_URL, RADARR_API_KEY
+#    - TMDB_READ_ACCESS_TOKEN, RADARR_URL, RADARR_API_KEY: starting values only. Marquee
+#      copies them into its database once, encrypted, and from then on they are edited on
+#      the Settings page (Connections) and these lines are no longer read. They may also be
+#      left empty and entered on the Settings page after the first start.
 #    - MARQUEE_WEB_ORIGIN: the address you will type in the browser, for example
 #      http://marquee.example.lan:3000 (MARQUEE_WEB_PORT changes the port)
 #    The data folder is ./data unless MARQUEE_DATA_HOST_PATH says otherwise; if you move it,
