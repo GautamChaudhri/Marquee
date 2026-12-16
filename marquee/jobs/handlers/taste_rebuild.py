@@ -36,6 +36,7 @@ from marquee.db.models.taste import PROFILE_SOURCE_REBUILD
 from marquee.jobs import queue
 from marquee.jobs.handlers.taste_map import add_map
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.library import engine_settings
 from marquee.taste import exemplars, rebuild, residuals
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,8 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
                 plan = await rebuild.plan_build(session)
             except rebuild.RebuildRefusedError as exc:
                 raise PermanentJobError(str(exc)) from exc
+            # The trainer measures exemplars with the text reader: its rules as saved now.
+            engine_values = await engine_settings.payload(session)
             await session.commit()
         sha256: str | None = None
         if marker is not None and marker[0] == plan.revision:
@@ -193,6 +196,7 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
                         "build": build_dir.name,
                         "positive_weights": positive_weights,
                         "negative_weights": negative_weights,
+                        "engine": engine_values,
                     },
                 )
             except JobCancelledError:

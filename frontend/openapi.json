@@ -3299,6 +3299,134 @@
           }
         ]
       }
+    },
+    "/api/settings/engine": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Engine Settings",
+        "description": "The engine values in effect and the code's defaults, whether the newest succeeded\nblind evaluation ran with them, its headline, and the learned correction's progress.",
+        "operationId": "get_engine_settings_api_settings_engine_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSettingsInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Engine Settings",
+        "description": "Save any subset of the engine values, all or nothing. It applies to runs started\nafter the save; nothing is started. 422 names the value refused.",
+        "operationId": "put_engine_settings_api_settings_engine_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineSettingsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/settings/engine/estimate": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Post Engine Estimate",
+        "description": "The newest succeeded blind evaluation scored again with these ranking weights, and\nwith the code's defaults. Writes nothing. 409 when no evaluation can be used.",
+        "operationId": "post_engine_estimate_api_settings_engine_estimate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngineEstimateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineEstimate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4671,6 +4799,659 @@
           "items"
         ],
         "title": "DeploymentList"
+      },
+      "EngineEstimate": {
+        "properties": {
+          "evaluation_id": {
+            "type": "integer",
+            "title": "Evaluation Id"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/EngineFigures",
+            "description": "With the weights asked about"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/EngineFigures",
+            "description": "With the code's default weights"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "Ranked hand picks whose run is no longer kept: counted as misses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evaluation_id",
+          "weights",
+          "defaults",
+          "missing"
+        ],
+        "title": "EngineEstimate",
+        "description": "The newest blind evaluation's runs scored again: no GPU, nothing written."
+      },
+      "EngineEstimateRequest": {
+        "properties": {
+          "weights": {
+            "$ref": "#/components/schemas/EngineWeightsInput"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "weights"
+        ],
+        "title": "EngineEstimateRequest"
+      },
+      "EngineEvaluation": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "figures": {
+            "$ref": "#/components/schemas/EngineFigures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "figures"
+        ],
+        "title": "EngineEvaluation"
+      },
+      "EngineFigures": {
+        "properties": {
+          "top_pick": {
+            "type": "integer",
+            "title": "Top Pick",
+            "description": "The top pick is the owner's design"
+          },
+          "first_three": {
+            "type": "integer",
+            "title": "First Three",
+            "description": "The owner's design is among the first 3 designs"
+          },
+          "first_five": {
+            "type": "integer",
+            "title": "First Five",
+            "description": "The owner's design is among the first 5 designs"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Hand picks evaluated"
+          }
+        },
+        "type": "object",
+        "required": [
+          "top_pick",
+          "first_three",
+          "first_five",
+          "total"
+        ],
+        "title": "EngineFigures",
+        "description": "The blind evaluation's headline, over the hand picks evaluated."
+      },
+      "EngineSettingsInfo": {
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/EngineValues"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/EngineValues",
+            "description": "The code's defaults: what Reset puts back"
+          },
+          "text_modes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "title_only",
+                "textless",
+                "custom"
+              ]
+            },
+            "type": "array",
+            "title": "Text Modes",
+            "description": "The text modes offered"
+          },
+          "measured": {
+            "type": "boolean",
+            "title": "Measured",
+            "description": "The newest succeeded blind evaluation ran with the values in effect"
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineEvaluation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest succeeded blind evaluation and its headline"
+          },
+          "learned_correction": {
+            "$ref": "#/components/schemas/LearnedCorrectionProgress"
+          }
+        },
+        "type": "object",
+        "required": [
+          "values",
+          "defaults",
+          "text_modes",
+          "measured",
+          "evaluation",
+          "learned_correction"
+        ],
+        "title": "EngineSettingsInfo"
+      },
+      "EngineSettingsUpdate": {
+        "properties": {
+          "text_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "title_only",
+                  "textless",
+                  "custom"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Mode"
+          },
+          "text_allowed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "tagline",
+                    "studio",
+                    "director",
+                    "rating",
+                    "billing"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Allowed"
+          },
+          "learned_correction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "off"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learned Correction"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineWeightsInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "min_width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2000.0,
+                "minimum": 500.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Width"
+          },
+          "min_aesthetic": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "ge": 0,
+                "le": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Aesthetic"
+          },
+          "min_aesthetic_rescued": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "ge": 0,
+                "le": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Aesthetic Rescued"
+          },
+          "group_similarity": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "ge": 0.8,
+                "le": 0.95
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Similarity"
+          },
+          "small_copy_retry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Small Copy Retry"
+          },
+          "second_read_rule": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Read Rule"
+          },
+          "title_piece_rule": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Piece Rule"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EngineSettingsUpdate",
+        "description": "Any subset of the engine values. All or nothing: one bad value refuses the save, and\nso does a result whose minimum with a strong taste match is above the plain minimum."
+      },
+      "EngineValues": {
+        "properties": {
+          "text_mode": {
+            "type": "string",
+            "enum": [
+              "title_only",
+              "textless",
+              "custom"
+            ],
+            "title": "Text Mode",
+            "description": "Text a poster may carry"
+          },
+          "text_allowed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "tagline",
+                "studio",
+                "director",
+                "rating",
+                "billing"
+              ]
+            },
+            "type": "array",
+            "title": "Text Allowed",
+            "description": "Allowed besides the title (custom)"
+          },
+          "learned_correction": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "off"
+            ],
+            "title": "Learned Correction",
+            "description": "auto: SCORER auto; off: weighted"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/EngineWeights"
+          },
+          "min_width": {
+            "type": "integer",
+            "title": "Min Width",
+            "description": "GATE_MIN_WIDTH, in pixels"
+          },
+          "min_aesthetic": {
+            "type": "number",
+            "title": "Min Aesthetic",
+            "description": "GATE_MIN_AESTHETIC"
+          },
+          "min_aesthetic_rescued": {
+            "type": "number",
+            "title": "Min Aesthetic Rescued",
+            "description": "GATE_MIN_AESTHETIC_RESCUED"
+          },
+          "group_similarity": {
+            "type": "number",
+            "title": "Group Similarity",
+            "description": "STACK_SIM_THRESHOLD"
+          },
+          "small_copy_retry": {
+            "type": "boolean",
+            "title": "Small Copy Retry",
+            "description": "OCR_SMALL_COPY_RETRY"
+          },
+          "second_read_rule": {
+            "type": "boolean",
+            "title": "Second Read Rule",
+            "description": "OCR_SECOND_READ_RULE"
+          },
+          "title_piece_rule": {
+            "type": "boolean",
+            "title": "Title Piece Rule",
+            "description": "OCR_TITLE_PIECE_RULE"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text_mode",
+          "text_allowed",
+          "learned_correction",
+          "weights",
+          "min_width",
+          "min_aesthetic",
+          "min_aesthetic_rescued",
+          "group_similarity",
+          "small_copy_retry",
+          "second_read_rule",
+          "title_piece_rule"
+        ],
+        "title": "EngineValues",
+        "description": "The engine values: in effect (saved, else the environment's or the code's default),\nor the code's defaults."
+      },
+      "EngineWeights": {
+        "properties": {
+          "knn_sim": {
+            "type": "number",
+            "title": "Knn Sim",
+            "description": "Taste match"
+          },
+          "taste_typicality": {
+            "type": "number",
+            "title": "Taste Typicality",
+            "description": "Typicality"
+          },
+          "dino_knn": {
+            "type": "number",
+            "title": "Dino Knn",
+            "description": "Style match"
+          },
+          "aesthetic": {
+            "type": "number",
+            "title": "Aesthetic",
+            "description": "Aesthetic"
+          },
+          "quality_artifacts": {
+            "type": "number",
+            "title": "Quality Artifacts",
+            "description": "File quality"
+          },
+          "sharpness": {
+            "type": "number",
+            "title": "Sharpness",
+            "description": "Sharpness"
+          },
+          "title_colorfulness": {
+            "type": "number",
+            "title": "Title Colorfulness",
+            "description": "Title colour"
+          },
+          "face_area": {
+            "type": "number",
+            "title": "Face Area",
+            "description": "Faces"
+          },
+          "text_residual": {
+            "type": "number",
+            "title": "Text Residual",
+            "description": "Minimal extra text"
+          },
+          "official_family": {
+            "type": "number",
+            "title": "Official Family",
+            "description": "Official artwork"
+          },
+          "provenance": {
+            "type": "number",
+            "title": "Provenance",
+            "description": "TMDB rating"
+          }
+        },
+        "type": "object",
+        "required": [
+          "knn_sim",
+          "taste_typicality",
+          "dino_knn",
+          "aesthetic",
+          "quality_artifacts",
+          "sharpness",
+          "title_colorfulness",
+          "face_area",
+          "text_residual",
+          "official_family",
+          "provenance"
+        ],
+        "title": "EngineWeights",
+        "description": "The eleven ranking weights, by the feature names the Review page uses."
+      },
+      "EngineWeightsInput": {
+        "properties": {
+          "knn_sim": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Knn Sim",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "taste_typicality": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Taste Typicality",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "dino_knn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Dino Knn",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "aesthetic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Aesthetic",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "quality_artifacts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Quality Artifacts",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "sharpness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Sharpness",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "title_colorfulness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Title Colorfulness",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "face_area": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Face Area",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "text_residual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Text Residual",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "official_family": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Official Family",
+            "ge": 0.0,
+            "le": 0.4
+          },
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Provenance",
+            "ge": 0.0,
+            "le": 0.4
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "knn_sim",
+          "taste_typicality",
+          "dino_knn",
+          "aesthetic",
+          "quality_artifacts",
+          "sharpness",
+          "title_colorfulness",
+          "face_area",
+          "text_residual",
+          "official_family",
+          "provenance"
+        ],
+        "title": "EngineWeightsInput",
+        "description": "All eleven ranking weights, each from 0 to 0.4; at least one above 0."
       },
       "EvaluationHeadline": {
         "properties": {
@@ -6723,6 +7504,31 @@
           "finished_at"
         ],
         "title": "LastSync"
+      },
+      "LearnedCorrectionProgress": {
+        "properties": {
+          "answered": {
+            "type": "integer",
+            "title": "Answered",
+            "description": "Movies answered on the Review page that it learns from"
+          },
+          "needed": {
+            "type": "integer",
+            "title": "Needed",
+            "description": "Movies it needs before it can be trained"
+          },
+          "in_use": {
+            "type": "boolean",
+            "title": "In Use"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answered",
+          "needed",
+          "in_use"
+        ],
+        "title": "LearnedCorrectionProgress"
       },
       "LibraryInfo": {
         "properties": {

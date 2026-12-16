@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings, settings
 from marquee.db.models import Movie, PreferenceEvent, ResidualTraining, TasteProfile
+from marquee.library import engine_settings
 from marquee.ml import residual as engine
 from marquee.ml.residual import ResidualArtifact, ResidualEvaluation, baseline_signature
 from marquee.pipeline.scorer import ResidualRuntimeContext, select_scorer
@@ -168,13 +169,25 @@ async def test_an_activation_keeps_the_artifact_and_runs_use_it(
     )
     monkeypatch.setattr(pipeline_settings, "SCORER", "weighted")
     assert select_scorer(artifact_path=path, context=context).name == "weighted"
+    # The state reads the learned correction as saved on the Settings page.
+    await engine_settings.save(db_session, {"engine_learned_correction": "off"})
     state = await residuals.state(db_session)
     assert state["in_use"] is False and "SCORER is weighted" in state["why"]
-    monkeypatch.setattr(pipeline_settings, "SCORER", "auto")
+    assert state["scorer"] == "weighted"
+    await engine_settings.save(db_session, {"engine_learned_correction": "auto"})
     state = await residuals.state(db_session)
     assert state["in_use"] is True and state["active"]["id"] == row.id
     assert set(state["active"]["weights"]) == {"aesthetic", "knn_sim"}
     assert state["active"]["weights"]["aesthetic"] > 0
+
+    # Other ranking weights leave it dormant until a rebuild trains it again, and say so.
+    changed = {**engine_settings.defaults()["engine_weights"], "knn_sim": 0.35}
+    await engine_settings.save(db_session, {"engine_weights": changed})
+    state = await residuals.state(db_session)
+    assert state["in_use"] is False and "ranking weights changed" in state["why"]
+    retrained = (await residuals.train(db_session)).row
+    weights = (await engine_settings.pipeline(db_session)).scorer_weights
+    assert residuals._load(retrained).baseline_signature == baseline_signature(weights)
 
 
 async def test_a_new_profile_makes_the_artifact_dormant_until_trained_again(
@@ -357,13 +370,16 @@ def test_the_residuals_state_is_said_once_in_plain_words() -> None:
             (True, "the last training changed nothing (it was not better than the one in use)"),
         ),
         (("auto", active, active, False), (False, "it was trained for another taste profile")),
-        (("weighted", active, active, True), (False, "SCORER is weighted, which turns it off")),
+        (
+            ("weighted", active, active, True),
+            (False, "the learned correction is off (SCORER is weighted)"),
+        ),
         (
             ("weighted", None, training(2, "no_change", "no_held_out_improvement"), False),
             (
                 False,
-                "SCORER is weighted, which turns it off; the last training changed nothing (it "
-                "did not beat the baseline on movies held back for checking)",
+                "the learned correction is off (SCORER is weighted); the last training changed "
+                "nothing (it did not beat the baseline on movies held back for checking)",
             ),
         ),
     ]

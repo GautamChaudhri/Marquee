@@ -48,10 +48,10 @@ SECTIONS: tuple[Section, ...] = (
     Section(
         "other_text",
         "Excess text",
-        "Text besides the title was read: credits, names, taglines, marks.",
+        "Text the run does not accept was read: credits, names, taglines, marks.",
     ),
     Section("format_badge", "Format badge", "It carries a format mark such as 4K or IMAX."),
-    Section("title_excluded", "Title present", "This movie's text profile wants no title."),
+    Section("title_excluded", "Title present", "The run accepts only posters with no text."),
     Section(
         "quality_floor",
         "Below the quality floor",

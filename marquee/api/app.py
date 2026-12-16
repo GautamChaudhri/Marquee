@@ -29,6 +29,7 @@ from marquee.api.routes import (
     app_settings,
     connections,
     deployments,
+    engine_settings,
     health,
     jobs,
     library,
@@ -114,6 +115,7 @@ def create_app(
     api.include_router(system.router)
     api.include_router(connections.router)
     api.include_router(app_settings.router)
+    api.include_router(engine_settings.router)
     app.include_router(api)
     return app
 

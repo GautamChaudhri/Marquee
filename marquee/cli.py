@@ -1275,6 +1275,20 @@ def _artwork(args: argparse.Namespace) -> int:
         return _fail(name, f"{_database_target()}: {_error_line(exc)}")
 
 
+def _apply_engine_values() -> None:
+    """Run the engine in this process with the engine values saved on the Settings page
+    (the text reader's rules decide how an exemplar is measured), as the GPU child does."""
+    from marquee.config.pipeline import apply_engine_values
+
+    apply_engine_values(asyncio.run(_engine_payload())["fields"])
+
+
+async def _engine_payload() -> dict[str, Any]:
+    from marquee.library import engine_settings
+
+    return await engine_settings.payload_with_own_engine()
+
+
 def _rescan_refusal() -> str | None:
     """Why ``taste seed --rescan`` must not run, or ``None``.
 
@@ -1949,6 +1963,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (refusal := _exemplar_refusal()) is not None:
             print(f"marquee taste seed: {refusal}", file=sys.stderr)
             return 1
+        if not args.dry_run:
+            _apply_engine_values()
         try:
             return seed.run_seed(mode=mode, dry_run=args.dry_run)
         except (seed.SeedError, LibraryRootError) as exc:

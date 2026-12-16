@@ -62,6 +62,24 @@ def _forget_remembered_secrets() -> Iterator[None]:
     app._remembered.clear()
 
 
+@pytest.fixture(autouse=True)
+def _restore_engine_values() -> Iterator[None]:
+    """A test that runs a GPU child function sets engine values in this process (on the
+    settings object and in the environment, as the child does); put both back after it."""
+    from marquee.config.pipeline import ENGINE_FIELDS, engine_values, pipeline_settings
+
+    before_env = {name: os.environ.get(name) for name in ENGINE_FIELDS}
+    before = engine_values(pipeline_settings)
+    yield
+    for name, value in before.items():
+        setattr(pipeline_settings, name, value)
+    for name, value in before_env.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     from marquee.config import settings
 

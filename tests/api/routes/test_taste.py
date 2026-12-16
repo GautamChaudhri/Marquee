@@ -1057,3 +1057,43 @@ async def test_the_menus_count_leaves_out_a_movie_being_run_again(
     assert being_run == 1
     assert status_count == len(listed) == len(marked) == 1
     assert set(listed) == set(marked) == {"Beta"}
+
+
+async def test_an_evaluation_records_its_engine_values_and_its_runs_keep_them(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    from marquee.db.models import Evaluation
+    from marquee.jobs.handlers import poster_run
+    from marquee.library import engine_settings
+
+    await _evaluable(db_session, 1)
+    await engine_settings.save(db_session, {"engine_min_width": 1000})
+    queued = await client.post("/api/taste/evaluations", headers=headers)
+    assert queued.status_code == 202
+    evaluation_id = queued.json()["evaluation"]["id"]
+    row = await db_session.get(Evaluation, evaluation_id)
+    recorded = row.engine
+    await db_session.commit()
+    assert recorded["fields"]["GATE_MIN_WIDTH"] == 1000
+
+    # A save while it runs changes what a run of the product loop gets, not its runs.
+    await engine_settings.save(
+        db_session, {"engine_min_width": 2000, "engine_text_mode": "textless"}
+    )
+    masked = await poster_run.engine_of(db_session, {"evaluation_id": evaluation_id, "movie_id": 1})
+    product = await poster_run.engine_of(db_session, {"movie_id": 1})
+    await db_session.commit()
+    assert masked == recorded
+    assert product["fields"]["GATE_MIN_WIDTH"] == 2000
+    assert product["text"]["mode"] == "textless"
+
+
+async def test_learned_correction_off_queues_a_weighted_evaluation(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    from marquee.library import engine_settings
+
+    await _evaluable(db_session, 1)
+    await engine_settings.save(db_session, {"engine_learned_correction": "off"})
+    queued = await client.post("/api/taste/evaluations", headers=headers)
+    assert queued.json()["evaluation"]["scorer"] == "weighted"

@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.config import pipeline_settings, settings
 from marquee.db.models import ResidualTraining, TasteProfile
 from marquee.db.models.residual import OUTCOME_ACTIVATE, OUTCOME_FAILED
+from marquee.library import engine_settings
 from marquee.taste import feedback, rebuild
 
 logger = logging.getLogger(__name__)
@@ -299,6 +300,9 @@ async def train(session: AsyncSession, *, job_id: int | None = None) -> Training
         await session.rollback()
         raise ResidualError("there is no active taste profile to train for")
 
+    # Bound to the ranking weights runs use now (saved on the Settings page, else the
+    # starting ones), so a run with them finds the artifact compatible.
+    weights = (await engine_settings.pipeline(session)).scorer_weights
     events = await feedback.residual_events(session)
     evidence = freeze_residual_evidence(events)
     pairs = build_residual_pairs(events)
@@ -320,7 +324,7 @@ async def train(session: AsyncSession, *, job_id: int | None = None) -> Training
             train_residual,
             pairs,
             namespace=NAMESPACE,
-            baseline=baseline_signature(pipeline_settings.scorer_weights),
+            baseline=baseline_signature(weights),
             profile_checksum=profile.sha256,
             evidence_revision=evidence.digest,
             profile_generation=profile.id,
@@ -409,6 +413,7 @@ def _why(
     last: ResidualTraining | None,
     *,
     bound: bool,
+    same_weights: bool = True,
 ) -> tuple[bool, str]:
     """Whether runs use the residual, and why, in one plain sentence. The last training's
     outcome is part of it only when that training is not the active artifact's own, so the
@@ -419,12 +424,15 @@ def _why(
         else None
     )
     if scorer == "weighted":
-        why = "SCORER is weighted, which turns it off"
+        why = "the learned correction is off (SCORER is weighted)"
         return False, f"{why}; {news}" if news else why
     if current is None:
         return False, news or "it has not been trained yet; a rebuild trains it"
     if not bound:
         why = "it was trained for another taste profile"
+        return False, f"{why}; {news}" if news else why
+    if not same_weights:
+        why = "the ranking weights changed since it was trained; the next rebuild trains it again"
         return False, f"{why}; {news}" if news else why
     return True, news or "it was trained for the active taste profile"
 
@@ -432,8 +440,9 @@ def _why(
 async def state(session: AsyncSession) -> dict[str, Any]:
     """The residual's state: the scorer setting, the active artifact, the last training,
     whether runs use it and why, and what is still missing."""
-    from marquee.ml.residual import build_residual_pairs
+    from marquee.ml.residual import baseline_signature, build_residual_pairs
 
+    effective = await engine_settings.pipeline(session)
     profile = await rebuild.active_profile(session)
     current = await active(session)
     last = await latest(session)
@@ -441,9 +450,15 @@ async def state(session: AsyncSession) -> dict[str, Any]:
     subjects = len({pair.subject for pair in pairs})
     min_subjects = pipeline_settings.RESIDUAL_MIN_SUBJECTS
     min_pairs = pipeline_settings.RESIDUAL_MIN_PAIRS
-    scorer = pipeline_settings.SCORER
+    scorer = effective.SCORER
     bound = current is not None and profile is not None and current.profile_id == profile.id
-    in_use, why = _why(scorer, current, last, bound=bound)
+    loaded = await asyncio.to_thread(_load, current) if current is not None else None
+    # An artifact is bound to the weights it was trained on: runs leave it dormant once
+    # the weights change, until a rebuild trains it again.
+    same_weights = loaded is None or loaded.baseline_signature == baseline_signature(
+        effective.scorer_weights
+    )
+    in_use, why = _why(scorer, current, last, bound=bound, same_weights=same_weights)
     artifact = None
     if current is not None:
         evaluation = (current.report or {}).get("evaluation") or {}

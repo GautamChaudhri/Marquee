@@ -7,6 +7,8 @@ only its newest masked run): the run link is set to null.
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -19,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from marquee.db.base import Base, TimestampMixin
@@ -66,6 +69,9 @@ class Evaluation(TimestampMixin, Base):
     scorer: Mapped[str] = mapped_column(Text, nullable=False)
     movies: Mapped[int] = mapped_column(Integer, nullable=False)
     queued: Mapped[int] = mapped_column(Integer, nullable=False)
+    engine: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """The engine values its masked runs used (``marquee.library.engine_settings``); null
+    for the evaluations before the column, which ran with the code's defaults."""
 
     def __repr__(self) -> str:
         return f"<Evaluation id={self.id} job_id={self.job_id} queued={self.queued}>"

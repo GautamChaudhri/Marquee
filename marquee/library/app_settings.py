@@ -31,7 +31,7 @@ from marquee.db.models import AppSetting, JobSchedule
 logger = logging.getLogger(__name__)
 
 # pg_advisory_xact_lock key for a save, so two saves never read the same "before".
-_SAVE_LOCK = 0x4D51_1000
+SAVE_LOCK = 0x4D51_1000
 
 DEPLOY_POLICIES = ("off", "missing", "all")
 
@@ -194,7 +194,7 @@ async def save(session: AsyncSession, changes: Mapping[str, Any]) -> dict[str, A
     checked = {key: validate(key, value) for key, value in changes.items()}
     if not checked:
         return await read_all(session)
-    await session.execute(select(func.pg_advisory_xact_lock(_SAVE_LOCK)))
+    await session.execute(select(func.pg_advisory_xact_lock(SAVE_LOCK)))
     before = await read_all(session)
     for key, value in checked.items():
         await session.execute(

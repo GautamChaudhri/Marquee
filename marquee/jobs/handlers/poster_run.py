@@ -35,7 +35,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.artwork import large, runs
 from marquee.cancellation import JobCancelledError
-from marquee.config import pipeline_settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Evaluation, Job, Movie, PosterRun, ResidualTraining
 from marquee.db.models.job import ACTIVE_STATES
@@ -45,7 +44,7 @@ from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import connections
+from marquee.library import connections, engine_settings
 from marquee.taste import evaluation, exemplars, rebuild
 
 logger = logging.getLogger(__name__)
@@ -224,6 +223,18 @@ async def _recorded(session: AsyncSession, run: PosterRun, movie: Movie) -> dict
     }
 
 
+async def engine_of(session: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """The engine values for this run: a blind evaluation's masked run uses the ones the
+    evaluation recorded when it was queued, so a save while it runs cannot mix two
+    configurations; any other run uses the ones saved now."""
+    evaluation_id = evaluation_id_of(payload)
+    if evaluation_id is not None:
+        row = await session.get(Evaluation, evaluation_id)
+        if row is not None and row.engine is not None:
+            return row.engine
+    return await engine_settings.payload(session)
+
+
 async def _tmdb_token(session: AsyncSession) -> str:
     """TMDB's token as stored now; a run without one cannot fetch a single candidate."""
     try:
@@ -266,6 +277,9 @@ async def _run(
         # Read for each run, so a token saved on the Settings page reaches the next run; it
         # goes to the child through the pipe only, never into a stored payload or a log.
         payload["tmdb_token"] = token
+        # The engine values for this run, read for each run so a save on the Settings page
+        # reaches the next one; the child sets them for this job alone.
+        payload["engine"] = await engine_of(session, ctx.payload)
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,
@@ -474,12 +488,14 @@ async def enqueue_evaluation(
     if not found:
         raise EvaluationRefusedError("no movie can be evaluated")
     _, residual = await identities(session)
+    engine = await engine_settings.payload(session)
     scorer = (
         "residual"
-        if residual is not None and pipeline_settings.SCORER != "weighted"
+        if residual is not None and engine_settings.pipeline_of(engine).SCORER != "weighted"
         else "weighted"
     )
     row = Evaluation(
+        engine=engine,
         profile_id=profile.id,
         profile_sha256=profile.sha256,
         residual_id=residual["id"] if residual else None,

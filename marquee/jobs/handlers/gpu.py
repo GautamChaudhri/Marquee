@@ -121,6 +121,65 @@ def _identity(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
     return value
 
 
+def apply_engine(payload: dict[str, Any]) -> Any:
+    """Set this child's engine values for the job, from the payload's ``engine``; return
+    the run's text profile (``None``: the one the engine resolves itself, as before).
+
+    The worker states the full set for every job (``{"fields": {...}, "text": {...}}``,
+    :mod:`marquee.library.engine_settings`); a field it leaves out takes this process's
+    starting value, so nothing one job set reaches the next. The values go onto the
+    engine's settings object and into the environment the text reader's worker processes
+    are spawned with (:func:`marquee.config.pipeline.apply_engine_values`).
+    """
+    from marquee.config.pipeline import apply_engine_values
+
+    engine = payload.get("engine") or {}
+    if not isinstance(engine, dict):
+        raise PermanentJobError("the payload's engine values are malformed")
+    fields = engine.get("fields") or {}
+    text = engine.get("text") or {}
+    if not isinstance(fields, dict) or not isinstance(text, dict):
+        raise PermanentJobError("the payload's engine values are malformed")
+    try:
+        apply_engine_values(fields)
+    except ValueError as exc:
+        raise PermanentJobError(f"the payload's engine values are refused: {exc}") from exc
+    return text_profile(text.get("mode"), text.get("allowed") or [])
+
+
+def text_profile(mode: Any, allowed: Any) -> Any:
+    """The run's text profile for a text mode: the built-in ``title_only`` or ``textless``,
+    or ``custom``: the title allowed and required, and the chosen categories allowed. No
+    mode is ``None``, which leaves the engine's own choice."""
+    from marquee.library.engine_settings import TEXT_CATEGORIES, TEXT_MODES
+    from marquee.pipeline.text_profiles import (
+        TextProfile,
+        TextProfileSettings,
+        get_active_profile,
+    )
+
+    if mode is None:
+        return None
+    if mode not in TEXT_MODES:
+        raise PermanentJobError(f"the payload's text mode {mode!r} is unknown")
+    if not isinstance(allowed, list) or any(c not in TEXT_CATEGORIES for c in allowed):
+        raise PermanentJobError("the payload's allowed text categories are malformed")
+    if mode != "custom":
+        return get_active_profile("movie", mode)
+    labels = ", ".join(["title", *allowed])
+    return TextProfile(
+        id="custom",
+        # The run's archive keeps the name, so the Review page says what this run allowed.
+        name=f"Custom ({labels})",
+        settings=TextProfileSettings(
+            mode="custom",
+            allow_title=True,
+            require_title=True,
+            **{f"allow_{category}": True for category in allowed},
+        ),
+    )
+
+
 def _mask(payload: dict[str, Any]) -> tuple[list[str], list[str]] | None:
     value = payload.get("mask")
     if value is None:
@@ -139,7 +198,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     """Run one movie through the real pipeline in the run folder the worker named.
 
     The payload carries everything the engine needs (the folder's name, the movie's id,
-    title, and TMDB id, and the three text-gate fields from the movies table), the active
+    title, and TMDB id, the three text-gate fields from the movies table, and the engine
+    values for this run: :func:`apply_engine`), the active
     profile's and residual artifact's identity as the worker read them, and for a masked run
     the exemplars to leave out. The result is small; the archive the pipeline writes into
     the folder is the full record.
@@ -159,6 +219,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     from marquee.pipeline.text_profiles import OcrGateContext
 
     folder = _run_folder(payload)
+    run_profile = apply_engine(payload)
     movie_id = _required_int(payload, "movie_id")
     tmdb_id = _required_int(payload, "tmdb_id")
     title = payload.get("title")
@@ -185,6 +246,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
             tagline=payload.get("tagline"),
         )
     )
+    if run_profile is not None:
+        gate.profile = run_profile
     stages: list[dict[str, Any]] = []
 
     def on_event(event: Any) -> None:
@@ -292,6 +355,9 @@ def taste_rebuild(payload: dict[str, Any], cancel: Any, progress: ProgressFn) ->
     negative_weights = payload.get("negative_weights")
     if not isinstance(positive_weights, dict) or not isinstance(negative_weights, dict):
         raise PermanentJobError("the payload needs both weight maps")
+    # The trainer measures each exemplar with the text reader, so it reads with the rules
+    # the worker stated for this job.
+    apply_engine(payload)
     build = settings.taste_build_dir / name
     negatives = build / NEGATIVE
     has_negatives = negatives.is_dir() and any(negatives.iterdir())

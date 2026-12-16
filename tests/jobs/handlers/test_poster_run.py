@@ -20,6 +20,7 @@ from marquee.db.engine import create_session_factory
 from marquee.db.models import Job, Movie, PosterRun, RunCandidate
 from marquee.jobs.handlers import poster_run as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
+from marquee.library import engine_settings
 
 pytestmark = pytest.mark.db
 
@@ -202,6 +203,8 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
         # No profile is registered in this test, so there is nothing to name, and no residual.
         "profile": None,
         "residual": None,
+        # Nothing saved on the Settings page: the starting values, and no text mode.
+        "engine": engine_settings.payload_of({}),
     }
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)

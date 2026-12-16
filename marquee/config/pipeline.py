@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -505,6 +507,8 @@ class PipelineSettings(BaseSettings):
             "gates": {
                 "min_width": self.GATE_MIN_WIDTH,
                 "min_aesthetic": self.GATE_MIN_AESTHETIC,
+                "aesthetic_rescue_knn": self.GATE_AESTHETIC_RESCUE_KNN,
+                "min_aesthetic_rescued": self.GATE_MIN_AESTHETIC_RESCUED,
                 "min_knn_sim": self.GATE_MIN_KNN_SIM,
                 "fan_junk_enabled": self.GATE_FAN_JUNK_ENABLED,
                 "fan_junk_max_aesthetic": self.GATE_FAN_JUNK_MAX_AESTHETIC,
@@ -566,3 +570,84 @@ class PipelineSettings(BaseSettings):
 
 
 pipeline_settings = PipelineSettings()
+
+# ── Engine values the Settings page edits ──────────────────────────────────
+
+ENGINE_WEIGHT_FIELDS: tuple[str, ...] = (
+    "WEIGHT_KNN_SIM",
+    "WEIGHT_AESTHETIC",
+    "WEIGHT_TITLE_COLORFULNESS",
+    "WEIGHT_FACE_AREA",
+    "WEIGHT_TEXT_RESIDUAL",
+    "WEIGHT_PROVENANCE",
+    "WEIGHT_SHARPNESS",
+    "WEIGHT_DINO_KNN",
+    "WEIGHT_TASTE_TYPICALITY",
+    "WEIGHT_QUALITY_ARTIFACTS",
+    "WEIGHT_OFFICIAL_FAMILY",
+)
+"""The eleven ranking weights the page edits. ``WEIGHT_RESOLUTION`` and
+``WEIGHT_LANG_MATCH`` stay at their values and are not among them."""
+
+ENGINE_FIELDS: tuple[str, ...] = (
+    "SCORER",
+    *ENGINE_WEIGHT_FIELDS,
+    "GATE_MIN_WIDTH",
+    "GATE_MIN_AESTHETIC",
+    "GATE_MIN_AESTHETIC_RESCUED",
+    "STACK_SIM_THRESHOLD",
+    "OCR_SMALL_COPY_RETRY",
+    "OCR_SECOND_READ_RULE",
+    "OCR_TITLE_PIECE_RULE",
+)
+"""The ``PipelineSettings`` fields a job may set for its own run (see
+:func:`apply_engine_values`)."""
+
+starting_pipeline_settings = pipeline_settings.model_copy(deep=True)
+"""This process's values as it started (the environment's, else the code's defaults),
+copied at import. A job's values are laid over these, never over values an earlier job set."""
+
+
+def engine_values(source: PipelineSettings) -> dict[str, object]:
+    """The :data:`ENGINE_FIELDS` of ``source``, by field name."""
+    return {name: getattr(source, name) for name in ENGINE_FIELDS}
+
+
+def pipeline_with(values: Mapping[str, object]) -> PipelineSettings:
+    """A checked copy of the starting settings with ``values`` laid over them.
+
+    ``values`` maps :data:`ENGINE_FIELDS` to values; a field left out keeps its starting
+    value. Raises ``ValueError`` for another field, and pydantic's ``ValidationError`` (a
+    ``ValueError``) for a value ``PipelineSettings`` refuses.
+    """
+    unknown = sorted(set(values) - set(ENGINE_FIELDS))
+    if unknown:
+        raise ValueError(f"not an engine value a job may set: {', '.join(unknown)}")
+    return PipelineSettings.model_validate(
+        {**starting_pipeline_settings.model_dump(), **dict(values)}
+    )
+
+
+def _environment_text(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return repr(value) if isinstance(value, float) else str(value)
+
+
+def apply_engine_values(values: Mapping[str, object]) -> PipelineSettings:
+    """Set this process's engine values for the job about to run, and return them.
+
+    Every one of :data:`ENGINE_FIELDS` is set, from ``values`` or from the starting values,
+    so nothing one job set reaches the next. They go onto the existing
+    :data:`pipeline_settings` object in place (the engine's modules hold a reference to it)
+    and into this process's environment, which the text reader's worker processes are
+    spawned with: each of them builds its own ``PipelineSettings`` from the environment and
+    makes the text decision there. Only the GPU child and a command that runs the engine
+    itself call this; the worker and the API keep their own values as they started.
+    """
+    checked = pipeline_with(values)
+    for name in ENGINE_FIELDS:
+        value = getattr(checked, name)
+        setattr(pipeline_settings, name, value)
+        os.environ[name] = _environment_text(value)
+    return pipeline_settings

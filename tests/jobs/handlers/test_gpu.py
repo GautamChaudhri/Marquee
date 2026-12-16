@@ -401,3 +401,158 @@ def test_a_malformed_identity_fails_for_good(
 ) -> None:
     with pytest.raises(PermanentJobError, match="malformed"):
         gpu.poster_run(_run_payload(residual=bad), threading.Event(), lambda *_: None)
+
+
+# ── Engine values, set by the child for each job ──────────────────────────
+
+
+def test_each_job_runs_with_its_own_values_and_nothing_leaks(
+    child_setup: dict[str, Any],
+) -> None:
+    from marquee.config.pipeline import engine_values, pipeline_settings, starting_pipeline_settings
+
+    seen: list[dict[str, Any]] = []
+    import marquee.pipeline.single_run as single_run
+
+    recorded = single_run.run_single_subject
+
+    async def record(**kwargs: Any) -> _Output:
+        seen.append(engine_values(pipeline_settings))
+        return await recorded(**kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(single_run, "run_single_subject", record)
+        first = {"GATE_MIN_WIDTH": 1000, "OCR_SMALL_COPY_RETRY": False, "WEIGHT_KNN_SIM": 0.3}
+        gpu.poster_run(
+            _run_payload(engine={"fields": first, "text": {"mode": None}}),
+            threading.Event(),
+            lambda *_: None,
+        )
+        gpu.poster_run(
+            _run_payload(engine={"fields": {"GATE_MIN_WIDTH": 2000}}),
+            threading.Event(),
+            lambda *_: None,
+        )
+        gpu.poster_run(_run_payload(), threading.Event(), lambda *_: None)
+    starting = engine_values(starting_pipeline_settings)
+    assert seen[0] == {**starting, **first}
+    assert seen[1] == {**starting, "GATE_MIN_WIDTH": 2000}
+    assert seen[2] == starting
+
+
+def test_no_text_mode_leaves_the_engine_its_own_profile(child_setup: dict[str, Any]) -> None:
+    gpu.poster_run(_run_payload(), threading.Event(), lambda *_: None)
+    assert child_setup["ocr_gate"].profile.id == "title_only"
+
+
+@pytest.mark.parametrize("mode", ["title_only", "textless"])
+def test_a_built_in_text_mode_is_the_engines_built_in_profile(
+    child_setup: dict[str, Any], mode: str
+) -> None:
+    gpu.poster_run(
+        _run_payload(engine={"fields": {}, "text": {"mode": mode, "allowed": []}}),
+        threading.Event(),
+        lambda *_: None,
+    )
+    profile = child_setup["ocr_gate"].profile
+    assert (profile.id, profile.builtin, profile.settings.mode) == (mode, True, mode)
+    assert profile.gate_payload() == {"mode": mode}
+
+
+def test_custom_allows_the_title_and_the_chosen_categories(child_setup: dict[str, Any]) -> None:
+    gpu.poster_run(
+        _run_payload(
+            engine={"fields": {}, "text": {"mode": "custom", "allowed": ["tagline", "rating"]}}
+        ),
+        threading.Event(),
+        lambda *_: None,
+    )
+    profile = child_setup["ocr_gate"].profile
+    assert (profile.id, profile.builtin) == ("custom", False)
+    assert profile.name == "Custom (title, tagline, rating)"
+    chosen = profile.gate_payload()
+    assert chosen["mode"] == "custom"
+    assert chosen["allow_title"] is True and chosen["require_title"] is True
+    assert chosen["allow_tagline"] is True and chosen["allow_rating"] is True
+    assert not any(chosen[f"allow_{c}"] for c in ("studio", "director", "billing"))
+    # The movie's own gate inputs stay.
+    assert child_setup["ocr_gate"].director == "John McTiernan"
+
+
+def test_custom_with_nothing_chosen_is_title_only_text(child_setup: dict[str, Any]) -> None:
+    gpu.poster_run(
+        _run_payload(engine={"fields": {}, "text": {"mode": "custom", "allowed": []}}),
+        threading.Event(),
+        lambda *_: None,
+    )
+    chosen = child_setup["ocr_gate"].profile.gate_payload()
+    assert not any(
+        chosen[f"allow_{c}"] for c in ("tagline", "studio", "director", "rating", "billing")
+    )
+    assert chosen["allow_title"] is True
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "fast",
+        {"fields": {"AI_MODEL": "x"}},
+        {"fields": {"SCORER": "sometimes"}},
+        {"fields": {}, "text": {"mode": "season"}},
+        {"fields": {}, "text": {"mode": "custom", "allowed": ["title"]}},
+    ],
+)
+def test_refused_engine_values_fail_for_good(child_setup: dict[str, Any], engine: Any) -> None:
+    with pytest.raises(PermanentJobError):
+        gpu.poster_run(_run_payload(engine=engine), threading.Event(), lambda *_: None)
+
+
+def test_the_residual_is_bound_to_the_jobs_weights(child_setup: dict[str, Any]) -> None:
+    import hashlib
+
+    from marquee.ml.residual import baseline_signature
+
+    profile_sha = hashlib.sha256(b"a profile").hexdigest()
+    gpu.poster_run(
+        _run_payload(
+            profile={"id": 4, "sha256": profile_sha, "file_name": f"{profile_sha}.npz"},
+            residual={"id": 9, "sha256": "d" * 64, "file_name": f"{'d' * 64}.npz"},
+            engine={"fields": {"WEIGHT_KNN_SIM": 0.33}},
+        ),
+        threading.Event(),
+        lambda *_: None,
+    )
+    from marquee.config.pipeline import pipeline_with
+
+    weights = pipeline_with({"WEIGHT_KNN_SIM": 0.33}).scorer_weights
+    assert child_setup["residual_context"].baseline_signature == baseline_signature(weights)
+
+
+def test_taste_rebuild_measures_with_the_jobs_reader_rules(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from marquee.config import pipeline_settings, settings
+    from marquee.taste import trainer
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    build = tmp_path / "cache" / "taste-build" / "8"
+    (build / "positive").mkdir(parents=True)
+    seen: list[bool] = []
+
+    def fake_rebuild_profile(**kwargs: Any) -> Path:
+        seen.append(pipeline_settings.OCR_SECOND_READ_RULE)
+        kwargs["output"].write_bytes(b"profile")
+        return kwargs["output"]
+
+    monkeypatch.setattr(trainer, "rebuild_profile", fake_rebuild_profile)
+    gpu.taste_rebuild(
+        {
+            "build": "8",
+            "positive_weights": {},
+            "negative_weights": {},
+            "engine": {"fields": {"OCR_SECOND_READ_RULE": False}},
+        },
+        threading.Event(),
+        lambda *_: None,
+    )
+    assert seen == [False]
