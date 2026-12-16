@@ -534,7 +534,10 @@ it agrees with your order better than the plain score on movies it did not train
 25 movies and 200 pairs of answers, and 2 points better). Until then every training is
 recorded and says what is still missing. `marquee taste residual status` says whether runs use
 it and why; `marquee taste residual train` trains it now. To switch it off, set
-`SCORER=weighted`: runs then always rank with the plain score.
+the learned correction to Off on the Settings page's Engine tab (or `SCORER=weighted`): runs
+then always rank with the plain score. The Engine tab also edits the ranking weights, with an
+estimate from the newest blind evaluation, the filters, and the text reader's rules; a saved
+value applies to runs started after it, and a blind evaluation measures it.
 
 **A blind evaluation** measures how good the picks are. `marquee taste evaluate` runs every
 movie whose poster you chose again, each without its own poster in the taste profile, and

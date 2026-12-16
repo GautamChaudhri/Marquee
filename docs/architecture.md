@@ -295,9 +295,65 @@ connections nothing is imported: the table holds only what the page saved.
   row keeps its old due time and the API reports no next time. "Run now"
   (`schedules.run_now`) queues the schedule's job under its dedupe key at once, whether or not
   the schedule is on, and does not move its due time.
-- **Not editable.** GPU idle time and memory limit, every engine setting,
-  `RADARR_MOVIE_ROOTS`, the other retention rules (constants), restoring a dump (a command
+- **Not editable.** GPU idle time and memory limit, the engine settings that are not on the
+  Engine tab (next section), `RADARR_MOVIE_ROOTS`, the other retention rules (constants), restoring a dump (a command
   only), and notifications.
+
+## Engine settings the page edits
+
+The Settings page's Engine tab edits a chosen set of engine values: the text a poster may
+carry (`title_only`, or `custom`: the title and chosen categories of tagline, studio,
+director, rating, and billing block), the learned correction (`auto` is `SCORER=auto`,
+`off` is `SCORER=weighted`), the eleven non-zero ranking weights, the minimum width
+(`GATE_MIN_WIDTH`), the two aesthetic minimums (`GATE_MIN_AESTHETIC`,
+`GATE_MIN_AESTHETIC_RESCUED`, the second not above the first), design grouping
+(`STACK_SIM_THRESHOLD`), and the text reader's three rules (`OCR_SMALL_COPY_RETRY`,
+`OCR_SECOND_READ_RULE`, `OCR_TITLE_PIECE_RULE`). They live in the same `app_settings` table
+under `engine_*` keys, behind their own resolver, `marquee/library/engine_settings.py`, whose
+`SPECS` hold the bounds. A saved value wins; with none saved, the environment's value or the
+code's default applies, so with nothing saved a run is exactly as before. No default and no
+rule of the engine changed. `textless` is not offered: on a scratch proof it let through
+posters whose stylised title the reader does not read as text (31 of 36 accepted posters
+looked at were textless, against a bar of 90%).
+
+**How a saved value reaches a run.** The worker and the API never change their own engine
+settings; where they need one (the scorer an evaluation expects, the weights a residual is
+trained for and bound to) they ask the resolver. When the worker starts a GPU job (a run, a
+masked run, a taste rebuild) it reads the saved values and hands the full set to the GPU
+child in the job's payload. The child lays them over its starting values for that job alone
+(`marquee.config.pipeline.apply_engine_values`, a copy of the starting values taken at
+import): on the engine's `pipeline_settings` object in place, which the engine's modules hold
+a reference to, and in the process's environment. The text reader's worker processes are
+spawned by the child for each run and build their own settings from that environment, so the
+reader's rules reach the process that makes the text decision. Because every job states the
+full set, a value one job set never reaches the next. The text mode becomes the run's text
+profile (`custom` has the id `custom` and names its categories), set on the gate's context;
+`data/text_profiles.json` is not written. `marquee taste seed` applies the saved values in
+its own process the same way. The run archive reports what a run used; its gates now include
+the aesthetic rescue values.
+
+- **A rebuild** measures exemplars with the reader's rules as saved when it starts. A save
+  does not start a rebuild: exemplars keep their old measurements until the next one.
+- **A residual** is bound to the weights it was trained on. Changing the weights leaves an
+  active one dormant until the next rebuild trains it again, and its state says so.
+- **A blind evaluation** records the values it ran with (`evaluations.engine`, migration
+  `0011`; null for the five before it, which ran with the code's defaults), and all its
+  masked runs use them, so a save while it runs cannot mix two configurations. The values are
+  "measured" when the newest succeeded evaluation's recorded values equal the ones in effect,
+  compared by value, so a save that is reverted counts as measured again.
+- **Nothing starts by itself.** A save queues no run, rebuild, or evaluation; the tab offers
+  a blind evaluation when the saved values are not measured.
+
+**The estimate** (`marquee/taste/estimate.py`) scores the newest succeeded evaluation's
+archived ranked candidates again with other weights, with no GPU and nothing written: the
+engine's own `WeightedScorer`, renormalised over the features a candidate has, and the
+owner's design placed by its best poster's score, as the evaluation counts cards, over the
+headline hand picks. With the code's default weights it gives exactly evaluation 5's own
+figures (77, 109, 121 of 147). The API process keeps the loaded features by evaluation id
+(148 archives load in about 0.4 s; one scoring takes a few milliseconds). A hand pick whose
+run is no longer kept counts as a miss and is counted. It sees only the weights: gates,
+grouping, and the reader need a blind evaluation, and it undervalues taste match, because a
+blind run leaves the movie's own exemplar out.
 
 ## The Radarr sync
 
@@ -1082,6 +1138,9 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
 | `GET /api/settings` | yes | the seven editable values in effect (`values`), and for each schedule (`library_sync`, `db_backup`, `retention`) its setting, interval, next due time (null while off), and newest job (id, state, created and finished times) |
+| `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, the text modes offered, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
+| `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, `textless`, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
+| `POST /api/settings/engine/estimate` | yes | all eleven weights in; the newest succeeded evaluation's three figures with them and with the code's defaults, and how many hand picks were missing. Writes nothing; 409 when no evaluation can be used |
 | `PUT /api/settings` | yes | any subset of the seven; all or nothing (422 on an unknown key or a bad value, with no request input in the answer); answers what `GET` answers. A schedule turned on from off is next due one interval from now |
 | `POST /api/schedules/{name}/run` | yes | queues that schedule's job under its dedupe key without moving its due time, even while it is off: 202 with the job; 200 with the one already queued or running; 404 for an unknown name. `POST /api/sync` stays as it is |
 | `GET /api/backups` | yes | every dump in `backups/db`, newest first: file name, kind (`scheduled`, `manual`, `pre-restore`), made-at time, size, schema revision. Names, never paths |
@@ -1210,7 +1269,7 @@ it sends one.
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details (method, profile, when built, rows left out, the evaluation the landings come from), the toolbar (2D or 3D, Colour by, Find a poster, Reset view), the map on a canvas beside a detail panel (the poster, what it is, where it landed, its group and measured values, its eight nearest posters, Open the movie), and the legend under the map; at 900 px and below the panel goes under the legend. The view and the colour setting are kept in the browser (`marquee:taste-map`, checked when read) | Build the map (when there is none), Try again (after a failed build), Rebuild map in Details (drawn again from scratch, behind a confirmation); a running build is followed and the map loads when it ends |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events and error | Cancel and Retry where the API allows |
-| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `backups`, or `system`; anything else opens Connections). **Automation**: "After a run" (Deploy policy: Off, Missing, All, with one line explaining the one chosen, in the bad colour for All; Run new movies, a switch) and "Schedules" (Library sync, Database backup, Retention: "Next: …" or "Next: Off", "Last:" the newest job's state and time, an interval select of presets with a stored value that is not a preset kept as one more choice, and Run now). **Backups and storage**: "Database backups" (Back up now, Scheduled dumps kept, the newest five dumps with kind, size, and time and "Show all", "Manual dumps: never deleted", "Restore: Command line only" with `marquee db restore`), "Retention" (Jobs and masked runs, in days; Never deleted; Preview next pass with its totals and per-rule counts), and "Storage" (Runs, Models, Taste data, Poster backups, Database dumps, Thumbnails with Clear, Measured). Both tabs end in "No changes" or "Unsaved changes" with Revert and Save, disabled until something differs; one `PUT` per Save with only what changed; saving the policy All asks first. **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its date and time), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status and Checked. No key line at rest: the edit form's key field tells which key is stored ("Unchanged, ends in 4f2a"). A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables, each fact shown once (the last sync and the movie counts are on Radarr's card; the policy, intervals, kept count, retention days, the last backup and retention jobs, and storage on the two tabs above), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged, ends in …" when one is stored; required again, with a line saying why, when the address moves to another scheme, host, or port), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). Run now and Back up now follow their job to its end (shared with Sync now, `lib/features/jobs/jobAction.svelte.ts`), and Run now on Retention asks first; Clear needs no confirmation, its toast gives the count and bytes. A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `backups`, or `system`; anything else opens Connections). **Automation**: "After a run" (Deploy policy: Off, Missing, All, with one line explaining the one chosen, in the bad colour for All; Run new movies, a switch) and "Schedules" (Library sync, Database backup, Retention: "Next: …" or "Next: Off", "Last:" the newest job's state and time, an interval select of presets with a stored value that is not a preset kept as one more choice, and Run now). **Backups and storage**: "Database backups" (Back up now, Scheduled dumps kept, the newest five dumps with kind, size, and time and "Show all", "Manual dumps: never deleted", "Restore: Command line only" with `marquee db restore`), "Retention" (Jobs and masked runs, in days; Never deleted; Preview next pass with its totals and per-rule counts), and "Storage" (Runs, Models, Taste data, Poster backups, Database dumps, Thumbnails with Clear, Measured). **Engine**: "Posters" (Accepted text: Title only or Custom, a line saying what the one chosen rejects or accepts, and for Custom chips for Tagline, Studio, Director, Rating, Billing block; Learned correction: Auto or Off, with "Movies answered: N of M needed" or "In use"), and behind an "Advanced" switch, closed by default and kept in the browser (`marquee:settings-engine-advanced`): "Ranking weights" (Top pick, First 3 designs, First 5 designs from the estimate, "Default: N of M" once a weight differs, and one line: "Measured: blind evaluation N", "Estimate", "Estimate: no clear change" for a top-pick difference of 4 or less, else "better" or "worse"; one slider per weight under the Review page's family and label, a mark at the default, the number in gold when it differs; Reset to defaults, the form only; a line when Taste match is below its default that the estimate undervalues it; "Estimate: unavailable" with the reason when no evaluation can be used), "Filters" (Minimum width, Minimum aesthetic score, Minimum with a strong taste match, Design grouping: preset selects, a stored value that is not a preset kept), and "Text reader" (the three rules as switches). When the saved values are not measured and nothing is unsaved: "Not measured since the last change" with Run blind evaluation, which asks first and follows the evaluation to its end. Its footer adds "Applies to: runs started after saving". The three tabs end in "No changes" or "Unsaved changes" with Revert and Save, disabled until something differs; one `PUT` per Save with only what changed; saving the policy All asks first. **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its date and time), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status and Checked. No key line at rest: the edit form's key field tells which key is stored ("Unchanged, ends in 4f2a"). A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables, each fact shown once (the last sync and the movie counts are on Radarr's card; the policy, intervals, kept count, retention days, the last backup and retention jobs, and storage on the two tabs above), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged, ends in …" when one is stored; required again, with a line saying why, when the address moves to another scheme, host, or port), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). Run now and Back up now follow their job to its end (shared with Sync now, `lib/features/jobs/jobAction.svelte.ts`), and Run now on Retention asks first; Clear needs no confirmation, its toast gives the count and bytes. A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
 the shell loads and after each answer), Taste, Activity, and System; on a narrow screen it
