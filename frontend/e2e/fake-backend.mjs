@@ -243,6 +243,11 @@ function initialState() {
 		// The Settings page's store: the values in effect, each schedule's next due time, the
 		// database dumps, and the thumbnail cache's bytes.
 		appSettings: { ...DEFAULT_SETTINGS },
+		// The Engine tab's values, and the ones the newest blind evaluation ran with.
+		engineValues: structuredClone(DEFAULT_ENGINE),
+		engineMeasured: structuredClone(DEFAULT_ENGINE),
+		engineEvaluation: true,
+		engineQueued: null,
 		scheduleDue: {
 			library_sync: iso(NOW + 2 * 3_600_000),
 			db_backup: iso(NOW + 10 * 3_600_000),
@@ -268,6 +273,98 @@ const DEFAULT_SETTINGS = {
 	retention_interval_hours: 24,
 	retention_days: 90
 };
+const DEFAULT_ENGINE = {
+	text_mode: 'title_only',
+	text_allowed: [],
+	learned_correction: 'auto',
+	weights: {
+		knn_sim: 0.2,
+		taste_typicality: 0.18,
+		dino_knn: 0.03,
+		aesthetic: 0.1,
+		quality_artifacts: 0.1,
+		sharpness: 0.06,
+		title_colorfulness: 0.04,
+		face_area: 0.19,
+		text_residual: 0.14,
+		official_family: 0.18,
+		provenance: 0.04
+	},
+	min_width: 500,
+	min_aesthetic: 4.5,
+	min_aesthetic_rescued: 2,
+	group_similarity: 0.88,
+	small_copy_retry: true,
+	second_read_rule: true,
+	title_piece_rule: false
+};
+const ENGINE_BOUNDS = {
+	min_width: [500, 2000],
+	min_aesthetic: [0, 10],
+	min_aesthetic_rescued: [0, 10],
+	group_similarity: [0.8, 0.95]
+};
+const EVALUATION_FIGURES = { top_pick: 77, first_three: 109, first_five: 121, total: 147 };
+
+function sameEngine(a, b) {
+	const text = (v) => (v.text_mode === 'custom' ? [...v.text_allowed].sort().join() : '');
+	return (
+		JSON.stringify({ ...a, text_allowed: text(a) }) ===
+		JSON.stringify({ ...b, text_allowed: text(b) })
+	);
+}
+
+function engineInfo() {
+	// An evaluation queued from the page measures the values it was queued with once it ends.
+	const running = state.evaluations.map(publicEvaluation).some((e) => e.state === 'running');
+	if (!running && state.engineQueued) {
+		state.engineMeasured = state.engineQueued;
+		state.engineQueued = null;
+	}
+	return {
+		values: structuredClone(state.engineValues),
+		defaults: structuredClone(DEFAULT_ENGINE),
+		text_modes: ['title_only', 'custom'],
+		measured: state.engineEvaluation && sameEngine(state.engineValues, state.engineMeasured),
+		evaluation: state.engineEvaluation ? { id: 5, figures: { ...EVALUATION_FIGURES } } : null,
+		learned_correction: { answered: 3, needed: 25, in_use: false }
+	};
+}
+
+/** The server's rule: all or nothing; bounds, unknown keys, and the joined aesthetic bound. */
+function engineRefusal(body) {
+	for (const [key, value] of Object.entries(body ?? {})) {
+		if (!(key in DEFAULT_ENGINE)) return `${key}: extra inputs are not permitted`;
+		const bounds = ENGINE_BOUNDS[key];
+		if (bounds && !(typeof value === 'number' && value >= bounds[0] && value <= bounds[1]))
+			return `${key}: from ${bounds[0]} to ${bounds[1]}`;
+		if (key === 'weights') {
+			const values = Object.values(value ?? {});
+			if (values.length !== 11 || values.some((w) => typeof w !== 'number' || w < 0 || w > 0.4))
+				return 'weights: each from 0 to 0.4';
+			if (!values.some((w) => w > 0)) return 'engine_weights: at least one above 0';
+		}
+	}
+	const after = { ...state.engineValues, ...body };
+	if (after.min_aesthetic_rescued > after.min_aesthetic)
+		return 'engine_min_aesthetic_rescued: not above engine_min_aesthetic';
+	return null;
+}
+
+/** A made-up estimate that moves with Faces and Official artwork, so a test can see it. */
+function estimateFor(weights) {
+	const delta =
+		Math.round(100 * (weights.face_area - 0.19)) +
+		Math.round(100 * (weights.official_family - 0.18));
+	const clamp = (n) => Math.max(0, Math.min(147, n));
+	return {
+		top_pick: clamp(77 + delta),
+		first_three: clamp(109 + Math.round(delta / 2)),
+		first_five: clamp(121 + Math.round(delta / 3)),
+		total: 147
+	};
+}
+
 const SETTING_BOUNDS = {
 	sync_interval_minutes: [0, 10080],
 	db_backup_interval_hours: [0, 720],
@@ -347,6 +444,23 @@ function settingsRefusal(body) {
 
 function routeSettings(req, res, path, method) {
 	let m;
+	if (path === '/api/settings/engine' && method === 'GET') return send(res, 200, engineInfo());
+	if (path === '/api/settings/engine' && method === 'PUT') {
+		const refusal = engineRefusal(req.body);
+		if (refusal) return send(res, 422, { detail: refusal });
+		Object.assign(state.engineValues, structuredClone(req.body));
+		return send(res, 200, engineInfo());
+	}
+	if (path === '/api/settings/engine/estimate' && method === 'POST') {
+		if (!state.engineEvaluation)
+			return send(res, 409, { detail: 'No blind evaluation has finished yet' });
+		return send(res, 200, {
+			evaluation_id: 5,
+			weights: estimateFor(req.body.weights),
+			defaults: { ...EVALUATION_FIGURES },
+			missing: 0
+		});
+	}
 	if (path === '/api/settings' && method === 'GET') return send(res, 200, settingsInfo());
 	if (path === '/api/settings' && method === 'PUT') {
 		const refusal = settingsRefusal(req.body);
@@ -627,7 +741,7 @@ function manyScoreParts(score) {
 const SECTIONS = [
 	['duplicate', 'Duplicate', 'The same poster as another one of this run, which was kept.'],
 	['no_title', 'No title found', 'Text was read, but none of it matched the title.'],
-	['other_text', 'Excess text', 'Text besides the title was read: credits, names.'],
+	['other_text', 'Excess text', 'Text the run does not accept was read: credits, names.'],
 	['quality_floor', 'Below the quality floor', 'Its quality score was under the floor.'],
 	['not_processed', 'Processing failed', 'A download or a reading step failed.'],
 	['other', 'Other', 'A reason this page does not know; the engine’s code is shown.']
@@ -2127,6 +2241,7 @@ function route(req, res, url) {
 		const id = Math.max(0, ...state.evaluations.map((e) => e.id)) + 1;
 		const batch = addJob(state, 'batch', { evaluation_id: id, movies: 4 }, { state: 'running' });
 		state.evaluationResults[id] = [];
+		state.engineQueued = structuredClone(state.engineValues);
 		const row = evaluationRow(id, batch.id, {
 			state: 'running',
 			results: 0,
@@ -2364,6 +2479,9 @@ createServer((req, res) => {
 		state.residual = url.searchParams.get('residual') ?? 'none';
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
 		state.retentionRefused = url.searchParams.get('retentionRefused') === '1';
+		state.engineEvaluation = url.searchParams.get('noEvaluation') !== '1';
+		if (url.searchParams.get('engineUnmeasured') === '1')
+			state.engineMeasured = { ...structuredClone(DEFAULT_ENGINE), min_width: 1000 };
 		return send(res, 200, { ok: true });
 	}
 	// Held jobs move on by themselves from now on, as a worker would run them.

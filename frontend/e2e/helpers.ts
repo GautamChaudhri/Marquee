@@ -48,6 +48,10 @@ export async function resetBackend(
 		noYear?: boolean;
 		connections?: 'connected' | 'not_set' | 'unreachable';
 		retentionRefused?: boolean;
+		/** No blind evaluation has succeeded: the estimate answers 409. */
+		noEvaluation?: boolean;
+		/** The newest evaluation ran with other engine values than those in effect. */
+		engineUnmeasured?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -68,6 +72,8 @@ export async function resetBackend(
 	if (options.needsPoster) params.set('needsPoster', String(options.needsPoster));
 	if (options.connections) params.set('connections', options.connections);
 	if (options.retentionRefused) params.set('retentionRefused', '1');
+	if (options.noEvaluation) params.set('noEvaluation', '1');
+	if (options.engineUnmeasured) params.set('engineUnmeasured', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

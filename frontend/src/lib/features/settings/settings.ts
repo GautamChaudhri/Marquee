@@ -18,6 +18,7 @@ import { formatBytes } from '#lib/format.ts';
 export const TABS = [
 	{ key: 'connections', label: 'Connections' },
 	{ key: 'automation', label: 'Automation' },
+	{ key: 'engine', label: 'Engine' },
 	{ key: 'backups', label: 'Backups and storage' },
 	{ key: 'system', label: 'System' }
 ] as const;

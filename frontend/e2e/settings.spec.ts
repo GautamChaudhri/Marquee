@@ -40,7 +40,7 @@ test('Settings opens on Connections with Radarr and TMDB at a glance', async ({ 
 	await page.getByRole('tab', { name: 'System' }).click();
 	await expect(page).toHaveURL(/\/settings\?tab=system$/);
 	await expect(page.getByTestId('models')).toBeVisible();
-	await page.goto('/settings?tab=engine');
+	await page.goto('/settings?tab=notifications');
 	await expect(page.getByTestId('settings-connections')).toBeVisible();
 });
 

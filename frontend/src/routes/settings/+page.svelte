@@ -1,5 +1,6 @@
 <script lang="ts">
-	/** Settings: connections to outside services, what runs by itself, backups and storage,
+	/** Settings: connections to outside services, what runs by itself, the engine's values,
+	 *  backups and storage,
 	 *  and what this installation is. The tab is
 	 *  in the address (`?tab=`), so a link opens it; edits not saved are asked about before a
 	 *  tab change or leaving the page loses them. */
@@ -8,6 +9,7 @@
 	import AutomationTab from '#lib/features/settings/AutomationTab.svelte';
 	import BackupsTab from '#lib/features/settings/BackupsTab.svelte';
 	import ConnectionsTab from '#lib/features/settings/ConnectionsTab.svelte';
+	import EngineTab from '#lib/features/settings/EngineTab.svelte';
 	import { TABS, tabFromParam, type SettingsTab } from '#lib/features/settings/settings.ts';
 	import SystemTab from '#lib/features/settings/SystemTab.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -70,6 +72,8 @@
 		<ConnectionsTab bind:dirty />
 	{:else if active === 'automation'}
 		<AutomationTab bind:dirty />
+	{:else if active === 'engine'}
+		<EngineTab bind:dirty />
 	{:else if active === 'backups'}
 		<BackupsTab bind:dirty />
 	{:else}

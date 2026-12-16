@@ -30,7 +30,7 @@ const FEATURES: Record<string, { label: string; family: Family }> = {
 	resolution: { label: 'Resolution', family: 'look' },
 	face_area: { label: 'Faces', family: 'content' },
 	text_residual: { label: 'Minimal extra text', family: 'content' },
-	provenance: { label: 'Source', family: 'source' },
+	provenance: { label: 'TMDB rating', family: 'source' },
 	official_family: { label: 'Official artwork', family: 'source' },
 	lang_match: { label: 'Language', family: 'source' },
 	residual: { label: 'Learned from your rankings', family: 'residual' }

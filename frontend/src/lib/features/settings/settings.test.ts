@@ -48,7 +48,8 @@ describe('the tab in the address', () => {
 		expect(tabFromParam('system')).toBe('system');
 		expect(tabFromParam('connections')).toBe('connections');
 		expect(tabFromParam(null)).toBe('connections');
-		expect(tabFromParam('engine')).toBe('connections');
+		expect(tabFromParam('engine')).toBe('engine');
+		expect(tabFromParam('advanced')).toBe('connections');
 		expect(tabFromParam('SYSTEM')).toBe('connections');
 	});
 });
@@ -177,6 +178,7 @@ describe('the Automation and Backups tabs', () => {
 		expect(TABS.map((tab) => tab.label)).toEqual([
 			'Connections',
 			'Automation',
+			'Engine',
 			'Backups and storage',
 			'System'
 		]);

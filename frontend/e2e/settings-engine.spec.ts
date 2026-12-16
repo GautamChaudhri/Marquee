@@ -1,0 +1,168 @@
+import { expect, test } from './fixtures';
+import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
+
+async function openEngine(page: import('@playwright/test').Page, advanced = true) {
+	await signIn(page);
+	await page.goto('/settings?tab=engine');
+	await expect(page.getByTestId('text-mode-line')).toBeVisible();
+	if (advanced) await page.getByTestId('advanced').click();
+}
+
+test('Engine: Advanced is closed by default and stays as left', async ({ page }) => {
+	await resetBackend();
+	await openEngine(page, false);
+	await expect(page.getByTestId('advanced')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.getByTestId('estimate')).toHaveCount(0);
+	await page.getByTestId('advanced').click();
+	await expect(page.getByTestId('weight-knn_sim')).toBeVisible();
+	await page.reload();
+	await expect(page.getByTestId('advanced')).toHaveAttribute('aria-checked', 'true');
+	await expect(page.getByTestId('weight-knn_sim')).toBeVisible();
+	await expect(page.getByTestId('save-note')).toHaveText('Applies to: runs started after saving');
+	// The Review page's labels, with provenance renamed.
+	await expect(page.getByLabel('TMDB rating')).toBeVisible();
+	await expect(page.getByLabel('Taste match', { exact: true })).toBeVisible();
+});
+
+test('Engine: a weight moves the estimate, Reset puts the defaults back, Save stores it', async ({
+	page
+}) => {
+	await resetBackend();
+	await openEngine(page);
+	await expect(page.getByTestId('figure-top_pick')).toHaveText('77');
+	await expect(page.getByTestId('verdict')).toHaveText('Measured: blind evaluation 5');
+	await expect(page.getByTestId('reset-weights')).toBeDisabled();
+
+	// From the keyboard: Faces up by ten steps.
+	const faces = page.getByTestId('weight-face_area');
+	await faces.focus();
+	for (let i = 0; i < 10; i += 1) await page.keyboard.press('ArrowRight');
+	await expect(page.getByTestId('weight-face_area-value')).toHaveText('0.29');
+	await expect(page.getByTestId('weight-face_area-value')).toHaveClass(/changed/);
+	await expect(page.getByTestId('figure-top_pick')).toHaveText('87');
+	await expect(page.getByTestId('verdict')).toHaveText('Estimate: better');
+	await expect(page.getByText('Default: 77 of 147')).toBeVisible();
+	await expect(page.getByTestId('save-state')).toHaveText('Unsaved changes');
+
+	await page.getByTestId('reset-weights').click();
+	await expect(page.getByTestId('weight-face_area-value')).toHaveText('0.19');
+	await expect(page.getByTestId('figure-top_pick')).toHaveText('77');
+	await expect(page.getByTestId('save-state')).toHaveText('No changes');
+
+	// Taste match below its default: the estimate undervalues it, and a small change is none.
+	await expect(page.getByTestId('taste-line')).toHaveCount(0);
+	await page.getByTestId('weight-knn_sim').fill('0.15');
+	await expect(page.getByTestId('taste-line')).toBeVisible();
+	await expect(page.getByTestId('verdict')).toHaveText('Estimate: no clear change');
+
+	await page.getByTestId('weight-official_family').fill('0.05');
+	await expect(page.getByTestId('verdict')).toHaveText('Estimate: worse');
+	await page.getByTestId('save').click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	const bodies = await receivedBodies('/api/settings/engine');
+	expect(bodies).toHaveLength(1);
+	expect(Object.keys(bodies[0] as object)).toEqual(['weights']);
+	expect((bodies[0] as { weights: Record<string, number> }).weights).toMatchObject({
+		knn_sim: 0.15,
+		official_family: 0.05,
+		face_area: 0.19
+	});
+	// Saved values not measured: the page offers an evaluation.
+	await expect(page.getByTestId('not-measured')).toBeVisible();
+});
+
+test('Engine: Revert puts the form back; filters and reader rules save what changed', async ({
+	page
+}) => {
+	await resetBackend();
+	await openEngine(page);
+	await page.getByTestId('filter-min_width').selectOption({ label: '1000 px' });
+	await page.getByTestId('rule-title_piece_rule').click();
+	await expect(page.getByTestId('save-state')).toHaveText('Unsaved changes');
+	await page.getByTestId('revert').click();
+	await expect(page.getByTestId('filter-min_width')).toHaveValue('500');
+	await expect(page.getByTestId('rule-title_piece_rule')).toHaveAttribute('aria-checked', 'false');
+	await expect(page.getByTestId('save-state')).toHaveText('No changes');
+
+	await page.getByTestId('filter-min_aesthetic').selectOption({ label: '5.0' });
+	await page.getByTestId('filter-group_similarity').selectOption({ label: '0.90' });
+	await page.getByTestId('rule-small_copy_retry').click();
+	await page.getByTestId('save').click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	expect(await receivedBodies('/api/settings/engine')).toEqual([
+		{ min_aesthetic: 5, group_similarity: 0.9, small_copy_retry: false }
+	]);
+	await page.reload();
+	await expect(page.getByTestId('filter-group_similarity')).toHaveValue('0.9');
+	await expect(page.getByTestId('rule-small_copy_retry')).toHaveAttribute('aria-checked', 'false');
+});
+
+test('Engine: Custom with its categories, and the unsaved-changes question', async ({ page }) => {
+	await resetBackend();
+	await openEngine(page, false);
+	await page.getByTestId('text-mode-custom').check();
+	await expect(page.getByTestId('text-mode-line')).toHaveText(
+		'Accepts the title and the selected text.'
+	);
+	await page.getByTestId('category-tagline').click();
+	await page.getByTestId('category-billing').click();
+	await expect(page.getByTestId('category-tagline')).toHaveAttribute('aria-pressed', 'true');
+
+	// Leaving the tab with the edit unsaved asks first.
+	await page.getByRole('tab', { name: 'System' }).click();
+	await expect(page.getByText('The changes on this tab are not saved.')).toBeVisible();
+	await page.getByRole('button', { name: 'Keep editing' }).click();
+	await expect(page.getByTestId('category-billing')).toHaveAttribute('aria-pressed', 'true');
+
+	await page.getByTestId('save').click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	expect(await receivedBodies('/api/settings/engine')).toEqual([
+		{ text_mode: 'custom', text_allowed: ['tagline', 'billing'] }
+	]);
+
+	// Custom with nothing chosen is title only text, and it is allowed.
+	await page.getByTestId('category-tagline').click();
+	await page.getByTestId('category-billing').click();
+	await page.getByTestId('save').click();
+	await expect(page.getByTestId('save-state')).toHaveText('No changes');
+	await page.getByTestId('text-mode-title_only').check();
+	await expect(page.getByTestId('category-tagline')).toHaveCount(0);
+	await expect(page.getByTestId('text-mode-line')).toHaveText(
+		'Rejects a poster with any text besides the title.'
+	);
+	// Textless missed its bar on the scratch proof and is not offered.
+	await expect(page.getByTestId('text-mode-textless')).toHaveCount(0);
+});
+
+test('Engine: not measured offers a blind evaluation, asks first, and follows it', async ({
+	page
+}) => {
+	await resetBackend({ engineUnmeasured: true, hold: true });
+	await openEngine(page, false);
+	const card = page.getByTestId('not-measured');
+	await expect(card).toContainText('Not measured since the last change');
+	// Hidden while the form has unsaved changes.
+	await page.getByTestId('correction-off').check();
+	await expect(card).toHaveCount(0);
+	await page.getByTestId('revert').click();
+	await expect(card).toBeVisible();
+
+	await page.getByTestId('run-evaluation').click();
+	await expect(page.getByText('Run a blind evaluation?')).toBeVisible();
+	await page.getByRole('button', { name: 'Run evaluation' }).click();
+	await expect(card).toContainText('running');
+	await expect(page.getByTestId('run-evaluation')).toBeDisabled();
+	await releaseJobs();
+	await expect(card).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('Engine: with no usable evaluation the sliders still work', async ({ page }) => {
+	await resetBackend({ noEvaluation: true });
+	await openEngine(page);
+	await expect(page.getByTestId('estimate-error')).toHaveText(
+		'Estimate: unavailable. No blind evaluation has finished yet.'
+	);
+	await page.getByTestId('weight-sharpness').fill('0.1');
+	await expect(page.getByTestId('weight-sharpness-value')).toHaveText('0.10');
+	await expect(page.getByTestId('save')).toBeEnabled();
+});
