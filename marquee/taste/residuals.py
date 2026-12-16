@@ -437,28 +437,69 @@ def _why(
     return True, news or "it was trained for the active taste profile"
 
 
+@dataclass(frozen=True)
+class Binding:
+    """The active artifact and what decides whether runs rank with it."""
+
+    current: ResidualTraining | None
+    loaded: Any
+    bound: bool
+    """Trained for the active taste profile."""
+    same_weights: bool
+    """Trained on the ranking weights the values in question use (true with no artifact
+    file to read, so the state names the missing file's cause, not the weights)."""
+
+
+async def binding(session: AsyncSession, weights: dict[str, float]) -> Binding:
+    """The active artifact, and whether it is bound to the active profile and to
+    ``weights``."""
+    from marquee.ml.residual import baseline_signature
+
+    profile = await rebuild.active_profile(session)
+    current = await active(session)
+    bound = current is not None and profile is not None and current.profile_id == profile.id
+    loaded = await asyncio.to_thread(_load, current) if current is not None else None
+    same_weights = loaded is None or loaded.baseline_signature == baseline_signature(weights)
+    return Binding(current, loaded, bound, same_weights)
+
+
+async def ranking(
+    session: AsyncSession, engine: dict[str, Any] | None = None
+) -> ResidualTraining | None:
+    """The artifact runs with these engine values will rank with, or ``None``: the active
+    one when it is bound to the active profile and to the values' weights, its file is
+    there, and the learned correction is not off. ``engine`` is a job payload's engine
+    values (``None``: the ones saved now). The same rule as :func:`state`'s ``in_use``."""
+    effective = (
+        engine_settings.pipeline_of(engine)
+        if engine is not None
+        else await engine_settings.pipeline(session)
+    )
+    if effective.SCORER == "weighted":
+        return None
+    found = await binding(session, effective.scorer_weights)
+    if found.current is None or found.loaded is None or not found.bound:
+        return None
+    return found.current if found.same_weights else None
+
+
 async def state(session: AsyncSession) -> dict[str, Any]:
     """The residual's state: the scorer setting, the active artifact, the last training,
     whether runs use it and why, and what is still missing."""
-    from marquee.ml.residual import baseline_signature, build_residual_pairs
+    from marquee.ml.residual import build_residual_pairs
 
     effective = await engine_settings.pipeline(session)
-    profile = await rebuild.active_profile(session)
-    current = await active(session)
+    found = await binding(session, effective.scorer_weights)
+    current = found.current
     last = await latest(session)
     pairs = build_residual_pairs(await feedback.residual_events(session))
     subjects = len({pair.subject for pair in pairs})
     min_subjects = pipeline_settings.RESIDUAL_MIN_SUBJECTS
     min_pairs = pipeline_settings.RESIDUAL_MIN_PAIRS
     scorer = effective.SCORER
-    bound = current is not None and profile is not None and current.profile_id == profile.id
-    loaded = await asyncio.to_thread(_load, current) if current is not None else None
     # An artifact is bound to the weights it was trained on: runs leave it dormant once
     # the weights change, until a rebuild trains it again.
-    same_weights = loaded is None or loaded.baseline_signature == baseline_signature(
-        effective.scorer_weights
-    )
-    in_use, why = _why(scorer, current, last, bound=bound, same_weights=same_weights)
+    in_use, why = _why(scorer, current, last, bound=found.bound, same_weights=found.same_weights)
     artifact = None
     if current is not None:
         evaluation = (current.report or {}).get("evaluation") or {}

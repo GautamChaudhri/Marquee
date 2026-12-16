@@ -1095,3 +1095,74 @@ async def test_learned_correction_off_queues_a_weighted_evaluation(
     await engine_settings.save(db_session, {"engine_learned_correction": "off"})
     queued = await client.post("/api/taste/evaluations", headers=headers)
     assert queued.json()["evaluation"]["scorer"] == "weighted"
+
+
+async def test_an_evaluation_records_the_scorer_its_runs_will_use(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An active residual ranks only while it is bound to the profile and to the weights in
+    effect; with other weights it is dormant and the evaluation is weighted."""
+    from types import SimpleNamespace
+
+    from marquee.db.models import Evaluation, ResidualTraining
+    from marquee.library import engine_settings
+    from marquee.ml.residual import baseline_signature
+    from marquee.taste import rebuild, residuals
+
+    await _evaluable(db_session, 1)
+    profile = await rebuild.active_profile(db_session)
+    weights = (await engine_settings.pipeline(db_session)).scorer_weights
+    sha = "e" * 64
+    db_session.add(
+        ResidualTraining(
+            profile_id=profile.id,
+            profile_sha256=profile.sha256,
+            outcome="activate",
+            subjects=30,
+            pairs=300,
+            events=30,
+            evidence_digest="f" * 64,
+            report={},
+            artifact_sha256=sha,
+            file_name=f"{sha}.npz",
+            is_active=True,
+        )
+    )
+    await db_session.commit()
+    # The artifact as trained: on the weights in effect now.
+    monkeypatch.setattr(
+        residuals,
+        "_load",
+        lambda row: SimpleNamespace(
+            baseline_signature=baseline_signature(weights), feature_names=[], weights=[]
+        ),
+    )
+
+    bound = await client.post("/api/taste/evaluations", headers=headers)
+    assert bound.json()["evaluation"]["scorer"] == "residual"
+    first = await db_session.get(Evaluation, bound.json()["evaluation"]["id"])
+    assert first.residual_id is not None
+    await db_session.commit()
+
+    # Finish it, change the weights, and queue another: dormant, so weighted.
+    from sqlalchemy import update
+
+    from marquee.db.models import Job
+
+    await db_session.execute(update(Job).values(state="succeeded"))
+    changed = {**engine_settings.defaults()["engine_weights"], "knn_sim": 0.3}
+    await engine_settings.save(db_session, {"engine_weights": changed})
+    dormant = await client.post("/api/taste/evaluations", headers=headers)
+    assert dormant.status_code == 202
+    second = dormant.json()["evaluation"]
+    assert second["scorer"] == "weighted"
+    row = await db_session.get(Evaluation, second["id"])
+    await db_session.refresh(row)
+    assert row.residual_id is None
+    state = await residuals.state(db_session)
+    assert state["in_use"] is False and "ranking weights changed" in state["why"]
+    assert await residuals.ranking(db_session) is None

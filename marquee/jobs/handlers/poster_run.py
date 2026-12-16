@@ -45,7 +45,7 @@ from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.library import connections, engine_settings
-from marquee.taste import evaluation, exemplars, rebuild
+from marquee.taste import evaluation, exemplars, rebuild, residuals
 
 logger = logging.getLogger(__name__)
 
@@ -487,19 +487,16 @@ async def enqueue_evaluation(
             )
     if not found:
         raise EvaluationRefusedError("no movie can be evaluated")
-    _, residual = await identities(session)
     engine = await engine_settings.payload(session)
-    scorer = (
-        "residual"
-        if residual is not None and engine_settings.pipeline_of(engine).SCORER != "weighted"
-        else "weighted"
-    )
+    # What its runs will rank with: the active residual only when it is bound to the active
+    # profile and to these values' weights (changed weights leave it dormant).
+    ranks_with = await residuals.ranking(session, engine)
     row = Evaluation(
         engine=engine,
         profile_id=profile.id,
         profile_sha256=profile.sha256,
-        residual_id=residual["id"] if residual else None,
-        scorer=scorer,
+        residual_id=ranks_with.id if ranks_with is not None else None,
+        scorer="residual" if ranks_with is not None else "weighted",
         movies=len(found),
         queued=0,
     )
