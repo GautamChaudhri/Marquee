@@ -53,7 +53,14 @@ looked at had no text, 86% against a bar of 90%; the reader does not read some s
 titles (letter-spaced, a reversed letter) as text, so those posters pass as textless."""
 
 TEXT_CATEGORIES: tuple[str, ...] = ("tagline", "studio", "director", "rating", "billing")
-"""What a ``custom`` text mode may allow besides the title, in the page's order."""
+"""Every category the engine's ``custom`` profile can allow besides the title."""
+
+OFFERED_TEXT_CATEGORIES: tuple[str, ...] = ("studio",)
+"""The categories the page offers and the store accepts. Each was proven alone on the same
+bytes as title only (posters Custom accepts and title only rejects, judged by eye; bar 90%):
+studio 24 of 25 fit; tagline 9 of 25, director 21 of 25, and billing 12 of 25 missed it (the
+reader labels release dates, festival laurels, format marks, and names as those
+categories); rating yielded none in 155 movies."""
 
 CORRECTION_MODES: tuple[str, ...] = ("auto", "off")
 """The learned correction: ``auto`` (``SCORER=auto``: a compatible residual ranks) or
@@ -96,7 +103,7 @@ SPECS: dict[str, Spec] = {
     spec.key: spec
     for spec in (
         Spec("engine_text_mode", None, "choice", choices=OFFERED_TEXT_MODES),
-        Spec("engine_text_allowed", None, "categories", choices=TEXT_CATEGORIES),
+        Spec("engine_text_allowed", None, "categories", choices=OFFERED_TEXT_CATEGORIES),
         Spec("engine_learned_correction", "SCORER", "choice", choices=CORRECTION_MODES),
         Spec("engine_weights", None, "weights", low=WEIGHT_LOW, high=WEIGHT_HIGH),
         Spec("engine_min_width", "GATE_MIN_WIDTH", "int", low=500, high=2000),

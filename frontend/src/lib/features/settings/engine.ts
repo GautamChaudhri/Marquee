@@ -58,20 +58,10 @@ export const TEXT_MODE_LINES: Record<TextMode, string> = {
 	custom: 'Accepts the title and the selected text.'
 };
 
-export const CATEGORIES: readonly TextCategory[] = [
-	'tagline',
-	'studio',
-	'director',
-	'rating',
-	'billing'
-];
+export const CATEGORIES: readonly TextCategory[] = ['studio'];
 
 export const CATEGORY_LABELS: Record<TextCategory, string> = {
-	tagline: 'Tagline',
-	studio: 'Studio',
-	director: 'Director',
-	rating: 'Rating',
-	billing: 'Billing block'
+	studio: 'Studio'
 };
 
 /** Two weights the slider cannot tell apart are the same. */

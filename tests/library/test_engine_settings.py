@@ -86,7 +86,9 @@ def test_the_defaults_are_the_codes() -> None:
     [
         ("engine_text_mode", "season"),
         ("engine_text_allowed", ["title"]),
-        ("engine_text_allowed", "tagline"),
+        ("engine_text_allowed", "studio"),
+        ("engine_text_allowed", ["tagline"]),
+        ("engine_text_allowed", ["billing"]),
         ("engine_learned_correction", "residual"),
         ("engine_weights", {"knn_sim": 0.2}),
         ("engine_weights", _weights(knn_sim=0.41)),
@@ -114,9 +116,8 @@ def test_a_bad_value_or_an_unknown_key_is_refused(key: str, value: object) -> No
 
 
 def test_categories_are_kept_in_the_pages_order_once() -> None:
-    assert engine_settings.validate("engine_text_allowed", ["rating", "tagline", "rating"]) == [
-        "tagline",
-        "rating",
+    assert engine_settings.validate("engine_text_allowed", ["studio", "studio"]) == [
+        "studio",
     ]
 
 
@@ -161,7 +162,7 @@ def test_saved_values_become_engine_fields() -> None:
             "engine_min_width": 1000,
             "engine_title_piece_rule": True,
             "engine_text_mode": "custom",
-            "engine_text_allowed": ["tagline"],
+            "engine_text_allowed": ["studio"],
         }
     )
     fields = payload["fields"]
@@ -169,8 +170,8 @@ def test_saved_values_become_engine_fields() -> None:
     assert fields["WEIGHT_KNN_SIM"] == 0.3
     assert fields["GATE_MIN_WIDTH"] == 1000
     assert fields["OCR_TITLE_PIECE_RULE"] is True
-    assert payload["text"] == {"mode": "custom", "allowed": ["tagline"]}
-    assert engine_settings.payload_of({"engine_text_allowed": ["tagline"]})["text"] == {
+    assert payload["text"] == {"mode": "custom", "allowed": ["studio"]}
+    assert engine_settings.payload_of({"engine_text_allowed": ["studio"]})["text"] == {
         "mode": None,
         "allowed": [],
     }
@@ -262,3 +263,12 @@ def test_textless_is_not_offered_and_a_stored_one_falls_back() -> None:
     assert "textless" in engine_settings.TEXT_MODES
     with pytest.raises(app_settings.SettingError):
         engine_settings.validate("engine_text_mode", "textless")
+
+
+def test_only_the_proven_categories_are_offered() -> None:
+    """Each category was proven alone against title only; only studio met the bar."""
+    assert engine_settings.OFFERED_TEXT_CATEGORIES == ("studio",)
+    for category in ("tagline", "director", "rating", "billing"):
+        assert category in engine_settings.TEXT_CATEGORIES
+        with pytest.raises(app_settings.SettingError):
+            engine_settings.validate("engine_text_allowed", [category])

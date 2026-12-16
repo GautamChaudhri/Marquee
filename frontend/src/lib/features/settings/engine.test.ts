@@ -80,14 +80,14 @@ describe('a save', () => {
 	});
 
 	it('sends the categories only with a custom mode, in the page order', () => {
-		expect(engineChanges(DEFAULTS, form({ text_allowed: ['rating'] }))).toEqual({});
+		expect(engineChanges(DEFAULTS, form({ text_allowed: ['studio'] }))).toEqual({});
 		expect(
-			engineChanges(DEFAULTS, form({ text_mode: 'custom', text_allowed: ['rating', 'tagline'] }))
-		).toEqual({ text_mode: 'custom', text_allowed: ['tagline', 'rating'] });
-		const stored = form({ text_mode: 'custom', text_allowed: ['tagline', 'rating'] });
-		expect(
-			engineChanges(stored, form({ text_mode: 'custom', text_allowed: ['rating', 'tagline'] }))
-		).toEqual({});
+			engineChanges(DEFAULTS, form({ text_mode: 'custom', text_allowed: ['studio'] }))
+		).toEqual({ text_mode: 'custom', text_allowed: ['studio'] });
+		const stored = form({ text_mode: 'custom', text_allowed: ['studio'] });
+		expect(engineChanges(stored, form({ text_mode: 'custom', text_allowed: ['studio'] }))).toEqual(
+			{}
+		);
 	});
 
 	it('allows custom with nothing chosen, and refuses the two broken forms', () => {

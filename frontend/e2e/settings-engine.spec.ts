@@ -104,29 +104,29 @@ test('Engine: Custom with its categories, and the unsaved-changes question', asy
 	await expect(page.getByTestId('text-mode-line')).toHaveText(
 		'Accepts the title and the selected text.'
 	);
-	await page.getByTestId('category-tagline').click();
-	await page.getByTestId('category-billing').click();
-	await expect(page.getByTestId('category-tagline')).toHaveAttribute('aria-pressed', 'true');
+	// Studio is the one category proven alone against title only.
+	await expect(page.locator('[data-testid^="category-"]')).toHaveCount(1);
+	await page.getByTestId('category-studio').click();
+	await expect(page.getByTestId('category-studio')).toHaveAttribute('aria-pressed', 'true');
 
 	// Leaving the tab with the edit unsaved asks first.
 	await page.getByRole('tab', { name: 'System' }).click();
 	await expect(page.getByText('The changes on this tab are not saved.')).toBeVisible();
 	await page.getByRole('button', { name: 'Keep editing' }).click();
-	await expect(page.getByTestId('category-billing')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('category-studio')).toHaveAttribute('aria-pressed', 'true');
 
 	await page.getByTestId('save').click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 	expect(await receivedBodies('/api/settings/engine')).toEqual([
-		{ text_mode: 'custom', text_allowed: ['tagline', 'billing'] }
+		{ text_mode: 'custom', text_allowed: ['studio'] }
 	]);
 
 	// Custom with nothing chosen is title only text, and it is allowed.
-	await page.getByTestId('category-tagline').click();
-	await page.getByTestId('category-billing').click();
+	await page.getByTestId('category-studio').click();
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('save-state')).toHaveText('No changes');
 	await page.getByTestId('text-mode-title_only').check();
-	await expect(page.getByTestId('category-tagline')).toHaveCount(0);
+	await expect(page.getByTestId('category-studio')).toHaveCount(0);
 	await expect(page.getByTestId('text-mode-line')).toHaveText(
 		'Rejects a poster with any text besides the title.'
 	);

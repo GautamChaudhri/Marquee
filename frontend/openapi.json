@@ -4967,13 +4967,7 @@
               {
                 "items": {
                   "type": "string",
-                  "enum": [
-                    "tagline",
-                    "studio",
-                    "director",
-                    "rating",
-                    "billing"
-                  ]
+                  "const": "studio"
                 },
                 "type": "array"
               },
@@ -5134,13 +5128,7 @@
           "text_allowed": {
             "items": {
               "type": "string",
-              "enum": [
-                "tagline",
-                "studio",
-                "director",
-                "rating",
-                "billing"
-              ]
+              "const": "studio"
             },
             "type": "array",
             "title": "Text Allowed",

@@ -160,7 +160,7 @@ async def test_put_saves_a_subset_and_answers_as_get(
         "/api/settings/engine",
         json={
             "text_mode": "custom",
-            "text_allowed": ["rating", "tagline"],
+            "text_allowed": ["studio"],
             "weights": {**DEFAULT_WEIGHTS, "face_area": 0.3, "provenance": 0},
             "min_width": 1000,
             "group_similarity": 0.9,
@@ -169,7 +169,7 @@ async def test_put_saves_a_subset_and_answers_as_get(
     )
     assert response.status_code == 200
     values = response.json()["values"]
-    assert values["text_mode"] == "custom" and values["text_allowed"] == ["tagline", "rating"]
+    assert values["text_mode"] == "custom" and values["text_allowed"] == ["studio"]
     assert values["weights"]["face_area"] == 0.3 and values["weights"]["provenance"] == 0
     assert (values["min_width"], values["group_similarity"]) == (1000, 0.9)
     assert values["title_piece_rule"] is True
@@ -299,5 +299,16 @@ async def test_the_estimate_refuses_bad_weights(client: AsyncClient) -> None:
 
 async def test_textless_is_refused(client: AsyncClient, db_engine: AsyncEngine) -> None:
     response = await client.put("/api/settings/engine", json={"text_mode": "textless"})
+    assert response.status_code == 422
+    assert await _stored(db_engine) == {}
+
+
+@pytest.mark.parametrize("category", ["tagline", "director", "rating", "billing"])
+async def test_categories_not_proven_are_refused(
+    client: AsyncClient, db_engine: AsyncEngine, category: str
+) -> None:
+    response = await client.put(
+        "/api/settings/engine", json={"text_mode": "custom", "text_allowed": [category]}
+    )
     assert response.status_code == 422
     assert await _stored(db_engine) == {}

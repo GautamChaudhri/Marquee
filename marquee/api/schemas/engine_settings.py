@@ -12,7 +12,8 @@ from marquee.library.engine_settings import SPECS, WEIGHT_HIGH, WEIGHT_LOW
 
 TextMode = Literal["title_only", "custom"]
 """The offered text modes (``engine_settings.OFFERED_TEXT_MODES``)."""
-TextCategory = Literal["tagline", "studio", "director", "rating", "billing"]
+TextCategory = Literal["studio"]
+"""The offered categories (``engine_settings.OFFERED_TEXT_CATEGORIES``)."""
 LearnedCorrection = Literal["auto", "off"]
 
 Weight = Annotated[StrictFloat | StrictInt, Field(ge=WEIGHT_LOW, le=WEIGHT_HIGH)]
