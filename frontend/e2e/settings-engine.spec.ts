@@ -156,6 +156,46 @@ test('Engine: not measured offers a blind evaluation, asks first, and follows it
 	await expect(card).toHaveCount(0, { timeout: 15_000 });
 });
 
+test('Engine: an evaluation already running is followed after leaving and coming back', async ({
+	page
+}) => {
+	await resetBackend({ engineUnmeasured: true, hold: true });
+	await openEngine(page, false);
+	await page.getByTestId('run-evaluation').click();
+	await page.getByRole('button', { name: 'Run evaluation' }).click();
+	const card = page.getByTestId('not-measured');
+	await expect(card).toContainText('running');
+	await page.getByRole('tab', { name: 'System' }).click();
+	await expect(page.getByTestId('models')).toBeVisible();
+	await page.getByRole('tab', { name: 'Engine' }).click();
+	await expect(card).toContainText('running');
+	await expect(page.getByTestId('run-evaluation')).toBeDisabled();
+	// A fresh page load finds it too.
+	await page.reload();
+	await expect(card).toContainText('running');
+	await releaseJobs();
+	await expect(card).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('Engine: saved weights a blind evaluation measured read as measured, with its figures', async ({
+	page
+}) => {
+	await resetBackend();
+	await openEngine(page);
+	await page.getByTestId('weight-face_area').fill('0.3');
+	await page.getByTestId('save').click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await expect(page.getByTestId('verdict')).toHaveText('Estimate: better');
+	await page.getByTestId('run-evaluation').click();
+	await page.getByRole('button', { name: 'Run evaluation' }).click();
+	await expect(page.getByTestId('not-measured')).toHaveCount(0, { timeout: 15_000 });
+	await expect(page.getByTestId('verdict')).toHaveText(/^Measured: blind evaluation \d+$/);
+	await expect(page.getByText('Default: 77 of 147')).toBeVisible();
+	// Moving a weight away from the saved ones is an estimate again.
+	await page.getByTestId('weight-sharpness').fill('0.1');
+	await expect(page.getByTestId('verdict')).toHaveText(/^Estimate/);
+});
+
 test('Engine: with no usable evaluation the sliders still work', async ({ page }) => {
 	await resetBackend({ noEvaluation: true });
 	await openEngine(page);

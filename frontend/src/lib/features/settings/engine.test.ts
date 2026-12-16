@@ -113,6 +113,19 @@ describe('the verdict', () => {
 		expect(verdict(FIGURES, FIGURES, true, { id: 6, figures: other }).text).toBe('Estimate');
 	});
 
+	it('says measured for saved weights an evaluation measured, whatever they are', () => {
+		const other = { ...FIGURES, top_pick: 90 };
+		expect(verdict(other, FIGURES, false, { id: 6, figures: other }, true)).toEqual({
+			text: 'Measured: blind evaluation 6',
+			tone: 'muted'
+		});
+		// Not measured, or no evaluation: the estimate's words.
+		expect(verdict(other, FIGURES, false, { id: 6, figures: other }, false).text).toBe(
+			'Estimate: better'
+		);
+		expect(verdict(other, FIGURES, false, null, true).text).toBe('Estimate: better');
+	});
+
 	it('calls four top picks or fewer no clear change, beyond that better or worse', () => {
 		const at = (top: number) => verdict({ ...FIGURES, top_pick: top }, FIGURES, false, null);
 		expect(at(81).text).toBe('Estimate: no clear change');

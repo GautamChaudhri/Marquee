@@ -136,15 +136,21 @@ export interface Verdict {
 	tone: 'good' | 'bad' | 'muted';
 }
 
-/** What the line under the figures says. With the default weights, and an evaluation that
- *  measured them (its own figures are the defaults' estimate), it is measured; otherwise an
- *  estimate, "better" or "worse" only beyond a clear change in top picks. */
+/** What the line under the figures says. With the saved weights, when the newest blind
+ *  evaluation measured the saved values (`savedMeasured`), it is measured, whatever the
+ *  weights are; so is the default case when that evaluation's own figures are the defaults'
+ *  estimate. Otherwise an estimate, "better" or "worse" only beyond a clear change. */
 export function verdict(
 	weights: EngineFigures,
 	defaults: EngineFigures,
 	atDefaults: boolean,
-	measured: { id: number; figures: EngineFigures } | null
+	measured: { id: number; figures: EngineFigures } | null,
+	savedMeasured = false
 ): Verdict {
+	// The saved weights, measured by the newest blind evaluation: whatever they are.
+	if (savedMeasured && measured !== null) {
+		return { text: `Measured: blind evaluation ${measured.id}`, tone: 'muted' };
+	}
 	if (atDefaults) {
 		const same =
 			measured !== null &&

@@ -72,6 +72,14 @@
 		const result = await call(api.GET('/api/settings/engine'));
 		if (result.ok) apply(result.data);
 		else error = result.message;
+		await followRunning();
+	}
+
+	/** An evaluation already running (started here or on the Taste page): follow it, as the
+	 *  Taste page does, so the tab says so and offers no second one. */
+	async function followRunning() {
+		const status = await call(api.GET('/api/taste'));
+		if (status.ok) run.sync(status.data.evaluation.running);
 	}
 
 	/** After an evaluation ends: whether the values are measured now, edits kept. */
@@ -107,9 +115,23 @@
 	const atDefaults = $derived(
 		form && defaults ? sameWeights(form.weights, defaults.weights) : true
 	);
+	// The form's weights are the saved ones, and the newest evaluation measured the saved
+	// values: the figures are that evaluation's own.
+	const savedMeasured = $derived(
+		!!form && !!stored && !!info?.measured && sameWeights(form.weights, stored.weights)
+	);
+	const shown = $derived(
+		savedMeasured && info?.evaluation ? info.evaluation.figures : (estimate?.weights ?? null)
+	);
 	const said = $derived(
 		estimate && info
-			? verdict(estimate.weights, estimate.defaults, atDefaults, info.evaluation ?? null)
+			? verdict(
+					estimate.weights,
+					estimate.defaults,
+					atDefaults,
+					info.evaluation ?? null,
+					savedMeasured
+				)
 			: null
 	);
 
@@ -303,14 +325,12 @@
 							{#each [{ key: 'top_pick', label: 'Top pick' }, { key: 'first_three', label: 'First 3 designs' }, { key: 'first_five', label: 'First 5 designs' }] as const as figure (figure.key)}
 								<div class="figure">
 									<span class="st-note">{figure.label}</span>
-									<b data-testid="figure-{figure.key}"
-										>{estimate ? estimate.weights[figure.key] : '–'}</b
-									>
+									<b data-testid="figure-{figure.key}">{shown ? shown[figure.key] : '–'}</b>
 									<span class="st-note">
 										{#if estimate && !atDefaults}
 											Default: {estimate.defaults[figure.key]} of {estimate.defaults.total}
 										{:else if estimate}
-											of {estimate.weights.total}
+											of {shown?.total ?? estimate.weights.total}
 										{:else}
 											&nbsp;
 										{/if}
