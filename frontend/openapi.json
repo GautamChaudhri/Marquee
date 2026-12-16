@@ -4907,7 +4907,6 @@
               "type": "string",
               "enum": [
                 "title_only",
-                "textless",
                 "custom"
               ]
             },
@@ -4954,7 +4953,6 @@
                 "type": "string",
                 "enum": [
                   "title_only",
-                  "textless",
                   "custom"
                 ]
               },
@@ -5128,7 +5126,6 @@
             "type": "string",
             "enum": [
               "title_only",
-              "textless",
               "custom"
             ],
             "title": "Text Mode",

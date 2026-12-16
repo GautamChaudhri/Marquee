@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 
 from marquee.library.engine_settings import SPECS, WEIGHT_HIGH, WEIGHT_LOW
 
-TextMode = Literal["title_only", "textless", "custom"]
+TextMode = Literal["title_only", "custom"]
+"""The offered text modes (``engine_settings.OFFERED_TEXT_MODES``)."""
 TextCategory = Literal["tagline", "studio", "director", "rating", "billing"]
 LearnedCorrection = Literal["auto", "off"]
 

@@ -253,3 +253,12 @@ async def test_a_stored_value_this_code_refuses_falls_back(session: AsyncSession
     session.add(AppSetting(key="engine_text_mode", value="season"))
     await session.commit()
     assert await engine_settings.read_all(session) == engine_settings.fallbacks()
+
+
+def test_textless_is_not_offered_and_a_stored_one_falls_back() -> None:
+    """Textless missed its bar on the scratch proof (86% of accepted posters textless against
+    90%), so the store refuses it; the engine still knows it."""
+    assert engine_settings.OFFERED_TEXT_MODES == ("title_only", "custom")
+    assert "textless" in engine_settings.TEXT_MODES
+    with pytest.raises(app_settings.SettingError):
+        engine_settings.validate("engine_text_mode", "textless")

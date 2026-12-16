@@ -46,9 +46,11 @@ logger = logging.getLogger(__name__)
 TEXT_MODES: tuple[str, ...] = ("title_only", "textless", "custom")
 """Every text mode the engine knows. :data:`OFFERED_TEXT_MODES` is what the page offers."""
 
-OFFERED_TEXT_MODES: tuple[str, ...] = TEXT_MODES
-"""The text modes the page offers and the store accepts. A mode that did not meet its bar
-on a scratch proof is left out here (it was never run in the rebuilt app before)."""
+OFFERED_TEXT_MODES: tuple[str, ...] = ("title_only", "custom")
+"""The text modes the page offers and the store accepts. ``textless`` is left out: on its
+scratch proof (eight titles chosen for their textless posters) 31 of the 36 accepted posters
+looked at had no text, 86% against a bar of 90%; the reader does not read some stylised
+titles (letter-spaced, a reversed letter) as text, so those posters pass as textless."""
 
 TEXT_CATEGORIES: tuple[str, ...] = ("tagline", "studio", "director", "rating", "billing")
 """What a ``custom`` text mode may allow besides the title, in the page's order."""

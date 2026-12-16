@@ -295,3 +295,9 @@ async def test_the_estimate_refuses_bad_weights(client: AsyncClient) -> None:
         "/api/settings/engine/estimate", json={"weights": {**DEFAULT_WEIGHTS, "knn_sim": 0.5}}
     )
     assert response.status_code == 422
+
+
+async def test_textless_is_refused(client: AsyncClient, db_engine: AsyncEngine) -> None:
+    response = await client.put("/api/settings/engine", json={"text_mode": "textless"})
+    assert response.status_code == 422
+    assert await _stored(db_engine) == {}

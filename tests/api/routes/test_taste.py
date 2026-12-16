@@ -1077,15 +1077,13 @@ async def test_an_evaluation_records_its_engine_values_and_its_runs_keep_them(
     assert recorded["fields"]["GATE_MIN_WIDTH"] == 1000
 
     # A save while it runs changes what a run of the product loop gets, not its runs.
-    await engine_settings.save(
-        db_session, {"engine_min_width": 2000, "engine_text_mode": "textless"}
-    )
+    await engine_settings.save(db_session, {"engine_min_width": 2000, "engine_text_mode": "custom"})
     masked = await poster_run.engine_of(db_session, {"evaluation_id": evaluation_id, "movie_id": 1})
     product = await poster_run.engine_of(db_session, {"movie_id": 1})
     await db_session.commit()
     assert masked == recorded
     assert product["fields"]["GATE_MIN_WIDTH"] == 2000
-    assert product["text"]["mode"] == "textless"
+    assert product["text"]["mode"] == "custom"
 
 
 async def test_learned_correction_off_queues_a_weighted_evaluation(
