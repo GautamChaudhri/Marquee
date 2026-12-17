@@ -279,6 +279,9 @@ check must pass again, and measurements made with the old model no longer descri
 - **Start a stopped service with `docker compose up -d`,** not `docker compose start
   <service>`: `start` runs the one-shot `migrate` again as well, while `up -d` starts what is
   stopped and leaves the rest alone.
+- **The health check in the browser:** the Settings page's System tab runs `marquee
+  doctor`'s checks with Run health check. The four that need the GPU run in the worker, so
+  with the worker stopped they read "Not checked".
 - **What the worker's health check proves:** that a worker holds the queue's lock and the
   database answers. It does not prove that the worker makes progress: a worker stuck inside a
   job still holds the lock. The Activity page shows what is running and how far it has got.
