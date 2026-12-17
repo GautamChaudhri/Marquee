@@ -526,3 +526,38 @@ async def test_a_message_whose_send_raises_does_not_block_the_queue(
     ours = [r.getMessage() for r in caplog.records if r.name.startswith("marquee")]
     assert "RuntimeError" in " ".join(ours) and all(HOOK not in line for line in ours)
     assert all(r.exc_info is None for r in caplog.records if r.name.startswith("marquee"))
+
+
+async def test_a_policy_write_never_waits_for_a_message_being_sent(
+    session: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch's pending message is locked by the sender (mid-request): the next write of
+    the batch does not wait for it, and gets a message of its own."""
+    await _target(session)
+    await switches.save(session, {"policy_write": True})
+    movie = await _movie(session, 1)
+
+    async def group(session: AsyncSession, job: Job) -> str:
+        return "batch:7"
+
+    monkeypatch.setattr(notifications, "_policy_group", group)
+    payload = {"movie_id": movie, "candidate_id": 999, "initiated_by": "policy"}
+    first = await _running(session, "poster_deploy", payload)
+    await queue.succeed(session, first, {"outcome": "written"})
+    (held,) = await _messages(session)
+
+    async with sessions() as sender:
+        await sender.scalar(
+            select(Notification).where(Notification.id == held.id).with_for_update()
+        )
+        second = await _running(session, "poster_deploy", payload)
+        await asyncio.wait_for(queue.succeed(session, second, {"outcome": "written"}), timeout=5)
+        await sender.rollback()
+    rows = await _messages(session)
+    assert [row.key for row in rows] == [
+        "policy_write:batch:7",
+        f"policy_write:batch:7:job:{second}",
+    ]
+    assert rows[0].data["labels"] == ["Heat (1995)"]

@@ -438,7 +438,9 @@ async def _policy_written(session: AsyncSession, job: Job) -> None:
         await session.scalars(
             select(Notification)
             .where(Notification.key == key, Notification.state == MESSAGE_PENDING)
-            .with_for_update()
+            # A row the sender holds is being sent: never wait for it (sending must not
+            # delay a job); it then counts as gone out, and this write gets its own key.
+            .with_for_update(skip_locked=True)
         )
     )
     if pending:
