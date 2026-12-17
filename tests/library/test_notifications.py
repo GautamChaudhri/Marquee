@@ -97,8 +97,33 @@ def test_a_reason_never_copies_the_error() -> None:
     assert reason == "TMDB did not answer"
     assert notifications.reason_of("something nobody expected at /srv/x") == "See the Activity page"
     assert notifications.reason_of(None) == "See the Activity page"
-    for _needles, words in notifications.REASONS:
+    for _pattern, words in notifications.REASONS:
         assert "/" not in words
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            "movie 594 (2010) has no TMDB details yet; run a library sync first (`marquee sync`)",
+            "The movie has no TMDB details yet: a library sync adds them",
+        ),
+        ("TMDB: TMDB request failed with HTTP 401", "TMDB refused the token"),
+        ("TMDB: timed out", "TMDB did not answer"),
+        ("TMDB is not set: enter its token on the Settings page", "TMDB is not set up"),
+        ("the GPU process died (signal 9, SIGKILL)", "The GPU process stopped"),
+        ("the worker stopped while the job was running", "The worker stopped while it ran"),
+        (
+            "OSError: [Errno 5] Input/output error: '/mnt/x/poster.jpg'",
+            "The library share did not answer",
+        ),
+        ("pg_dump: error: could not open output file", "The database dump failed"),
+        ("no deployment 999", "See the Activity page"),
+        ("a sentence about tmdb with no failure in it", "See the Activity page"),
+    ],
+)
+def test_reasons_are_specific(error: str, reason: str) -> None:
+    assert notifications.reason_of(error) == reason
 
 
 def test_every_event_has_a_sample() -> None:

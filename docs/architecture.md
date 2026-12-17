@@ -359,6 +359,63 @@ run is no longer kept counts as a miss and is counted. It sees only the weights:
 grouping, and the reader need a blind evaluation, and it undervalues taste match, because a
 blind run leaves the movie's own exemplar out.
 
+## Notifications
+
+Two destinations, at most one of each: Discord and a general webhook (`notification_targets`,
+migration `0012`). The whole address is a secret: it is encrypted with the key file the
+connections use (`marquee/fs/secrets.py`), registered with `remember_secret`, and never
+returned or logged; the API gives its last four characters. The sending client is
+`marquee/integrations/notify/client.py`: Discord takes `https://` and a Discord host only, a
+webhook `http://` or `https://`; redirects are not followed, the timeout is 10 s, and of an
+answer only the kind of failure is kept (No answer, Refused: HTTP n, Rate limited, Redirect
+not followed). Discord gets one embed (title, description, colour by tone) with
+`allowed_mentions: {"parse": []}` and its formatting characters escaped, so a movie title
+can neither ping anyone nor change the formatting. A webhook gets a JSON object, an
+interface: `app` (`marquee`), `event`, `state` (`problem`, `recovered`, or `info`),
+`title`, `message`, and `at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`).
+
+**Seven events,** each a switch kept in `app_settings` behind
+`marquee/library/notification_settings.py` (problems default to on, activities to off):
+
+| Event | Sent when |
+|---|---|
+| Failed run | a product-loop run ends failed after its last attempt; for a batch, one message when the batch ends, with the count and up to five titles. Never a cancelled or a blind run |
+| Failed poster write | a deploy or restore job ends failed (one that stepped aside did not fail) |
+| Failed backup | a `db_backup` job ends failed; says when the last good one was made |
+| Lost connection | Radarr or TMDB fails two of the worker's checks in a row; once more when one succeeds |
+| Worker stopped | the API has seen no worker holding the queue's lock for 5 minutes; once more when one runs again |
+| Ready for review | a run completes with ranked posters and its movie is in the Review list; one per batch |
+| Poster written by the deploy policy | a policy deploy wrote a poster; the writes of one batch gather in one message, sent a minute after the last |
+
+**Recording.** `marquee/library/notifications.py` writes an event into the outbox
+(`notifications`, one row a destination, unique by a key, so recording twice sends once)
+in the transaction that ends the job: `jobs/queue.py::_finished` (only final states reach it,
+so a retried attempt never does) calls `on_job_finished`, and
+`jobs/batch.py::finish_parent_if_done` calls `on_batch_finished`. Each runs in a savepoint:
+a fault there is logged and the job ends as it would have. Nothing is recorded with no
+destination set or the event's switch off. **A message never holds a raw job error, a
+path, an address, or a key:** a failure is mapped to one of a fixed list of plain reasons
+(`REASONS`), with "See the Activity page" when none fits. Movie titles are allowed; there
+is no link to Marquee.
+
+**Watchers.** The worker checks each stored connection every 15 minutes the lightest way
+(Radarr's status alone, so its stored folder list stays; TMDB's one request), stores the
+result as a check does, and counts failures in a row in `notification_watch`. The API
+watches the worker's lock once a minute and counts the 5 minutes from when it first saw no
+worker, so a restart of both sends nothing; whether a "stopped" message went out is kept in
+`notification_watch`, so an API restart never sends it twice. One message when a problem
+begins and one when it ends, never a repeat between.
+
+**Sending.** Both the worker and the API run the sender (the API so that "Worker stopped"
+can leave). A due row is claimed with `FOR UPDATE SKIP LOCKED` and held while it is sent, so
+two senders never send one message; a crash between sending and recording it may send it
+once more. Three attempts, a minute and then five minutes apart, longer when Discord's 429
+asks (`retry_after`); then it is failed, and the destination's card says so. A message older
+than 24 hours is dropped, not sent late. An address that cannot be decrypted (a lost key
+file) fails its messages and reads "Address unreadable" on the tab. Retention deletes
+messages finished more than 30 days ago (its rule `notifications`). Nothing is sent while
+the whole app is off.
+
 ## The Radarr sync
 
 `marquee/library/sync.py`, run by `marquee sync`:
@@ -1145,6 +1202,11 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, the text modes offered, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
 | `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, `textless`, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
 | `POST /api/settings/engine/estimate` | yes | all eleven weights in; the newest succeeded evaluation's three figures with them and with the code's defaults, and how many hand picks were missing. Writes nothing; 409 when no evaluation can be used |
+| `GET /api/notifications` | yes | the seven switches and their defaults; for Discord and the webhook whether an address is set, its last four characters, whether it can be decrypted, and the last attempt's time and outcome; one sample message an event (the tab's preview) |
+| `PUT /api/notifications/events` | yes | any subset of the switches, all or nothing |
+| `POST /api/notifications/targets/{kind}/test` | yes | sends one test message to the typed address, or to the stored one when none is given; its outcome in words. 422 for a wrong shape, 409 with none set, 429 within 5 s of the last test of that kind |
+| `PUT /api/notifications/targets/{kind}` | yes | stores the address, encrypted, after checking its shape again; sends nothing |
+| `DELETE /api/notifications/targets/{kind}` | yes | forgets the address and its messages; 404 when none is set |
 | `PUT /api/settings` | yes | any subset of the seven; all or nothing (422 on an unknown key or a bad value, with no request input in the answer); answers what `GET` answers. A schedule turned on from off is next due one interval from now |
 | `POST /api/schedules/{name}/run` | yes | queues that schedule's job under its dedupe key without moving its due time, even while it is off: 202 with the job; 200 with the one already queued or running; 404 for an unknown name. `POST /api/sync` stays as it is |
 | `GET /api/backups` | yes | every dump in `backups/db`, newest first: file name, kind (`scheduled`, `manual`, `pre-restore`), made-at time, size, schema revision. Names, never paths |

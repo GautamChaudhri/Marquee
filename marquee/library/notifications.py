@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -94,41 +95,40 @@ _POLICY_WORDS = {"off": "Off", "missing": "Missing", "all": "All"}
 
 FALLBACK_REASON = "See the Activity page"
 
-REASONS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("worker stopped while the job was running",), "The worker stopped while it ran"),
-    (("gpu process died", "sigkill", "signal 9"), "The GPU process stopped"),
-    (("out of memory",), "Out of memory"),
-    (("tmdb is not set",), "TMDB is not set up"),
+REASONS: tuple[tuple[str, str], ...] = (
+    (r"worker stopped while the job was running", "The worker stopped while it ran"),
+    (r"gpu process died|sigkill|signal 9", "The GPU process stopped"),
+    (r"out of memory", "Out of memory"),
+    (r"no tmdb details", "The movie has no TMDB details yet: a library sync adds them"),
+    (r"tmdb is not set", "TMDB is not set up"),
+    (r"tmdb.{0,40}(refused|401|403|unauthori[sz]ed|invalid api key)", "TMDB refused the token"),
+    (r"tmdb.{0,60}(timed out|timeout|no answer|connect|unreachable|5\d\d)", "TMDB did not answer"),
+    (r"radarr.{0,40}(refused|401|403)", "Radarr refused the API key"),
+    (r"radarr.{0,60}(timed out|timeout|no answer|connect|unreachable)", "Radarr did not answer"),
+    (r"no (active )?taste profile", "There is no taste profile"),
+    (r"no space left", "The disk is full"),
+    (r"permission denied", "Permission denied"),
+    (r"not a jpeg|does not decode", "The poster file is not a valid image"),
     (
-        ("tmdb refused", "tmdb: 401", "tmdb: 403", "invalid api key", "unauthorized"),
-        "TMDB refused the token",
-    ),
-    (("tmdb",), "TMDB did not answer"),
-    (("radarr",), "Radarr did not answer"),
-    (("no taste profile", "no active taste profile"), "There is no taste profile"),
-    (("no space left",), "The disk is full"),
-    (("permission denied",), "Permission denied"),
-    (("not a jpeg", "does not decode"), "The poster file is not a valid image"),
-    (
-        ("symbolic link", "outside the movie", "refused target"),
+        r"symbolic link|outside the movie|refused target",
         "The poster's place in the folder was refused",
     ),
-    (("has no file", "no folder", "not mapped", "does not map"), "The movie's folder is not found"),
-    (("timed out", "timeout"), "It took too long"),
-    (("pg_dump", "dump"), "The database dump failed"),
-    (
-        ("input/output error", "stale file handle", "share", "mount"),
-        "The library share did not answer",
-    ),
+    (r"has no file|no folder to put|does not map|not mapped", "The movie's folder is not found"),
+    (r"input/output error|stale file handle", "The library share did not answer"),
+    (r"pg_dump|pg_restore", "The database dump failed"),
+    (r"timed out|timeout", "It took too long"),
 )
-"""Words a job error may hold, lowercased, and the plain reason a message gives for them. The
-first that matches wins. The error itself is never copied into a message."""
+"""Patterns a job error may match (lowercased, searched), and the plain reason a message
+gives for them. The first that matches wins; with none, "See the Activity page". The error
+itself is never copied into a message."""
+
+_REASONS = tuple((re.compile(pattern), words) for pattern, words in REASONS)
 
 
 def reason_of(error: str | None) -> str:
     text = (error or "").lower()
-    for needles, words in REASONS:
-        if any(needle in text for needle in needles):
+    for pattern, words in _REASONS:
+        if pattern.search(text):
             return words
     return FALLBACK_REASON
 

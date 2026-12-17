@@ -283,6 +283,36 @@ check must pass again, and measurements made with the old model no longer descri
   database answers. It does not prove that the worker makes progress: a worker stuck inside a
   job still holds the lock. The Activity page shows what is running and how far it has got.
 
+### Notifications
+
+Marquee can send a short message when something goes wrong (a failed run, poster write, or
+backup; Radarr or TMDB unreachable twice in a row; the worker stopped for 5 minutes) and,
+if you switch them on, when runs are ready for review or the deploy policy wrote a poster.
+On the Settings page's Notifications tab:
+
+1. **Discord:** in the channel's settings, *Integrations*, *Webhooks*, create a webhook and
+   copy its address. **Webhook:** any address that takes a JSON `POST` (Home Assistant, a
+   script of your own); `http://` is allowed for a tool on your home network.
+2. Paste the address, press **Send test**, and **Save** once the test was delivered. The
+   address is a secret (Discord's holds a token): it is stored encrypted and never shown
+   again, only its last four characters.
+3. Choose the events. The preview shows the message each one sends.
+
+A message holds a movie's title and a plain reason, never a file path, an address, or a
+key, and no link back to Marquee. A webhook receives:
+
+```json
+{"app": "marquee", "event": "failed_run", "state": "problem",
+ "title": "Run failed: Heat (1995)", "message": "Reason: TMDB did not answer",
+ "at": "2026-12-17T10:53:00Z"}
+```
+
+`state` is `problem`, `recovered` (the second message, when a connection or the worker is
+back), or `info`. Messages are sent by the worker and by the API, whichever is running, so
+**nothing can be sent while the whole app is off**, and a message older than 24 hours is
+dropped rather than sent late. A crash at the instant a message was sent may send it once
+more.
+
 ### Backups and restore
 
 **What is backed up, where, and how often.** The worker dumps the whole database (movies,
@@ -351,6 +381,7 @@ first runs with it, never at once, so you can look first: `marquee retention --d
 lists, rule by rule, everything that would go, with counts and sizes; `marquee retention`
 does it now. The System page shows what the last pass freed.
 
+- **Notifications** sent, failed, or dropped more than 30 days ago.
 - **Finished jobs** (succeeded, failed, or cancelled) more than `RETENTION_DAYS` (default 90)
   ago, with their events. Never a waiting or running job, never one batch job without the
   rest of its batch, never the jobs of a blind evaluation, and never a schedule's last job.
