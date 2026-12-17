@@ -27,6 +27,12 @@ def check_id_of(payload: dict[str, Any]) -> int:
 
 
 async def health_check(ctx: JobContext) -> dict[str, Any]:
+    """Write the results to every check still waiting on this job.
+
+    The rows are found by ``gpu_job_id``, not by the payload's ``check_id``: a check started
+    while this job was still queued (no worker) is given the same job by its dedupe key, and
+    its payload names the first check only.
+    """
     check_id = check_id_of(ctx.payload)
     rows = await ctx.gpu(CHILD_FUNCTION, {})
     results = rows.get("results") if isinstance(rows, dict) else None
@@ -37,7 +43,7 @@ async def health_check(ctx: JobContext) -> dict[str, Any]:
         async with create_session_factory(engine)() as session:
             await session.execute(
                 update(HealthCheck)
-                .where(HealthCheck.id == check_id)
+                .where(HealthCheck.gpu_job_id == ctx.job_id, HealthCheck.gpu_results.is_(None))
                 .values(gpu_results=results, gpu_finished_at=datetime.now(UTC))
             )
             await session.commit()

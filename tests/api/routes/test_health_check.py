@@ -101,7 +101,7 @@ async def test_a_check_runs_its_api_half_here_and_its_gpu_half_as_a_job(
     gpu = [row for row in body["rows"] if row["check"] in health_check.GPU_NAMES]
     async with create_session_factory(db_engine)() as session:
         job = await session.scalar(select(Job).where(Job.kind == "health_check"))
-    assert {row["line"] for row in gpu} == {f"Waiting: job {job.id}"}
+    assert {row["line"] for row in gpu} == {f"Job {job.id}"}
     # Problems first, with a line written for the page; the doctor's detail never shows.
     first = body["rows"][0]
     assert (first["check"], first["name"], first["state"]) == (
@@ -166,9 +166,9 @@ async def test_without_a_worker_the_gpu_rows_are_not_checked_and_the_worker_is_l
     await _settle()
     body = (await client.get("/api/health/check")).json()["check"]
     gpu = [r for r in body["rows"] if r["check"] in health_check.GPU_NAMES]
-    assert {(r["state"], r["line"]) for r in gpu} == {
-        ("not_checked", "Not checked: the worker is stopped")
-    }
+    assert {(r["state"], r["line"]) for r in gpu} == {("not_checked", "The worker is stopped")}
+    # With no worker the check is finished once its API half ends, and can run again.
+    assert body["running"] is False and body["finished_at"] is not None
     row = next(r for r in body["rows"] if r["check"] == "Worker")
     assert row["state"] == "failed"
     assert body["passed"] < body["total"]  # never counted as passed
@@ -221,3 +221,43 @@ async def test_the_job_refuses_a_bad_payload() -> None:
     ctx = JobContext(1, {}, threading.Event(), lambda *_: None, gpu_runner=None)
     with pytest.raises(Exception, match="check_id"):
         await health_job.health_check(ctx)
+
+
+async def test_a_check_run_again_without_a_worker_gets_the_queued_jobs_results(
+    client: AsyncClient, db_engine: AsyncEngine, worker: dict[str, bool]
+) -> None:
+    """Two presses with no worker share one queued job (its dedupe key); when a worker runs
+    it, the newest check shows the GPU results, not only the first one the payload names."""
+    worker["running"] = False
+    first = await client.post("/api/health/check")
+    await _settle()
+    second = await client.post("/api/health/check")
+    await _settle()
+    assert (first.status_code, second.status_code) == (202, 202)
+    assert first.json()["id"] != second.json()["id"]
+    async with create_session_factory(db_engine)() as session:
+        jobs = list(await session.scalars(select(Job).where(Job.kind == "health_check")))
+    assert len(jobs) == 1 and jobs[0].payload["check_id"] == first.json()["id"]
+
+    worker["running"] = True
+
+    async def child(function: str, payload: dict) -> dict:
+        return {
+            "results": [
+                {"name": name, "status": "PASS", "detail": ""} for name in health_check.GPU_NAMES
+            ]
+        }
+
+    job = jobs[0]
+    ctx = JobContext(job.id, job.payload, threading.Event(), lambda *_: None, gpu_runner=child)
+    await health_job.health_check(ctx)
+    async with create_session_factory(db_engine)() as session:
+        await session.execute(
+            Job.__table__.update().where(Job.id == job.id).values(state="succeeded")
+        )
+        await session.commit()
+    latest = (await client.get("/api/health/check")).json()["check"]
+    assert latest["id"] == second.json()["id"]
+    gpu = [r for r in latest["rows"] if r["check"] in health_check.GPU_NAMES]
+    assert {r["state"] for r in gpu} == {"passed"}
+    assert latest["running"] is False

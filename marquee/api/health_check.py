@@ -158,9 +158,16 @@ async def _job(session: AsyncSession, job_id: int | None) -> Job | None:
     return await session.get(Job, job_id) if job_id is not None else None
 
 
-def _running(row: HealthCheck, job: Job | None, now: datetime) -> bool:
+def _running(row: HealthCheck, job: Job | None, now: datetime, worker_running: bool) -> bool:
+    """Whether the check still has work coming. A GPU job queued while no worker runs is
+    not: the check ends with its API half, and its GPU rows read "Not checked"."""
     api_running = row.api_finished_at is None and now - row.created_at < API_HALF_LIMIT
-    gpu_running = row.gpu_results is None and job is not None and job.state in ACTIVE_STATES
+    gpu_running = (
+        worker_running
+        and row.gpu_results is None
+        and job is not None
+        and job.state in ACTIVE_STATES
+    )
     return api_running or gpu_running
 
 
@@ -180,15 +187,16 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
         for result in row.gpu_results:
             rows.append(_row(result["name"], _STATE_OF.get(result.get("status"), "failed")))
     else:
+        line: str | None
         if job is not None and job.state in ACTIVE_STATES and worker.running:
             state: State = "waiting"
-            line = f"Waiting: job {job.id}"
+            line = f"Job {job.id}"
         elif not worker.running:
-            state, line = "not_checked", "Not checked: the worker is stopped"
+            state, line = "not_checked", "The worker is stopped"
         elif job is not None and job.state in ("failed", "cancelled"):
-            state, line = "not_checked", f"Not checked: job {job.id} {job.state}"
+            state, line = "not_checked", f"Job {job.id} {job.state}"
         else:
-            state, line = "not_checked", "Not checked"
+            state, line = "not_checked", None
         rows += [_row(check, state, line) for check in _gpu_names()]
     # The worker's row is the live state, whatever the kept result said.
     rows = [
@@ -196,7 +204,7 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
         for r in rows
     ]
     rows.sort(key=lambda r: (_RANK[r.state], _ORDER.get(r.check, 99)))
-    running = _running(row, job, now)
+    running = _running(row, job, now, worker.running)
     finished = None
     if not running:
         ends = [t for t in (row.api_finished_at, row.gpu_finished_at) if t is not None]
@@ -243,7 +251,9 @@ async def start(
     """Start a check, or return the one running; returns it and whether it is new."""
     now = datetime.now(UTC)
     current = await latest(session)
-    if current is not None and _running(current, await _job(session, current.gpu_job_id), now):
+    worker = await queries.worker_status(session)
+    job = await _job(session, current.gpu_job_id) if current is not None else None
+    if current is not None and _running(current, job, now, worker.running):
         return current, False
     row = HealthCheck()
     session.add(row)

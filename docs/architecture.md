@@ -433,7 +433,10 @@ which loads no model.
 never shows a row's detail, which names folders and addresses: each row has a plain name, a
 state (Passed, Warning, Failed, Not checked), and for a problem one line written for the
 page (`marquee/api/health_check.py::PAGE`). With the worker stopped the GPU rows read "Not
-checked: the worker is stopped"; queued behind other work, "Waiting: job N"; neither counts
+checked" with the line "The worker is stopped", and the check is finished once the API's
+half ends (it can be run again; a GPU job still queued from an earlier check gives its
+results to every check waiting on it, found by `gpu_job_id`); queued behind other work,
+"Waiting" with "Job N"; neither counts
 as passed. The worker's row always follows the live lock, so a kept result never says it is
 stopped once it runs. The tab's live "Needs attention" list stays as it was, and a problem
 it already names (the schema, the models, the worker, the dumps) is not repeated by the
