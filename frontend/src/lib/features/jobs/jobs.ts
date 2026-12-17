@@ -56,6 +56,7 @@ const KIND_LABELS: Record<string, string> = {
 	gpu_selftest: 'GPU self-test',
 	db_backup: 'Database backup',
 	retention: 'Retention',
+	health_check: 'Health check',
 	batch: 'Batch'
 };
 

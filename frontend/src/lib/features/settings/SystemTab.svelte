@@ -3,6 +3,7 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { SystemInfo, WorkerInfo } from '#lib/api/types.ts';
 	import { countsLine, TMDB_NOTICE, pathsNote, problems } from '#lib/features/system/system.ts';
+	import HealthCard from '#lib/features/system/HealthCard.svelte';
 	import { exemplarCounts } from '#lib/features/taste/taste.ts';
 	import { formatBytes, formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -55,6 +56,8 @@
 	{:else}
 		<p class="ok" data-testid="no-problems">Nothing needs attention.</p>
 	{/if}
+
+	<HealthCard {system} {worker} />
 
 	<div class="tables">
 		<section>

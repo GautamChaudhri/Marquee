@@ -249,6 +249,9 @@ function initialState() {
 		// The Notifications tab: the switches and the two destinations.
 		notifyEvents: { ...DEFAULT_NOTIFY_EVENTS },
 		notifyTargets: { discord: null, webhook: null },
+		// The System tab's health check: the last one, and how many reads until it ends.
+		healthCheck: null,
+		healthReadsLeft: 0,
 		engineEvaluation: true,
 		engineQueued: null,
 		scheduleDue: {
@@ -359,6 +362,84 @@ function notifyDeliver(address) {
 	return address.includes('fail')
 		? { delivered: false, outcome: 'Refused: HTTP 404' }
 		: { delivered: true, outcome: 'Delivered' };
+}
+
+const HEALTH_ORDER = [
+	['Python', 'Python'],
+	['Settings', 'Settings'],
+	['Data directory', 'Data folder'],
+	['Backups', 'Poster backups'],
+	['Core models', 'Model files'],
+	['Style models', 'Style models'],
+	['Model manifest', 'Model checksums'],
+	['Taste profile', 'Taste profile'],
+	['ONNX Runtime', 'Model inference'],
+	['GPU', 'GPU'],
+	['OCR', 'Text reader'],
+	['CUDA kernel cache', 'CUDA kernel cache'],
+	['Database', 'Database'],
+	['Backup tools', 'Backup tools'],
+	['Database dumps', 'Database dumps'],
+	['Worker', 'Worker'],
+	['Media roots', 'Movie folders'],
+	['TMDB', 'TMDB'],
+	['Radarr', 'Radarr'],
+	['Path mapping', 'Path mapping']
+];
+const GPU_CHECKS = new Set(['ONNX Runtime', 'GPU', 'OCR', 'CUDA kernel cache']);
+const RANK = { failed: 0, warning: 1, not_checked: 2, waiting: 3, passed: 4 };
+
+/** The health check as the API answers it: running until its reads run out, then done; the
+ *  kernel cache warns, and without a worker the GPU rows are not checked. */
+function healthView() {
+	const check = state.healthCheck;
+	if (!check) return null;
+	const running = state.healthReadsLeft > 0;
+	const workerUp = !state.systemProblems;
+	const rows = HEALTH_ORDER.map(([key, name]) => {
+		let rowState = 'passed';
+		let line = null;
+		if (key === 'Worker') {
+			rowState = workerUp ? 'passed' : 'failed';
+			line = workerUp ? null : 'Runs, syncs, and backups wait until it starts.';
+		} else if (GPU_CHECKS.has(key) && !workerUp) {
+			rowState = 'not_checked';
+			line = 'Not checked: the worker is stopped';
+		} else if (running) {
+			rowState = 'waiting';
+			line = GPU_CHECKS.has(key) ? `Waiting: job ${check.job}` : 'Checking';
+		} else if (key === 'CUDA kernel cache') {
+			rowState = 'warning';
+			line = "Near the driver's limit. Runs slow down past it; CUDA_CACHE_MAXSIZE raises it.";
+		}
+		return { check: key, name, state: rowState, line };
+	}).sort((a, b) => RANK[a.state] - RANK[b.state]);
+	return {
+		id: check.id,
+		started_at: check.started_at,
+		finished_at: running ? null : check.started_at,
+		running,
+		rows,
+		passed: rows.filter((r) => r.state === 'passed').length,
+		total: rows.length
+	};
+}
+
+function routeHealth(req, res, path, method) {
+	if (path !== '/api/health/check') return null;
+	if (method === 'GET') {
+		const found = healthView();
+		if (state.healthReadsLeft > 0) state.healthReadsLeft -= 1;
+		return send(res, 200, { check: found });
+	}
+	if (method === 'POST') {
+		if (state.healthCheck && state.healthReadsLeft > 0) return send(res, 200, healthView());
+		const id = (state.healthCheck?.id ?? 0) + 1;
+		state.healthCheck = { id, job: 900 + id, started_at: new Date().toISOString() };
+		state.healthReadsLeft = 1;
+		return send(res, 202, healthView());
+	}
+	return null;
 }
 
 function routeNotifications(req, res, path, method) {
@@ -582,6 +663,8 @@ function routeSettings(req, res, path, method) {
 	let m;
 	const notified = routeNotifications(req, res, path, method);
 	if (notified !== null) return notified;
+	const health = routeHealth(req, res, path, method);
+	if (health !== null) return health;
 	if (path === '/api/settings/engine' && method === 'GET') return send(res, 200, engineInfo());
 	if (path === '/api/settings/engine' && method === 'PUT') {
 		const refusal = engineRefusal(req.body);

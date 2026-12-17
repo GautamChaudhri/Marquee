@@ -72,3 +72,6 @@ export type NotificationTargetKind = NotificationTarget['kind'];
 export type NotificationSample = Schemas['NotificationSample'];
 export type NotificationTestResult = Schemas['NotificationTestResult'];
 export type NotificationEvent = keyof NotificationEvents;
+export type HealthCheck = Schemas['HealthCheckItem'];
+export type HealthRow = Schemas['HealthRow'];
+export type HealthState = HealthRow['state'];

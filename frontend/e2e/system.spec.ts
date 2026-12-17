@@ -23,7 +23,8 @@ test('The System tab shows the installation in plain tables, and nothing is wron
 	// No raw JSON anywhere, and nothing on the tab changes a setting.
 	const panel = page.getByTestId('settings-system');
 	await expect(panel).not.toContainText('{');
-	await expect(panel.getByRole('button')).toHaveCount(0);
+	// One button: the health check, which only reads.
+	await expect(panel.getByRole('button')).toHaveText(['Run health check']);
 	await expect(panel.locator('select, input')).toHaveCount(0);
 	// Radarr's facts are on the Connections tab, not repeated here.
 	await expect(panel).not.toContainText('Last sync');
