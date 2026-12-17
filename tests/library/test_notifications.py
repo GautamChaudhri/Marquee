@@ -479,3 +479,38 @@ async def test_removing_a_destination_drops_its_messages(
 
 def test_a_saved_address_is_encrypted_and_hinted() -> None:
     assert client.check_address("webhook", HOOK) == HOOK
+
+
+async def test_a_message_whose_send_raises_does_not_block_the_queue(
+    session: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    await _target(session)
+    for _ in range(2):
+        job_id = await _running(session, "db_backup", {})
+        await queue.fail(session, job_id, "x", permanent=True)
+    first, second = await _messages(session)
+    real = client.send
+    calls: list[int] = []
+
+    async def send(kind: str, address: str, message: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError(f"cannot send to {address}")
+        return await real(kind, address, message, **kwargs)
+
+    monkeypatch.setattr(notifications.client, "send", send)
+    transport, seen = _receiver([])
+    await notifications.send_due(sessions, transport=transport)
+    rows = {row.id: row for row in await _messages(session)}
+    raised = rows[first.id]
+    assert (raised.state, raised.attempts, raised.outcome) == ("pending", 1, client.NOT_SENT)
+    assert raised.next_attempt_at > datetime.now(UTC)
+    assert rows[second.id].state == "sent" and len(seen) == 1
+    # Marquee's own lines name only the error's type (httpx is held at WARNING in production).
+    ours = [r.getMessage() for r in caplog.records if r.name.startswith("marquee")]
+    assert "RuntimeError" in " ".join(ours) and all(HOOK not in line for line in ours)
+    assert all(r.exc_info is None for r in caplog.records if r.name.startswith("marquee"))

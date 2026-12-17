@@ -608,10 +608,35 @@ async def send_due(
             if row is None:
                 await session.rollback()
                 return done
-            await _attempt(session, row, moment, transport)
-            await session.commit()
+            row_id = row.id
+            try:
+                await _attempt(session, row, moment, transport)
+                await session.commit()
+            except Exception as exc:  # noqa: BLE001 - one bad row must not block the queue
+                await session.rollback()
+                await _set_aside(session, row_id, moment, type(exc).__name__)
             done += 1
     return done
+
+
+async def _set_aside(session: AsyncSession, row_id: int, now: datetime, error: str) -> None:
+    """Count an attempt that raised, so the row moves back in the queue (or stops) instead
+    of staying first and blocking every other message. Only the error's type is logged:
+    its text may hold the address."""
+    logger.warning("NOTIFY | message %d: sending raised %s", row_id, error)
+    row = await session.scalar(
+        select(Notification).where(Notification.id == row_id).with_for_update(skip_locked=True)
+    )
+    if row is None or row.state != MESSAGE_PENDING:
+        await session.rollback()
+        return
+    row.attempts += 1
+    row.outcome = client.NOT_SENT
+    if row.attempts >= MAX_ATTEMPTS:
+        row.state = MESSAGE_FAILED
+    else:
+        row.next_attempt_at = now + BACKOFF[min(row.attempts - 1, len(BACKOFF) - 1)]
+    await session.commit()
 
 
 async def _forever(

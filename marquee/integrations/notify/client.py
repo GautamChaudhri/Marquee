@@ -47,6 +47,8 @@ COLOURS = {"problem": 0xF87171, "recovered": 0x46D18A, "info": 0xFFC24B}
 DELIVERED = "Delivered"
 NO_ANSWER = "No answer"
 RATE_LIMITED = "Rate limited"
+ADDRESS_UNUSABLE = "Address not usable: enter it again"
+NOT_SENT = "Not sent: an error in Marquee"
 
 
 class AddressError(ValueError):
@@ -80,14 +82,21 @@ def check_address(kind: str, text: str) -> str:
     address = (text or "").strip()
     if not address:
         raise AddressError("Address: required")
-    if len(address) > ADDRESS_MAX or any(c.isspace() for c in address):
+    # Printable ASCII only: a control character or a non-ASCII host passes ``urlsplit`` and
+    # then fails in the client (a non-ASCII host can be entered in its xn-- form).
+    if (
+        len(address) > ADDRESS_MAX
+        or not address.isascii()
+        or not address.isprintable()
+        or any(c.isspace() for c in address)
+    ):
         raise AddressError("Address: not a web address")
     try:
         parts = urlsplit(address)
         host = (parts.hostname or "").lower()
         parts.port  # noqa: B018 - raises for a bad port
-    except ValueError as exc:
-        raise AddressError("Address: not a web address") from exc
+    except ValueError:
+        raise AddressError("Address: not a web address") from None
     if parts.username or parts.password:
         raise AddressError("Address: no user name or password in it")
     if kind == KIND_DISCORD:
@@ -95,12 +104,23 @@ def check_address(kind: str, text: str) -> str:
             raise AddressError("Address: must start with https://")
         if host not in DISCORD_HOSTS or not _DISCORD_PATH.match(parts.path):
             raise AddressError("Address: not a Discord webhook address")
+        _usable(address)
         return address
     if parts.scheme not in ("http", "https"):
         raise AddressError("Address: must start with http:// or https://")
     if not host:
         raise AddressError("Address: not a web address")
+    _usable(address)
     return address
+
+
+def _usable(address: str) -> None:
+    """Refuse an address the client could not send to (an IP literal it cannot read, a
+    host IDNA refuses). The client's own error names the address, so none is chained."""
+    try:
+        httpx.Request("POST", address)
+    except Exception:  # noqa: BLE001 - any refusal is the same answer, without the address
+        raise AddressError("Address: not a web address") from None
 
 
 _MARKDOWN = re.compile(r"([\\*_~`|>#\[\]()<@:-])")
@@ -158,8 +178,9 @@ async def send(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> Delivery:
-    """Send ``message`` to ``address``. Never raises for a failed delivery: the outcome
-    says what happened, in words that carry no address and nothing of the answer."""
+    """Send ``message`` to ``address``. Never raises: the outcome says what happened, in
+    words that carry no address and nothing of the answer. An error's own text is dropped,
+    since the client's errors name the address."""
     remember_secret(address)
     body = discord_body(message) if kind == KIND_DISCORD else webhook_body(message)
     try:
@@ -167,8 +188,12 @@ async def send(
             timeout=TIMEOUT_S, follow_redirects=False, transport=transport
         ) as client:
             response = await client.post(address, json=body)
+    except (httpx.InvalidURL, httpx.UnsupportedProtocol, UnicodeError, ValueError):
+        return Delivery(False, ADDRESS_UNUSABLE)
     except httpx.HTTPError:
         return Delivery(False, NO_ANSWER)
+    except Exception:  # noqa: BLE001 - never raise from a send, and never log its text
+        return Delivery(False, NOT_SENT)
     code = response.status_code
     if 200 <= code < 300:
         return Delivery(True, DELIVERED)

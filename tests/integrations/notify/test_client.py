@@ -127,3 +127,42 @@ async def test_failures_say_what_kind_and_nothing_of_the_answer() -> None:
     delivery, _ = await _send(boom)
     assert delivery.outcome == "No answer"
     assert DISCORD not in repr(delivery)
+
+
+UNSENDABLE = [
+    "http://a\x00b.example/x",
+    "http://a.example/\x01",
+    "http://a.example/\x7f",
+    "http://\u2603.example/x",
+    "http://xn--/x",
+    "http://[v1.x]/",
+]
+
+
+@pytest.mark.parametrize("address", UNSENDABLE)
+def test_an_address_the_client_cannot_send_to_is_refused_without_repeating_it(
+    address: str,
+) -> None:
+    with pytest.raises(client.AddressError) as raised:
+        client.check_address("webhook", address)
+    assert str(raised.value) == "Address: not a web address"
+    # Nothing chained: the client's own error names the address.
+    error = raised.value
+    assert error.__cause__ is None
+    assert error.__context__ is None or error.__suppress_context__
+
+
+@pytest.mark.parametrize("address", UNSENDABLE)
+async def test_send_never_raises_for_an_unusable_address(address: str) -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(204))
+    delivery = await client.send("webhook", address, MESSAGE, transport=transport)
+    assert (delivery.delivered, delivery.outcome) == (False, client.ADDRESS_UNUSABLE)
+
+
+async def test_send_never_raises_for_any_other_error() -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError(f"broken while sending to {request.url}")
+
+    delivery = await client.send("webhook", HOOK, MESSAGE, transport=httpx.MockTransport(broken))
+    assert (delivery.delivered, delivery.outcome) == (False, client.NOT_SENT)
+    assert HOOK not in delivery.outcome

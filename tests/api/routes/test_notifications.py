@@ -138,3 +138,13 @@ async def test_removing_forgets_the_address_and_its_messages(
 async def test_an_unknown_kind_is_404_or_422(client: AsyncClient) -> None:
     response = await client.put("/api/notifications/targets/email", json={"address": HOOK})
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("address", ["http://xn--/x", "http://[v1.x]/", "http://a.example/\x01"])
+async def test_an_unsendable_address_is_422_on_test_and_save(
+    client: AsyncClient, sent: list, address: str
+) -> None:
+    tested = await client.post("/api/notifications/targets/webhook/test", json={"address": address})
+    saved = await client.put("/api/notifications/targets/webhook", json={"address": address})
+    assert (tested.status_code, saved.status_code) == (422, 422) and sent == []
+    assert address not in tested.text + saved.text
