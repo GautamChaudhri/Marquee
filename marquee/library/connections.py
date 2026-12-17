@@ -548,6 +548,37 @@ async def check(session: AsyncSession, row: Connection) -> Connection:
     return row
 
 
+async def light_check(session: AsyncSession, row: Connection) -> Outcome:
+    """The lightest check of a stored row: Radarr's status alone (its root folders are not
+    read, so the stored folder list stays as the last full check left it), or TMDB's one
+    authenticated request. Writes the check fields like :func:`check` and commits."""
+    try:
+        secret = reveal(row)
+    except UnreadableError:
+        outcome = Outcome(STATUS_ERROR, UNREADABLE_DETAIL)
+    else:
+        if row.kind == KIND_RADARR:
+            assert row.address is not None
+            remember_secret(secret)
+            client = RadarrClient(row.address, secret, timeout=httpx.Timeout(TEST_TIMEOUT_S))
+            await client.connect()
+            try:
+                status = await client.get_system_status()
+                version = status.get("version") if isinstance(status, dict) else None
+                outcome = Outcome(
+                    STATUS_CONNECTED, None, version[:40] if isinstance(version, str) else None
+                )
+            except Exception as exc:  # noqa: BLE001 - every failure is an outcome
+                outcome = radarr_failure(exc)
+            finally:
+                await client.disconnect()
+        else:
+            outcome = await try_tmdb(secret)
+    record(row, outcome)
+    await session.commit()
+    return outcome
+
+
 @dataclass(frozen=True)
 class Draft:
     """What the page sent: the values to test or save. ``secret`` None keeps the stored."""

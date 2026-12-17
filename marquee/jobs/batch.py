@@ -26,6 +26,7 @@ from marquee.db.models import Job, JobEvent
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.jobs.registry import BATCH, JobKind
 from marquee.jobs.store import FRESH, add_event, check_json, notify
+from marquee.library import notifications
 
 _ACTIVE = text(f"state IN ({', '.join(repr(state) for state in ACTIVE_STATES)})")
 
@@ -154,6 +155,7 @@ async def finish_parent_if_done(session: AsyncSession, parent_id: int) -> str | 
         .values(state=state, result=result, finished_at=func.now())
     )
     await add_event(session, parent_id, state, data=result)
+    await notifications.on_batch_finished(session, parent_id)
     return state
 
 

@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0011"
+    assert after.current == migrate.head_revision() == "0012"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -102,6 +102,9 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
         *LEARNING_TABLES,
         "connections",
         "app_settings",
+        "notification_targets",
+        "notifications",
+        "notification_watch",
     }
 
 
@@ -163,7 +166,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0011"
+        assert migrate.upgrade(url=empty_database_url).current == "0012"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -214,7 +217,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0011"
+    assert migrate.status(url=empty_database_url).current == "0012"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -525,7 +528,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0012"
+    assert migrate._next_revision_id() == "0013"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1144,8 +1147,22 @@ def test_the_evaluation_engine_migration_adds_one_column_and_downgrades(
 ) -> None:
     migrate.upgrade("0010", url=empty_database_url)
     before = _columns(empty_database_url, "evaluations")
-    assert migrate.upgrade(url=empty_database_url).current == "0011"
+    assert migrate.upgrade("0011", url=empty_database_url).current == "0011"
     assert _columns(empty_database_url, "evaluations") == before | {"engine"}
     assert migrate.downgrade("0010", url=empty_database_url).current == "0010"
     assert _columns(empty_database_url, "evaluations") == before
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_notifications_migration_adds_three_tables_and_downgrades(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0011", url=empty_database_url)
+    tables = _tables(empty_database_url)
+    assert migrate.upgrade(url=empty_database_url).current == "0012"
+    added = {"notification_targets", "notifications", "notification_watch"}
+    assert _tables(empty_database_url) == tables | added
+    assert "address" in _columns(empty_database_url, "notification_targets")
+    assert migrate.downgrade("0011", url=empty_database_url).current == "0011"
+    assert _tables(empty_database_url) == tables
     assert migrate.upgrade(url=empty_database_url).at_head

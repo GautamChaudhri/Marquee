@@ -59,6 +59,7 @@ from marquee.jobs.registry import (
     free_classes,
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
+from marquee.library import notifications
 
 logger = logging.getLogger(__name__)
 
@@ -165,12 +166,16 @@ class Worker:
         stop_grace_s: float = STOP_GRACE_S,
         gpu_idle_s: float | None = None,
         gpu_max_rss_mb: int | None = None,
+        services: bool = False,
     ) -> None:
         self._registry = default_registry() if registry is None else registry
         self._url = database_url or settings.database_url
         # A drain empties the queue as it is; it does not queue scheduled work.
         self._schedules = () if drain else schedules
         self._drain = drain
+        # The notification sender and the connection check, beside the queue; not in a
+        # drain.
+        self._services = services and not drain
         self._poll_s = poll_s
         self._stop_grace_s = stop_grace_s
         self._gpu_idle_s = settings.GPU_IDLE_SECONDS if gpu_idle_s is None else gpu_idle_s
@@ -216,9 +221,18 @@ class Worker:
                 len(orphans),
             )
             listener = asyncio.create_task(self._listen(conn))
+            services = (
+                [
+                    asyncio.create_task(notifications.sender_loop(self._sessions)),
+                    asyncio.create_task(notifications.connections_loop(self._sessions)),
+                ]
+                if self._services
+                else []
+            )
             try:
                 await self._loop(listener)
             finally:
+                await notifications.stop_tasks(services)
                 listener.cancel()
                 with contextlib.suppress(asyncio.CancelledError, psycopg.Error):
                     await listener

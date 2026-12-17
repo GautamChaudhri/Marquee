@@ -15,6 +15,7 @@ from marquee.db.models.deployment import Deployment
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import Job, JobEvent, JobSchedule
 from marquee.db.models.movie import Movie
+from marquee.db.models.notification import Notification, NotificationTarget, NotificationWatch
 from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.run import PosterRun, RunCandidate
 from marquee.db.models.taste import Exemplar, PreferenceEvent, TasteProfile
@@ -35,6 +36,9 @@ __all__ = [
     "JobEvent",
     "JobSchedule",
     "Movie",
+    "Notification",
+    "NotificationTarget",
+    "NotificationWatch",
     "PosterRun",
     "PreferenceEvent",
     "ResidualTraining",

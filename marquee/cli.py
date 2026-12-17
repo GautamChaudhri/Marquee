@@ -570,7 +570,7 @@ def _worker(args: argparse.Namespace) -> int:
         return _worker_health()
     setup_logging(level=settings.LOG_LEVEL)
     try:
-        asyncio.run(serve(Worker(drain=args.drain)))
+        asyncio.run(serve(Worker(drain=args.drain, services=True)))
     except (WorkerAlreadyRunningError, WorkerLostLockError) as exc:
         return _fail("worker", str(exc))
     except (SQLAlchemyError, psycopg.Error, OSError) as exc:
@@ -819,6 +819,7 @@ _RULE_LABELS = {
     "leftovers": "leftovers and temporary files",
     "profiles": "old taste profile copies",
     "residuals": "old residual artifacts",
+    "notifications": "notifications sent over 30 days ago",
 }
 
 

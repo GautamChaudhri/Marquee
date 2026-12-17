@@ -11,6 +11,7 @@ query string. Uvicorn's own access log, which prints the query string, is off.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee import __version__
 from marquee.api.auth import require_api_key
@@ -38,15 +40,29 @@ from marquee.api.routes import (
     taste,
     taste_map,
 )
+from marquee.api.routes import (
+    notifications as notification_routes,
+)
 from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
+from marquee.jobs import queries
+from marquee.library import notifications
 
 request_log = logging.getLogger("marquee.api.requests")
 
 
+async def _worker_present(session: AsyncSession) -> tuple[bool, int]:
+    status = await queries.worker_status(session)
+    await session.commit()
+    return status.running, status.queued
+
+
 def create_app(
-    *, database_url: str | None = None, wrong_keys: WrongKeyLimiter | None = None
+    *,
+    database_url: str | None = None,
+    wrong_keys: WrongKeyLimiter | None = None,
+    background: bool = False,
 ) -> FastAPI:
     """The API, on ``database_url`` or the configured database.
 
@@ -59,9 +75,20 @@ def create_app(
         app.state.engine = engine
         app.state.sessions = create_session_factory(engine)
         app.state.head_revision = migrate.head_revision()
+        # The served API sends notifications too, and watches the worker: a stopped worker
+        # cannot say so itself.
+        tasks = (
+            [
+                asyncio.create_task(notifications.sender_loop(app.state.sessions)),
+                asyncio.create_task(notifications.worker_loop(app.state.sessions, _worker_present)),
+            ]
+            if background
+            else []
+        )
         try:
             yield
         finally:
+            await notifications.stop_tasks(tasks)
             await engine.dispose()
 
     development = settings.MARQUEE_ENVIRONMENT == "development"
@@ -116,6 +143,7 @@ def create_app(
     api.include_router(connections.router)
     api.include_router(app_settings.router)
     api.include_router(engine_settings.router)
+    api.include_router(notification_routes.router)
     app.include_router(api)
     return app
 
@@ -132,7 +160,7 @@ def serve(host: str, port: int) -> None:
     import uvicorn
 
     uvicorn.run(
-        create_app(),
+        create_app(background=True),
         host=host,
         port=port,
         # Marquee's own logging is already set up; uvicorn's access log would print query

@@ -35,6 +35,7 @@ from marquee.jobs.store import (
     check_json,
     notify,
 )
+from marquee.library import notifications
 
 BACKOFF_BASE_S = 30
 BACKOFF_CAP_S = 600
@@ -63,7 +64,9 @@ async def _missing_or_state(session: AsyncSession, job_id: int, wanted: str) -> 
 
 
 async def _finished(session: AsyncSession, job: Job) -> None:
-    """A job reached a final state: its batch may be done too (same transaction)."""
+    """A job reached a final state: its event is recorded for the notifications, and its
+    batch may be done too (same transaction). A retried attempt never comes here."""
+    await notifications.on_job_finished(session, job)
     if job.parent_id is not None:
         await batch.finish_parent_if_done(session, job.parent_id)
 

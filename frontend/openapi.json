@@ -3427,6 +3427,269 @@
           }
         ]
       }
+    },
+    "/api/notifications": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Notifications",
+        "description": "The seven switches and their defaults; for each destination whether it is set, its\nhint, and the last attempt's time and outcome; and one sample message an event.",
+        "operationId": "get_notifications_api_notifications_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/notifications/events": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Notification Events",
+        "description": "Save any subset of the switches, all or nothing.",
+        "operationId": "put_notification_events_api_notifications_events_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationEventsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/notifications/targets/{kind}/test": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Post Notification Test",
+        "description": "Send one test message to the typed address, or to the stored one when none is\ngiven. 429 when the last test of this kind was a moment ago.",
+        "operationId": "post_notification_test_api_notifications_targets__kind__test_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "discord",
+                "webhook"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTestResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/targets/{kind}": {
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Notification Target",
+        "description": "Store the address, encrypted, after checking its shape again. Sends nothing.",
+        "operationId": "put_notification_target_api_notifications_targets__kind__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "discord",
+                "webhook"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationAddress"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Delete Notification Target",
+        "description": "Forget the address, and its messages not yet sent. 404 when none is set.",
+        "operationId": "delete_notification_target_api_notifications_targets__kind__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "discord",
+                "webhook"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8279,6 +8542,320 @@
           "items"
         ],
         "title": "MovieList"
+      },
+      "NotificationAddress": {
+        "properties": {
+          "address": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Address"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "NotificationAddress"
+      },
+      "NotificationEvents": {
+        "properties": {
+          "failed_run": {
+            "type": "boolean",
+            "title": "Failed Run"
+          },
+          "failed_write": {
+            "type": "boolean",
+            "title": "Failed Write"
+          },
+          "failed_backup": {
+            "type": "boolean",
+            "title": "Failed Backup"
+          },
+          "lost_connection": {
+            "type": "boolean",
+            "title": "Lost Connection"
+          },
+          "worker_stopped": {
+            "type": "boolean",
+            "title": "Worker Stopped"
+          },
+          "ready_for_review": {
+            "type": "boolean",
+            "title": "Ready For Review"
+          },
+          "policy_write": {
+            "type": "boolean",
+            "title": "Policy Write"
+          }
+        },
+        "type": "object",
+        "required": [
+          "failed_run",
+          "failed_write",
+          "failed_backup",
+          "lost_connection",
+          "worker_stopped",
+          "ready_for_review",
+          "policy_write"
+        ],
+        "title": "NotificationEvents",
+        "description": "The seven switches. Problems default to on, activities to off."
+      },
+      "NotificationEventsUpdate": {
+        "properties": {
+          "failed_run": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Run"
+          },
+          "failed_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Write"
+          },
+          "failed_backup": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Backup"
+          },
+          "lost_connection": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lost Connection"
+          },
+          "worker_stopped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Stopped"
+          },
+          "ready_for_review": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ready For Review"
+          },
+          "policy_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Write"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NotificationEventsUpdate",
+        "description": "Any subset of the switches; all or nothing."
+      },
+      "NotificationSample": {
+        "properties": {
+          "tone": {
+            "type": "string",
+            "enum": [
+              "problem",
+              "recovered",
+              "info"
+            ],
+            "title": "Tone"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tone",
+          "title",
+          "body"
+        ],
+        "title": "NotificationSample"
+      },
+      "NotificationTargetItem": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "discord",
+              "webhook"
+            ],
+            "title": "Kind"
+          },
+          "set": {
+            "type": "boolean",
+            "title": "Set",
+            "description": "An address is stored"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint",
+            "description": "The stored address's last four characters"
+          },
+          "readable": {
+            "type": "boolean",
+            "title": "Readable",
+            "description": "False when the stored address cannot be decrypted"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At",
+            "description": "The last attempt to send to it"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome",
+            "description": "That attempt's outcome, in words"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "set",
+          "hint",
+          "readable",
+          "last_at",
+          "last_outcome"
+        ],
+        "title": "NotificationTargetItem"
+      },
+      "NotificationTestRequest": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address",
+            "description": "The typed address; none tests the stored one"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NotificationTestRequest"
+      },
+      "NotificationTestResult": {
+        "properties": {
+          "delivered": {
+            "type": "boolean",
+            "title": "Delivered"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome",
+            "description": "Delivered, No answer, Refused: HTTP 404, and so on"
+          }
+        },
+        "type": "object",
+        "required": [
+          "delivered",
+          "outcome"
+        ],
+        "title": "NotificationTestResult"
+      },
+      "NotificationsInfo": {
+        "properties": {
+          "events": {
+            "$ref": "#/components/schemas/NotificationEvents"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/NotificationEvents"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationTargetItem"
+            },
+            "type": "array",
+            "title": "Targets"
+          },
+          "samples": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NotificationSample"
+            },
+            "type": "object",
+            "title": "Samples",
+            "description": "One message an event, as it is sent: the preview"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events",
+          "defaults",
+          "targets",
+          "samples"
+        ],
+        "title": "NotificationsInfo"
       },
       "PendingItem": {
         "properties": {

@@ -73,7 +73,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from marquee.artwork import large, runs
 from marquee.config import settings
-from marquee.db.models import Job, JobEvent, JobSchedule, PosterRun, RunCandidate
+from marquee.db.models import Job, JobEvent, JobSchedule, Notification, PosterRun, RunCandidate
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.residual import ResidualTraining
@@ -95,11 +95,14 @@ RULES = (
     "leftovers",
     "profiles",
     "residuals",
+    "notifications",
 )
 FINISHED = ("succeeded", "failed", "cancelled")
 RUN_FOLDER_DAYS = 7
 RUN_SLIM_DAYS = 30
 THUMBNAIL_DAYS = 30
+NOTIFICATION_DAYS = 30
+SENT_STATES = ("sent", "failed", "dropped")
 LEFTOVER_HOURS = 24
 KEEP_COPIES = 20
 _ARTIFACT = re.compile(r"[0-9a-f]{64}\.npz")
@@ -289,6 +292,41 @@ async def _delete_jobs(session: AsyncSession, cutoff: datetime, planned: list[It
     gone = sorted(deleted)
     await session.commit()
     return [by_id[job_id] for job_id in gone]
+
+
+# ── Notifications ─────────────────────────────────────────────────────────
+
+
+def _notification_conditions(now: datetime) -> list[ColumnElement[bool]]:
+    """A message sent, failed, or dropped more than 30 days ago; never one still waiting."""
+    return [
+        Notification.state.in_(SENT_STATES),
+        Notification.updated_at < now - timedelta(days=NOTIFICATION_DAYS),
+    ]
+
+
+async def _plan_notifications(session: AsyncSession, now: datetime) -> list[Item]:
+    ids = await session.scalars(
+        select(Notification.id).where(*_notification_conditions(now)).order_by(Notification.id)
+    )
+    return [Item("notifications", f"message {row_id}", rows=1) for row_id in ids]
+
+
+async def _delete_notifications(
+    session: AsyncSession, now: datetime, planned: list[Item]
+) -> list[Item]:
+    by_id = {int(item.name.split()[1]): item for item in planned}
+    if not by_id:
+        return []
+    deleted = await session.scalars(
+        delete(Notification)
+        .where(Notification.id.in_(by_id), *_notification_conditions(now))
+        .returning(Notification.id)
+        .execution_options(synchronize_session=False)
+    )
+    gone = sorted(deleted)
+    await session.commit()
+    return [by_id[row_id] for row_id in gone]
 
 
 # ── Runs ──────────────────────────────────────────────────────────────────
@@ -709,6 +747,7 @@ async def plan(session: AsyncSession, *, now: datetime | None = None) -> Report:
     days = await _days(session)
     report = Report(now=now, dry_run=True, days=days.days)
     report.items += await _plan_jobs(session, now - days)
+    report.items += await _plan_notifications(session, now)
     report.items += await _plan_runs(session, now - days, data)
     report.items += await _plan_inside_runs(session, now, data, report.kept, days)
     names_with_rows = set(await session.scalars(select(PosterRun.run_folder)))
@@ -763,6 +802,7 @@ async def run(
     for item in planned.items:
         by_rule[item.rule].append(item)
     report.items += await _delete_jobs(session, now - days, by_rule["jobs"])
+    report.items += await _delete_notifications(session, now, by_rule["notifications"])
     report.items += await _delete_runs(session, now - days, by_rule["runs"])
     report.items += await _delete_inside_runs(
         session, now, data, by_rule["run_copies"] + by_rule["run_slim"], days
