@@ -60,6 +60,15 @@ def gpu_selftest(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
     }
 
 
+def health_check(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
+    """The Settings page's checks that touch CUDA (ONNX Runtime, the GPU, the text reader,
+    the kernel cache), here where the GPU is."""
+    from marquee.maintenance.health import run_gpu_checks
+
+    progress(None, None, "checking")
+    return {"results": run_gpu_checks(), "pid": os.getpid()}
+
+
 def _optional_int(payload: dict[str, Any], name: str) -> int | None:
     value = payload.get(name)
     if value is not None and (not isinstance(value, int) or isinstance(value, bool)):

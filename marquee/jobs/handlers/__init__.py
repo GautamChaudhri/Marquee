@@ -6,6 +6,7 @@ the GPU child does), or has a handler that calls the child through ``ctx.gpu``.
 
 from __future__ import annotations
 
+from marquee.jobs.handlers.health import HEALTH_CHECK
 from marquee.jobs.handlers.library_sync import library_sync
 from marquee.jobs.handlers.maintenance import DB_BACKUP, RETENTION
 from marquee.jobs.handlers.poster_run import POSTER_RUN, POSTER_RUN_MASKED
@@ -37,4 +38,5 @@ KINDS: tuple[JobKind, ...] = (
     TASTE_MAP,
     DB_BACKUP,
     RETENTION,
+    HEALTH_CHECK,
 )

@@ -3690,6 +3690,64 @@
           }
         }
       }
+    },
+    "/api/health/check": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Health Check",
+        "description": "The last health check, with its time; none before the first. Opening the page starts\nnothing.",
+        "operationId": "get_health_check_api_health_check_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthCheckLatest"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Post Health Check",
+        "description": "Start a health check: the API's checks here, the ones that touch CUDA as a job in the\nworker. 200 with the running one when one runs.",
+        "operationId": "post_health_check_api_health_check_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthCheckItem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -7302,6 +7360,127 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthCheckItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/HealthRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Problems first, then passed"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "started_at",
+          "finished_at",
+          "running",
+          "rows",
+          "passed",
+          "total"
+        ],
+        "title": "HealthCheckItem"
+      },
+      "HealthCheckLatest": {
+        "properties": {
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthCheckItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last check, or none yet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check"
+        ],
+        "title": "HealthCheckLatest"
+      },
+      "HealthRow": {
+        "properties": {
+          "check": {
+            "type": "string",
+            "title": "Check",
+            "description": "The doctor's name for the check"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Its plain name"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "warning",
+              "failed",
+              "not_checked",
+              "waiting"
+            ],
+            "title": "State"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line",
+            "description": "For a problem, what it affects or how to fix it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check",
+          "name",
+          "state",
+          "line"
+        ],
+        "title": "HealthRow"
       },
       "JobEventFeed": {
         "properties": {

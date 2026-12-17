@@ -41,6 +41,9 @@ from marquee.api.routes import (
     taste_map,
 )
 from marquee.api.routes import (
+    health_check as health_check_routes,
+)
+from marquee.api.routes import (
     notifications as notification_routes,
 )
 from marquee.config import settings
@@ -144,6 +147,7 @@ def create_app(
     api.include_router(app_settings.router)
     api.include_router(engine_settings.router)
     api.include_router(notification_routes.router)
+    api.include_router(health_check_routes.router)
     app.include_router(api)
     return app
 

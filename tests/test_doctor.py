@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from marquee import doctor
 from marquee.doctor import CheckResult
 from marquee.library import app_settings
+from marquee.maintenance import health
 
 
 @pytest.fixture(autouse=True)
@@ -350,7 +351,7 @@ def test_database_passes_at_the_newest_schema(
     _point_settings_at(monkeypatch, database_url)
     result = doctor.check_database()
     assert result.status == "PASS"
-    assert "schema at 0012 (newest)" in result.detail
+    assert "schema at 0013 (newest)" in result.detail
 
 
 @pytest.mark.db
@@ -360,7 +361,7 @@ def test_database_warns_when_not_migrated(
     _point_settings_at(monkeypatch, empty_database_url)
     result = doctor.check_database()
     assert result.status == "WARN"
-    assert "schema at no revision, newest is 0012" in result.detail
+    assert "schema at no revision, newest is 0013" in result.detail
     assert "marquee db upgrade" in result.detail
 
 
@@ -513,45 +514,45 @@ def development(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_inference_on_the_gpu_passes_everywhere(production: None) -> None:
-    assert doctor._provider_verdict(None, "CUDAExecutionProvider")[0] == "PASS"
+    assert health._provider_verdict(None, "CUDAExecutionProvider")[0] == "PASS"
 
 
 def test_inference_on_the_cpu_fails_in_production(production: None) -> None:
     for requested in (None, "CPUExecutionProvider"):
-        status, detail = doctor._provider_verdict(requested, "CPUExecutionProvider")
+        status, detail = health._provider_verdict(requested, "CPUExecutionProvider")
         assert status == "FAIL"
         assert "in production inference runs on the GPU" in detail
 
 
 def test_inference_on_the_cpu_only_warns_in_development(development: None) -> None:
-    assert doctor._provider_verdict(None, "CPUExecutionProvider")[0] == "WARN"
-    assert doctor._provider_verdict("CPUExecutionProvider", "CPUExecutionProvider") == (
+    assert health._provider_verdict(None, "CPUExecutionProvider")[0] == "WARN"
+    assert health._provider_verdict("CPUExecutionProvider", "CPUExecutionProvider") == (
         "PASS",
         "CPUExecutionProvider active as requested",
     )
-    assert doctor._provider_verdict("CUDAExecutionProvider", "CPUExecutionProvider")[0] == "FAIL"
+    assert health._provider_verdict("CUDAExecutionProvider", "CPUExecutionProvider")[0] == "FAIL"
 
 
 def test_ocr_on_the_cpu_fails_in_production(production: None) -> None:
-    assert doctor._ocr_verdict("gpu:0", True, None) == ("PASS", "PaddleOCR loaded on gpu:0")
+    assert health._ocr_verdict("gpu:0", True, None) == ("PASS", "PaddleOCR loaded on gpu:0")
     for gpu_visible in (True, False):
-        status, detail = doctor._ocr_verdict("cpu", gpu_visible, "no CUDA build")
+        status, detail = health._ocr_verdict("cpu", gpu_visible, "no CUDA build")
         assert status == "FAIL"
         assert detail.startswith("PaddleOCR loaded on CPU (no CUDA build)")
 
 
 def test_ocr_on_the_cpu_warns_or_passes_in_development(development: None) -> None:
-    assert doctor._ocr_verdict("cpu", True, "OCR_DEVICE=cpu") == (
+    assert health._ocr_verdict("cpu", True, "OCR_DEVICE=cpu") == (
         "WARN",
         "PaddleOCR loaded on CPU on a CUDA host (OCR_DEVICE=cpu)",
     )
-    assert doctor._ocr_verdict("cpu", False, None) == ("PASS", "PaddleOCR loaded on cpu")
+    assert health._ocr_verdict("cpu", False, None) == ("PASS", "PaddleOCR loaded on cpu")
 
 
 def test_no_gpu_fails_in_production_and_warns_in_development(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(doctor, "_nvidia_gpus", lambda: [])
+    monkeypatch.setattr(health, "_nvidia_gpus", lambda: [])
     monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", "production")
     assert doctor.check_gpu() == CheckResult(
         "GPU", "FAIL", "NVML unavailable or no NVIDIA GPU visible; production needs one"
@@ -652,7 +653,7 @@ def test_the_api_role_leaves_out_the_engine_checks(
 ) -> None:
     _make_library(tmp_path)
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [tmp_path])
-    monkeypatch.setattr(doctor, "_nvidia_gpus", lambda: [])
+    monkeypatch.setattr(health, "_nvidia_gpus", lambda: [])
     monkeypatch.setattr(doctor, "_mount_read_only", lambda path: True)
     monkeypatch.setattr(doctor, "CHECKS", (doctor.check_gpu, doctor.check_media_roots))
     assert [r.name for r in doctor.run_checks("api")] == ["Media roots"]
@@ -799,3 +800,37 @@ def test_paddles_own_warnings_are_turned_down_before_it_loads(
     seen.clear()
     doctor.main()
     assert seen == ["0"]
+
+
+def test_the_doctor_still_runs_the_checks_that_moved_in_its_order() -> None:
+    """The checks that touch CUDA live in marquee.maintenance.health now; the doctor's list,
+    its order, and so its output and exit codes are what they were."""
+    assert [check.__name__ for check in doctor.CHECKS] == [
+        "check_python",
+        "check_settings",
+        "check_data_dir",
+        "check_backups",
+        "check_core_models",
+        "check_style_models",
+        "check_model_manifest",
+        "check_taste_profile",
+        "check_onnx_runtime",
+        "check_gpu",
+        "check_ocr",
+        "check_cuda_kernel_cache",
+        "check_database",
+        "check_backup_tools",
+        "check_db_dumps",
+        "check_worker",
+        "check_media_roots",
+        "check_tmdb",
+        "check_radarr",
+        "check_path_mapping",
+    ]
+    assert doctor.check_gpu is health.check_gpu
+    assert set(doctor.ENGINE_CHECKS) == set(health.GPU_CHECKS)
+
+
+def test_without_the_engine_no_cuda_check_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(doctor, "CHECKS", (doctor.check_python, doctor.check_gpu))
+    assert [r.name for r in doctor.run_checks("all", engine=False)] == ["Python"]

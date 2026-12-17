@@ -556,3 +556,16 @@ def test_taste_rebuild_measures_with_the_jobs_reader_rules(
         lambda *_: None,
     )
     assert seen == [False]
+
+
+def test_the_health_check_runs_the_cuda_checks_in_the_child(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marquee.maintenance import health
+
+    rows = [{"name": "GPU", "status": "PASS", "detail": "a card"}]
+    monkeypatch.setattr(health, "run_gpu_checks", lambda: rows)
+    progress: list[tuple] = []
+    result = gpu.health_check({}, threading.Event(), lambda *args: progress.append(args))
+    assert result["results"] == rows
+    assert progress == [(None, None, "checking")]

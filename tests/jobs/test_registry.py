@@ -78,6 +78,7 @@ def test_the_kinds_of_this_milestone() -> None:
         "taste_map": ("maintenance", 2, 600, "taste_map:{profile_sha256}"),
         "db_backup": ("maintenance", 3, 7200, "db_backup"),
         "retention": ("maintenance", 2, 1800, "retention"),
+        "health_check": ("gpu", 1, 300, "health_check"),
     }
     assert kinds["gpu_selftest"].gpu_function == "marquee.jobs.handlers.gpu:gpu_selftest"
     assert kinds["taste_rebuild"].handler is not None
