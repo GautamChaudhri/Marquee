@@ -407,7 +407,7 @@ function healthView() {
 			line = 'Not checked: the worker is stopped';
 		} else if (running) {
 			rowState = 'waiting';
-			line = GPU_CHECKS.has(key) ? `Waiting: job ${check.job}` : 'Checking';
+			line = GPU_CHECKS.has(key) ? `Waiting: job ${check.job}` : null;
 		} else if (key === 'CUDA kernel cache') {
 			rowState = 'warning';
 			line = "Near the driver's limit. Runs slow down past it; CUDA_CACHE_MAXSIZE raises it.";

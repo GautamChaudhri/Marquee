@@ -172,9 +172,7 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
     if row.api_results is None:
         lost = now - row.created_at >= API_HALF_LIMIT
         for check in _api_names():
-            rows.append(
-                _row(check, "not_checked" if lost else "waiting", None if lost else "Checking")
-            )
+            rows.append(_row(check, "not_checked" if lost else "waiting"))
     else:
         for result in row.api_results:
             rows.append(_row(result["name"], _STATE_OF.get(result.get("status"), "failed")))
