@@ -52,6 +52,8 @@ export async function resetBackend(
 		noEvaluation?: boolean;
 		/** The newest evaluation ran with other engine values than those in effect. */
 		engineUnmeasured?: boolean;
+		/** A Discord destination is stored (its address ends in 4f2a). */
+		notifyDiscord?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -74,6 +76,7 @@ export async function resetBackend(
 	if (options.retentionRefused) params.set('retentionRefused', '1');
 	if (options.noEvaluation) params.set('noEvaluation', '1');
 	if (options.engineUnmeasured) params.set('engineUnmeasured', '1');
+	if (options.notifyDiscord) params.set('notifyDiscord', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

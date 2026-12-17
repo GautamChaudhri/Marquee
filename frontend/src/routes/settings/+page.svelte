@@ -10,6 +10,7 @@
 	import BackupsTab from '#lib/features/settings/BackupsTab.svelte';
 	import ConnectionsTab from '#lib/features/settings/ConnectionsTab.svelte';
 	import EngineTab from '#lib/features/settings/EngineTab.svelte';
+	import NotificationsTab from '#lib/features/settings/NotificationsTab.svelte';
 	import { TABS, tabFromParam, type SettingsTab } from '#lib/features/settings/settings.ts';
 	import SystemTab from '#lib/features/settings/SystemTab.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -74,6 +75,8 @@
 		<AutomationTab bind:dirty />
 	{:else if active === 'engine'}
 		<EngineTab bind:dirty />
+	{:else if active === 'notifications'}
+		<NotificationsTab bind:dirty />
 	{:else if active === 'backups'}
 		<BackupsTab bind:dirty />
 	{:else}

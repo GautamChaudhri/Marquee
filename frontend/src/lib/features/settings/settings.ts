@@ -19,6 +19,7 @@ export const TABS = [
 	{ key: 'connections', label: 'Connections' },
 	{ key: 'automation', label: 'Automation' },
 	{ key: 'engine', label: 'Engine' },
+	{ key: 'notifications', label: 'Notifications' },
 	{ key: 'backups', label: 'Backups and storage' },
 	{ key: 'system', label: 'System' }
 ] as const;
@@ -269,7 +270,8 @@ export const RETENTION_RULES: Record<string, string> = {
 	embeddings: 'Embeddings',
 	leftovers: 'Leftover files',
 	profiles: 'Old profile copies',
-	residuals: 'Old residual files'
+	residuals: 'Old residual files',
+	notifications: 'Notifications sent over 30 days ago'
 };
 
 /** The preview's total in one line, and each rule that would delete something. */

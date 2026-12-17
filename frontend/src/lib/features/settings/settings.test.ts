@@ -179,6 +179,7 @@ describe('the Automation and Backups tabs', () => {
 			'Connections',
 			'Automation',
 			'Engine',
+			'Notifications',
 			'Backups and storage',
 			'System'
 		]);

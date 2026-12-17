@@ -246,6 +246,9 @@ function initialState() {
 		// The Engine tab's values, and the ones the newest blind evaluation ran with.
 		engineValues: structuredClone(DEFAULT_ENGINE),
 		engineMeasured: structuredClone(DEFAULT_ENGINE),
+		// The Notifications tab: the switches and the two destinations.
+		notifyEvents: { ...DEFAULT_NOTIFY_EVENTS },
+		notifyTargets: { discord: null, webhook: null },
 		engineEvaluation: true,
 		engineQueued: null,
 		scheduleDue: {
@@ -273,6 +276,139 @@ const DEFAULT_SETTINGS = {
 	retention_interval_hours: 24,
 	retention_days: 90
 };
+const DEFAULT_NOTIFY_EVENTS = {
+	failed_run: true,
+	failed_write: true,
+	failed_backup: true,
+	lost_connection: true,
+	worker_stopped: true,
+	ready_for_review: false,
+	policy_write: false
+};
+const NOTIFY_SAMPLES = {
+	failed_run: {
+		tone: 'problem',
+		title: 'Run failed: Dune (2021)',
+		body: 'Reason: TMDB did not answer'
+	},
+	failed_write: {
+		tone: 'problem',
+		title: 'Poster not written: Signs (2002)',
+		body: 'Reason: The library share did not answer'
+	},
+	failed_backup: {
+		tone: 'problem',
+		title: 'Database backup failed',
+		body: 'Last successful backup: 2026-12-15 17:42 UTC'
+	},
+	lost_connection: {
+		tone: 'problem',
+		title: 'Radarr: Unreachable',
+		body: 'Since: 2026-12-15 17:42 UTC'
+	},
+	worker_stopped: {
+		tone: 'problem',
+		title: 'Worker: Stopped',
+		body: 'Since: 2026-12-15 17:42 UTC · Queued: 2'
+	},
+	ready_for_review: {
+		tone: 'info',
+		title: 'Ready for review: 5 movies',
+		body: 'Movies: Dune (2021), Signs (2002), Heat (1995), Arrival (2016), Sicario (2015)'
+	},
+	policy_write: {
+		tone: 'info',
+		title: 'Poster written: Heat (1995)',
+		body: 'Deploy policy: Missing'
+	}
+};
+
+function notifyInfo() {
+	return {
+		events: { ...state.notifyEvents },
+		defaults: { ...DEFAULT_NOTIFY_EVENTS },
+		targets: ['discord', 'webhook'].map((kind) => {
+			const t = state.notifyTargets[kind];
+			return {
+				kind,
+				set: t !== null,
+				hint: t ? t.address.slice(-4) : null,
+				readable: t ? t.readable !== false : true,
+				last_at: t ? t.last_at : null,
+				last_outcome: t ? t.last_outcome : null
+			};
+		}),
+		samples: NOTIFY_SAMPLES
+	};
+}
+
+/** The server's shape check of an address; its words never repeat the address. */
+function notifyAddressRefusal(kind, address) {
+	if (kind === 'discord') {
+		if (!address.startsWith('https://')) return 'Address: must start with https://';
+		if (!address.startsWith('https://discord.com/api/webhooks/'))
+			return 'Address: not a Discord webhook address';
+		return null;
+	}
+	if (!/^https?:\/\//.test(address)) return 'Address: must start with http:// or https://';
+	return null;
+}
+
+/** A test is delivered unless the address says "fail". */
+function notifyDeliver(address) {
+	return address.includes('fail')
+		? { delivered: false, outcome: 'Refused: HTTP 404' }
+		: { delivered: true, outcome: 'Delivered' };
+}
+
+function routeNotifications(req, res, path, method) {
+	let m;
+	if (path === '/api/notifications' && method === 'GET') return send(res, 200, notifyInfo());
+	if (path === '/api/notifications/events' && method === 'PUT') {
+		for (const [key, value] of Object.entries(req.body ?? {})) {
+			if (!(key in DEFAULT_NOTIFY_EVENTS))
+				return send(res, 422, { detail: `${key}: extra inputs are not permitted` });
+			if (typeof value !== 'boolean') return send(res, 422, { detail: `${key}: true or false` });
+		}
+		Object.assign(state.notifyEvents, req.body);
+		return send(res, 200, notifyInfo());
+	}
+	if (
+		(m = path.match(/^\/api\/notifications\/targets\/(discord|webhook)\/test$/)) &&
+		method === 'POST'
+	) {
+		const typed = (req.body?.address ?? '').trim();
+		const stored = state.notifyTargets[m[1]];
+		if (!typed && !stored) return send(res, 409, { detail: 'No address is set' });
+		const address = typed || stored.address;
+		if (typed) {
+			const refusal = notifyAddressRefusal(m[1], typed);
+			if (refusal) return send(res, 422, { detail: refusal });
+		}
+		const outcome = notifyDeliver(address);
+		if (!typed) {
+			stored.last_at = new Date().toISOString();
+			stored.last_outcome = outcome.outcome;
+		}
+		return send(res, 200, outcome);
+	}
+	if ((m = path.match(/^\/api\/notifications\/targets\/(discord|webhook)$/))) {
+		if (method === 'PUT') {
+			const address = (req.body?.address ?? '').trim();
+			const refusal = notifyAddressRefusal(m[1], address);
+			if (refusal) return send(res, 422, { detail: refusal });
+			state.notifyTargets[m[1]] = { address, last_at: null, last_outcome: null };
+			return send(res, 200, notifyInfo());
+		}
+		if (method === 'DELETE') {
+			if (!state.notifyTargets[m[1]]) return send(res, 404, { detail: 'No address is set' });
+			state.notifyTargets[m[1]] = null;
+			return send(res, 200, notifyInfo());
+		}
+	}
+	return null;
+}
+
 const DEFAULT_ENGINE = {
 	text_mode: 'title_only',
 	text_allowed: [],
@@ -444,6 +580,8 @@ function settingsRefusal(body) {
 
 function routeSettings(req, res, path, method) {
 	let m;
+	const notified = routeNotifications(req, res, path, method);
+	if (notified !== null) return notified;
 	if (path === '/api/settings/engine' && method === 'GET') return send(res, 200, engineInfo());
 	if (path === '/api/settings/engine' && method === 'PUT') {
 		const refusal = engineRefusal(req.body);
@@ -495,7 +633,8 @@ function routeSettings(req, res, path, method) {
 			'embeddings',
 			'leftovers',
 			'profiles',
-			'residuals'
+			'residuals',
+			'notifications'
 		].map((rule) => ({ rule, count: 0, bytes: 0, rows: 0 }));
 		rules[0] = { rule: 'jobs', count: 4, bytes: 0, rows: 9 };
 		rules[5] = { rule: 'thumbnails', count: 212, bytes: 34_000_000, rows: 0 };
@@ -2480,6 +2619,12 @@ createServer((req, res) => {
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
 		state.retentionRefused = url.searchParams.get('retentionRefused') === '1';
 		state.engineEvaluation = url.searchParams.get('noEvaluation') !== '1';
+		if (url.searchParams.get('notifyDiscord') === '1')
+			state.notifyTargets.discord = {
+				address: 'https://discord.com/api/webhooks/1/stored-4f2a',
+				last_at: iso(NOW - 3_600_000),
+				last_outcome: 'Delivered'
+			};
 		if (url.searchParams.get('engineUnmeasured') === '1')
 			state.engineMeasured = { ...structuredClone(DEFAULT_ENGINE), min_width: 1000 };
 		return send(res, 200, { ok: true });
