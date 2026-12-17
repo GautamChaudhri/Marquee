@@ -101,10 +101,28 @@ REASONS: tuple[tuple[str, str], ...] = (
     (r"out of memory", "Out of memory"),
     (r"no tmdb details", "The movie has no TMDB details yet: a library sync adds them"),
     (r"tmdb is not set", "TMDB is not set up"),
-    (r"tmdb.{0,40}(refused|401|403|unauthori[sz]ed|invalid api key)", "TMDB refused the token"),
-    (r"tmdb.{0,60}(timed out|timeout|no answer|connect|unreachable|5\d\d)", "TMDB did not answer"),
-    (r"radarr.{0,40}(refused|401|403)", "Radarr refused the API key"),
-    (r"radarr.{0,60}(timed out|timeout|no answer|connect|unreachable)", "Radarr did not answer"),
+    # The clients' own words (integrations/tmdb, integrations/arr, library/connections.py);
+    # a status code counts only where they write one, never a bare number.
+    (
+        r"tmdb authentication failed|tmdb refused the token"
+        r"|tmdb (returned unexpected status|answered http) 40[13]\b",
+        "TMDB refused the token",
+    ),
+    (
+        r"cannot connect to tmdb|tmdb request timed out"
+        r"|tmdb (returned unexpected status|answered http) 5\d\d\b",
+        "TMDB did not answer",
+    ),
+    (
+        r"radarr returned 401\b|radarr refused the api key"
+        r"|radarr (returned unexpected status|answered http) 403\b",
+        "Radarr refused the API key",
+    ),
+    (
+        r"radarr did not answer|cannot connect to radarr|radarr request timed out"
+        r"|radarr (returned unexpected status|answered http) 5\d\d\b",
+        "Radarr did not answer",
+    ),
     (r"no (active )?taste profile", "There is no taste profile"),
     (r"no space left", "The disk is full"),
     (r"permission denied", "Permission denied"),

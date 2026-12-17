@@ -27,7 +27,7 @@ pytestmark = pytest.mark.db
 HOOK = "http://receiver.local:9999/hook/secret-path-4f2a"
 DISCORD = "https://discord.com/api/webhooks/1234/Token-SECRET-zz"
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
-LEAKY = "TMDB: timed out reading /mnt/library/Movies/Heat (1995)/poster.jpg with key abc123secret"
+LEAKY = "TMDB: TMDB request timed out. /mnt/library/Movies/Heat (1995)/poster.jpg key abc123secret"
 
 
 @pytest.fixture
@@ -108,8 +108,20 @@ def test_a_reason_never_copies_the_error() -> None:
             "movie 594 (2010) has no TMDB details yet; run a library sync first (`marquee sync`)",
             "The movie has no TMDB details yet: a library sync adds them",
         ),
-        ("TMDB: TMDB request failed with HTTP 401", "TMDB refused the token"),
-        ("TMDB: timed out", "TMDB did not answer"),
+        (
+            "TMDB: TMDB authentication failed \u2014 check your Read Access Token.",
+            "TMDB refused the token",
+        ),
+        ("TMDB: TMDB request timed out.", "TMDB did not answer"),
+        ("TMDB: Cannot connect to TMDB.", "TMDB did not answer"),
+        ("TMDB: TMDB returned unexpected status 503 for /movie/1", "TMDB did not answer"),
+        ("Radarr returned 401 \u2014 check your API key.", "Radarr refused the API key"),
+        ("Radarr: Radarr refused the API key (HTTP 403)", "Radarr refused the API key"),
+        ("Radarr did not answer: No answer within 5 s", "Radarr did not answer"),
+        # A bare number is not a status code.
+        ("TMDB candidate 550123 has no image", "See the Activity page"),
+        ("TMDB rejected the request for movie 401", "See the Activity page"),
+        ("Radarr movie 4013: nothing", "See the Activity page"),
         ("TMDB is not set: enter its token on the Settings page", "TMDB is not set up"),
         ("the GPU process died (signal 9, SIGKILL)", "The GPU process stopped"),
         ("the worker stopped while the job was running", "The worker stopped while it ran"),
