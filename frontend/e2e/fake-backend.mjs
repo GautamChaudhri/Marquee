@@ -248,7 +248,7 @@ function initialState() {
 		engineMeasured: structuredClone(DEFAULT_ENGINE),
 		// The Notifications tab: the switches and the two destinations.
 		notifyEvents: { ...DEFAULT_NOTIFY_EVENTS },
-		notifyTargets: { discord: null, webhook: null },
+		notifyTargets: { webhook: null },
 		// The System tab's health check: the last one, and how many reads until it ends.
 		healthCheck: null,
 		healthReadsLeft: 0,
@@ -330,7 +330,7 @@ function notifyInfo() {
 	return {
 		events: { ...state.notifyEvents },
 		defaults: { ...DEFAULT_NOTIFY_EVENTS },
-		targets: ['discord', 'webhook'].map((kind) => {
+		targets: ['webhook'].map((kind) => {
 			const t = state.notifyTargets[kind];
 			return {
 				kind,
@@ -347,12 +347,6 @@ function notifyInfo() {
 
 /** The server's shape check of an address; its words never repeat the address. */
 function notifyAddressRefusal(kind, address) {
-	if (kind === 'discord') {
-		if (!address.startsWith('https://')) return 'Address: must start with https://';
-		if (!address.startsWith('https://discord.com/api/webhooks/'))
-			return 'Address: not a Discord webhook address';
-		return null;
-	}
 	if (!/^https?:\/\//.test(address)) return 'Address: must start with http:// or https://';
 	return null;
 }
@@ -454,10 +448,7 @@ function routeNotifications(req, res, path, method) {
 		Object.assign(state.notifyEvents, req.body);
 		return send(res, 200, notifyInfo());
 	}
-	if (
-		(m = path.match(/^\/api\/notifications\/targets\/(discord|webhook)\/test$/)) &&
-		method === 'POST'
-	) {
+	if ((m = path.match(/^\/api\/notifications\/targets\/(webhook)\/test$/)) && method === 'POST') {
 		const typed = (req.body?.address ?? '').trim();
 		const stored = state.notifyTargets[m[1]];
 		if (!typed && !stored) return send(res, 409, { detail: 'No address is set' });
@@ -473,7 +464,7 @@ function routeNotifications(req, res, path, method) {
 		}
 		return send(res, 200, outcome);
 	}
-	if ((m = path.match(/^\/api\/notifications\/targets\/(discord|webhook)$/))) {
+	if ((m = path.match(/^\/api\/notifications\/targets\/(webhook)$/))) {
 		if (method === 'PUT') {
 			const address = (req.body?.address ?? '').trim();
 			const refusal = notifyAddressRefusal(m[1], address);
@@ -2702,9 +2693,9 @@ createServer((req, res) => {
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
 		state.retentionRefused = url.searchParams.get('retentionRefused') === '1';
 		state.engineEvaluation = url.searchParams.get('noEvaluation') !== '1';
-		if (url.searchParams.get('notifyDiscord') === '1')
-			state.notifyTargets.discord = {
-				address: 'https://discord.com/api/webhooks/1/stored-4f2a',
+		if (url.searchParams.get('notifyWebhook') === '1')
+			state.notifyTargets.webhook = {
+				address: 'https://home.example/api/webhook/stored-4f2a',
 				last_at: iso(NOW - 3_600_000),
 				last_outcome: 'Delivered'
 			};

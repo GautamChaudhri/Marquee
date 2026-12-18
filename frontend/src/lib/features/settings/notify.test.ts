@@ -24,7 +24,7 @@ const EVENTS: NotificationEvents = {
 
 function target(changes: Partial<NotificationTarget> = {}): NotificationTarget {
 	return {
-		kind: 'discord',
+		kind: 'webhook',
 		set: true,
 		hint: '4f2a',
 		readable: true,

@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The Settings page's Notifications tab: where messages go (Discord, a general webhook),
+	/** The Settings page's Notifications tab: where messages go (a general webhook),
 	 *  which events send one, and a preview of the message of the event last touched, in the
 	 *  words the API sends. The switches wait for Save; a destination saves on its own. */
 	import { onMount } from 'svelte';
@@ -27,7 +27,7 @@
 	let error = $state<string | null>(null);
 	let saving = $state(false);
 	let previewed = $state<NotificationEvent>('lost_connection');
-	let cardsDirty = $state<Record<string, boolean>>({ discord: false, webhook: false });
+	let cardsDirty = $state<Record<string, boolean>>({ webhook: false });
 
 	const update = $derived(info && form ? eventChanges(info.events, form) : {});
 	const switchesDirty = $derived(Object.keys(update).length > 0);

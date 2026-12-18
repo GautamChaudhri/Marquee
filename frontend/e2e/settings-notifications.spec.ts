@@ -1,74 +1,81 @@
 import { expect, test } from './fixtures';
 import { receivedBodies, resetBackend, signIn } from './helpers';
 
-const DISCORD = 'https://discord.com/api/webhooks/42/typed-token-9z9z';
+const HOOK = 'https://home.example/api/webhook/typed-token-9z9z';
 
 async function openTab(page: import('@playwright/test').Page) {
 	await signIn(page);
 	await page.goto('/settings?tab=notifications');
-	await expect(page.getByTestId('notify-discord')).toBeVisible();
+	await expect(page.getByTestId('notify-webhook')).toBeVisible();
 }
 
-test('Notifications: set up Discord, test, save only after a delivered test', async ({ page }) => {
+test('Notifications: set up the webhook, test, save only after a delivered test', async ({
+	page
+}) => {
 	await resetBackend();
 	await openTab(page);
-	await expect(page.getByTestId('notify-discord-state')).toHaveText('Not set');
-	await page.getByTestId('notify-discord-edit').click();
-	const field = page.getByTestId('notify-discord-address');
-	await expect(field).toHaveAttribute('type', 'password');
-	await expect(page.getByTestId('notify-discord-save')).toBeDisabled();
-
-	await field.fill('http://discord.com/api/webhooks/42/x');
-	await page.getByTestId('notify-discord-test').click();
-	await expect(page.getByTestId('notify-discord-form-line')).toHaveText(
-		'Address: must start with https://.'
+	// One destination, marked untested and deferred.
+	await expect(page.locator('[data-testid^="notify-"][data-testid$="-state"]')).toHaveCount(1);
+	await expect(page.getByTestId('notify-webhook-status')).toHaveText(
+		'Status: Untested with a real receiver. Deferred.'
 	);
-	await expect(page.getByTestId('notify-discord-save')).toBeDisabled();
+	await expect(page.getByTestId('notify-webhook-state')).toHaveText('Not set');
+	await page.getByTestId('notify-webhook-edit').click();
+	const field = page.getByTestId('notify-webhook-address');
+	await expect(field).toHaveAttribute('type', 'password');
+	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
 
-	await field.fill('https://discord.com/api/webhooks/42/fail-here');
-	await page.getByTestId('notify-discord-test').click();
-	await expect(page.getByTestId('notify-discord-form-line')).toHaveText('Test: Refused: HTTP 404');
-	await expect(page.getByTestId('notify-discord-save')).toBeDisabled();
+	await field.fill('ftp://home.example/api/webhook/x');
+	await page.getByTestId('notify-webhook-test').click();
+	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText(
+		'Address: must start with http:// or https://.'
+	);
+	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
 
-	await field.fill(DISCORD);
-	await page.getByTestId('notify-discord-test').click();
-	await expect(page.getByTestId('notify-discord-form-line')).toHaveText('Test: Delivered');
-	await expect(page.getByTestId('notify-discord-save')).toBeEnabled();
+	await field.fill('https://home.example/api/webhook/fail-here');
+	await page.getByTestId('notify-webhook-test').click();
+	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText('Test: Refused: HTTP 404');
+	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
+
+	await field.fill(HOOK);
+	await page.getByTestId('notify-webhook-test').click();
+	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText('Test: Delivered');
+	await expect(page.getByTestId('notify-webhook-save')).toBeEnabled();
 	// Changing the address after the test takes Save away again.
-	await field.fill(`${DISCORD}0`);
-	await expect(page.getByTestId('notify-discord-save')).toBeDisabled();
-	await field.fill(DISCORD);
-	await page.getByTestId('notify-discord-test').click();
-	await page.getByTestId('notify-discord-save').click();
-	await expect(page.getByTestId('notify-discord-state')).toHaveText('On');
-	await expect(page.getByTestId('notify-discord-address')).toHaveCount(0);
+	await field.fill(`${HOOK}0`);
+	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
+	await field.fill(HOOK);
+	await page.getByTestId('notify-webhook-test').click();
+	await page.getByTestId('notify-webhook-save').click();
+	await expect(page.getByTestId('notify-webhook-state')).toHaveText('On');
+	await expect(page.getByTestId('notify-webhook-address')).toHaveCount(0);
 	// The address is never shown again: only its last characters, in the form.
-	await expect(page.locator('body')).not.toContainText(DISCORD);
-	await page.getByTestId('notify-discord-edit').click();
-	await expect(page.getByTestId('notify-discord-address')).toHaveValue('');
-	await expect(page.getByTestId('notify-discord-address')).toHaveAttribute(
+	await expect(page.locator('body')).not.toContainText(HOOK);
+	await page.getByTestId('notify-webhook-edit').click();
+	await expect(page.getByTestId('notify-webhook-address')).toHaveValue('');
+	await expect(page.getByTestId('notify-webhook-address')).toHaveAttribute(
 		'placeholder',
 		'Unchanged, ends in 9z9z'
 	);
 });
 
 test('Notifications: send a test to the stored address, then remove it', async ({ page }) => {
-	await resetBackend({ notifyDiscord: true });
+	await resetBackend({ notifyWebhook: true });
 	await openTab(page);
-	await expect(page.getByTestId('notify-discord-state')).toHaveText('On');
-	await expect(page.getByTestId('notify-discord-last')).toContainText('Delivered');
-	await page.getByTestId('notify-discord-send-test').click();
-	await expect(page.getByTestId('notify-discord-result')).toHaveText('Test: Delivered');
-	expect(await receivedBodies('/api/notifications/targets/discord/test')).toEqual([
+	await expect(page.getByTestId('notify-webhook-state')).toHaveText('On');
+	await expect(page.getByTestId('notify-webhook-last')).toContainText('Delivered');
+	await page.getByTestId('notify-webhook-send-test').click();
+	await expect(page.getByTestId('notify-webhook-result')).toHaveText('Test: Delivered');
+	expect(await receivedBodies('/api/notifications/targets/webhook/test')).toEqual([
 		{ address: null }
 	]);
 
-	await page.getByTestId('notify-discord-edit').click();
-	await page.getByTestId('notify-discord-remove').click();
-	await expect(page.getByText('Remove Discord?')).toBeVisible();
+	await page.getByTestId('notify-webhook-edit').click();
+	await page.getByTestId('notify-webhook-remove').click();
+	await expect(page.getByText('Remove Webhook?')).toBeVisible();
 	await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
-	await expect(page.getByTestId('notify-discord-state')).toHaveText('Not set');
-	await expect(page.getByTestId('notify-discord-edit')).toHaveText('Set up');
+	await expect(page.getByTestId('notify-webhook-state')).toHaveText('Not set');
+	await expect(page.getByTestId('notify-webhook-edit')).toHaveText('Set up');
 });
 
 test('Notifications: the switches save what changed, and the preview follows the event', async ({
