@@ -262,7 +262,27 @@ function initialState() {
 		dumps: fakeDumps(),
 		thumbBytes: 6_000_000
 	};
-	addJob(state, 'poster_run', { movie_id: 1 }, { state: 'succeeded', auto: false, finished: true });
+	const run = addJob(
+		state,
+		'poster_run',
+		{ movie_id: 1 },
+		{ state: 'succeeded', auto: false, finished: true }
+	);
+	run.result = {
+		run_id: 11,
+		counts: { downloaded: 12, ranked: 3 },
+		stages: [
+			{ stage: 'fetch', seconds: 1.7, survivors: 12 },
+			{ stage: 'sha256', seconds: 0.01, survivors: 12 },
+			{ stage: 'gate-resolution', seconds: 0, survivors: 12 },
+			{ stage: 'style-features', seconds: 0.6, survivors: 12 },
+			{ stage: 'gate-style', seconds: 0, survivors: 9 },
+			{ stage: 'ocr', seconds: 4.8, survivors: 3 },
+			{ stage: 'detail-features', seconds: 0.9, survivors: 3 },
+			{ stage: 'rank', seconds: 0.01, survivors: 3 },
+			{ stage: 'output', seconds: 0.3, survivors: 3 }
+		]
+	};
 	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
 	addJob(state, 'poster_run', { movie_id: 3 }, { state: 'queued', auto: false });
 	return state;
@@ -1417,6 +1437,43 @@ function summarize(rows) {
 	};
 }
 
+/** A "Rerun all" batch of 60 movies' runs: `running` has 12 succeeded, one running (auto: it
+ *  moves on by itself, and the next queued one after it), and the rest queued; `done` has
+ *  every child succeeded but one failed. Its children are movies 1 to 60 (Heat, Alien,
+ *  Arrival, Moon, then Film 05 to Film 60). */
+function seedBatch(state, how) {
+	const batch = addJob(
+		state,
+		'batch',
+		{ movies: 60 },
+		{ state: how === 'done' ? 'failed' : 'running', auto: false }
+	);
+	batch.started_at = iso(Date.now() - 220_000);
+	const films = state.movies.filter((m) => m.id <= 60).slice(0, 60);
+	films.forEach((movie, index) => {
+		let jobState = 'queued';
+		if (how === 'done') jobState = index === 0 ? 'failed' : 'succeeded';
+		else if (index < 12) jobState = 'succeeded';
+		else if (index === 12) jobState = 'running';
+		const child = addJob(
+			state,
+			'poster_run',
+			{ movie_id: movie.id },
+			{
+				state: jobState,
+				auto: how !== 'done' && index >= 12 && index <= 13,
+				error: jobState === 'failed' ? 'TMDB did not answer' : null
+			}
+		);
+		child.parent_id = batch.id;
+		if (jobState === 'succeeded')
+			child.result = { run_id: 11, counts: { downloaded: 40 + index, ranked: 10 + index } };
+		if (jobState === 'running')
+			child.progress = { current: null, total: null, message: 'ocr start' };
+	});
+	if (how === 'done') Object.assign(batch, { finished_at: iso(Date.now()) });
+}
+
 /** Give the fake's evaluations: none, two finished ones, those and one running, or those and
  * a newer cancelled one and a newer failed one (`stopped`). */
 function seedEvaluations(state, how) {
@@ -2249,9 +2306,107 @@ const publicJob = ({ auto, held, ...job }) => {
 	const movie = state.movies.find((m) => m.id === job.payload?.movie_id);
 	return {
 		...job,
+		dismissed_at: job.dismissed_at ?? null,
+		children: job.kind === 'batch' ? childCounts(job.id) : null,
+		counts_as_issue: countsAsIssue(job),
 		subject: movie ? { movie_id: movie.id, title: movie.title, year: movie.year } : null
 	};
 };
+
+/** A batch's children by state, as the API counts them. */
+function childCounts(parentId) {
+	const counts = { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, total: 0 };
+	for (const job of state.jobs) {
+		if (job.parent_id !== parentId) continue;
+		counts[job.state] += 1;
+		counts.total += 1;
+	}
+	return counts;
+}
+
+const KNOWN_KINDS = [...Object.keys(CLASSES).filter((k) => k !== 'batch'), 'health_check'];
+
+/** The API's rule: a failed job counts until it is dismissed or a later job of its kind (and
+ *  movie) succeeds; a batch parent and an unknown kind never count. */
+function countsAsIssue(job) {
+	if (job.state !== 'failed' || job.kind === 'batch' || job.dismissed_at) return false;
+	if (!KNOWN_KINDS.includes(job.kind)) return false;
+	return !state.jobs.some(
+		(other) =>
+			other.kind === job.kind &&
+			other.state === 'succeeded' &&
+			other.finished_at > (job.finished_at ?? '') &&
+			(job.payload?.movie_id === undefined || other.payload?.movie_id === job.payload.movie_id)
+	);
+}
+
+/** What GET /api/worker answers: `state.worker` is `standby` (the default), `offline`, or
+ *  `down` (the route fails); a non-batch job running makes it `running`. */
+function workerInfo() {
+	const count = (s) => state.jobs.filter((j) => j.state === s && j.kind !== 'batch').length;
+	const offline = state.worker === 'offline' || state.systemProblems;
+	const running = state.jobs.filter((j) => j.state === 'running' && j.kind !== 'batch');
+	const issues = [];
+	for (const item of state.connections) {
+		if (['unreachable', 'key_refused', 'error'].includes(item.status))
+			issues.push({
+				kind: 'connection',
+				connection_kind: item.kind,
+				connection_status: item.status
+			});
+	}
+	for (const kind of ['radarr', 'tmdb']) {
+		if (!state.connections.some((item) => item.kind === kind))
+			issues.push({ kind: 'connection', connection_kind: kind, connection_status: 'not_set' });
+	}
+	if (state.healthIssue) issues.push({ kind: 'health_check', failed_checks: 2 });
+	if (state.backupIssue)
+		issues.push({ kind: 'backup', backup_newest_at: iso(NOW - 2 * 86_400_000) });
+	for (const job of state.jobs.filter(countsAsIssue))
+		issues.push({ kind: 'failed_job', job: publicJob(job) });
+	for (const job of state.jobs.filter(
+		(j) => j.state === 'queued' && j.attempt > 0 && j.kind !== 'batch'
+	))
+		issues.push({ kind: 'retry_waiting', job: publicJob(job) });
+	return {
+		running: !offline,
+		since: offline ? null : iso(NOW),
+		queued: count('queued'),
+		running_jobs: count('running'),
+		failed: count('failed'),
+		state: offline ? 'offline' : running.length ? 'running' : 'standby',
+		gpu: offline ? null : (state.gpu ?? 'asleep'),
+		gpu_since: offline ? null : iso(NOW),
+		issues: issues.slice(0, 20),
+		issues_total: issues.length,
+		active: offline ? [] : running.map(publicJob)
+	};
+}
+
+/** What GET /api/jobs/summary answers, from the fake's jobs, in UTC days. */
+function jobSummary(tz) {
+	const top = state.jobs.filter((j) => j.parent_id === null);
+	const notBatch = state.jobs.filter((j) => j.kind !== 'batch');
+	const dayAgo = Date.now() - 86_400_000;
+	const recent = notBatch.filter((j) => Date.parse(j.created_at) > dayAgo);
+	const days = [];
+	for (let n = 13; n >= 0; n -= 1) {
+		const day = new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+		const on = notBatch.filter((j) => j.created_at.slice(0, 10) === day);
+		days.push({ day, jobs: on.length, failed: on.filter((j) => j.state === 'failed').length });
+	}
+	return {
+		tz: tz || 'UTC',
+		chips: {
+			total: top.length,
+			active: top.filter((j) => ['queued', 'running'].includes(j.state)).length,
+			failed: top.filter((j) => j.state === 'failed').length
+		},
+		last_24h: { jobs: recent.length, failed: recent.filter((j) => j.state === 'failed').length },
+		typical_seconds: { poster_run: 18, library_sync: 2 },
+		days
+	};
+}
 
 function send(res, status, body, headers = {}) {
 	if (Buffer.isBuffer(body)) {
@@ -2372,7 +2527,7 @@ function route(req, res, url) {
 			.filter((r) => wanted === null || r.state === wanted)
 			.filter((r) => {
 				const masked = query.get('masked') ?? 'false';
-				return masked === 'any' || r.masked === (masked === 'true');
+				return masked === 'any' || (r.masked ?? false) === (masked === 'true');
 			})
 			.sort((a, b) => b.id - a.id)
 			// eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -2562,14 +2717,11 @@ function route(req, res, url) {
 		return send(res, 202, publicJob(addJob(state, 'library_sync', {})));
 	}
 	if (path === '/api/worker' && method === 'GET') {
-		const count = (s) => state.jobs.filter((j) => j.state === s).length;
-		return send(res, 200, {
-			running: !state.systemProblems,
-			since: state.systemProblems ? null : iso(NOW),
-			queued: count('queued'),
-			running_jobs: count('running'),
-			failed: count('failed')
-		});
+		if (state.worker === 'down') return send(res, 503, { detail: 'the fake is down on purpose' });
+		return send(res, 200, workerInfo());
+	}
+	if (path === '/api/jobs/summary' && method === 'GET') {
+		return send(res, 200, jobSummary(query.get('tz')));
 	}
 	if (path === '/api/jobs/events' && method === 'GET') {
 		const after = Number(query.get('after') ?? 0);
@@ -2579,18 +2731,58 @@ function route(req, res, url) {
 	}
 	if (path === '/api/jobs' && method === 'GET') {
 		let items = state.jobs;
-		if (query.get('state')) items = items.filter((j) => j.state === query.get('state'));
-		if (query.get('kind')) items = items.filter((j) => j.kind === query.get('kind'));
+		const states = query.getAll('state');
+		const kinds = query.getAll('kind');
+		if (states.length) items = items.filter((j) => states.includes(j.state));
+		if (kinds.length) items = items.filter((j) => kinds.includes(j.kind));
+		if (query.get('parent_id'))
+			items = items.filter((j) => j.parent_id === Number(query.get('parent_id')));
+		if (query.get('top_level') === 'true') items = items.filter((j) => j.parent_id === null);
+		const q = (query.get('q') ?? '').trim().toLowerCase();
+		if (q)
+			items = items.filter((j) => {
+				const movie = state.movies.find((m) => m.id === j.payload?.movie_id);
+				return movie ? movie.title.toLowerCase().includes(q) : false;
+			});
 		const result = page(items, query);
 		return send(res, 200, { ...result, items: result.items.map(publicJob) });
 	}
-	if ((m = path.match(/^\/api\/jobs\/(\d+)(\/events|\/cancel|\/retry)?$/))) {
+	if ((m = path.match(/^\/api\/jobs\/(\d+)(\/events|\/cancel|\/retry|\/dismiss)?$/))) {
 		const job = state.jobs.find((j) => j.id === Number(m[1]));
 		if (!job) return send(res, 404, { detail: 'job not found' });
 		const now = new Date().toISOString();
 		if (!m[2] && method === 'GET') return send(res, 200, publicJob(job));
 		if (m[2] === '/events' && method === 'GET') {
 			return send(res, 200, { items: state.events.filter((e) => e.job_id === job.id) });
+		}
+		if (m[2] === '/dismiss' && method === 'POST') {
+			if (job.state !== 'failed')
+				return send(res, 409, {
+					detail: `job ${job.id} is ${job.state}; only a failed job can be dismissed`
+				});
+			if (!job.dismissed_at) {
+				Object.assign(job, { dismissed_at: now, updated_at: now });
+				addEvent(state, job.id, 'dismissed');
+			}
+			return send(res, 200, publicJob(job));
+		}
+		if (m[2] === '/cancel' && method === 'POST' && job.kind === 'batch') {
+			if (job.state !== 'running')
+				return send(res, 409, { detail: `job ${job.id} is ${job.state}` });
+			for (const child of state.jobs.filter(
+				(j) => j.parent_id === job.id && ['queued', 'running'].includes(j.state)
+			)) {
+				Object.assign(child, {
+					state: 'cancelled',
+					finished_at: now,
+					updated_at: now,
+					auto: false
+				});
+				addEvent(state, child.id, 'cancelled');
+			}
+			Object.assign(job, { state: 'cancelled', finished_at: now, updated_at: now });
+			addEvent(state, job.id, 'cancelled');
+			return send(res, 200, publicJob(job));
 		}
 		if (m[2] === '/cancel' && method === 'POST') {
 			if (job.state !== 'queued')
@@ -2613,6 +2805,7 @@ function route(req, res, url) {
 				finished_at: null,
 				started_at: null,
 				updated_at: now,
+				dismissed_at: null,
 				auto: true
 			});
 			addEvent(state, job.id, 'retried');
@@ -2666,6 +2859,14 @@ createServer((req, res) => {
 		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
 		state.production = url.searchParams.get('production') === '1';
 		state.holdJobs = url.searchParams.get('hold') === '1';
+		// The Activity page: the worker's state, its GPU, two more issues, and a batch.
+		state.worker = url.searchParams.get('worker') ?? 'standby';
+		state.gpu = url.searchParams.get('gpu') ?? 'asleep';
+		state.healthIssue = url.searchParams.get('issues') === 'all';
+		state.backupIssue = url.searchParams.get('issues') === 'all';
+		if (url.searchParams.get('issues') === 'none')
+			for (const job of state.jobs) if (job.state === 'failed') job.dismissed_at = iso(NOW);
+		if (url.searchParams.get('batch')) seedBatch(state, url.searchParams.get('batch'));
 		if (url.searchParams.get('maintenance') === '1') {
 			addJob(state, 'db_backup', {}, { state: 'succeeded', auto: false });
 			addJob(state, 'retention', {}, { state: 'succeeded', auto: false });

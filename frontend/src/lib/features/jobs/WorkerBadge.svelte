@@ -2,32 +2,41 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { WorkerInfo } from '#lib/api/types.ts';
-	import { workerLine } from '#lib/features/jobs/jobs.ts';
+	import { badgeLine, workerView } from '#lib/features/jobs/activity.ts';
 	import { poll } from '#lib/poll.ts';
+	import StatusDot from '#lib/ui/StatusDot.svelte';
 
+	/** The top bar's worker badge on every page: the state's word in its colour, the jobs that
+	 *  run and wait, and the open issues. The Activity page uses the same rule. */
 	const EVERY_MS = 15_000;
 
 	let info = $state<WorkerInfo | null>(null);
-	let failed = $state(false);
+	let unreachable = $state(false);
 
 	onMount(() =>
 		poll(async () => {
 			const result = await call(api.GET('/api/worker'));
-			failed = !result.ok;
+			unreachable = !result.ok;
 			if (result.ok) info = result.data;
 		}, EVERY_MS)
 	);
 
-	const line = $derived(workerLine(info, failed));
+	const view = $derived(workerView(info, unreachable));
+	const line = $derived(badgeLine(view));
 </script>
 
 <a class="badge" href="/activity" title={line.title} data-testid="worker-badge">
-	<span class="dot" class:on={info?.running && !failed} class:bad={failed}></span>
-	<span class="label">{line.label}</span>
+	<StatusDot inline quiet tone={view.tone} label={line.label} testid="worker-badge-dot" />
+	<span class="label" aria-hidden="true">{line.label}</span>
 	{#if line.detail}
 		<span class="sep" aria-hidden="true">·</span>
-		<span class="detail">{line.detail}</span>
+		<span class="detail" aria-hidden="true">{line.detail}</span>
 	{/if}
+	{#if view.issues > 0}
+		<span class="sep" aria-hidden="true">·</span>
+		<span class="issues" aria-hidden="true">Issues: {view.issues}</span>
+	{/if}
+	<span class="sr-only">{line.title}</span>
 </a>
 
 <style>
@@ -48,27 +57,18 @@
 	.badge:hover {
 		color: var(--text);
 	}
-	.dot {
-		width: 8px;
-		height: 8px;
-		flex: none;
-		border-radius: 50%;
-		background: var(--faint);
-	}
-	.dot.on {
-		background: var(--good);
-	}
-	.dot.bad {
-		background: var(--bad);
-	}
 	.detail,
 	.sep {
 		color: var(--faint);
 	}
+	.issues {
+		color: var(--warn-copy);
+	}
 	@media (max-width: 720px) {
 		.label,
 		.sep,
-		.detail {
+		.detail,
+		.issues {
 			display: none;
 		}
 		.badge {

@@ -2,70 +2,129 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { api, call } from '#lib/api/client.ts';
-	import type { Job, JobEvent, WorkerInfo } from '#lib/api/types.ts';
+	import type { Job, JobEvent, JobSummary, ScheduleState, WorkerInfo } from '#lib/api/types.ts';
+	import ActivityTiles from '#lib/features/jobs/ActivityTiles.svelte';
+	import {
+		type ActivityView,
+		type BatchChildren,
+		type DetailAction,
+		byDay,
+		kindsFor,
+		paramsFromView,
+		STATE_CHIP_STATES,
+		stateChip,
+		viewFromParams
+	} from '#lib/features/jobs/activity.ts';
 	import {
 		FEED_EVERY_MS,
 		FEED_LIMIT,
 		JOB_PAGE_SIZE,
 		LIST_EVERY_MS,
-		activityFromParams,
-		digestFeed,
-		paramsFromActivity,
-		type ActivityQuery
+		digestFeed
 	} from '#lib/features/jobs/feed.ts';
 	import JobDetail from '#lib/features/jobs/JobDetail.svelte';
-	import { KIND_NAMES, describeJob, kindLabel, subjectLabel } from '#lib/features/jobs/jobs.ts';
-	import StateBadge from '#lib/features/jobs/StateBadge.svelte';
-	import { formatWhen } from '#lib/format.ts';
+	import JobTable from '#lib/features/jobs/JobTable.svelte';
+	import { KIND_NAMES, describeJob } from '#lib/features/jobs/jobs.ts';
+	import StatusPanel from '#lib/features/jobs/StatusPanel.svelte';
+	import UpNext from '#lib/features/jobs/UpNext.svelte';
 	import { poll } from '#lib/poll.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Chip from '#lib/ui/Chip.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
-	const query = $derived(activityFromParams(page.url.searchParams));
+	const CHILD_PAGE = 50;
+	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+	const view = $derived(viewFromParams(page.url.searchParams, KIND_NAMES));
+	const chip = $derived(stateChip(view.states));
+	const searching = $derived(view.q.trim() !== '');
 
 	let worker = $state<WorkerInfo | null>(null);
-	let workerError = $state<string | null>(null);
+	let unreachable = $state(false);
+	let summary = $state<JobSummary | null>(null);
+	let schedules = $state<ScheduleState[] | null>(null);
 	let jobs = $state<Job[]>([]);
 	let total = $state<number | null>(null);
 	let listError = $state<string | null>(null);
 	let listLoading = $state(false);
+	const open = new SvelteSet<number>();
+	let children = $state<Record<number, BatchChildren>>({});
+	let parents = $state<Record<number, Job>>({});
 	let detail = $state<Job | null>(null);
 	let detailError = $state<string | null>(null);
 	let events = $state<JobEvent[] | null>(null);
 	let eventsError = $state<string | null>(null);
-	let busy = $state<'cancel' | 'retry' | null>(null);
+	let detailBusy = $state<DetailAction | null>(null);
+	let rowBusy = $state<number | null>(null);
+	let confirmCancel = $state(false);
+	let now = $state(Date.now());
 	let cursor: number | null = null;
 	let listToken = 0;
 
 	const pages = $derived(total === null ? 1 : Math.max(1, Math.ceil(total / JOB_PAGE_SIZE)));
+	const groups = $derived(byDay(jobs, timeZone));
+	const typical = $derived(summary?.typical_seconds ?? {});
+	const filtered = $derived(
+		view.states.length > 0 || view.kinds.length > 0 || view.type !== null || searching
+	);
 
-	function go(changes: Partial<ActivityQuery>) {
-		const params = paramsFromActivity({ ...query, ...changes });
+	// What the search field shows: the address's text, then what is typed until it is sent.
+	let search = $derived(view.q);
+
+	function go(changes: Partial<ActivityView>) {
+		const params = paramsFromView({ ...view, ...changes });
 		void goto(params.size ? `?${params}` : '/activity', {
 			reset: false,
-			replace: 'page' in changes ? false : true
+			replace: 'page' in changes && !('q' in changes) ? false : true
 		});
 	}
 
-	async function readWorker() {
-		const result = await call(api.GET('/api/worker'));
-		workerError = result.ok ? null : result.message;
-		if (result.ok) worker = result.data;
+	function hrefFor(job: Job): string {
+		return `?${paramsFromView({ ...view, job: job.id })}`;
 	}
 
-	async function readList(current: ActivityQuery = query) {
+	// ── Reads ────────────────────────────────────────────────────────────
+
+	async function readWorker() {
+		const result = await call(api.GET('/api/worker'));
+		unreachable = !result.ok;
+		if (result.ok) {
+			worker = result.data;
+			await readParents(result.data.active.map((job) => job.parent_id));
+		}
+	}
+
+	async function readSummary() {
+		const result = await call(
+			api.GET('/api/jobs/summary', { params: { query: { tz: timeZone } } })
+		);
+		if (result.ok) summary = result.data;
+	}
+
+	async function readSchedules() {
+		const result = await call(api.GET('/api/settings'));
+		if (result.ok) schedules = result.data.schedules;
+	}
+
+	async function readList(current: ActivityView = view) {
 		const token = ++listToken;
 		listLoading = true;
+		const kinds = kindsFor(current, KIND_NAMES);
 		const result = await call(
 			api.GET('/api/jobs', {
 				params: {
 					query: {
 						page: current.page,
 						page_size: JOB_PAGE_SIZE,
-						...(current.state ? { state: current.state } : {}),
-						...(current.kind ? { kind: current.kind } : {})
+						top_level: !current.q.trim(),
+						...(current.states.length ? { state: current.states } : {}),
+						...(kinds.length ? { kind: kinds } : {}),
+						...(current.q.trim() ? { q: current.q.trim() } : {})
 					}
 				}
 			})
@@ -79,43 +138,96 @@
 		listError = null;
 		jobs = result.data.items;
 		total = result.data.total;
+		await readParents(jobs.map((job) => job.parent_id));
+	}
+
+	/** The batches of jobs shown on their own: read the ones not yet known, and the running
+	 *  ones again (their counts move). */
+	async function readParents(ids: (number | null)[]) {
+		const wanted = [...new Set(ids.filter((id): id is number => id !== null))].filter(
+			(id) => !parents[id] || parents[id].state === 'running'
+		);
+		await Promise.all(wanted.map((id) => readJob(id)));
+	}
+
+	async function readChildren(parentId: number, more = false) {
+		const known = children[parentId];
+		const pageNo = more && known ? Math.floor(known.items.length / CHILD_PAGE) + 1 : 1;
+		children[parentId] = {
+			items: known?.items ?? [],
+			total: known?.total ?? 0,
+			loading: true,
+			error: null
+		};
+		const result = await call(
+			api.GET('/api/jobs', {
+				params: { query: { parent_id: parentId, page: pageNo, page_size: CHILD_PAGE } }
+			})
+		);
+		const current = children[parentId];
+		if (!result.ok) {
+			children[parentId] = { ...current, loading: false, error: result.message };
+			return;
+		}
+		const items = pageNo === 1 ? result.data.items : [...current.items, ...result.data.items];
+		children[parentId] = {
+			items: items.filter(
+				(job, index) => items.findIndex((other) => other.id === job.id) === index
+			),
+			total: result.data.total,
+			loading: false,
+			error: null
+		};
 	}
 
 	async function readEvents(jobId: number) {
 		const result = await call(
 			api.GET('/api/jobs/{job_id}/events', { params: { path: { job_id: jobId } } })
 		);
-		if (detail?.id !== jobId && query.job !== jobId) return;
+		if (view.job !== jobId) return;
 		eventsError = result.ok ? null : result.message;
 		if (result.ok) events = result.data.items;
 	}
 
+	/** Read one job again and put it wherever the page shows it. */
 	async function readJob(jobId: number): Promise<Job | null> {
 		const result = await call(
 			api.GET('/api/jobs/{job_id}', { params: { path: { job_id: jobId } } })
 		);
 		if (!result.ok) {
-			if (query.job === jobId) detailError = result.message;
+			if (view.job === jobId) detailError = result.message;
 			return null;
 		}
-		const job = result.data;
+		place(result.data);
+		return result.data;
+	}
+
+	function place(job: Job) {
 		jobs = jobs.map((row) => (row.id === job.id ? job : row));
-		if (query.job === job.id) {
+		if (job.parent_id !== null && children[job.parent_id]) {
+			const kids = children[job.parent_id];
+			children[job.parent_id] = {
+				...kids,
+				items: kids.items.map((row) => (row.id === job.id ? job : row))
+			};
+		}
+		if (job.job_class === 'batch') parents[job.id] = job;
+		if (view.job === job.id) {
 			detail = job;
 			detailError = null;
 		}
-		return job;
 	}
 
-	// Opening a job's detail changes the address but not the list.
-	const listKey = $derived(`${query.state}|${query.kind}|${query.page}`);
+	const listKey = $derived(
+		`${view.states.join(',')}|${view.kinds.join(',')}|${view.type}|${view.q}|${view.page}`
+	);
 	$effect(() => {
 		void listKey;
-		void readList(activityFromParams(page.url.searchParams));
+		void readList(viewFromParams(page.url.searchParams, KIND_NAMES));
 	});
 
 	$effect(() => {
-		const jobId = query.job;
+		const jobId = view.job;
 		detail = null;
 		events = null;
 		detailError = null;
@@ -125,7 +237,8 @@
 		void readEvents(jobId);
 	});
 
-	/** Find where the feed ends, so the page follows what happens from now on. */
+	// ── The feed ─────────────────────────────────────────────────────────
+
 	async function feedEnd(): Promise<number | null> {
 		let after = 0;
 		for (let step = 0; step < 50; step += 1) {
@@ -139,6 +252,13 @@
 		return after;
 	}
 
+	function shownIds(): number[] {
+		const ids = jobs.map((job) => job.id);
+		for (const id of open) ids.push(...(children[id]?.items.map((job) => job.id) ?? []));
+		if (view.job !== null) ids.push(view.job);
+		return ids;
+	}
+
 	async function readFeed() {
 		if (cursor === null) {
 			cursor = await feedEnd();
@@ -149,57 +269,178 @@
 		);
 		if (!result.ok || result.data.items.length === 0) return;
 		cursor = result.data.next_after;
-		const shown = jobs.map((job) => job.id);
-		if (query.job !== null) shown.push(query.job);
-		const { reread, listChanged } = digestFeed(result.data.items, shown);
-		await Promise.all(reread.map((id) => readJob(id)));
-		if (query.job !== null && reread.includes(query.job)) await readEvents(query.job);
-		if (listChanged) await readList();
+		const { reread, listChanged } = digestFeed(result.data.items, shownIds());
+		// A running batch's counts move with its children, whose events name only themselves.
+		const batches = [...jobs, ...Object.values(parents)]
+			.filter((job) => job.job_class === 'batch' && job.state === 'running')
+			.map((job) => job.id);
+		await Promise.all([...new Set([...reread, ...batches])].map((id) => readJob(id)));
+		if (view.job !== null && reread.includes(view.job)) await readEvents(view.job);
+		if (listChanged) await Promise.all([readList(), readSummary()]);
 		await readWorker();
 	}
 
 	onMount(() => {
 		const stopFeed = poll(readFeed, FEED_EVERY_MS);
-		// Whatever the feed says, read the list again now and then: the feed can skip an event.
 		let first = true;
 		const stopList = poll(async () => {
 			if (first) {
 				first = false;
-				await readWorker();
+				await Promise.all([readWorker(), readSummary(), readSchedules()]);
 				return;
 			}
-			await Promise.all([readList(), readWorker()]);
-			if (query.job !== null) await Promise.all([readJob(query.job), readEvents(query.job)]);
+			await Promise.all([readList(), readWorker(), readSummary(), readSchedules()]);
+			await Promise.all([...open].map((id) => readChildren(id)));
+			if (view.job !== null) await Promise.all([readJob(view.job), readEvents(view.job)]);
 		}, LIST_EVERY_MS);
+		const tick = setInterval(() => (now = Date.now()), 1000);
 		return () => {
 			stopFeed();
 			stopList();
+			clearInterval(tick);
 		};
 	});
 
-	async function act(kind: 'cancel' | 'retry') {
-		if (!detail) return;
-		busy = kind;
-		const path = { params: { path: { job_id: detail.id } } };
+	// ── Acts ─────────────────────────────────────────────────────────────
+
+	async function afterChange(job: Job) {
+		place(job);
+		await Promise.all([readWorker(), readList(), readSummary()]);
+		if (view.job === job.id) await readEvents(job.id);
+	}
+
+	async function retry(job: Job) {
 		const result = await call(
-			kind === 'cancel'
-				? api.POST('/api/jobs/{job_id}/cancel', path)
-				: api.POST('/api/jobs/{job_id}/retry', path)
+			api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
 		);
-		busy = null;
+		if (!result.ok) {
+			toast(result.message, 'bad');
+			return null;
+		}
+		toast(`Job ${result.data.id} is queued again.`, 'good');
+		await afterChange(result.data);
+		return result.data;
+	}
+
+	async function dismiss(job: Job) {
+		const result = await call(
+			api.POST('/api/jobs/{job_id}/dismiss', { params: { path: { job_id: job.id } } })
+		);
 		if (!result.ok) {
 			toast(result.message, 'bad');
 			return;
 		}
-		toast(
-			kind === 'cancel'
-				? `Job ${result.data.id}: ${describeJob(result.data)}`
-				: `Job ${result.data.id} is queued again.`,
-			'good'
+		toast(`Job ${result.data.id}: Dismissed`, 'good');
+		await afterChange(result.data);
+	}
+
+	async function onRow(kind: 'retry' | 'dismiss', job: Job) {
+		rowBusy = job.id;
+		try {
+			await (kind === 'retry' ? retry(job) : dismiss(job));
+		} finally {
+			rowBusy = null;
+		}
+	}
+
+	async function cancel(job: Job) {
+		const result = await call(
+			api.POST('/api/jobs/{job_id}/cancel', { params: { path: { job_id: job.id } } })
 		);
-		await readJob(result.data.id);
-		await readEvents(result.data.id);
-		await readList();
+		if (!result.ok) {
+			toast(result.message, 'bad');
+			return;
+		}
+		toast(`Job ${result.data.id}: ${describeJob(result.data)}`, 'good');
+		await afterChange(result.data);
+		if (open.has(job.id)) await readChildren(job.id);
+	}
+
+	async function retryFailed(batch: Job) {
+		const failed: Job[] = [];
+		for (let pageNo = 1; pageNo <= 20; pageNo += 1) {
+			const result = await call(
+				api.GET('/api/jobs', {
+					params: {
+						query: { parent_id: batch.id, state: ['failed'], page: pageNo, page_size: 200 }
+					}
+				})
+			);
+			if (!result.ok) {
+				toast(result.message, 'bad');
+				return;
+			}
+			failed.push(...result.data.items);
+			if (failed.length >= result.data.total) break;
+		}
+		let queued = 0;
+		for (const job of failed) {
+			const result = await call(
+				api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
+			);
+			if (result.ok) queued += 1;
+		}
+		toast(`Retried: ${queued} of ${failed.length}`, queued === failed.length ? 'good' : 'bad');
+		await readJob(batch.id);
+		await Promise.all([readWorker(), readSummary()]);
+		if (open.has(batch.id)) await readChildren(batch.id);
+	}
+
+	const stopping = $derived(
+		detail?.children ? detail.children.queued + detail.children.running : 0
+	);
+
+	async function act(action: DetailAction) {
+		if (!detail) return;
+		const job = detail;
+		if (action === 'cancel' && job.job_class === 'batch') {
+			confirmCancel = true;
+			return;
+		}
+		detailBusy = action;
+		try {
+			if (action === 'cancel') await cancel(job);
+			else if (action === 'retry') await retry(job);
+			else if (action === 'dismiss') await dismiss(job);
+			else await retryFailed(job);
+		} finally {
+			detailBusy = null;
+		}
+	}
+
+	async function confirmBatchCancel() {
+		if (!detail) return;
+		detailBusy = 'cancel';
+		try {
+			await cancel(detail);
+		} finally {
+			detailBusy = null;
+			confirmCancel = false;
+		}
+	}
+
+	function toggle(job: Job) {
+		if (open.has(job.id)) {
+			open.delete(job.id);
+			return;
+		}
+		open.add(job.id);
+		if (!children[job.id]) void readChildren(job.id);
+	}
+
+	function chooseState(next: 'all' | 'active' | 'failed') {
+		go({ states: next === 'all' ? [] : [...STATE_CHIP_STATES[next]], page: 1 });
+	}
+
+	function chooseType(next: 'runs' | 'maintenance') {
+		go({ type: view.type === next ? null : next, kinds: [], page: 1 });
+	}
+
+	let searchTimer: ReturnType<typeof setTimeout> | undefined;
+	function onSearch(value: string) {
+		search = value;
+		clearTimeout(searchTimer);
+		searchTimer = setTimeout(() => go({ q: value, page: 1 }), 300);
 	}
 </script>
 
@@ -209,59 +450,64 @@
 
 <h1 class="sr-only">Activity</h1>
 
-<section class="worker" data-testid="worker-panel">
-	{#if workerError}
-		<Notice tone="bad" message="The worker's state could not be read. {workerError}" />
-	{:else if !worker}
-		<Notice tone="loading" message="Reading the worker’s state…" />
-	{:else}
-		<span class="dot" class:on={worker.running}></span>
-		<strong>{worker.running ? 'The worker is running' : 'No worker is running'}</strong>
-		{#if worker.running && worker.since}<span class="muted">since {formatWhen(worker.since)}</span
-			>{/if}
-		<span class="counts">
-			{worker.queued} queued · {worker.running_jobs} running · {worker.failed} failed
-		</span>
-		{#if !worker.running && worker.queued}
-			<span class="muted">Queued jobs wait until a worker starts.</span>
-		{/if}
-	{/if}
-</section>
-
-<div class="toolbar">
-	<label class="field">
-		State
-		<select
-			class="control"
-			value={query.state ?? ''}
-			onchange={(e) =>
-				go({ state: (e.currentTarget.value || null) as ActivityQuery['state'], page: 1 })}
-		>
-			<option value="">Any</option>
-			<option value="queued">Queued</option>
-			<option value="running">Running</option>
-			<option value="succeeded">Succeeded</option>
-			<option value="failed">Failed</option>
-			<option value="cancelled">Cancelled</option>
-		</select>
-	</label>
-	<label class="field">
-		Kind
-		<select
-			class="control"
-			value={query.kind ?? ''}
-			onchange={(e) => go({ kind: e.currentTarget.value || null, page: 1 })}
-		>
-			<option value="">Any</option>
-			{#each KIND_NAMES as kind (kind)}
-				<option value={kind}>{kindLabel(kind)}</option>
-			{/each}
-		</select>
-	</label>
-	<span class="total">{total === null ? '' : `${total} ${total === 1 ? 'job' : 'jobs'}`}</span>
+<div class="top">
+	<StatusPanel
+		info={worker}
+		{unreachable}
+		batches={parents}
+		{now}
+		busy={rowBusy}
+		onRetry={(job) => onRow('retry', job)}
+		onDismiss={(job) => onRow('dismiss', job)}
+	/>
+	{#if summary}<ActivityTiles {summary} />{/if}
+	{#if schedules}<UpNext {schedules} {now} />{/if}
 </div>
 
-<div class="layout" class:with-detail={query.job !== null}>
+<div class="toolbar">
+	<div class="chips" role="group" aria-label="State">
+		<Chip
+			on={chip === 'all'}
+			count={summary?.chips.total ?? null}
+			onclick={() => chooseState('all')}
+			testid="chip-all">All</Chip
+		>
+		<Chip
+			on={chip === 'active'}
+			count={summary?.chips.active ?? null}
+			onclick={() => chooseState('active')}
+			testid="chip-active">Active</Chip
+		>
+		<Chip
+			on={chip === 'failed'}
+			count={summary?.chips.failed ?? null}
+			onclick={() => chooseState('failed')}
+			testid="chip-failed">Failed</Chip
+		>
+	</div>
+	<div class="chips" role="group" aria-label="Type">
+		<Chip on={view.type === 'runs'} onclick={() => chooseType('runs')} testid="chip-runs">Runs</Chip
+		>
+		<Chip
+			on={view.type === 'maintenance'}
+			onclick={() => chooseType('maintenance')}
+			testid="chip-maintenance">Maintenance</Chip
+		>
+	</div>
+	<label class="search">
+		<Icon name="search" size={14} />
+		<span class="sr-only">Search a movie</span>
+		<input
+			type="search"
+			placeholder="Search a movie"
+			value={search}
+			oninput={(e) => onSearch(e.currentTarget.value)}
+			data-testid="job-search"
+		/>
+	</label>
+</div>
+
+<div class="layout" class:with-detail={view.job !== null}>
 	<div class="list">
 		{#if listError && jobs.length === 0}
 			<Notice tone="bad" message="The jobs could not be loaded. {listError}">
@@ -270,126 +516,118 @@
 		{:else if total === null}
 			<Notice tone="loading" message="Loading the jobs…" />
 		{:else if total === 0}
-			<Notice message={query.state || query.kind ? 'No job matches.' : 'No job has run yet.'} />
+			<Notice message={filtered ? 'No job matches.' : 'No job has run yet.'} />
 		{:else}
 			{#if listError}<Notice tone="bad" message="The list may be out of date. {listError}" />{/if}
-			<table data-testid="jobs">
-				<thead>
-					<tr>
-						<th>Job</th>
-						<th>Kind</th>
-						<th>Movie</th>
-						<th>State</th>
-						<th>Progress</th>
-						<th>Queued</th>
-						<th>Finished</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each jobs as job (job.id)}
-						<tr class:selected={query.job === job.id} data-testid="job-row">
-							<td><a href="?{paramsFromActivity({ ...query, job: job.id })}">#{job.id}</a></td>
-							<td>{kindLabel(job.kind)}</td>
-							<td class="movie">
-								{#if job.subject}
-									<a href="/movies/{job.subject.movie_id}">{subjectLabel(job.subject)}</a>
-								{:else}
-									<span class="none">—</span>
-								{/if}
-							</td>
-							<td><StateBadge state={job.state} /></td>
-							<td class="progress">{describeJob(job)}</td>
-							<td class="when">{formatWhen(job.created_at)}</td>
-							<td class="when">{formatWhen(job.finished_at)}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-			<nav class="pager" aria-label="Pages">
-				<Button
-					disabled={query.page <= 1 || listLoading}
-					onclick={() => go({ page: query.page - 1 })}
-				>
-					Newer
-				</Button>
-				<span>Page {query.page} of {pages}</span>
-				<Button
-					disabled={query.page >= pages || listLoading}
-					onclick={() => go({ page: query.page + 1 })}
-				>
-					Older
-				</Button>
-			</nav>
+			<JobTable
+				{groups}
+				{open}
+				{children}
+				{parents}
+				{typical}
+				selected={view.job}
+				{now}
+				busy={rowBusy}
+				{hrefFor}
+				onToggle={toggle}
+				onMore={(job) => readChildren(job.id, true)}
+				onDismiss={(job) => onRow('dismiss', job)}
+			/>
+			{#if pages > 1}
+				<nav class="pager" aria-label="Pages">
+					<Button
+						disabled={view.page <= 1 || listLoading}
+						onclick={() => go({ page: view.page - 1 })}
+					>
+						Newer
+					</Button>
+					<span>Page {view.page} of {pages}</span>
+					<Button
+						disabled={view.page >= pages || listLoading}
+						onclick={() => go({ page: view.page + 1 })}
+					>
+						Older
+					</Button>
+				</nav>
+			{/if}
 		{/if}
 	</div>
-	{#if query.job !== null}
+	{#if view.job !== null}
 		<div class="side">
 			{#if detail}
 				<JobDetail
 					job={detail}
 					{events}
 					{eventsError}
-					{busy}
-					onCancel={() => act('cancel')}
-					onRetry={() => act('retry')}
+					busy={detailBusy}
+					{now}
+					onAction={act}
 					onClose={() => go({ job: null })}
 				/>
 			{:else if detailError}
-				<Notice tone="bad" message="Job {query.job} could not be loaded. {detailError}">
+				<Notice tone="bad" message="Job {view.job} could not be loaded. {detailError}">
 					{#snippet action()}<Button onclick={() => go({ job: null })}>Close</Button>{/snippet}
 				</Notice>
 			{:else}
-				<Notice tone="loading" message="Loading job {query.job}…" />
+				<Notice tone="loading" message="Loading job {view.job}…" />
 			{/if}
 		</div>
 	{/if}
 </div>
 
+<ConfirmDialog
+	open={confirmCancel}
+	title="Cancel batch"
+	message="Jobs stopped: {stopping}"
+	confirmLabel="Cancel batch"
+	cancelLabel="Keep it"
+	tone="bad"
+	busy={detailBusy === 'cancel'}
+	onConfirm={confirmBatchCancel}
+	onCancel={() => (confirmCancel = false)}
+/>
+
 <style>
-	.worker {
+	.top {
 		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 6px 12px;
-		padding: 12px 14px;
-		margin-bottom: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		background: var(--panel);
-		font-size: 13px;
-	}
-	.worker :global(.notice) {
-		flex: 1;
-		border: 0;
-		padding: 0;
-	}
-	.dot {
-		width: 9px;
-		height: 9px;
-		border-radius: 50%;
-		background: var(--faint);
-	}
-	.dot.on {
-		background: var(--good);
-	}
-	.muted {
-		color: var(--muted);
-	}
-	.counts {
-		color: var(--muted);
-		font-variant-numeric: tabular-nums;
+		flex-direction: column;
+		gap: 12px;
+		margin-bottom: 18px;
 	}
 	.toolbar {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: 10px;
-		margin-bottom: 12px;
+		align-items: center;
+		gap: 10px 16px;
+		margin-bottom: 4px;
 	}
-	.total {
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 7px;
 		margin-left: auto;
+		min-height: 32px;
+		padding: 0 12px;
+		border: 1px solid var(--line2);
+		border-radius: var(--radius-pill);
 		color: var(--muted);
-		font-size: 12.5px;
+	}
+	.search:focus-within {
+		border-color: var(--faint);
+	}
+	.search input {
+		width: 180px;
+		border: 0;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		font-size: 13px;
+		outline: none;
 	}
 	.layout {
 		display: grid;
@@ -403,45 +641,6 @@
 		align-self: start;
 		position: sticky;
 		top: calc(var(--header-h) + 12px);
-	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
-	}
-	th {
-		text-align: left;
-		font-weight: 550;
-		color: var(--muted);
-		font-size: 12px;
-		padding: 6px 8px;
-		border-bottom: 1px solid var(--line);
-	}
-	td {
-		padding: 8px;
-		border-bottom: 1px solid var(--line);
-		vertical-align: top;
-	}
-	tr.selected td {
-		background: var(--gold-soft);
-	}
-	td a {
-		color: var(--gold-copy);
-		font-variant-numeric: tabular-nums;
-	}
-	.progress {
-		color: var(--muted);
-		overflow-wrap: anywhere;
-	}
-	.movie a {
-		font-variant-numeric: normal;
-	}
-	.none {
-		color: var(--muted);
-	}
-	.when {
-		white-space: nowrap;
-		color: var(--muted);
 	}
 	.pager {
 		display: flex;
@@ -461,43 +660,14 @@
 			order: -1;
 		}
 	}
-	@media (max-width: 720px) {
-		thead {
-			display: none;
+	@media (max-width: 560px) {
+		.search {
+			margin-left: 0;
+			width: 100%;
 		}
-		table,
-		tbody {
-			display: block;
-		}
-		tr {
-			display: grid;
-			grid-template-columns: auto auto 1fr;
-			gap: 4px 10px;
-			padding: 10px 4px;
-			border-bottom: 1px solid var(--line);
-		}
-		td {
-			padding: 0;
-			border: 0;
-		}
-		.movie {
-			grid-column: 1 / -1;
-			order: 1;
-		}
-		.movie:has(.none) {
-			display: none;
-		}
-		.progress {
-			grid-column: 1 / -1;
-			order: 2;
-		}
-		.when {
-			grid-column: span 3;
-			font-size: 12px;
-			order: 3;
-		}
-		.when:last-child {
-			display: none;
+		.search input {
+			flex: 1;
+			width: auto;
 		}
 	}
 </style>

@@ -54,6 +54,17 @@ export async function resetBackend(
 		engineUnmeasured?: boolean;
 		/** A webhook destination is stored (its address ends in 4f2a). */
 		notifyWebhook?: boolean;
+		/** The worker as GET /api/worker gives it: `standby` (the default; `running` while a
+		 *  job runs), `offline`, or `down` (the route fails). */
+		worker?: 'standby' | 'offline' | 'down';
+		/** The worker's GPU process: `asleep` by default. */
+		gpu?: 'loaded' | 'asleep';
+		/** `all` adds a failed health check and an overdue backup to the issues; `none`
+		 *  dismisses the failed sync, so nothing is open. */
+		issues?: 'all' | 'none';
+		/** A "Rerun all" batch of 60 runs: `running` (12 succeeded, one running, the rest
+		 *  queued; with `hold` it stays so), or `done` (59 succeeded, one failed). */
+		batch?: 'running' | 'done';
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -77,6 +88,10 @@ export async function resetBackend(
 	if (options.noEvaluation) params.set('noEvaluation', '1');
 	if (options.engineUnmeasured) params.set('engineUnmeasured', '1');
 	if (options.notifyWebhook) params.set('notifyWebhook', '1');
+	if (options.worker) params.set('worker', options.worker);
+	if (options.gpu) params.set('gpu', options.gpu);
+	if (options.issues) params.set('issues', options.issues);
+	if (options.batch) params.set('batch', options.batch);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

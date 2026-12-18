@@ -69,7 +69,19 @@ function system(overrides: Partial<SystemInfo> = {}): SystemInfo {
 	};
 }
 
-const running: WorkerInfo = { running: true, since: null, queued: 0, running_jobs: 0, failed: 0 };
+const running: WorkerInfo = {
+	running: true,
+	since: null,
+	queued: 0,
+	running_jobs: 0,
+	failed: 0,
+	state: 'standby',
+	gpu: 'asleep',
+	gpu_since: null,
+	issues: [],
+	issues_total: 0,
+	active: []
+};
 
 describe('problems', () => {
 	it('finds none on a healthy installation', () => {
