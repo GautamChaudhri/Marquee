@@ -85,14 +85,16 @@ async def connection_issues(session: AsyncSession) -> list[WorkerIssue]:
 
 
 async def health_check_issue(session: AsyncSession) -> WorkerIssue | None:
-    """The newest health check, once finished, with a failed row. A warning is not one."""
+    """The newest health check, once finished, with a failed row. A warning is not one, and
+    neither is its Worker row: that row is read live, and the worker's state already says
+    when no worker runs."""
     row = await health_check.latest(session)
     if row is None:
         return None
     view = await health_check.view(session, row)
     if view.running:
         return None
-    failed = sum(1 for r in view.rows if r.state == "failed")
+    failed = sum(1 for r in view.rows if r.state == "failed" and r.check != "Worker")
     return WorkerIssue(kind="health_check", failed_checks=failed) if failed else None
 
 

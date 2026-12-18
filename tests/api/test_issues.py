@@ -172,6 +172,7 @@ async def test_a_finished_health_check_with_a_failed_row(db_engine: AsyncEngine)
                     {"name": "Python", "status": "PASS"},
                     {"name": "Models", "status": "WARN"},
                     {"name": "Database", "status": "FAIL"},
+                    {"name": "Worker", "status": "PASS"},
                 ],
                 api_finished_at=now,
                 gpu_results=[{"name": "CUDA", "status": "FAIL"}],
@@ -180,7 +181,8 @@ async def test_a_finished_health_check_with_a_failed_row(db_engine: AsyncEngine)
         )
         await session.commit()
         found = await issues.health_check_issue(session)
-        # The two failures; the warning is not one.
+        # The two failures; the warning is not one, nor the Worker row (no worker runs here,
+        # so it reads failed live): the worker's own state says that.
         assert found is not None and found.kind == "health_check"
         assert found.failed_checks == 2
 
