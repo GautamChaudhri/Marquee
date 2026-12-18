@@ -2,6 +2,7 @@
  *  colour, each job's result, a batch's name, durations, day headers, and the issues. Pure
  *  functions, so each wording has a unit test. */
 import type { Job, JobChildren, JobState, WorkerInfo, WorkerIssue } from '#lib/api/types.ts';
+import { formatBytes } from '#lib/format.ts';
 import { kindLabel, subjectLabel } from './jobs';
 
 // ── The worker's state ──────────────────────────────────────────────────
@@ -209,17 +210,6 @@ function num(value: unknown): number | null {
 	return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function bytes(n: number): string {
-	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	let value = n;
-	let unit = 0;
-	while (value >= 1024 && unit < units.length - 1) {
-		value /= 1024;
-		unit += 1;
-	}
-	return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
-}
-
 const WRITE_OUTCOMES: Record<string, string> = {
 	written: 'Written',
 	already_in_place: 'Already in place',
@@ -271,7 +261,7 @@ export function resultLine(
 				if (count === null) return '';
 				const size = num(r.bytes);
 				return count > 0 && size
-					? `Deleted: ${count} · Freed: ${bytes(size)}`
+					? `Deleted: ${count} · Freed: ${formatBytes(size)}`
 					: `Deleted: ${count}`;
 			}
 			case 'health_check': {
