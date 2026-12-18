@@ -293,12 +293,14 @@ backup; Radarr or TMDB unreachable twice in a row; the worker stopped for 5 minu
 if you switch them on, when runs are ready for review or the deploy policy wrote a poster.
 On the Settings page's Notifications tab:
 
-1. **Discord:** in the channel's settings, *Integrations*, *Webhooks*, create a webhook and
-   copy its address. **Webhook:** any address that takes a JSON `POST` (Home Assistant, a
-   script of your own); `http://` is allowed for a tool on your home network.
+**Untested and deferred:** the webhook has been proven only against a receiver on the
+development machine, never against a real service, and finishing it is deferred.
+
+1. **Webhook:** any address that takes a JSON `POST` (Home Assistant, a script of your
+   own); `http://` is allowed for a tool on your home network.
 2. Paste the address, press **Send test**, and **Save** once the test was delivered. The
-   address is a secret (Discord's holds a token): it is stored encrypted and never shown
-   again, only its last four characters.
+   address is a secret (it may hold a token): it is stored encrypted and never shown again,
+   only its last four characters.
 3. Choose the events. The preview shows the message each one sends.
 
 A message holds a movie's title and a plain reason, never a file path, an address, or a
