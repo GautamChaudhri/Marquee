@@ -3,9 +3,10 @@
 	import Icon from './Icon.svelte';
 	import LabelTerm from './LabelTerm.svelte';
 
-	/** A headline figure as one button: a plain label with its term beneath, one large number,
-	 *  and one short line. The whole card opens whatever says more. `children` goes under the
-	 *  number, before the line (a progress bar, say). */
+	/** A headline figure: a plain label with its term beneath, one large number, and one short
+	 *  line. With `onclick` the whole card is one button that opens whatever says more; without
+	 *  it the card only shows. `children` goes under the number, before the line (a progress
+	 *  bar, say). */
 	let {
 		label,
 		term,
@@ -24,13 +25,14 @@
 		line?: string | null;
 		tone?: 'muted' | 'good';
 		testid?: string;
-		onclick: () => void;
+		onclick?: () => void;
 		children?: Snippet;
 	} = $props();
 </script>
 
-<button class="card" type="button" {onclick} data-testid={testid}>
-	<span class="chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span>
+{#snippet body()}
+	{#if onclick}<span class="chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span
+		>{/if}
 	<span class="labels"><LabelTerm {label} {term} size="sm" /></span>
 	<span class="figure">
 		<span class="value">{value}</span>
@@ -38,7 +40,13 @@
 	</span>
 	{#if children}{@render children()}{/if}
 	{#if line}<span class="line {tone}">{line}</span>{/if}
-</button>
+{/snippet}
+
+{#if onclick}
+	<button class="card" type="button" {onclick} data-testid={testid}>{@render body()}</button>
+{:else}
+	<div class="card still" data-testid={testid}>{@render body()}</div>
+{/if}
 
 <style>
 	.card {
@@ -56,7 +64,7 @@
 		text-align: left;
 		font: inherit;
 	}
-	.card:hover {
+	.card:not(.still):hover {
 		border-color: var(--line2);
 		background: color-mix(in srgb, var(--panel2) 55%, var(--panel));
 	}

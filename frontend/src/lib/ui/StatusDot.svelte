@@ -13,7 +13,7 @@
 	}: {
 		label: string;
 		testid?: string;
-		tone?: 'gold' | 'good' | 'bad' | 'muted';
+		tone?: 'gold' | 'good' | 'bad' | 'muted' | 'info' | 'warn';
 		inline?: boolean;
 		quiet?: boolean;
 	} = $props();
@@ -51,6 +51,12 @@
 	}
 	.muted {
 		background: var(--faint);
+	}
+	.info {
+		background: var(--info);
+	}
+	.warn {
+		background: var(--warn);
 	}
 	/* In the line: smaller, no ring, centred on the text beside it. */
 	.inline {
