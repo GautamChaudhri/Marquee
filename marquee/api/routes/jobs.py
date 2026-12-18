@@ -4,62 +4,79 @@ see whether a worker runs. Every route needs the API key. No route queues an arb
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from marquee.api import issues
+from marquee.api.job_items import job_item, job_items
 from marquee.api.schemas.jobs import (
+    JobChips,
+    JobDay,
     JobEventFeed,
     JobEventItem,
     JobEventList,
     JobItem,
+    JobLastDay,
     JobList,
     JobState,
-    JobSubject,
+    JobSummary,
     WorkerInfo,
 )
 from marquee.api.sessions import Session
-from marquee.db.models import Job
 from marquee.jobs import queries, queue
 from marquee.jobs.registry import default_registry
 
 router = APIRouter(tags=["jobs"])
 
+__all__ = ["job_item", "job_items", "router"]
+
 _NOT_FOUND = {404: {"description": "No such job"}}
 _CONFLICT = {409: {"description": "The job's state does not allow it"}}
 
 
-async def job_items(session: AsyncSession, jobs: Sequence[Job]) -> list[JobItem]:
-    """Jobs as answers, each with the movie it is about (one query for all of them)."""
-    found = await queries.subjects(session, jobs)
-    return [
-        JobItem.model_validate(job).model_copy(
-            update={
-                "subject": JobSubject.model_validate(found[job.id]) if job.id in found else None
-            }
-        )
-        for job in jobs
-    ]
-
-
-async def job_item(session: AsyncSession, job: Job) -> JobItem:
-    return (await job_items(session, [job]))[0]
+def _zone(name: str | None) -> str:
+    """An IANA time zone name, or UTC when it is missing or unknown."""
+    if not name or len(name) > 64:
+        return "UTC"
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return "UTC"
+    return name
 
 
 @router.get("/jobs")
 async def list_jobs(
     session: Session,
-    state: JobState | None = None,
-    kind: Annotated[str | None, Query(max_length=100)] = None,
+    state: Annotated[
+        list[JobState] | None, Query(description="Any of these states; give it again for more")
+    ] = None,
+    kind: Annotated[
+        list[Annotated[str, Query(max_length=100)]] | None,
+        Query(max_length=20, description="Any of these kinds; give it again for more"),
+    ] = None,
     parent_id: Annotated[int | None, Query(description="Only the jobs of this batch")] = None,
+    top_level: Annotated[bool, Query(description="Leave out every job that has a parent")] = False,
+    q: Annotated[
+        str | None,
+        Query(max_length=200, description="Jobs about a movie whose title contains this"),
+    ] = None,
     page: Annotated[int, Query(ge=1, description="Page number, from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> JobList:
     """Jobs, newest first."""
     result = await queries.list_jobs(
-        session, state=state, kind=kind, parent_id=parent_id, page=page, page_size=page_size
+        session,
+        state=state,
+        kind=kind,
+        parent_id=parent_id,
+        top_level=top_level,
+        q=q,
+        page=page,
+        page_size=page_size,
     )
     return JobList(
         total=result.total,
@@ -81,6 +98,26 @@ async def job_event_feed(
     return JobEventFeed(
         items=[JobEventItem.model_validate(event) for event in events],
         next_after=events[-1].id if events else after,
+    )
+
+
+@router.get("/jobs/summary")
+async def job_summary(
+    session: Session,
+    tz: Annotated[
+        str | None, Query(max_length=64, description="An IANA time zone; unknown means UTC")
+    ] = None,
+) -> JobSummary:
+    """The Activity page's counts: the filter chips, the last 24 hours, each kind's typical
+    duration, and jobs per local day over the last fourteen days."""
+    zone = _zone(tz)
+    found = await queries.job_summary(session, zone, datetime.now(UTC))
+    return JobSummary(
+        tz=zone,
+        chips=JobChips(total=found.total, active=found.active, failed=found.failed),
+        last_24h=JobLastDay(jobs=found.last_24h_jobs, failed=found.last_24h_failed),
+        typical_seconds=found.typical_seconds,
+        days=[JobDay(day=d.day, jobs=d.jobs, failed=d.failed) for d in found.days],
     )
 
 
@@ -125,6 +162,19 @@ async def retry_job(session: Session, job_id: int) -> JobItem:
     return await job_item(session, job)
 
 
+@router.post("/jobs/{job_id}/dismiss", responses={**_NOT_FOUND, **_CONFLICT})
+async def dismiss_job(session: Session, job_id: int) -> JobItem:
+    """Set a failed job aside, so it no longer counts as an issue. Twice is the same as once;
+    a retry clears it."""
+    try:
+        job = await queue.dismiss(session, job_id)
+    except queue.JobNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except queue.JobStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return await job_item(session, job)
+
+
 @router.post(
     "/sync",
     status_code=status.HTTP_202_ACCEPTED,
@@ -140,12 +190,6 @@ async def queue_sync(session: Session, response: Response) -> JobItem:
 
 @router.get("/worker")
 async def get_worker(session: Session) -> WorkerInfo:
-    """Whether a worker is running, and how many jobs are queued, running, and failed."""
-    found = await queries.worker_status(session)
-    return WorkerInfo(
-        running=found.running,
-        since=found.since,
-        queued=found.queued,
-        running_jobs=found.running_jobs,
-        failed=found.failed,
-    )
+    """The worker's state (running, standby, offline), its GPU process, the running jobs,
+    and the open issues; with how many jobs are queued, running, and failed."""
+    return await issues.worker_info(session)
