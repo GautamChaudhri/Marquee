@@ -479,9 +479,10 @@ worker`. There is no third-party queue library.
 
 | Table | Holds |
 |---|---|
-| `jobs` | One row per job: its kind and class, state, priority, JSON payload and result, a one-line error with every secret blanked out, the latest progress, how many times it has started (`attempt`) and may start, `run_after` (a queued job is not claimed before it), an optional dedupe key, the batch it belongs to (`parent_id`), and whether a cancel was asked for. A partial unique index allows one queued or running job per dedupe key; a partial index on (`priority` descending, `id`) where `state = 'queued'` serves the claim |
-| `job_events` | Append-only: what happened to a job and when (`queued`, `started`, `progress`, `retry_scheduled`, `succeeded`, `failed`, `cancel_requested`, `cancelled`, `requeued`, `retried`), with a message and data. Its id is the cursor of the API's event feed. It has `at` instead of the usual timestamps |
+| `jobs` | One row per job: its kind and class, state, priority, JSON payload and result, a one-line error with every secret blanked out, the latest progress, how many times it has started (`attempt`) and may start, `run_after` (a queued job is not claimed before it), an optional dedupe key, the batch it belongs to (`parent_id`), and whether a cancel was asked for, and `dismissed_at` (from migration 0015): when the owner set a failed job aside, so it no longer counts as an issue; a retry clears it. A partial unique index allows one queued or running job per dedupe key; a partial index on (`priority` descending, `id`) where `state = 'queued'` serves the claim |
+| `job_events` | Append-only: what happened to a job and when (`queued`, `started`, `progress`, `retry_scheduled`, `succeeded`, `failed`, `cancel_requested`, `cancelled`, `requeued`, `retried`, and from migration 0015 `dismissed`), with a message and data. Its id is the cursor of the API's event feed. It has `at` instead of the usual timestamps |
 | `job_schedules` | When each schedule declared in code is next due, and the last job it queued |
+| `worker_gpu` | One row (`id` is always 1, migration 0015): whether the worker's GPU child is up (`loaded`) and since when (`changed_at`). The worker writes it when it starts (not up) and whenever the child starts or is gone, for any reason (an idle stop, a replacement for its memory, a death, the worker stopping); never on a timer. It means something only while a worker holds the lock, and a row older than the running worker's connection was left by an earlier worker, so the API then reads the GPU as asleep since that worker came |
 
 **States.** A job is `queued`, then `running`, then `succeeded`, `failed`, or `cancelled`.
 Every change is one `UPDATE` guarded by the state it expects (`queue.py`) and writes its event
@@ -590,6 +591,28 @@ off. With `RUN_NEW_MOVIES` true, a sync job
 that succeeds then queues a batch of runs of every eligible movie that has no run yet.
 
 Handlers must be safe to run twice: a job interrupted by a restart runs again.
+
+**The worker's state and issues** (`marquee/api/issues.py`, what `GET /api/worker` answers).
+The state is `offline` when no worker holds the lock, `running` when one does and a job that
+is not a batch parent runs, and `standby` otherwise. The page and the top bar's badge say it
+in four words with one rule (`frontend/src/lib/features/jobs/activity.ts`): Running (green),
+Standby (blue), Attention (yellow: standby with an issue open), Offline (red), and Unreachable
+(red) when the API does not answer. A job running while an issue is open stays green, with the
+issue count beside it. An issue clears itself when its cause is gone:
+
+- a connection (Radarr or TMDB) that is not set, whose key cannot be read, or whose last
+  check failed (a connection never checked is not one); read from the database only;
+- a failed job that still counts: not dismissed, not a batch parent, of a kind the registry
+  has, and no job of the same kind (for a kind whose payload names a movie, of the same
+  movie) has succeeded since it finished (`jobs.queries.counts_as_issue`). Only these can be
+  dismissed;
+- a job waiting for a retry (queued, with an attempt behind it);
+- the newest finished health check with a failed row (a warning is not one, and neither is
+  its live Worker row: the state already says when no worker runs);
+- the scheduled database dump overdue (`BackupsInfo.stale`), read at most once a minute.
+
+At most twenty issues are sent, with the total. Every page asks every 15 seconds, so it is a
+handful of queries and never walks a folder.
 
 ## Runs
 
@@ -1191,14 +1214,16 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `sort` (`title`, `year`, `added`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash |
 | `GET /api/movies/{id}` | yes | one movie; 404 when absent or retired |
 | `GET /api/movies/{id}/poster` | yes | the poster file, with its SHA-256 as the ETag; 404 when there is no poster row or the file is gone or changed. With `width` (160, 320, or 640; 422 otherwise) a JPEG thumbnail, never enlarged, ETag `"<sha256>-<width>"`, made once from the library file (whose bytes must hash to the row's) and kept in `data/cache/thumbs/`; 409 when the poster does not decode. With `v` equal to the poster's current `version`, the answer is `private, max-age=31536000, immutable`; otherwise `private, no-cache` |
-| `GET /api/jobs` | yes | one page of jobs, newest first, with `state`, `kind`, and `parent_id` filters and paging as for movies. Every job answer, here and wherever a route returns a job, carries `subject`: the movie its payload names (id, title, year), or null; the movies of a page come from one query |
+| `GET /api/jobs` | yes | one page of jobs, newest first, with `state` and `kind` filters (each may be given more than once: any of them), `parent_id`, `top_level` (leave out every job with a parent), `q` (jobs about a movie whose title contains it, case ignored), and paging as for movies. Every job answer, here and wherever a route returns a job, carries `subject`: the movie its payload names (id, title, year), or null; `children`: a batch parent's children by state and in all (null for any other job); `dismissed_at`; and `counts_as_issue`. A page's movies, children counts, and issue flags are one query each |
+| `GET /api/jobs/summary` | yes | the Activity page's counts, in the IANA time zone `tz` (unknown or missing: UTC): top-level jobs in all, queued or running, and failed; jobs and failed jobs created in the last 24 hours; for each kind with at least five succeeded jobs, the median duration of its newest twenty; and jobs and failed jobs per local day over the last fourteen days, oldest first. Batch parents are left out of all but the first three counts |
 | `GET /api/jobs/events` | yes | events of every job after the event id `after`, oldest first (`limit` 1 to 500), and the cursor for the next poll |
 | `GET /api/jobs/{id}` | yes | one job; 404 when absent |
 | `GET /api/jobs/{id}/events` | yes | one job's events, oldest first |
 | `POST /api/jobs/{id}/cancel` | yes | cancels a queued job, or asks a running one to stop; 409 for a finished job |
-| `POST /api/jobs/{id}/retry` | yes | queues a failed or cancelled job again; 409 otherwise |
+| `POST /api/jobs/{id}/retry` | yes | queues a failed or cancelled job again, clearing a dismissal; 409 otherwise |
+| `POST /api/jobs/{id}/dismiss` | yes | sets a failed job aside, so it no longer counts as an issue, and writes a `dismissed` event; a job already dismissed answers 200 unchanged; 404 for no such job, 409 for a job that is not failed |
 | `POST /api/sync` | yes | queues a library sync: 202 with the new job, or 200 with the one already queued or running |
-| `GET /api/worker` | yes | whether a worker is running, and how many jobs are queued, running, and failed |
+| `GET /api/worker` | yes | whether a worker is running, and how many jobs are queued, running, and failed; its `state` (`running`, `standby`, `offline`); its GPU (`loaded` or `asleep`, null while offline) and since when; the running jobs, batch parents left out; and the open issues (see [Jobs](#jobs)), at most twenty, with the total |
 | `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run |
 | `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
@@ -1441,9 +1466,18 @@ Next opens the next run waiting. A run already answered can be answered again: i
 answers are listed above the panel, each with Undo unless it was undone or is an undo. The
 review page of a masked run, a run that is not the movie's latest completed one, one that is
 not completed, or one with no ranked candidate shows its candidates read-only and says why,
-with a link to the latest run. Activity polls `GET /api/jobs/events` every 2 s and reads again the
-jobs it mentions, and reads the whole list again every 15 s whatever the feed says, because the
-feed can skip an event; on opening it pages through the feed once to find where it ends.
+with a link to the latest run. Activity shows the worker's state with what runs now (a batch's
+place, elapsed and remaining time) and each open issue with its button, tiles for the last 24
+hours, the typical run and fourteen days of jobs, when each schedule is next due, chips for
+the state and the type, and a title search. The list is top-level jobs under a header for each
+local day; a batch is one row with a bar of its children's states, and its chevron opens its
+movies beneath it, fifty at a time. A search lists every match flat, each naming its batch. A
+job's result line, its duration, and a mark for one far past its kind's typical duration come
+from its own row; the detail panel adds the wait, a run's stages, and links to the review and
+an evaluation's results. Activity polls `GET /api/jobs/events` every 2 s and reads again the
+jobs it mentions and every running batch shown, and reads the whole list again every 15 s
+whatever the feed says, because the feed can skip an event; on opening it pages through the
+feed once to find where it ends.
 
 **Tests.** Unit tests (Vitest) cover the server code and the logic in `src/lib/`. End-to-end
 tests (Playwright, Chromium) run the built app against a small fake API in `frontend/e2e/`
