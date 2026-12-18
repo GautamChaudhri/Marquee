@@ -2738,6 +2738,11 @@ function route(req, res, url) {
 		if (query.get('parent_id'))
 			items = items.filter((j) => j.parent_id === Number(query.get('parent_id')));
 		if (query.get('top_level') === 'true') items = items.filter((j) => j.parent_id === null);
+		const order = query.get('order') ?? 'newest';
+		if (!['newest', 'oldest'].includes(order))
+			return send(res, 422, { detail: 'order must be newest or oldest' });
+		// The fake keeps its jobs newest first; oldest first is by id, ascending.
+		if (order === 'oldest') items = [...items].sort((a, b) => a.id - b.id);
 		const q = (query.get('q') ?? '').trim().toLowerCase();
 		if (q)
 			items = items.filter((j) => {

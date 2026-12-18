@@ -186,7 +186,9 @@ test('the chips and the search filter the list, and the address keeps them', asy
 	await expect(rows.first()).toContainText('Database backup');
 });
 
-test('a batch opens its movies beneath it, loads more, and stays current', async ({ page }) => {
+test('a batch opens its movies oldest first, loads more in order, and stays current', async ({
+	page
+}) => {
 	await resetBackend({ batch: 'running' });
 	await page.goto('/activity');
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all · 60 movies' });
@@ -198,13 +200,29 @@ test('a batch opens its movies beneath it, loads more, and stays current', async
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 	const kids = page.getByTestId('child-row');
 	await expect(kids).toHaveCount(50);
+	// Oldest first: the movies in the order they run, finished ones first.
+	await expect(kids.first()).toContainText('Heat (1995)');
+	await expect(kids.first()).toContainText(/succeeded/i);
+	await expect(kids.nth(49)).toContainText('Film 50 (2000)');
 	await page.getByRole('button', { name: /Load more · 50 of 60/ }).click();
 	await expect(kids).toHaveCount(60);
+	const ids = async () =>
+		await kids.evaluateAll((rows) => rows.map((row) => Number(row.getAttribute('data-job'))));
+	const loaded = await ids();
+	// Load more continues the order: every id once, each after the one before.
+	expect(new Set(loaded).size).toBe(60);
+	expect(loaded).toEqual([...loaded].sort((a, b) => a - b));
+	await expect(kids.nth(50)).toContainText('Film 51 (2001)');
 
-	// The running child moves on; its row and the batch's counts follow.
+	// The running child moves on; its row and the batch's counts follow, in place.
 	const film13 = kids.filter({ hasText: 'Film 13 (1963)' });
 	await expect(film13).toContainText(/succeeded/i, { timeout: 10_000 });
 	await expect(batch).toContainText(/1[3-9] done/, { timeout: 10_000 });
+	expect(await ids()).toEqual(loaded);
+	// The list's refresh reads every loaded page again: still sixty rows, in the same order.
+	await page.waitForTimeout(16_000);
+	await expect(kids).toHaveCount(60);
+	expect(await ids()).toEqual(loaded);
 	// It stays open across a refresh of the list.
 	await page.getByTestId('chip-active').click();
 	await page.getByTestId('chip-all').click();
@@ -212,6 +230,18 @@ test('a batch opens its movies beneath it, loads more, and stays current', async
 	await expect(kids.first()).toBeVisible();
 	await toggle.click();
 	await expect(kids).toHaveCount(0);
+});
+
+test('the top-level list and the search stay newest first', async ({ page }) => {
+	await resetBackend({ batch: 'done' });
+	await page.goto('/activity');
+	const rows = page.getByTestId('job-row');
+	const top = await rows.evaluateAll((all) =>
+		all.map((row) => Number(row.getAttribute('data-job')))
+	);
+	expect(top).toEqual([...top].sort((a, b) => b - a));
+	await page.getByTestId('job-search').fill('film');
+	await expect(rows.first()).toContainText('Film 60 (2010)');
 });
 
 test('a run’s detail shows its stages and links; a batch’s, its buttons', async ({ page }) => {

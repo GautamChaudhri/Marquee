@@ -150,31 +150,50 @@
 		await Promise.all(wanted.map((id) => readJob(id)));
 	}
 
-	async function readChildren(parentId: number, more = false) {
+	/** One page of a batch's movies, oldest first: the order they run, so the finished ones
+	 *  come first, then the running one, then the queued ones. */
+	async function childPage(parentId: number, pageNo: number) {
+		return call(
+			api.GET('/api/jobs', {
+				params: {
+					query: { parent_id: parentId, order: 'oldest', page: pageNo, page_size: CHILD_PAGE }
+				}
+			})
+		);
+	}
+
+	/** A batch's movies: the first page when it opens, the next with `more`. With `again`, every
+	 *  page loaded so far is read anew, so a refresh keeps what "Load more" brought in. */
+	async function readChildren(parentId: number, how: 'first' | 'more' | 'again' = 'first') {
 		const known = children[parentId];
-		const pageNo = more && known ? Math.floor(known.items.length / CHILD_PAGE) + 1 : 1;
+		const loaded = known ? Math.max(1, Math.ceil(known.items.length / CHILD_PAGE)) : 1;
+		const pageNos =
+			how === 'more' && known
+				? [Math.floor(known.items.length / CHILD_PAGE) + 1]
+				: how === 'again'
+					? Array.from({ length: loaded }, (_, n) => n + 1)
+					: [1];
 		children[parentId] = {
 			items: known?.items ?? [],
 			total: known?.total ?? 0,
 			loading: true,
 			error: null
 		};
-		const result = await call(
-			api.GET('/api/jobs', {
-				params: { query: { parent_id: parentId, page: pageNo, page_size: CHILD_PAGE } }
-			})
-		);
+		const results = await Promise.all(pageNos.map((pageNo) => childPage(parentId, pageNo)));
 		const current = children[parentId];
-		if (!result.ok) {
-			children[parentId] = { ...current, loading: false, error: result.message };
+		const failed = results.find((result) => !result.ok);
+		if (failed && !failed.ok) {
+			children[parentId] = { ...current, loading: false, error: failed.message };
 			return;
 		}
-		const items = pageNo === 1 ? result.data.items : [...current.items, ...result.data.items];
+		const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
+		const read = pages.flatMap((data) => data.items);
+		const items = how === 'more' ? [...current.items, ...read] : read;
 		children[parentId] = {
 			items: items.filter(
 				(job, index) => items.findIndex((other) => other.id === job.id) === index
 			),
-			total: result.data.total,
+			total: pages.at(-1)?.total ?? current.total,
 			loading: false,
 			error: null
 		};
@@ -290,7 +309,7 @@
 				return;
 			}
 			await Promise.all([readList(), readWorker(), readSummary(), readSchedules()]);
-			await Promise.all([...open].map((id) => readChildren(id)));
+			await Promise.all([...open].map((id) => readChildren(id, 'again')));
 			if (view.job !== null) await Promise.all([readJob(view.job), readEvents(view.job)]);
 		}, LIST_EVERY_MS);
 		const tick = setInterval(() => (now = Date.now()), 1000);
@@ -353,7 +372,7 @@
 		}
 		toast(`Job ${result.data.id}: ${describeJob(result.data)}`, 'good');
 		await afterChange(result.data);
-		if (open.has(job.id)) await readChildren(job.id);
+		if (open.has(job.id)) await readChildren(job.id, 'again');
 	}
 
 	async function retryFailed(batch: Job) {
@@ -383,7 +402,7 @@
 		toast(`Retried: ${queued} of ${failed.length}`, queued === failed.length ? 'good' : 'bad');
 		await readJob(batch.id);
 		await Promise.all([readWorker(), readSummary()]);
-		if (open.has(batch.id)) await readChildren(batch.id);
+		if (open.has(batch.id)) await readChildren(batch.id, 'again');
 	}
 
 	const stopping = $derived(
@@ -530,7 +549,7 @@
 				busy={rowBusy}
 				{hrefFor}
 				onToggle={toggle}
-				onMore={(job) => readChildren(job.id, true)}
+				onMore={(job) => readChildren(job.id, 'more')}
 				onDismiss={(job) => onRow('dismiss', job)}
 			/>
 			{#if pages > 1}
