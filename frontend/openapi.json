@@ -400,7 +400,7 @@
           "jobs"
         ],
         "summary": "List Jobs",
-        "description": "Jobs, newest first.",
+        "description": "Jobs, newest first, or oldest first with ``order=oldest`` (a batch's movies in the\norder they run).",
         "operationId": "list_jobs_api_jobs_get",
         "security": [
           {
@@ -510,6 +510,22 @@
               "title": "Q"
             },
             "description": "Jobs about a movie whose title contains this"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "type": "string",
+              "description": "newest: by job id, descending (the default); oldest: ascending",
+              "default": "newest",
+              "title": "Order"
+            },
+            "description": "newest: by job id, descending (the default); oldest: ascending"
           },
           {
             "name": "page",

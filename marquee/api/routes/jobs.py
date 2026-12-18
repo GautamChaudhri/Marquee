@@ -5,7 +5,7 @@ see whether a worker runs. Every route needs the API key. No route queues an arb
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -64,10 +64,15 @@ async def list_jobs(
         str | None,
         Query(max_length=200, description="Jobs about a movie whose title contains this"),
     ] = None,
+    order: Annotated[
+        Literal["newest", "oldest"],
+        Query(description="newest: by job id, descending (the default); oldest: ascending"),
+    ] = "newest",
     page: Annotated[int, Query(ge=1, description="Page number, from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> JobList:
-    """Jobs, newest first."""
+    """Jobs, newest first, or oldest first with ``order=oldest`` (a batch's movies in the
+    order they run)."""
     result = await queries.list_jobs(
         session,
         state=state,
@@ -75,6 +80,7 @@ async def list_jobs(
         parent_id=parent_id,
         top_level=top_level,
         q=q,
+        order=order,
         page=page,
         page_size=page_size,
     )

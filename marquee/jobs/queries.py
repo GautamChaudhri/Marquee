@@ -70,15 +70,19 @@ async def list_jobs(
     parent_id: int | None = None,
     top_level: bool = False,
     q: str | None = None,
+    order: str = "newest",
     page: int = 1,
     page_size: int = 50,
 ) -> JobPage:
-    """One page of jobs, newest first, with the total that match.
+    """One page of jobs, newest first unless ``order`` says otherwise, with the total that
+    match.
 
     ``state`` and ``kind`` may each be several values (any of them). ``top_level`` leaves
     out every job that has a parent; ``q`` keeps the jobs about a movie whose title
-    contains it.
+    contains it. ``order`` is ``newest`` (by id, descending) or ``oldest`` (ascending).
     """
+    if order not in ("newest", "oldest"):
+        raise ValueError(f"unknown order {order!r}")
     conditions: list[ColumnElement[bool]] = []
     if states := _one_or_many(state):
         conditions.append(Job.state.in_(states))
@@ -94,7 +98,7 @@ async def list_jobs(
     rows = await session.scalars(
         select(Job)
         .where(*conditions)
-        .order_by(Job.id.desc())
+        .order_by(Job.id.asc() if order == "oldest" else Job.id.desc())
         .limit(page_size)
         .offset((page - 1) * page_size)
     )

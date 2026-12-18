@@ -410,3 +410,26 @@ async def test_the_summary_route(
         answer = await client.get(f"/api/jobs/summary?tz={zone}", headers=headers)
         assert answer.json()["tz"] == "UTC"
     assert (await client.get("/api/jobs/summary", headers=headers)).json()["tz"] == "UTC"
+
+
+@pytest.mark.db
+async def test_the_order_is_newest_first_unless_asked_for_oldest(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    async with create_session_factory(db_engine)() as session:
+        parent, children = await batch.enqueue_batch(session, [(NET, {"n": n}) for n in range(5)])
+    ids = [child.id for child in children]
+    base = f"/api/jobs?parent_id={parent.id}&page_size=2"
+
+    async def pages(query: str) -> list[int]:
+        found: list[int] = []
+        for number in (1, 2, 3):
+            body = (await client.get(f"{base}{query}&page={number}", headers=headers)).json()
+            found += [job["id"] for job in body["items"]]
+        return found
+
+    assert await pages("") == ids[::-1]
+    assert await pages("&order=newest") == ids[::-1]
+    # Oldest first, page after page, with no row repeated or skipped.
+    assert await pages("&order=oldest") == ids
+    assert (await client.get(f"{base}&order=sideways", headers=headers)).status_code == 422
