@@ -3530,10 +3530,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "discord",
-                "webhook"
-              ],
+              "const": "webhook",
               "type": "string",
               "title": "Kind"
             }
@@ -3595,10 +3592,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "discord",
-                "webhook"
-              ],
+              "const": "webhook",
               "type": "string",
               "title": "Kind"
             }
@@ -3658,10 +3652,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "discord",
-                "webhook"
-              ],
+              "const": "webhook",
               "type": "string",
               "title": "Kind"
             }
@@ -8899,10 +8890,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": [
-              "discord",
-              "webhook"
-            ],
+            "const": "webhook",
             "title": "Kind"
           },
           "set": {

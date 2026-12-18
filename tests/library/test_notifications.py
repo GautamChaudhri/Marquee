@@ -25,7 +25,6 @@ from marquee.library import notifications
 pytestmark = pytest.mark.db
 
 HOOK = "http://receiver.local:9999/hook/secret-path-4f2a"
-DISCORD = "https://discord.com/api/webhooks/1234/Token-SECRET-zz"
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 LEAKY = "TMDB: TMDB request timed out. /mnt/library/Movies/Heat (1995)/poster.jpg key abc123secret"
 
@@ -279,15 +278,6 @@ async def _all_in_review(session: AsyncSession, movie_ids: list[int]) -> list[in
     return list(movie_ids)
 
 
-async def test_two_destinations_get_one_message_each(session: AsyncSession) -> None:
-    await _target(session)
-    await _target(session, "discord", DISCORD)
-    job_id = await _running(session, "db_backup", {})
-    await queue.fail(session, job_id, "x", permanent=True)
-    rows = await _messages(session)
-    assert len(rows) == 2 and len({r.target_id for r in rows}) == 2
-
-
 async def test_a_job_ends_even_when_recording_breaks(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -437,7 +427,7 @@ async def test_429_waits_and_the_third_failure_stops(
     clock = [datetime.now(UTC)]
     transport, seen = _receiver(
         [
-            httpx.Response(429, json={"retry_after": 600}),
+            httpx.Response(429, headers={"retry-after": "600"}),
             httpx.Response(500),
             httpx.Response(500),
         ]

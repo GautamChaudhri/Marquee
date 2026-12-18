@@ -1,1 +1,1 @@
-"""Sending a notification to Discord or a general webhook."""
+"""Sending a notification to a general webhook (untested with a real receiver; deferred)."""

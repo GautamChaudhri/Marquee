@@ -18,7 +18,6 @@ from marquee.library import notifications
 
 pytestmark = pytest.mark.db
 
-DISCORD = "https://discord.com/api/webhooks/1234/Token-SECRET-4f2a"
 HOOK = "http://receiver.local:9999/hook/secret-path-77ab"
 
 
@@ -42,7 +41,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
 
 
 def _no_address(response: Any) -> None:
-    assert DISCORD not in response.text and HOOK not in response.text
+    assert HOOK not in response.text
 
 
 async def test_get_answers_the_defaults_targets_and_samples(client: AsyncClient) -> None:
@@ -59,7 +58,7 @@ async def test_get_answers_the_defaults_targets_and_samples(client: AsyncClient)
         "ready_for_review": False,
         "policy_write": False,
     }
-    assert [t["kind"] for t in body["targets"]] == ["discord", "webhook"]
+    assert [t["kind"] for t in body["targets"]] == ["webhook"]
     assert not any(t["set"] for t in body["targets"])
     assert body["samples"]["worker_stopped"]["title"] == "Worker: Stopped"
     assert set(body["samples"]) == set(body["defaults"])
@@ -78,19 +77,19 @@ async def test_a_destination_is_saved_hinted_and_never_returned(
     client: AsyncClient, db_engine: AsyncEngine, sent: list
 ) -> None:
     bad = await client.put(
-        "/api/notifications/targets/discord", json={"address": "http://discord.com/x"}
+        "/api/notifications/targets/webhook", json={"address": "ftp://receiver.local/x"}
     )
-    assert bad.status_code == 422 and "https://" in bad.text
+    assert bad.status_code == 422 and "http:// or https://" in bad.text
     _no_address(bad)
-    saved = await client.put("/api/notifications/targets/discord", json={"address": DISCORD})
+    saved = await client.put("/api/notifications/targets/webhook", json={"address": HOOK})
     assert saved.status_code == 200
     _no_address(saved)
-    discord = saved.json()["targets"][0]
-    assert (discord["set"], discord["hint"], discord["readable"]) == (True, "4f2a", True)
+    webhook = saved.json()["targets"][0]
+    assert (webhook["set"], webhook["hint"], webhook["readable"]) == (True, "77ab", True)
     assert sent == []  # saving sends nothing
     async with create_session_factory(db_engine)() as session:
         row = await session.scalar(select(NotificationTarget))
-        assert DISCORD.encode() not in row.address
+        assert HOOK.encode() not in row.address
 
 
 async def test_a_test_goes_to_the_typed_or_the_stored_address(
@@ -108,7 +107,7 @@ async def test_a_test_goes_to_the_typed_or_the_stored_address(
     stored = await client.post("/api/notifications/targets/webhook/test", json={})
     assert stored.json()["delivered"] is True
     assert sent == [("webhook", HOOK), ("webhook", HOOK)]
-    webhook = (await client.get("/api/notifications")).json()["targets"][1]
+    webhook = (await client.get("/api/notifications")).json()["targets"][0]
     assert webhook["last_outcome"] == "Delivered" and webhook["last_at"] is not None
 
 
@@ -116,7 +115,7 @@ async def test_a_wrong_typed_address_is_refused_without_a_send(
     client: AsyncClient, sent: list
 ) -> None:
     response = await client.post(
-        "/api/notifications/targets/discord/test", json={"address": "https://example.com/x"}
+        "/api/notifications/targets/webhook/test", json={"address": "ftp://example.com/x"}
     )
     assert response.status_code == 422 and sent == []
 
@@ -130,7 +129,7 @@ async def test_removing_forgets_the_address_and_its_messages(
         await notifications.record(session, "failed_backup", "k", notifications.failed_backup(None))
         await session.commit()
     removed = await client.delete("/api/notifications/targets/webhook")
-    assert removed.status_code == 200 and not removed.json()["targets"][1]["set"]
+    assert removed.status_code == 200 and not removed.json()["targets"][0]["set"]
     async with create_session_factory(db_engine)() as session:
         assert list(await session.scalars(select(Notification))) == []
 

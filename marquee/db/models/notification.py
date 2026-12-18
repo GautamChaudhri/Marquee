@@ -1,7 +1,7 @@
 """Notifications: where they go, the outbox of messages, and what the watchers remember.
 
-``notification_targets`` holds at most one destination of each kind (Discord, a general
-webhook). Its whole address is a secret: ``address`` is encrypted with the key in the data
+``notification_targets`` holds at most one destination of each kind; the one kind is a
+general webhook (untested with a real receiver; deferred). Its whole address is a secret: ``address`` is encrypted with the key in the data
 directory (:mod:`marquee.fs.secrets`); ``hint`` is its last four characters, kept at save
 time so showing it never decrypts. ``last_at`` and ``last_outcome`` are the last attempt to
 send to it, in plain words, never the answer's body.
@@ -40,9 +40,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from marquee.db.base import Base, TimestampMixin
 
-TARGET_DISCORD = "discord"
 TARGET_WEBHOOK = "webhook"
-TARGET_KINDS = (TARGET_DISCORD, TARGET_WEBHOOK)
+TARGET_KINDS = (TARGET_WEBHOOK,)
 
 MESSAGE_PENDING = "pending"
 MESSAGE_SENT = "sent"

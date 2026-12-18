@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0013"
+    assert after.current == migrate.head_revision() == "0014"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -167,7 +167,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0013"
+        assert migrate.upgrade(url=empty_database_url).current == "0014"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -218,7 +218,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0013"
+    assert migrate.status(url=empty_database_url).current == "0014"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -529,7 +529,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0014"
+    assert migrate._next_revision_id() == "0015"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1174,8 +1174,40 @@ def test_the_health_check_migration_adds_one_table_and_downgrades(
 ) -> None:
     migrate.upgrade("0012", url=empty_database_url)
     tables = _tables(empty_database_url)
-    assert migrate.upgrade(url=empty_database_url).current == "0013"
+    assert migrate.upgrade("0013", url=empty_database_url).current == "0013"
     assert _tables(empty_database_url) == tables | {"health_checks"}
     assert migrate.downgrade("0012", url=empty_database_url).current == "0012"
     assert _tables(empty_database_url) == tables
     assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0013", url=empty_database_url)
+    engine = create_engine(empty_database_url, poolclass=pool.NullPool)
+    try:
+        with engine.begin() as conn:
+            for kind in ("discord", "webhook"):
+                conn.execute(
+                    text(
+                        "INSERT INTO notification_targets (kind, address, hint) "
+                        "VALUES (:kind, '\\x00', '')"
+                    ),
+                    {"kind": kind},
+                )
+        assert migrate.upgrade(url=empty_database_url).current == "0014"
+        with engine.connect() as conn:
+            kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
+        assert kinds == ["webhook"]
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO notification_targets (kind, address, hint) "
+                    "VALUES ('discord', '\\x00', '')"
+                )
+            )
+        assert migrate.downgrade("0013", url=empty_database_url).current == "0013"
+        assert migrate.upgrade(url=empty_database_url).at_head
+    finally:
+        engine.dispose()

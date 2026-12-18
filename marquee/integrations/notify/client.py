@@ -1,17 +1,15 @@
-"""Sending one message to a Discord webhook or a general webhook.
+"""Sending one message to a general webhook.
 
-The whole address is a secret (a Discord address holds its token): it is registered with
+**Untested with a real receiver, and deferred.** This sender has been proven only against a
+receiver on the development machine, never against a real service; finishing it is
+deferred.
+
+The whole address is a secret (it may hold a token): it is registered with
 :func:`marquee.config.remember_secret` before any request, and no outcome, log line, or
 exception here carries it. Redirects are not followed, the timeout is 10 s, and nothing of
 an answer's body is kept: only the kind of failure.
 
-**Discord** (its webhook documentation, read 2026-12-17: ``POST /webhooks/{id}/{token}``,
-204 without ``wait``; one embed with ``title``, ``description``, and an integer ``color``;
-``allowed_mentions: {"parse": []}`` turns every mention off; a 429 carries ``retry_after``
-in seconds). Titles and bodies are escaped, so a movie title can neither ping anyone nor
-change the formatting.
-
-**Webhook**: a JSON object, the interface documented in ``docs/architecture.md``::
+The body is a JSON object, the interface documented in ``docs/architecture.md``::
 
     {"app": "marquee", "event": "...", "state": "problem" | "recovered" | "info",
      "title": "...", "message": "...", "at": "2026-12-17T10:53:00Z"}
@@ -19,7 +17,6 @@ change the formatting.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -29,20 +26,11 @@ import httpx
 
 from marquee.config import remember_secret
 
-KIND_DISCORD = "discord"
 KIND_WEBHOOK = "webhook"
-KINDS = (KIND_DISCORD, KIND_WEBHOOK)
+KINDS = (KIND_WEBHOOK,)
 
 TIMEOUT_S = 10.0
 ADDRESS_MAX = 2000
-DISCORD_HOSTS = frozenset(
-    {"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
-)
-_DISCORD_PATH = re.compile(r"^/api(/v\d+)?/webhooks/\d+/[A-Za-z0-9_.\-]+/?$")
-
-TITLE_MAX = 256
-BODY_MAX = 4000
-COLOURS = {"problem": 0xF87171, "recovered": 0x46D18A, "info": 0xFFC24B}
 
 DELIVERED = "Delivered"
 NO_ANSWER = "No answer"
@@ -99,13 +87,6 @@ def check_address(kind: str, text: str) -> str:
         raise AddressError("Address: not a web address") from None
     if parts.username or parts.password:
         raise AddressError("Address: no user name or password in it")
-    if kind == KIND_DISCORD:
-        if parts.scheme != "https":
-            raise AddressError("Address: must start with https://")
-        if host not in DISCORD_HOSTS or not _DISCORD_PATH.match(parts.path):
-            raise AddressError("Address: not a Discord webhook address")
-        _usable(address)
-        return address
     if parts.scheme not in ("http", "https"):
         raise AddressError("Address: must start with http:// or https://")
     if not host:
@@ -123,29 +104,6 @@ def _usable(address: str) -> None:
         raise AddressError("Address: not a web address") from None
 
 
-_MARKDOWN = re.compile(r"([\\*_~`|>#\[\]()<@:-])")
-
-
-def escape_discord(text: str) -> str:
-    """Text as Discord shows it literally: its formatting characters escaped, and ``@``
-    followed by a zero-width space so nothing reads as a mention."""
-    return _MARKDOWN.sub(r"\\\1", text).replace("\\@", "@​")
-
-
-def discord_body(message: Message) -> dict[str, Any]:
-    return {
-        "embeds": [
-            {
-                "title": escape_discord(message.title)[:TITLE_MAX],
-                "description": escape_discord(message.body)[:BODY_MAX],
-                "color": COLOURS.get(message.tone, COLOURS["info"]),
-                "timestamp": message.at.astimezone(UTC).isoformat(),
-            }
-        ],
-        "allowed_mentions": {"parse": []},
-    }
-
-
 def webhook_body(message: Message) -> dict[str, Any]:
     return {
         "app": "marquee",
@@ -158,17 +116,13 @@ def webhook_body(message: Message) -> dict[str, Any]:
 
 
 def _retry_after(response: httpx.Response) -> float | None:
-    try:
-        value = response.json().get("retry_after")
-        if isinstance(value, int | float) and value >= 0:
-            return float(value)
-    except (ValueError, AttributeError):
-        pass
+    """Seconds from a 429's ``Retry-After`` header, when it gives a number."""
     header = response.headers.get("retry-after")
     try:
-        return float(header) if header is not None else None
+        value = float(header) if header is not None else None
     except ValueError:
         return None
+    return value if value is not None and value >= 0 else None
 
 
 async def send(
@@ -182,7 +136,7 @@ async def send(
     words that carry no address and nothing of the answer. An error's own text is dropped,
     since the client's errors name the address."""
     remember_secret(address)
-    body = discord_body(message) if kind == KIND_DISCORD else webhook_body(message)
+    body = webhook_body(message)
     try:
         async with httpx.AsyncClient(
             timeout=TIMEOUT_S, follow_redirects=False, transport=transport

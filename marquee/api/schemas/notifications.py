@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from marquee.integrations.notify.client import ADDRESS_MAX
 
-TargetKind = Literal["discord", "webhook"]
+TargetKind = Literal["webhook"]
 Tone = Literal["problem", "recovered", "info"]
 
 

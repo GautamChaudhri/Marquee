@@ -16,8 +16,8 @@ link to Marquee, which would give its address away.
 **Sending.** The worker's and the API's process both run :func:`sender_loop`. A row is
 claimed with ``FOR UPDATE SKIP LOCKED`` and held while it is sent, so two senders never
 send one message; a crash between sending and recording may send it once more. Three
-attempts, a minute and then five minutes apart (longer when Discord's 429 asks for it);
-then the row is failed. A message older than 24 hours is dropped, not sent late.
+attempts, a minute and then five minutes apart (longer when a 429's Retry-After asks for
+it); then the row is failed. A message older than 24 hours is dropped, not sent late.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ WORKER_INTERVAL_S = 60.0
 
 ADDRESS_UNREADABLE = "Address unreadable"
 
-KIND_LABELS = {client.KIND_DISCORD: "Discord", client.KIND_WEBHOOK: "Webhook"}
+KIND_LABELS = {client.KIND_WEBHOOK: "Webhook"}
 _POLICY_WORDS = {"off": "Off", "missing": "Missing", "all": "All"}
 
 

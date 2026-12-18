@@ -11,7 +11,6 @@ import pytest
 
 from marquee.integrations.notify import client
 
-DISCORD = "https://discord.com/api/webhooks/123456789/Secret-Token_abc.def"
 HOOK = "http://homeassistant.local:8123/api/webhook/marquee-secret-id"
 MESSAGE = client.Message(
     "failed_run",
@@ -25,9 +24,6 @@ MESSAGE = client.Message(
 @pytest.mark.parametrize(
     ("kind", "address", "words"),
     [
-        ("discord", "http://discord.com/api/webhooks/1/abc", "https://"),
-        ("discord", "https://example.com/api/webhooks/1/abc", "not a Discord"),
-        ("discord", "https://discord.com/api/other/1/abc", "not a Discord"),
         ("webhook", "ftp://host/x", "http:// or https://"),
         ("webhook", "https://user:pass@host/x", "user name or password"),
         ("webhook", "", "required"),
@@ -47,21 +43,9 @@ def test_a_wrong_address_is_refused_without_repeating_it(
 
 
 def test_the_right_shapes_pass() -> None:
-    assert client.check_address("discord", f" {DISCORD} ") == DISCORD
-    assert client.check_address("discord", "https://discordapp.com/api/v10/webhooks/1/x")
+    assert client.check_address("webhook", f" {HOOK} ") == HOOK
+    assert client.check_address("webhook", "https://home.example/api/webhook/x")
     assert client.check_address("webhook", HOOK) == HOOK  # http on a home network is fine
-
-
-def test_discord_body_mentions_nothing_and_escapes_the_title() -> None:
-    body = client.discord_body(MESSAGE)
-    assert body["allowed_mentions"] == {"parse": []}
-    embed = body["embeds"][0]
-    assert "@everyone" not in embed["title"]  # a zero-width space follows the @
-    assert "@​everyone" in embed["title"]
-    assert "\\*Heat\\*" in embed["title"]
-    assert "<@123>" not in embed["description"]
-    assert isinstance(embed["color"], int)
-    assert "content" not in body
 
 
 def test_webhook_body_is_the_documented_interface() -> None:
@@ -76,7 +60,7 @@ def test_webhook_body_is_the_documented_interface() -> None:
 
 
 async def _send(
-    handler, kind: str = "discord", address: str = DISCORD
+    handler, kind: str = "webhook", address: str = HOOK
 ) -> tuple[client.Delivery, list]:
     seen: list[httpx.Request] = []
 
@@ -93,23 +77,19 @@ async def test_delivered_on_a_success_and_the_right_body_is_posted() -> None:
     assert delivery == client.Delivery(True, "Delivered")
     (request,) = seen
     assert request.method == "POST"
-    assert json.loads(request.content)["allowed_mentions"] == {"parse": []}
+    assert json.loads(request.content) == client.webhook_body(MESSAGE)
 
 
 async def test_a_redirect_is_not_followed() -> None:
     delivery, seen = await _send(
-        lambda r: httpx.Response(302, headers={"location": "https://elsewhere.example/x"}),
-        "webhook",
-        HOOK,
+        lambda r: httpx.Response(302, headers={"location": "https://elsewhere.example/x"})
     )
     assert len(seen) == 1
     assert delivery.outcome == "Redirect not followed: HTTP 302" and not delivery.delivered
 
 
 async def test_rate_limited_carries_retry_after() -> None:
-    delivery, _ = await _send(
-        lambda r: httpx.Response(429, json={"message": "slow", "retry_after": 2.5, "global": False})
-    )
+    delivery, _ = await _send(lambda r: httpx.Response(429, headers={"retry-after": "2.5"}))
     assert (delivery.delivered, delivery.outcome, delivery.retry_after) == (
         False,
         "Rate limited",
@@ -118,7 +98,7 @@ async def test_rate_limited_carries_retry_after() -> None:
 
 
 async def test_failures_say_what_kind_and_nothing_of_the_answer() -> None:
-    delivery, _ = await _send(lambda r: httpx.Response(404, text=f"no such webhook {DISCORD}"))
+    delivery, _ = await _send(lambda r: httpx.Response(404, text=f"no such webhook {HOOK}"))
     assert delivery.outcome == "Refused: HTTP 404"
 
     def boom(request: httpx.Request) -> httpx.Response:
@@ -126,7 +106,7 @@ async def test_failures_say_what_kind_and_nothing_of_the_answer() -> None:
 
     delivery, _ = await _send(boom)
     assert delivery.outcome == "No answer"
-    assert DISCORD not in repr(delivery)
+    assert HOOK not in repr(delivery)
 
 
 UNSENDABLE = [
@@ -166,3 +146,9 @@ async def test_send_never_raises_for_any_other_error() -> None:
     delivery = await client.send("webhook", HOOK, MESSAGE, transport=httpx.MockTransport(broken))
     assert (delivery.delivered, delivery.outcome) == (False, client.NOT_SENT)
     assert HOOK not in delivery.outcome
+
+
+async def test_a_429_without_a_usable_retry_after_header_waits_by_the_backoff() -> None:
+    for headers in ({}, {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, {"retry-after": "-1"}):
+        delivery, _ = await _send(lambda r, h=headers: httpx.Response(429, headers=h))
+        assert (delivery.outcome, delivery.retry_after) == ("Rate limited", None)
