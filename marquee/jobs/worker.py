@@ -19,6 +19,10 @@ database sessions of its own; no session is shared between tasks.
 When a GPU job ends and the child holds more than ``GPU_CHILD_MAX_RSS_MB`` of resident
 memory, the worker stops it the same way, and the next GPU job starts a new one.
 
+The worker records whether the child is up in the one-row ``worker_gpu`` table: when it
+starts (not up), and whenever the child starts or is gone (an idle stop, a replacement, a
+death, the worker stopping). Only on change, never on a timer.
+
 On SIGTERM or SIGINT the worker stops claiming, signals cancel to what is running, waits a
 short while, puts what did not finish back in the queue without counting the attempt,
 stops the GPU child, and exits 0.
@@ -187,6 +191,7 @@ class Worker:
         self._wake: asyncio.Event | None = None
         self._gpu_lock: asyncio.Lock | None = None
         self._sessions: async_sessionmaker[AsyncSession] | None = None
+        self._gpu_tail: asyncio.Task[None] | None = None
         self.gpu = GpuChild()
 
     def request_stop(self) -> None:
@@ -215,6 +220,9 @@ class Worker:
             await conn.execute(f"LISTEN {CHANNEL}")
             async with self._sessions() as session:
                 orphans = await queue.recover_orphans(session)
+            loop = asyncio.get_running_loop()
+            self.gpu.on_change = lambda up: loop.call_soon_threadsafe(self._gpu_changed, up)
+            self._gpu_changed(self.gpu.alive)
             logger.info(
                 "WORKER | started%s; %d orphaned job(s) recovered",
                 " (drain)" if self._drain else "",
@@ -237,10 +245,28 @@ class Worker:
                 with contextlib.suppress(asyncio.CancelledError, psycopg.Error):
                     await listener
                 await self._shutdown()
+                await asyncio.sleep(0)  # let a change the stop reported arrive
+                self.gpu.on_change = None
+                if self._gpu_tail is not None:
+                    await asyncio.gather(self._gpu_tail, return_exceptions=True)
         finally:
             await conn.close()
             await engine.dispose()
         logger.info("WORKER | stopped")
+
+    def _gpu_changed(self, up: bool) -> None:
+        """Record the GPU child's state, in the order the changes happened (on the loop)."""
+        self._gpu_tail = asyncio.ensure_future(self._write_gpu_state(self._gpu_tail, up))
+
+    async def _write_gpu_state(self, previous: asyncio.Task[None] | None, up: bool) -> None:
+        if previous is not None:
+            await asyncio.gather(previous, return_exceptions=True)
+        assert self._sessions is not None
+        try:
+            async with self._sessions() as session:
+                await queue.record_gpu_state(session, up)
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("GPU | state not recorded: %s", scrub(describe_error(exc)))
 
     async def _listen(self, conn: psycopg.AsyncConnection) -> None:
         assert self._wake is not None

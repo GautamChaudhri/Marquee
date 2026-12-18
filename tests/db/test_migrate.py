@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0014"
+    assert after.current == migrate.head_revision() == "0015"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -106,6 +106,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
         "notifications",
         "notification_watch",
         "health_checks",
+        "worker_gpu",
     }
 
 
@@ -167,7 +168,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0014"
+        assert migrate.upgrade(url=empty_database_url).current == "0015"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -218,7 +219,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0014"
+    assert migrate.status(url=empty_database_url).current == "0015"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -371,6 +372,7 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
     }
     assert _check_constraints(database_url, "jobs") == {"ck_jobs_job_class", "ck_jobs_state"}
     assert _check_constraints(database_url, "job_events") == {"ck_job_events_type"}
+    assert _check_constraints(database_url, "worker_gpu") == {"ck_worker_gpu_one_row"}
     assert _check_constraints(database_url, "poster_runs") == {
         "ck_poster_runs_subject_kind",
         "ck_poster_runs_state",
@@ -529,7 +531,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0015"
+    assert migrate._next_revision_id() == "0016"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1196,7 +1198,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0014"
+        assert migrate.upgrade(url=empty_database_url).current == "0015"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1211,3 +1213,44 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
         assert migrate.upgrade(url=empty_database_url).at_head
     finally:
         engine.dispose()
+
+
+def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0014", url=empty_database_url)
+    assert "worker_gpu" not in _tables(empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            job_id = conn.execute(
+                text(
+                    "insert into jobs (kind, job_class, state) "
+                    "values ('library_sync', 'network', 'failed') returning id"
+                )
+            ).scalar_one()
+        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert "dismissed_at" in _columns(empty_database_url, "jobs")
+        with engine.begin() as conn:
+            conn.execute(text("update jobs set dismissed_at = now()"))
+            conn.execute(
+                text("insert into job_events (job_id, type) values (:id, 'dismissed')"),
+                {"id": job_id},
+            )
+            conn.execute(text("insert into worker_gpu (loaded) values (false)"))
+        # One row only.
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text("insert into worker_gpu (id, loaded) values (2, true)"))
+        # A dismissed event is kept, so the old check cannot come back; nothing changes.
+        with pytest.raises(IntegrityError):
+            migrate.downgrade("0014", url=empty_database_url)
+        assert migrate.status(url=empty_database_url).current == "0015"
+        with engine.begin() as conn:
+            conn.execute(text("delete from job_events"))
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0014", url=empty_database_url).current == "0014"
+    assert "dismissed_at" not in _columns(empty_database_url, "jobs")
+    assert "worker_gpu" not in _tables(empty_database_url)
+    assert "dismissed" not in _check_definition(empty_database_url, "ck_job_events_type")
+    assert migrate.upgrade(url=empty_database_url).at_head

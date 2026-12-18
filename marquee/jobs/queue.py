@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from marquee.db.models import Job
+from marquee.db.models import Job, WorkerGpu
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.jobs import batch
 from marquee.jobs.registry import BATCH, JobKind
@@ -308,6 +308,7 @@ async def retry(session: AsyncSession, job_id: int) -> Job:
                 progress=null(),
                 started_at=null(),
                 finished_at=null(),
+                dismissed_at=null(),
             )
             .returning(Job),
             execution_options=FRESH,
@@ -325,6 +326,41 @@ async def retry(session: AsyncSession, job_id: int) -> Job:
     await notify(session, f"new {job_id}")
     await session.commit()
     return job
+
+
+async def dismiss(session: AsyncSession, job_id: int) -> Job:
+    """Set a failed job aside, so it no longer counts as an issue; a retry clears it.
+
+    A job already dismissed is returned as it is, with no second event.
+    """
+    job = await session.scalar(
+        update(Job)
+        .where(Job.id == job_id, Job.state == "failed", Job.dismissed_at.is_(None))
+        .values(dismissed_at=func.now())
+        .returning(Job),
+        execution_options=FRESH,
+    )
+    if job is None:
+        found = await session.scalar(select(Job).where(Job.id == job_id), execution_options=FRESH)
+        if found is not None and found.state == "failed":
+            await session.commit()
+            return found
+        raise await _missing_or_state(session, job_id, "only a failed job can be dismissed")
+    await add_event(session, job_id, "dismissed")
+    await session.commit()
+    return job
+
+
+async def record_gpu_state(session: AsyncSession, loaded: bool) -> None:
+    """Write whether the worker's GPU child is up, and since now. One row, kept in place."""
+    statement = insert(WorkerGpu).values(id=1, loaded=loaded, changed_at=func.now())
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=[WorkerGpu.id],
+            set_={"loaded": statement.excluded.loaded, "changed_at": statement.excluded.changed_at},
+        )
+    )
+    await session.commit()
 
 
 async def record_progress(

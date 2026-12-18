@@ -37,7 +37,7 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from multiprocessing.connection import Connection
 from typing import Any
 
@@ -89,6 +89,13 @@ class GpuChild:
         self._cancel: Any = None
         self._busy = False
         self._idle_since = time.monotonic()
+        self.on_change: Callable[[bool], None] | None = None
+        """Called with ``True`` when a child starts and ``False`` when it is gone, whatever
+        ended it. It may be called from a thread other than the event loop's."""
+
+    def _changed(self, up: bool) -> None:
+        if self.on_change is not None:
+            self.on_change(up)
 
     @property
     def pid(self) -> int | None:
@@ -117,6 +124,7 @@ class GpuChild:
         child_conn.close()
         self._conn = parent_conn
         logger.info("GPU | child process %d started", self._process.pid)
+        self._changed(True)
 
     async def run(
         self,
@@ -206,6 +214,7 @@ class GpuChild:
         if self._conn is not None:
             self._conn.close()
         self._process, self._conn, self._cancel = None, None, None
+        self._changed(False)
 
     def stop(self, timeout: float = STOP_TIMEOUT_S) -> None:
         """Ask the child to exit, wait for it, then kill whatever is left. Blocking."""
