@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -5,6 +6,14 @@ test.beforeEach(async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
 });
+
+/** Press "Load more" where it is, without scrolling to it first. Scrolling it into view
+ *  makes the page load the next page by itself and take the button away, and on a slow
+ *  machine that happens before a real click lands, which then waits for a button that is
+ *  gone. */
+async function pressLoadMore(page: Page) {
+	await page.getByRole('button', { name: /Load more/ }).dispatchEvent('click');
+}
 
 test('the Library renders the grid, loads more, and filters', async ({ page }) => {
 	const tiles = page.getByTestId('movie-tile');
@@ -36,7 +45,7 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	);
 
 	// Moon sorts last, past the first page.
-	await page.getByRole('button', { name: /Load more/ }).click();
+	await pressLoadMore(page);
 	await expect(tiles).toHaveCount(60);
 	await expect(tiles.filter({ hasText: 'Moon' }).getByText('No poster')).toBeVisible();
 
@@ -207,7 +216,7 @@ test('a tile shows its title over its year, and every tile is one height', async
 });
 
 test('a tile awaiting review carries a dot, and only those tiles do', async ({ page }) => {
-	await page.getByRole('button', { name: /Load more/ }).click();
+	await pressLoadMore(page);
 	const tiles = page.getByTestId('movie-tile');
 	await expect(tiles).toHaveCount(60);
 	const review = await (await page.request.get('/api/review')).json();
