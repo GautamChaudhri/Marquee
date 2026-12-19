@@ -338,3 +338,79 @@ test('at 390 px the page wraps and nothing scrolls sideways', async ({ page }) =
 	const failed = page.getByTestId('job-row').filter({ hasText: 'Radarr answered 503' });
 	await expect(failed.getByRole('button', { name: 'Dismiss' })).toBeHidden();
 });
+
+test('the badge, the panel, the strip, and the rows always tell the same moment', async ({
+	page
+}) => {
+	await resetBackend({ batch: 'running' });
+	await page.goto('/activity');
+	await page.getByTestId('batch-toggle').click();
+	await expect(page.getByTestId('child-row')).toHaveCount(50);
+	await page.getByRole('button', { name: /Load more/ }).click();
+	await expect(page.getByTestId('child-row')).toHaveCount(60);
+	// Sample the page at once, again and again, while the batch's movies move on.
+	const samples: { panel: string; badge: string; mismatched: string[] }[] = [];
+	for (let n = 0; n < 60; n += 1) {
+		samples.push(
+			await page.evaluate(() => {
+				const panel =
+					document.querySelector('[data-testid="worker-state"]')?.textContent?.trim() ?? '';
+				const title =
+					document.querySelector('[data-testid="worker-badge"]')?.getAttribute('title') ?? '';
+				const mismatched: string[] = [];
+				for (const link of document.querySelectorAll('[data-testid="active-job"] a.what')) {
+					const id = new URL((link as HTMLAnchorElement).href).searchParams.get('job');
+					const row = document.querySelector(`[data-testid="child-row"][data-job="${id}"]`);
+					const state = row?.querySelector('.badge')?.textContent?.trim();
+					if (row && state !== 'running') mismatched.push(`${id}: ${state}`);
+				}
+				return { panel, badge: title.replace(/^Worker: (\w+).*$/, '$1'), mismatched };
+			})
+		);
+		await page.waitForTimeout(100);
+	}
+	for (const sample of samples.filter((s) => s.panel)) {
+		expect(sample.badge).toBe(sample.panel);
+		expect(sample.mismatched).toEqual([]);
+	}
+	// The batch did move on while it was watched.
+	await expect(page.getByTestId('worker-state')).toHaveText('Attention', { timeout: 10_000 });
+	await expect(page.getByTestId('worker-badge')).toHaveAttribute('title', /^Worker: Attention/);
+});
+
+test('a running batch’s parts add up to its movies', async ({ page }) => {
+	await resetBackend({ batch: 'running', hold: true });
+	await page.goto('/activity');
+	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
+	await expect(batch).toContainText('12 done · 1 running · 47 queued');
+	await batch.getByTestId('batch-toggle').click();
+	await page
+		.getByTestId('child-row')
+		.filter({ hasText: 'Film 20 (1970)' })
+		.getByRole('link', { name: /^#\d+$/ })
+		.click();
+	await page.getByTestId('job-detail').getByRole('button', { name: 'Cancel' }).click();
+	// The cancelled movie is counted once, as cancelled: 12 + 1 + 46 + 1 = 60.
+	await expect(batch).toContainText('12 done · 1 running · 46 queued · 1 cancelled', {
+		timeout: 10_000
+	});
+	await releaseJobs();
+});
+
+test('a finished batch’s panel follows a retried movie', async ({ page }) => {
+	await resetBackend({ batch: 'done' });
+	await page.goto('/activity');
+	// The failed movie was allowed one attempt: its issue says nothing about attempts.
+	const issue = page.getByTestId('issue').filter({ hasText: 'Heat (1995)' });
+	await expect(issue.locator('.text')).toHaveText(/^Run · Heat \(1995\): Failed · Job \d+$/);
+	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
+	await batch.getByRole('link', { name: /^#\d+$/ }).click();
+	const detail = page.getByTestId('job-detail');
+	await expect(detail.getByTestId('detail-batch')).toContainText('59 of 60 succeeded · Failed: 1');
+	await detail.getByRole('button', { name: 'Retry failed' }).click();
+	// The batch itself stays finished, but its counts follow the movie to its end.
+	await expect(detail.getByTestId('detail-batch')).toContainText('60 of 60 succeeded', {
+		timeout: 10_000
+	});
+	await expect(batch).toContainText('60 of 60 succeeded');
+});

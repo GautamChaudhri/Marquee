@@ -1466,6 +1466,8 @@ function seedBatch(state, how) {
 			}
 		);
 		child.parent_id = batch.id;
+		// The failed one was allowed one attempt: its issue line says nothing about attempts.
+		if (jobState === 'failed') child.max_attempts = 1;
 		if (jobState === 'succeeded')
 			child.result = { run_id: 11, counts: { downloaded: 40 + index, ranked: 10 + index } };
 		if (jobState === 'running')

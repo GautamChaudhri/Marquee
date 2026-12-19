@@ -31,6 +31,7 @@
 	import UpNext from '#lib/features/jobs/UpNext.svelte';
 	import { poll } from '#lib/poll.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import { applyWorkerRead, beginWorkerRead, worker as workerStore } from '#lib/stores/worker.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -44,8 +45,9 @@
 	const chip = $derived(stateChip(view.states));
 	const searching = $derived(view.q.trim() !== '');
 
-	let worker = $state<WorkerInfo | null>(null);
-	let unreachable = $state(false);
+	// The worker as the shared read gives it: the top bar's badge shows the same.
+	const workerInfo = $derived($workerStore.info);
+	const unreachable = $derived($workerStore.unreachable);
 	let summary = $state<JobSummary | null>(null);
 	let schedules = $state<ScheduleState[] | null>(null);
 	let jobs = $state<Job[]>([]);
@@ -65,6 +67,9 @@
 	let now = $state(Date.now());
 	let cursor: number | null = null;
 	let listToken = 0;
+	/** The batch of every child job the page has seen: an event about a child means its
+	 *  batch's counts moved, whether the child is shown or not. */
+	const parentOf: Record<number, number> = {};
 
 	const pages = $derived(total === null ? 1 : Math.max(1, Math.ceil(total / JOB_PAGE_SIZE)));
 	const groups = $derived(byDay(jobs, timeZone));
@@ -91,12 +96,18 @@
 	// ── Reads ────────────────────────────────────────────────────────────
 
 	async function readWorker() {
-		const result = await call(api.GET('/api/worker'));
-		unreachable = !result.ok;
-		if (result.ok) {
-			worker = result.data;
-			await readParents(result.data.active.map((job) => job.parent_id));
-		}
+		const { seq, answer } = beginWorkerRead();
+		const result = await answer;
+		if (applyWorkerRead(seq, result) && result.ok) await afterWorker(result.data);
+	}
+
+	/** The running jobs' batches, read again: the strip shows their place and counts. */
+	async function afterWorker(info: WorkerInfo) {
+		for (const job of info.active) if (job.parent_id !== null) parentOf[job.id] = job.parent_id;
+		await readParents(
+			info.active.map((job) => job.parent_id),
+			true
+		);
 	}
 
 	async function readSummary() {
@@ -142,10 +153,10 @@
 	}
 
 	/** The batches of jobs shown on their own: read the ones not yet known, and the running
-	 *  ones again (their counts move). */
-	async function readParents(ids: (number | null)[]) {
+	 *  ones again (their counts move); with `all`, every one of them again. */
+	async function readParents(ids: (number | null)[], all = false) {
 		const wanted = [...new Set(ids.filter((id): id is number => id !== null))].filter(
-			(id) => !parents[id] || parents[id].state === 'running'
+			(id) => all || !parents[id] || parents[id].state === 'running'
 		);
 		await Promise.all(wanted.map((id) => readJob(id)));
 	}
@@ -189,6 +200,7 @@
 		const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
 		const read = pages.flatMap((data) => data.items);
 		const items = how === 'more' ? [...current.items, ...read] : read;
+		for (const job of read) parentOf[job.id] = parentId;
 		children[parentId] = {
 			items: items.filter(
 				(job, index) => items.findIndex((other) => other.id === job.id) === index
@@ -208,11 +220,12 @@
 		if (result.ok) events = result.data.items;
 	}
 
-	/** Read one job again and put it wherever the page shows it. */
-	async function readJob(jobId: number): Promise<Job | null> {
-		const result = await call(
-			api.GET('/api/jobs/{job_id}', { params: { path: { job_id: jobId } } })
-		);
+	function fetchJob(jobId: number) {
+		return call(api.GET('/api/jobs/{job_id}', { params: { path: { job_id: jobId } } }));
+	}
+
+	/** Put a read job where the page shows it, or say the open one could not be read. */
+	function placeAnswer(jobId: number, result: Awaited<ReturnType<typeof fetchJob>>) {
 		if (!result.ok) {
 			if (view.job === jobId) detailError = result.message;
 			return null;
@@ -221,7 +234,13 @@
 		return result.data;
 	}
 
+	/** Read one job again and put it wherever the page shows it. */
+	async function readJob(jobId: number): Promise<Job | null> {
+		return placeAnswer(jobId, await fetchJob(jobId));
+	}
+
 	function place(job: Job) {
+		if (job.parent_id !== null) parentOf[job.id] = job.parent_id;
 		jobs = jobs.map((row) => (row.id === job.id ? job : row));
 		if (job.parent_id !== null && children[job.parent_id]) {
 			const kids = children[job.parent_id];
@@ -289,14 +308,26 @@
 		if (!result.ok || result.data.items.length === 0) return;
 		cursor = result.data.next_after;
 		const { reread, listChanged } = digestFeed(result.data.items, shownIds());
-		// A running batch's counts move with its children, whose events name only themselves.
+		// A batch's counts move with its children, whose events name only themselves: read
+		// again every running batch shown, and the batch of any child the feed names (a batch
+		// already finished too, when a child of it is retried).
 		const batches = [...jobs, ...Object.values(parents)]
 			.filter((job) => job.job_class === 'batch' && job.state === 'running')
 			.map((job) => job.id);
-		await Promise.all([...new Set([...reread, ...batches])].map((id) => readJob(id)));
+		const named = result.data.items.flatMap((event) => parentOf[event.job_id] ?? []);
+		const ids = [...new Set([...reread, ...batches, ...named])];
+		// The worker and the jobs are read together and shown at once, so the strip and the
+		// rows never tell two moments apart.
+		const read = beginWorkerRead();
+		const [workerAnswer, ...answers] = await Promise.all([
+			read.answer,
+			...ids.map((id) => fetchJob(id))
+		]);
+		ids.forEach((id, index) => placeAnswer(id, answers[index]));
+		const shown = applyWorkerRead(read.seq, workerAnswer);
 		if (view.job !== null && reread.includes(view.job)) await readEvents(view.job);
 		if (listChanged) await Promise.all([readList(), readSummary()]);
-		await readWorker();
+		if (shown && workerAnswer.ok) await afterWorker(workerAnswer.data);
 	}
 
 	onMount(() => {
@@ -390,6 +421,7 @@
 				return;
 			}
 			failed.push(...result.data.items);
+			for (const job of result.data.items) parentOf[job.id] = batch.id;
 			if (failed.length >= result.data.total) break;
 		}
 		let queued = 0;
@@ -471,7 +503,7 @@
 
 <div class="top">
 	<StatusPanel
-		info={worker}
+		info={workerInfo}
 		{unreachable}
 		batches={parents}
 		{now}
