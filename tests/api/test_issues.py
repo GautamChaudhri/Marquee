@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from marquee.api import issues
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Connection, HealthCheck, Job, WorkerGpu
-from marquee.jobs import queue
+from marquee.jobs import queries, queue
 from marquee.jobs.registry import JobContext, JobKind
 from marquee.jobs.store import WORKER_LOCK_KEY
 from marquee.library import connections
@@ -215,3 +216,25 @@ async def test_an_overdue_backup_is_kept_a_minute(
         clock[0] = 61.0
         await issues.backup_issue(session)
         assert len(calls) == 2
+
+
+async def test_the_state_and_the_count_come_from_the_list_of_running_jobs(
+    db_engine: AsyncEngine,
+    database_url: str,
+    quiet: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job that starts between two reads must not give standby beside a running job."""
+    real = queries.worker_status
+
+    async def counted_before_the_job_started(session: AsyncSession) -> object:
+        found = await real(session)
+        return replace(found, running_jobs=0)
+
+    monkeypatch.setattr(queries, "worker_status", counted_before_the_job_started)
+    async with _lock(database_url):
+        running = await _job(db_engine, "running", finished_at=None)
+        info = await _info(db_engine)
+    assert info.state == "running"
+    assert info.running_jobs == 1
+    assert [job.id for job in info.active] == [running]

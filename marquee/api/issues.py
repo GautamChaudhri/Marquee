@@ -105,6 +105,9 @@ async def backup_issue(session: AsyncSession) -> WorkerIssue | None:
 
 async def worker_info(session: AsyncSession) -> WorkerInfo:
     status = await queries.worker_status(session)
+    # The running jobs are read once, and the state and the count come from that same list,
+    # so the answer never says standby beside a job it lists as running.
+    running = await queries.running_jobs(session) if status.running else []
     gpu, gpu_since = None, None
     if status.running:
         row = await queries.gpu_state(session)
@@ -128,7 +131,7 @@ async def worker_info(session: AsyncSession) -> WorkerInfo:
 
     if not status.running:
         state = "offline"
-    elif status.running_jobs:
+    elif running:
         state = "running"
     else:
         state = "standby"
@@ -136,12 +139,12 @@ async def worker_info(session: AsyncSession) -> WorkerInfo:
         running=status.running,
         since=status.since,
         queued=status.queued,
-        running_jobs=status.running_jobs,
+        running_jobs=len(running) if status.running else status.running_jobs,
         failed=status.failed,
         state=state,
         gpu=gpu,
         gpu_since=gpu_since,
         issues=issues[:MAX_ISSUES],
         issues_total=total,
-        active=await job_items(session, await queries.running_jobs(session)),
+        active=await job_items(session, running),
     )
