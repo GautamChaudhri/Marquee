@@ -14,7 +14,7 @@ from marquee.db.models.connection import Connection
 from marquee.db.models.deployment import Deployment
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.health import HealthCheck
-from marquee.db.models.job import Job, JobEvent, JobSchedule
+from marquee.db.models.job import Job, JobEvent, JobSchedule, WorkerGpu
 from marquee.db.models.movie import Movie
 from marquee.db.models.notification import Notification, NotificationTarget, NotificationWatch
 from marquee.db.models.residual import ResidualTraining
@@ -46,4 +46,5 @@ __all__ = [
     "ResidualTraining",
     "RunCandidate",
     "TasteProfile",
+    "WorkerGpu",
 ]

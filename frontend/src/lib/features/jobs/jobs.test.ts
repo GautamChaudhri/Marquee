@@ -7,34 +7,10 @@ import {
 	isFinal,
 	KIND_NAMES,
 	kindLabel,
-	subjectLabel,
-	workerLine
+	subjectLabel
 } from './jobs';
 
 const base = { progress: null, error: null, result: null, cancel_requested: false };
-
-describe('the worker badge', () => {
-	it('gives the worker’s state, then its jobs as Label: value, and the whole line as its title', () => {
-		expect(workerLine({ running: true, running_jobs: 1, queued: 5 }, false)).toEqual({
-			label: 'Worker running',
-			detail: 'Active: 1 · Queued: 5',
-			title: 'Worker running · Active: 1 · Queued: 5'
-		});
-		expect(workerLine({ running: true, running_jobs: 0, queued: 1 }, false).title).toBe(
-			'Worker running · Queued: 1'
-		);
-		expect(workerLine({ running: true, running_jobs: 0, queued: 0 }, false)).toEqual({
-			label: 'Worker running',
-			detail: '',
-			title: 'Worker running'
-		});
-		expect(workerLine({ running: false, running_jobs: 0, queued: 2 }, false).title).toBe(
-			'No worker · Queued: 2'
-		);
-		expect(workerLine(null, false).title).toBe('Worker…');
-		expect(workerLine(null, true).title).toBe('Worker unknown');
-	});
-});
 
 describe('jobs', () => {
 	it('know which states are final', () => {

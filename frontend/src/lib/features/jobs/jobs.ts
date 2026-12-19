@@ -1,36 +1,10 @@
 /** What the pages say about a job, and following one until it ends. */
 import { api, call } from '#lib/api/client.ts';
-import type { Job, JobState, WorkerInfo } from '#lib/api/types.ts';
+import type { Job, JobState } from '#lib/api/types.ts';
 import { poll } from '#lib/poll.ts';
 
 export const FINAL_STATES: readonly JobState[] = ['succeeded', 'failed', 'cancelled'];
 export const ACTIVE_STATES: readonly JobState[] = ['queued', 'running'];
-
-/** The top bar's worker badge, in words: the worker's state, then how many jobs run and wait
- *  as Label: value ("Worker running · Active: 1 · Queued: 5"). `title` is the whole line, the
- *  badge's only text where it shows just its dot. */
-export function workerLine(
-	info: Pick<WorkerInfo, 'running' | 'running_jobs' | 'queued'> | null,
-	failed: boolean
-): { label: string; detail: string; title: string } {
-	const label = failed
-		? 'Worker unknown'
-		: info === null
-			? 'Worker…'
-			: info.running
-				? 'Worker running'
-				: 'No worker';
-	const detail =
-		info === null
-			? ''
-			: [
-					info.running_jobs ? `Active: ${info.running_jobs}` : '',
-					info.queued ? `Queued: ${info.queued}` : ''
-				]
-					.filter(Boolean)
-					.join(' · ');
-	return { label, detail, title: detail ? `${label} · ${detail}` : label };
-}
 
 export function isFinal(state: JobState): boolean {
 	return FINAL_STATES.includes(state);
@@ -59,6 +33,26 @@ const KIND_LABELS: Record<string, string> = {
 	health_check: 'Health check',
 	batch: 'Batch'
 };
+
+const KIND_ICONS: Record<string, string> = {
+	library_sync: 'refresh',
+	poster_run: 'film',
+	poster_run_masked: 'eye',
+	poster_deploy: 'upload',
+	poster_restore: 'undo',
+	taste_rebuild: 'taste',
+	taste_map: 'map',
+	gpu_selftest: 'cpu',
+	db_backup: 'database',
+	retention: 'trash',
+	health_check: 'heart',
+	batch: 'layers'
+};
+
+/** The icon beside a kind's name. */
+export function kindIcon(kind: string): string {
+	return KIND_ICONS[kind] ?? 'activity';
+}
 
 /** Every job kind the API knows, for the Activity page's filter. */
 export const KIND_NAMES: readonly string[] = Object.keys(KIND_LABELS);

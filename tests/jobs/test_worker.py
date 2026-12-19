@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from marquee.cancellation import JobCancelledError
 from marquee.config import settings
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Job, JobEvent
+from marquee.db.models import Job, JobEvent, WorkerGpu
 from marquee.jobs import batch, queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.jobs.schedules import Schedule
@@ -108,6 +108,7 @@ CHATTY = JobKind("chatty", "network", handler=chatty)
 CHATTY_THREAD = JobKind("chatty_thread", "network", handler=chatty_thread)
 COUNTED = JobKind("counted", "network", handler=counted)
 GPU_ECHO = JobKind("gpu_echo", "gpu", gpu_function="gpu_fakes:echo")
+GPU_EXIT = JobKind("gpu_exit", "gpu", gpu_function="gpu_fakes:exit_now")
 
 
 async def gpu_handler(ctx: JobContext) -> dict:
@@ -142,6 +143,7 @@ KINDS = {
         CHATTY_THREAD,
         COUNTED,
         GPU_ECHO,
+        GPU_EXIT,
         GPU_HANDLER,
         GPU_HANDLER_CANCELLED,
         NETWORK_CALLS_GPU,
@@ -734,3 +736,57 @@ async def test_a_handler_of_another_class_may_not_call_the_child(
     job = await _job(sessions, job_id)
     assert job.state == "failed"
     assert "not of class gpu" in (job.error or "")
+
+
+async def _gpu_rows(sessions: async_sessionmaker[AsyncSession]) -> list[bool]:
+    async with sessions() as session:
+        return [row.loaded for row in await session.scalars(select(WorkerGpu))]
+
+
+async def _gpu_becomes(
+    sessions: async_sessionmaker[AsyncSession], loaded: bool, within: float = 15
+) -> None:
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        if await _gpu_rows(sessions) == [loaded]:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"the GPU row never became {loaded}: {await _gpu_rows(sessions)}")
+
+
+async def test_the_gpu_row_follows_the_child_through_start_idle_stop_and_death(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    async with sessions() as session:
+        await queue.record_gpu_state(session, True)  # left by a worker that died
+    worker = _worker(database_url, gpu_idle_s=0.5)
+    running = asyncio.create_task(worker.run())
+    try:
+        # The worker starts with no child.
+        await _gpu_becomes(sessions, False)
+        job_id = await _enqueue(sessions, GPU_ECHO, {"n": 1})
+        await _gpu_becomes(sessions, True)
+        assert (await _wait_for(sessions, job_id, "succeeded", "failed")).state == "succeeded"
+        # The idle stop.
+        await _gpu_becomes(sessions, False)
+        # A child that dies: it was recorded up, then gone.
+        async with sessions() as session:
+            before = (await session.get(WorkerGpu, 1)).changed_at  # type: ignore[union-attr]
+        died = await _enqueue(sessions, GPU_EXIT, {"code": 3})
+        job = await _wait_for(sessions, died, "failed")
+        assert "the GPU process died" in (job.error or "")
+        await _gpu_becomes(sessions, False)
+        async with sessions() as session:
+            after = (await session.get(WorkerGpu, 1)).changed_at  # type: ignore[union-attr]
+        assert after > before
+        # A child up when the worker stops is recorded as gone.
+        await _enqueue(sessions, GPU_ECHO, {"n": 2})
+        await _gpu_becomes(sessions, True)
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()
+    assert await _gpu_rows(sessions) == [False]

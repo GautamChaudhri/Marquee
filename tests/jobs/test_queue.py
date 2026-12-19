@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Job, JobEvent
+from marquee.db.models import Job, JobEvent, WorkerGpu
 from marquee.jobs import queue
 from marquee.jobs.registry import CLASS_LIMITS, JobContext, JobKind, free_classes
 
@@ -441,3 +441,47 @@ async def test_a_gpu_job_keeps_its_class(session: AsyncSession) -> None:
     assert await _claim(session, ["network"]) is None
     claimed = await _claim(session, ["gpu"])
     assert claimed is not None and claimed.id == job.id
+
+
+# ── Dismiss and the GPU state ─────────────────────────────────────────────
+
+
+async def test_dismiss_sets_a_failed_job_aside_once_and_retry_clears_it(
+    session: AsyncSession,
+) -> None:
+    job = await _running(session, ONCE)
+    await queue.fail(session, job.id, "boom", permanent=True)
+
+    dismissed = await queue.dismiss(session, job.id)
+    assert dismissed.dismissed_at is not None
+    again = await queue.dismiss(session, job.id)
+    assert again.dismissed_at == dismissed.dismissed_at
+    assert (await _events(session, job.id)).count("dismissed") == 1
+
+    retried = await queue.retry(session, job.id)
+    assert retried.state == "queued" and retried.dismissed_at is None
+
+
+async def test_dismiss_refuses_a_job_that_is_not_failed_or_does_not_exist(
+    session: AsyncSession,
+) -> None:
+    job, _ = await queue.enqueue(session, NET, {})
+    with pytest.raises(queue.JobStateError, match="only a failed job can be dismissed"):
+        await queue.dismiss(session, job.id)
+    with pytest.raises(queue.JobNotFoundError):
+        await queue.dismiss(session, job.id + 100)
+    assert (await _job(session, job.id)).dismissed_at is None
+
+
+async def test_the_gpu_state_is_one_row_written_in_place(session: AsyncSession) -> None:
+    await queue.record_gpu_state(session, False)
+    first = await session.scalar(select(WorkerGpu), execution_options={"populate_existing": True})
+    assert first is not None and first.loaded is False
+    changed = first.changed_at
+    await session.commit()
+    await queue.record_gpu_state(session, True)
+    rows = list(
+        await session.scalars(select(WorkerGpu), execution_options={"populate_existing": True})
+    )
+    assert [(row.id, row.loaded) for row in rows] == [(1, True)]
+    assert rows[0].changed_at >= changed

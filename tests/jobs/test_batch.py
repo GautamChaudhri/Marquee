@@ -234,3 +234,150 @@ async def test_a_batch_whose_children_are_all_taken_is_done_at_once(
 
     assert children == []
     assert (await _job(session, parent.id)).state == "succeeded"
+
+
+# ── A finished batch whose child is retried ───────────────────────────────
+
+
+async def _finish(session: AsyncSession, job_id: int, how: str) -> None:
+    """Claim the job (it is queued) and end it: succeed or fail."""
+    claimed = await queue.claim(session, list(CLASS_LIMITS))
+    assert claimed is not None and claimed.id == job_id
+    if how == "succeed":
+        await queue.succeed(session, job_id, None)
+    else:
+        await queue.fail(session, job_id, "boom again")
+
+
+@pytest.fixture
+def announced(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+    real = batch.notifications.on_batch_finished
+
+    async def counted(session: AsyncSession, parent_id: int) -> None:
+        calls.append(parent_id)
+        await real(session, parent_id)
+
+    monkeypatch.setattr(batch.notifications, "on_batch_finished", counted)
+    return calls
+
+
+async def test_a_retried_child_that_succeeds_makes_a_failed_batch_succeed(
+    session: AsyncSession, announced: list[int]
+) -> None:
+    parent, children = await _batch(session, 2)
+    await _claim_all(session)
+    await queue.fail(session, children[0].id, "boom")
+    await queue.succeed(session, children[1].id, None)
+    failed = await _job(session, parent.id)
+    assert failed.state == "failed" and announced == [parent.id]
+
+    await queue.retry(session, children[0].id)
+    # While the child waits and runs, the batch stays as it finished; it is never claimed.
+    waiting = await _job(session, parent.id)
+    assert (waiting.state, waiting.finished_at) == ("failed", failed.finished_at)
+    await _finish(session, children[0].id, "succeed")
+
+    done = await _job(session, parent.id)
+    assert done.state == "succeeded"
+    assert done.result == {"total": 2, "succeeded": 2, "failed": 0, "cancelled": 0}
+    assert (done.started_at, done.finished_at) == (failed.started_at, failed.finished_at)
+    assert await _events(session, parent.id) == ["queued", "failed", "succeeded"]
+    # Nothing is announced twice.
+    assert announced == [parent.id]
+
+
+async def test_one_of_two_failed_children_retried_leaves_it_failed_with_new_counts(
+    session: AsyncSession,
+) -> None:
+    parent, children = await _batch(session, 3)
+    await _claim_all(session)
+    await queue.fail(session, children[0].id, "boom")
+    await queue.fail(session, children[1].id, "boom")
+    await queue.succeed(session, children[2].id, None)
+
+    await queue.retry(session, children[0].id)
+    await _finish(session, children[0].id, "succeed")
+
+    done = await _job(session, parent.id)
+    assert done.state == "failed"
+    assert done.result == {"total": 3, "succeeded": 2, "failed": 1, "cancelled": 0}
+    assert await _events(session, parent.id) == ["queued", "failed", "failed"]
+
+
+async def test_a_retried_child_that_fails_again_changes_nothing(session: AsyncSession) -> None:
+    parent, children = await _batch(session, 2)
+    await _claim_all(session)
+    await queue.fail(session, children[0].id, "boom")
+    await queue.succeed(session, children[1].id, None)
+    before = await _job(session, parent.id)
+
+    await queue.retry(session, children[0].id)
+    await _finish(session, children[0].id, "fail")
+
+    after = await _job(session, parent.id)
+    assert (after.state, after.result, after.finished_at) == (
+        before.state,
+        before.result,
+        before.finished_at,
+    )
+    # No event says something changed when nothing did.
+    assert await _events(session, parent.id) == ["queued", "failed"]
+
+
+async def test_a_cancelled_batch_whose_children_all_succeed_on_retry_succeeds(
+    session: AsyncSession,
+) -> None:
+    parent, children = await _batch(session, 2)
+    await queue.request_cancel(session, parent.id)
+    cancelled = await _job(session, parent.id)
+    assert cancelled.state == "cancelled" and cancelled.cancel_requested
+
+    await queue.retry(session, children[0].id)
+    await _finish(session, children[0].id, "succeed")
+    # One child still cancelled: still cancelled, with the counts as they are now.
+    middle = await _job(session, parent.id)
+    assert middle.state == "cancelled"
+    assert middle.result == {"total": 2, "succeeded": 1, "failed": 0, "cancelled": 1}
+
+    await queue.retry(session, children[1].id)
+    await _finish(session, children[1].id, "succeed")
+    done = await _job(session, parent.id)
+    assert done.state == "succeeded"
+    assert done.result == {"total": 2, "succeeded": 2, "failed": 0, "cancelled": 0}
+    assert await _events(session, parent.id) == [
+        "queued",
+        "cancel_requested",
+        "cancelled",
+        "cancelled",
+        "succeeded",
+    ]
+
+
+async def test_two_retried_children_settle_the_batch_once_both_end(session: AsyncSession) -> None:
+    parent, children = await _batch(session, 2)
+    await _claim_all(session)
+    await queue.fail(session, children[0].id, "boom")
+    await queue.fail(session, children[1].id, "boom")
+
+    await queue.retry(session, children[0].id)
+    await queue.retry(session, children[1].id)
+    await _finish(session, children[0].id, "succeed")
+    # The other is still queued: the batch waits.
+    assert (await _job(session, parent.id)).state == "failed"
+    await _finish(session, children[1].id, "succeed")
+    assert (await _job(session, parent.id)).state == "succeeded"
+    assert await _events(session, parent.id) == ["queued", "failed", "succeeded"]
+
+
+async def test_a_running_batch_with_a_cancel_asked_still_ends_cancelled(
+    session: AsyncSession,
+) -> None:
+    """The rule for a batch still running is as before: a cancel asked for wins."""
+    parent, children = await _batch(session, 1)
+    await _claim_all(session)
+    await queue.request_cancel(session, parent.id)
+    await queue.succeed(session, children[0].id, None)
+    done = await _job(session, parent.id)
+    assert done.state == "cancelled"
+    assert done.result == {"total": 1, "succeeded": 1, "failed": 0, "cancelled": 0}

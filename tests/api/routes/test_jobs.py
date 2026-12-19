@@ -7,11 +7,12 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import func, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Movie
+from marquee.db.models import Job, Movie
 from marquee.jobs import batch, queue
 from marquee.jobs.registry import JobContext, JobKind
 from marquee.jobs.store import WORKER_LOCK_KEY
@@ -33,6 +34,8 @@ ROUTES = [
     ("POST", "/api/jobs/1/retry"),
     ("POST", "/api/sync"),
     ("GET", "/api/worker"),
+    ("GET", "/api/jobs/summary"),
+    ("POST", "/api/jobs/1/dismiss"),
 ]
 
 
@@ -209,7 +212,14 @@ async def test_the_worker_route_reads_the_lock(
     await _enqueue(db_engine)
 
     idle = (await client.get("/api/worker", headers=headers)).json()
-    assert idle == {"running": False, "since": None, "queued": 1, "running_jobs": 0, "failed": 0}
+    assert {key: idle[key] for key in ("running", "since", "queued", "running_jobs", "failed")} == {
+        "running": False,
+        "since": None,
+        "queued": 1,
+        "running_jobs": 0,
+        "failed": 0,
+    }
+    assert idle["state"] == "offline" and idle["gpu"] is None and idle["active"] == []
 
     libpq = make_url(database_url).set(drivername="postgresql")
     async with await psycopg.AsyncConnection.connect(
@@ -218,6 +228,9 @@ async def test_the_worker_route_reads_the_lock(
         await holder.execute("SELECT pg_advisory_lock(%s)", [WORKER_LOCK_KEY])
         busy = (await client.get("/api/worker", headers=headers)).json()
     assert busy["running"] is True and busy["since"] is not None
+    # No job runs, and no GPU row was written yet: the GPU is asleep since the worker came.
+    assert busy["state"] == "standby"
+    assert busy["gpu"] == "asleep" and busy["gpu_since"] == busy["since"]
 
 
 @pytest.mark.db
@@ -267,3 +280,172 @@ async def test_event_feed_tail_returns_latest_cursor_without_replaying(
 
     tailed = (await client.get("/api/jobs/events", params={"tail": "true"}, headers=headers)).json()
     assert tailed == {"items": [], "next_after": all_events["next_after"]}
+
+
+# ── The Activity page ─────────────────────────────────────────────────────
+
+SYNC = JobKind("library_sync", "network", handler=_noop)
+
+
+async def _movie(db_engine: AsyncEngine, radarr_id: int, title: str) -> int:
+    async with create_session_factory(db_engine)() as session:
+        movie = Movie(
+            radarr_id=radarr_id,
+            title=title,
+            sort_title=title.lower(),
+            year=2000,
+            radarr_path=f"/radarr/{title}",
+            has_file=True,
+            last_seen_at=datetime(2026, 11, 24, tzinfo=UTC),
+        )
+        session.add(movie)
+        await session.commit()
+        return movie.id
+
+
+async def _fail(db_engine: AsyncEngine, job_id: int) -> None:
+    async with create_session_factory(db_engine)() as session:
+        await session.execute(
+            update(Job).where(Job.id == job_id).values(state="failed", finished_at=func.now())
+        )
+        await session.commit()
+
+
+@pytest.mark.db
+async def test_several_states_and_kinds_and_top_level(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    alone = await _enqueue(db_engine)
+    other = await _enqueue(db_engine, OTHER)
+    async with create_session_factory(db_engine)() as session:
+        parent, children = await batch.enqueue_batch(session, [(NET, {}), (NET, {})])
+    await _fail(db_engine, other)
+
+    top = (await client.get("/api/jobs?top_level=true", headers=headers)).json()
+    assert [job["id"] for job in top["items"]] == [parent.id, other, alone]
+    assert top["total"] == 3
+    states = (
+        await client.get("/api/jobs?state=failed&state=running&top_level=true", headers=headers)
+    ).json()
+    assert [job["id"] for job in states["items"]] == [parent.id, other]
+    kinds = (await client.get("/api/jobs?kind=fake_other&kind=batch", headers=headers)).json()
+    assert [job["id"] for job in kinds["items"]] == [parent.id, other]
+    every = (await client.get("/api/jobs", headers=headers)).json()
+    assert every["total"] == 3 + len(children)
+
+
+@pytest.mark.db
+async def test_q_finds_jobs_about_a_movie_by_title(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    heat = await _movie(db_engine, 1, "Heat")
+    ronin = await _movie(db_engine, 2, "Ronin")
+    about_heat = await _enqueue(db_engine, movie_id=heat)
+    await _enqueue(db_engine, OTHER, movie_id=ronin)
+    await _enqueue(db_engine, OTHER)
+    async with create_session_factory(db_engine)() as session:
+        _, children = await batch.enqueue_batch(session, [(SYNC, {"movie_id": heat})])
+
+    found = (await client.get("/api/jobs?q=hEA", headers=headers)).json()
+    assert [job["id"] for job in found["items"]] == [children[0].id, about_heat]
+    assert found["items"][0]["parent_id"] is not None
+    assert (await client.get("/api/jobs?q=%25", headers=headers)).json()["total"] == 0
+    assert (await client.get("/api/jobs?q=%20", headers=headers)).json()["total"] == 5
+
+
+@pytest.mark.db
+async def test_a_batch_carries_its_children_counts_while_running_and_after(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    async with create_session_factory(db_engine)() as session:
+        parent, children = await batch.enqueue_batch(session, [(NET, {}), (NET, {})])
+        claimed = await queue.claim(session, ["network"])
+        assert claimed is not None
+
+    running = (await client.get(f"/api/jobs/{parent.id}", headers=headers)).json()
+    assert running["children"] == {
+        "queued": 1,
+        "running": 1,
+        "succeeded": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "total": 2,
+    }
+    async with create_session_factory(db_engine)() as session:
+        await queue.succeed(session, claimed.id, None)
+        other = await queue.claim(session, ["network"])
+        assert other is not None
+        await queue.fail(session, other.id, "boom", permanent=True)
+
+    done = (await client.get("/api/jobs?top_level=true", headers=headers)).json()["items"][0]
+    assert done["state"] == "failed"
+    assert (done["children"]["succeeded"], done["children"]["failed"]) == (1, 1)
+    # A batch parent never counts as an issue; its children are not of a registered kind.
+    assert done["counts_as_issue"] is False
+    child = (await client.get(f"/api/jobs/{children[0].id}", headers=headers)).json()
+    assert child["children"] is None
+
+
+@pytest.mark.db
+async def test_dismiss_answers_and_a_retry_clears_it(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    job_id = await _enqueue(db_engine, SYNC)
+    assert (await client.post(f"/api/jobs/{job_id}/dismiss", headers=headers)).status_code == 409
+    await _fail(db_engine, job_id)
+    before = (await client.get(f"/api/jobs/{job_id}", headers=headers)).json()
+    assert before["counts_as_issue"] is True and before["dismissed_at"] is None
+
+    first = await client.post(f"/api/jobs/{job_id}/dismiss", headers=headers)
+    assert first.status_code == 200
+    assert first.json()["dismissed_at"] is not None and first.json()["counts_as_issue"] is False
+    second = await client.post(f"/api/jobs/{job_id}/dismiss", headers=headers)
+    assert second.status_code == 200 and second.json() == first.json()
+    events = (await client.get(f"/api/jobs/{job_id}/events", headers=headers)).json()["items"]
+    assert [event["type"] for event in events].count("dismissed") == 1
+    feed = (await client.get("/api/jobs/events", headers=headers)).json()["items"]
+    assert any(event["type"] == "dismissed" and event["job_id"] == job_id for event in feed)
+    assert (await client.post("/api/jobs/99999/dismiss", headers=headers)).status_code == 404
+
+    retried = (await client.post(f"/api/jobs/{job_id}/retry", headers=headers)).json()
+    assert retried["dismissed_at"] is None and retried["state"] == "queued"
+
+
+@pytest.mark.db
+async def test_the_summary_route(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    await _enqueue(db_engine)
+    body = (await client.get("/api/jobs/summary?tz=Europe/Paris", headers=headers)).json()
+    assert body["tz"] == "Europe/Paris"
+    assert body["chips"] == {"total": 1, "active": 1, "failed": 0}
+    assert body["last_24h"] == {"jobs": 1, "failed": 0}
+    assert body["typical_seconds"] == {}
+    assert len(body["days"]) == 14 and body["days"][-1]["jobs"] == 1
+    for zone in ("Nowhere/Land", "../etc", ""):
+        answer = await client.get(f"/api/jobs/summary?tz={zone}", headers=headers)
+        assert answer.json()["tz"] == "UTC"
+    assert (await client.get("/api/jobs/summary", headers=headers)).json()["tz"] == "UTC"
+
+
+@pytest.mark.db
+async def test_the_order_is_newest_first_unless_asked_for_oldest(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    async with create_session_factory(db_engine)() as session:
+        parent, children = await batch.enqueue_batch(session, [(NET, {"n": n}) for n in range(5)])
+    ids = [child.id for child in children]
+    base = f"/api/jobs?parent_id={parent.id}&page_size=2"
+
+    async def pages(query: str) -> list[int]:
+        found: list[int] = []
+        for number in (1, 2, 3):
+            body = (await client.get(f"{base}{query}&page={number}", headers=headers)).json()
+            found += [job["id"] for job in body["items"]]
+        return found
+
+    assert await pages("") == ids[::-1]
+    assert await pages("&order=newest") == ids[::-1]
+    # Oldest first, page after page, with no row repeated or skipped.
+    assert await pages("&order=oldest") == ids
+    assert (await client.get(f"{base}&order=sideways", headers=headers)).status_code == 422

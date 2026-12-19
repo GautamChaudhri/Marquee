@@ -440,7 +440,7 @@
           "jobs"
         ],
         "summary": "List Jobs",
-        "description": "Jobs, newest first.",
+        "description": "Jobs, newest first, or oldest first with ``order=oldest`` (a batch's movies in the\norder they run).",
         "operationId": "list_jobs_api_jobs_get",
         "security": [
           {
@@ -458,21 +458,26 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "queued",
-                    "running",
-                    "succeeded",
-                    "failed",
-                    "cancelled"
-                  ],
-                  "type": "string"
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "queued",
+                      "running",
+                      "succeeded",
+                      "failed",
+                      "cancelled"
+                    ],
+                    "type": "string"
+                  }
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Any of these states; give it again for more",
               "title": "State"
-            }
+            },
+            "description": "Any of these states; give it again for more"
           },
           {
             "name": "kind",
@@ -481,15 +486,21 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "maxLength": 100
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "maxItems": 20
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Any of these kinds; give it again for more",
               "title": "Kind"
-            }
+            },
+            "description": "Any of these kinds; give it again for more"
           },
           {
             "name": "parent_id",
@@ -508,6 +519,53 @@
               "title": "Parent Id"
             },
             "description": "Only the jobs of this batch"
+          },
+          {
+            "name": "top_level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Leave out every job that has a parent",
+              "default": false,
+              "title": "Top Level"
+            },
+            "description": "Leave out every job that has a parent"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Jobs about a movie whose title contains this",
+              "title": "Q"
+            },
+            "description": "Jobs about a movie whose title contains this"
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "type": "string",
+              "description": "newest: by job id, descending (the default); oldest: ascending",
+              "default": "newest",
+              "title": "Order"
+            },
+            "description": "newest: by job id, descending (the default); oldest: ascending"
           },
           {
             "name": "page",
@@ -621,6 +679,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobEventFeed"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/summary": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Job Summary",
+        "description": "The Activity page's counts: the filter chips, the last 24 hours, each kind's typical\nduration, and jobs per local day over the last fourteen days.",
+        "operationId": "job_summary_api_jobs_summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tz",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An IANA time zone; unknown means UTC",
+              "title": "Tz"
+            },
+            "description": "An IANA time zone; unknown means UTC"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSummary"
                 }
               }
             }
@@ -859,6 +978,63 @@
         }
       }
     },
+    "/api/jobs/{job_id}/dismiss": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Dismiss Job",
+        "description": "Set a failed job aside, so it no longer counts as an issue. Twice is the same as once;\na retry clears it.",
+        "operationId": "dismiss_job_api_jobs__job_id__dismiss_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobItem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job"
+          },
+          "409": {
+            "description": "The job's state does not allow it"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sync": {
       "post": {
         "tags": [
@@ -898,7 +1074,7 @@
           "jobs"
         ],
         "summary": "Get Worker",
-        "description": "Whether a worker is running, and how many jobs are queued, running, and failed.",
+        "description": "The worker's state (running, standby, offline), its GPU process, the running jobs,\nand the open issues; with how many jobs are queued, running, and failed.",
         "operationId": "get_worker_api_worker_get",
         "responses": {
           "200": {
@@ -7648,6 +7824,94 @@
         ],
         "title": "HealthRow"
       },
+      "JobChildren": {
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "title": "Queued"
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "total"
+        ],
+        "title": "JobChildren",
+        "description": "How many children a batch has in each state, and in all."
+      },
+      "JobChips": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "active",
+          "failed"
+        ],
+        "title": "JobChips",
+        "description": "Top-level jobs: all of them, queued or running, failed."
+      },
+      "JobDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "A local day in the summary's time zone"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "jobs",
+          "failed"
+        ],
+        "title": "JobDay"
+      },
       "JobEventFeed": {
         "properties": {
           "items": {
@@ -7698,7 +7962,8 @@
               "cancel_requested",
               "cancelled",
               "requeued",
-              "retried"
+              "retried",
+              "dismissed"
             ],
             "title": "Type"
           },
@@ -7909,6 +8174,36 @@
               }
             ],
             "description": "The movie the payload names (a run, deploy, or restore)"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At",
+            "description": "When the owner set this failed job aside; a retry clears it"
+          },
+          "children": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobChildren"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A batch's children by state; null for any other job"
+          },
+          "counts_as_issue": {
+            "type": "boolean",
+            "title": "Counts As Issue",
+            "description": "A failed job that still counts: not dismissed, and no later job of its kind (and movie) has succeeded",
+            "default": false
           }
         },
         "type": "object",
@@ -7934,6 +8229,25 @@
           "finished_at"
         ],
         "title": "JobItem"
+      },
+      "JobLastDay": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs",
+          "failed"
+        ],
+        "title": "JobLastDay",
+        "description": "Jobs created in the last 24 hours, batch parents left out."
       },
       "JobList": {
         "properties": {
@@ -8040,6 +8354,46 @@
         ],
         "title": "JobSubject",
         "description": "The movie a job is about."
+      },
+      "JobSummary": {
+        "properties": {
+          "tz": {
+            "type": "string",
+            "title": "Tz",
+            "description": "The time zone the days are counted in"
+          },
+          "chips": {
+            "$ref": "#/components/schemas/JobChips"
+          },
+          "last_24h": {
+            "$ref": "#/components/schemas/JobLastDay"
+          },
+          "typical_seconds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Typical Seconds",
+            "description": "For each kind with at least five succeeded jobs, the median duration of its newest twenty"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/JobDay"
+            },
+            "type": "array",
+            "title": "Days",
+            "description": "The last fourteen local days, oldest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tz",
+          "chips",
+          "last_24h",
+          "typical_seconds",
+          "days"
+        ],
+        "title": "JobSummary"
       },
       "LastSync": {
         "properties": {
@@ -11031,6 +11385,64 @@
           "failed": {
             "type": "integer",
             "title": "Failed"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "standby",
+              "offline"
+            ],
+            "title": "State",
+            "description": "offline: no worker holds the lock; running: a job that is not a batch runs; standby: neither"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "loaded",
+                  "asleep"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu",
+            "description": "Whether the worker's GPU process is up; null while offline"
+          },
+          "gpu_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Since"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerIssue"
+            },
+            "type": "array",
+            "title": "Issues",
+            "description": "The open issues, at most twenty"
+          },
+          "issues_total": {
+            "type": "integer",
+            "title": "Issues Total"
+          },
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/JobItem"
+            },
+            "type": "array",
+            "title": "Active",
+            "description": "The running jobs, batch parents left out"
           }
         },
         "type": "object",
@@ -11039,9 +11451,107 @@
           "since",
           "queued",
           "running_jobs",
-          "failed"
+          "failed",
+          "state",
+          "gpu",
+          "gpu_since",
+          "issues",
+          "issues_total",
+          "active"
         ],
         "title": "WorkerInfo"
+      },
+      "WorkerIssue": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "connection",
+              "failed_job",
+              "retry_waiting",
+              "health_check",
+              "backup"
+            ],
+            "title": "Kind"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "failed_job and retry_waiting"
+          },
+          "connection_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "radarr",
+                  "tmdb"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Kind",
+            "description": "connection"
+          },
+          "connection_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_set",
+                  "unreachable",
+                  "key_refused",
+                  "error",
+                  "key_unreadable"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Status",
+            "description": "connection"
+          },
+          "failed_checks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Checks",
+            "description": "health_check: failed rows of the newest finished check"
+          },
+          "backup_newest_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Newest At",
+            "description": "backup: when the newest dump was made; null: none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "WorkerIssue",
+        "description": "One open issue. The page words it; the fields it needs depend on ``kind``."
       }
     },
     "securitySchemes": {

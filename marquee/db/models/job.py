@@ -1,4 +1,5 @@
-"""The job queue's tables: jobs, their append-only events, and when each schedule is due."""
+"""The job queue's tables: jobs, their append-only events, when each schedule is due, and
+whether the worker's GPU child is up."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    SmallInteger,
     Text,
     func,
     text,
@@ -38,6 +40,7 @@ EVENT_TYPES = (
     "cancelled",
     "requeued",
     "retried",
+    "dismissed",
 )
 
 
@@ -95,6 +98,8 @@ class Job(TimestampMixin, Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A failed job the owner set aside: it no longer counts as an issue. A retry clears it.
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:
         return f"<Job id={self.id} kind={self.kind!r} state={self.state!r}>"
@@ -129,4 +134,23 @@ class JobSchedule(Base):
     last_job_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WorkerGpu(Base):
+    """One row: whether the worker's GPU child is up, and since when.
+
+    The worker writes it when it starts (not up) and whenever the child starts or stops,
+    never on a timer. It means something only while a worker holds the queue's lock.
+    """
+
+    __tablename__ = "worker_gpu"
+    __table_args__ = (CheckConstraint("id = 1", name="one_row"),)
+
+    id: Mapped[int] = mapped_column(
+        SmallInteger, primary_key=True, autoincrement=False, server_default=text("1")
+    )
+    loaded: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

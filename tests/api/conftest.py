@@ -16,6 +16,14 @@ API_KEY = "test-api-key-value"
 UNREACHABLE_DATABASE = "postgresql+psycopg://marquee:unused@127.0.0.1:1/marquee"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_backup_check() -> None:
+    """The worker route keeps the backup check for a minute; each test starts without it."""
+    from marquee.api import issues
+
+    issues.backup_cache.drop()
+
+
 @pytest.fixture
 def api_key(monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setattr(settings, "API_KEY", SecretStr(API_KEY))
