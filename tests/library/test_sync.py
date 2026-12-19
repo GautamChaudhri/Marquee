@@ -638,6 +638,33 @@ async def test_a_folder_that_cannot_be_read_keeps_its_row(
     assert len(await _artwork(factory)) == 1
 
 
+@pytest.mark.db
+async def test_a_folder_gone_after_the_listing_keeps_its_row(
+    run: Run,
+    factory: async_sessionmaker,
+    library: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The root folder's listing still shows the folder, but by the time its poster is looked
+    for it has gone (moved, or a share answering "not found"): its row stays."""
+    await run(FakeRadarr([_radarr_movie()]))
+    folder = library / "4K" / "Dune (2021)"
+    real_stat = sync.stat_poster
+
+    def moved_away_first(path: Path) -> PosterStat | None:
+        if folder.exists():
+            folder.rename(tmp_path / "moved")
+        return real_stat(path)
+
+    monkeypatch.setattr(sync, "stat_poster", moved_away_first)
+    report = await run(FakeRadarr([_radarr_movie()]))
+
+    assert report.posters_removed == 0
+    assert report.movies_without_folder == ["Dune (2021)"]
+    assert len(await _artwork(factory)) == 1
+
+
 def test_a_root_folder_that_cannot_be_listed_is_a_path_error(tmp_path: Path) -> None:
     with pytest.raises(SyncPathError, match="cannot be listed.*is the share mounted"):
         sync.list_root_folders([tmp_path / "absent"])

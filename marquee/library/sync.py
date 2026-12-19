@@ -435,6 +435,11 @@ async def _folder_present(folder: Path, listing: dict[Path, frozenset[Path]]) ->
     known = listing.get(folder.parent)
     if known is not None:
         return folder in known
+    return await _is_folder(folder)
+
+
+async def _is_folder(folder: Path) -> bool:
+    """Whether ``folder`` stats as a folder now. Raises ``OSError`` when the share cannot tell."""
     try:
         st = await asyncio.to_thread(os.stat, folder)
     except (FileNotFoundError, NotADirectoryError):
@@ -546,6 +551,12 @@ async def _sync_posters(
             path = local / name  # type: ignore[operator]
             poster = await asyncio.to_thread(stat_poster, path)
             action = poster_action(row, poster, name)
+            # The listing was taken at the start: a folder that went away since (moved, or a
+            # share that answers "not found") must not read as a deleted poster.
+            if action is PosterAction.DELETE and not await _is_folder(local):  # type: ignore[arg-type]
+                if movie.has_file:
+                    report.movies_without_folder.append(_label(movie))
+                continue
             if action is PosterAction.DELETE and row is not None and row.file_name != name:
                 old = await asyncio.to_thread(stat_poster, local / row.file_name)  # type: ignore[operator]
                 if old is not None:
