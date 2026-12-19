@@ -213,3 +213,77 @@ async def test_the_system_summary_follows_saved_values(client: AsyncClient) -> N
     assert body["settings"]["deploy_policy"] == "missing"
     assert body["backups"]["keep"] == 3
     assert body["retention"]["days"] == 45
+
+
+async def test_the_poster_file_name_is_saved_like_the_others(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> None:
+    assert (await client.get("/api/settings")).json()["values"]["poster_file_name"] == "poster"
+    response = await client.put("/api/settings", json={"poster_file_name": "{filename}-poster"})
+    assert response.status_code == 200
+    assert response.json()["values"]["poster_file_name"] == "{filename}-poster"
+    assert await _stored(db_engine) == {"poster_file_name": "{filename}-poster"}
+
+
+@pytest.mark.parametrize(
+    ("pattern", "says"),
+    [
+        ("poster.jpg", "Leave out the extension; .jpg is added."),
+        ("a:b", "Not allowed in a file name: :"),
+        ("{filename}{filename}", "{filename} may appear once."),
+        ("", "Enter a name."),
+        ("x" * 101, "at most 100 characters"),
+    ],
+)
+async def test_a_refused_poster_file_name_says_why(
+    client: AsyncClient, db_engine: AsyncEngine, pattern: str, says: str
+) -> None:
+    response = await client.put("/api/settings", json={"poster_file_name": pattern})
+    assert response.status_code == 422
+    assert says in response.text
+    assert await _stored(db_engine) == {}
+
+
+async def test_the_poster_name_route_gives_an_example_and_the_recorded_count(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> None:
+    from marquee.db.models import Artwork, Movie
+
+    empty = (await client.get("/api/settings/poster-name")).json()
+    assert empty == {"example_movie_file": None, "posters_recorded": 0}
+    now = datetime.now(UTC)
+    async with create_session_factory(db_engine)() as session:
+        for n, (title, file) in enumerate(
+            [("Heat", "Sub/Heat (1995) [Bluray-1080p].mkv"), ("Alien", None)], start=1
+        ):
+            movie = Movie(
+                radarr_id=n,
+                title=title,
+                sort_title=title.lower(),
+                radarr_path=f"/radarr/{title}",
+                has_file=file is not None,
+                file_relative_path=file,
+                last_seen_at=now,
+            )
+            session.add(movie)
+            await session.flush()
+            session.add(
+                Artwork(
+                    movie_id=movie.id,
+                    artwork_kind="poster",
+                    file_name="poster.jpg",
+                    sha256="0" * 64,
+                    size_bytes=1,
+                    file_modified_at=now,
+                    origin="library",
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+        await session.commit()
+
+    response = await client.get("/api/settings/poster-name")
+    assert response.json() == {
+        "example_movie_file": "Heat (1995) [Bluray-1080p].mkv",
+        "posters_recorded": 2,
+    }

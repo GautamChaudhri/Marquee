@@ -11,7 +11,7 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.api import system
@@ -23,13 +23,14 @@ from marquee.api.schemas.settings import (
     AppSettingsValues,
     BackupDump,
     BackupList,
+    PosterNameInfo,
     RetentionPreview,
     RetentionRuleTotal,
     ScheduleState,
     ThumbnailsCleared,
 )
 from marquee.api.sessions import Session
-from marquee.db.models import Job, JobSchedule
+from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
 from marquee.jobs import schedules
 from marquee.jobs.registry import default_registry
 from marquee.library import app_settings
@@ -74,15 +75,17 @@ async def _info(session: AsyncSession, values: dict[str, Any]) -> AppSettingsInf
 
 @router.get("/settings")
 async def get_settings(session: Session) -> AppSettingsInfo:
-    """The seven editable values in effect, and each schedule's interval, next due time,
-    and newest job."""
+    """The editable values in effect, and each schedule's interval, next due time, and
+    newest job."""
     return await _info(session, await app_settings.read_all(session))
 
 
 @router.put("/settings", responses={422: {"description": "A value is out of bounds"}})
 async def put_settings(session: Session, body: AppSettingsUpdate) -> AppSettingsInfo:
-    """Save any subset of the seven, all or nothing; answers what ``GET`` answers. A
-    schedule turned on from off is next due one interval from now."""
+    """Save any subset of the values, all or nothing; answers what ``GET`` answers. A
+    schedule turned on from off is next due one interval from now. A changed poster file
+    name renames nothing: from then on the sync looks for, and a deploy writes, the new
+    name."""
     try:
         values = await app_settings.save(session, body.model_dump(exclude_unset=True))
     except app_settings.SettingError as exc:
@@ -90,6 +93,31 @@ async def put_settings(session: Session, body: AppSettingsUpdate) -> AppSettings
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     return await _info(session, values)
+
+
+@router.get("/settings/poster-name")
+async def poster_name_info(session: Session) -> PosterNameInfo:
+    """One movie's file name for the poster file name's example, and how many posters are
+    recorded (what a change of the name leaves under the old one)."""
+    example = await session.scalar(
+        select(Movie.file_relative_path)
+        .where(
+            Movie.is_present.is_(True),
+            Movie.has_file.is_(True),
+            Movie.file_relative_path.is_not(None),
+        )
+        .order_by(Movie.sort_title, Movie.id)
+        .limit(1)
+    )
+    recorded = await session.scalar(
+        select(func.count())
+        .select_from(Artwork)
+        .join(Movie, Movie.id == Artwork.movie_id)
+        .where(Artwork.artwork_kind == ARTWORK_POSTER, Movie.is_present.is_(True))
+    )
+    await session.commit()
+    name = example.replace("\\", "/").rsplit("/", 1)[-1] if example else None
+    return PosterNameInfo(example_movie_file=name, posters_recorded=recorded or 0)
 
 
 @router.post(

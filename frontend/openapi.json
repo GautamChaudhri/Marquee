@@ -3424,7 +3424,7 @@
           "settings"
         ],
         "summary": "Get Settings",
-        "description": "The seven editable values in effect, and each schedule's interval, next due time,\nand newest job.",
+        "description": "The editable values in effect, and each schedule's interval, next due time, and\nnewest job.",
         "operationId": "get_settings_api_settings_get",
         "responses": {
           "200": {
@@ -3452,7 +3452,7 @@
           "settings"
         ],
         "summary": "Put Settings",
-        "description": "Save any subset of the seven, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now.",
+        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname.",
         "operationId": "put_settings_api_settings_put",
         "requestBody": {
           "content": {
@@ -3477,6 +3477,36 @@
           },
           "422": {
             "description": "A value is out of bounds"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/settings/poster-name": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Poster Name Info",
+        "description": "One movie's file name for the poster file name's example, and how many posters are\nrecorded (what a change of the name leaves under the old one).",
+        "operationId": "poster_name_info_api_settings_poster_name_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosterNameInfo"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -4170,6 +4200,19 @@
             ],
             "title": "Run New Movies"
           },
+          "poster_file_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster File Name",
+            "description": "Checked like the page checks it; a refused pattern answers 422 with why"
+          },
           "sync_interval_minutes": {
             "anyOf": [
               {
@@ -4239,7 +4282,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AppSettingsUpdate",
-        "description": "Any subset of the seven. All or nothing: one bad value refuses the whole save."
+        "description": "Any subset of the values. All or nothing: one bad value refuses the whole save."
       },
       "AppSettingsValues": {
         "properties": {
@@ -4255,6 +4298,11 @@
           "run_new_movies": {
             "type": "boolean",
             "title": "Run New Movies"
+          },
+          "poster_file_name": {
+            "type": "string",
+            "title": "Poster File Name",
+            "description": "The poster's file name without its extension: text with at most one {filename} token (the movie file's name without its extension); .jpg is added"
           },
           "sync_interval_minutes": {
             "type": "integer",
@@ -4286,6 +4334,7 @@
         "required": [
           "deploy_policy",
           "run_new_movies",
+          "poster_file_name",
           "sync_interval_minutes",
           "db_backup_interval_hours",
           "db_backup_keep",
@@ -4293,7 +4342,7 @@
           "retention_days"
         ],
         "title": "AppSettingsValues",
-        "description": "The seven effective values: saved on the page, else the environment's or the code's\ndefault."
+        "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."
       },
       "BackupDump": {
         "properties": {
@@ -9744,6 +9793,34 @@
           "version"
         ],
         "title": "Poster"
+      },
+      "PosterNameInfo": {
+        "properties": {
+          "example_movie_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Movie File",
+            "description": "One movie's file name as Radarr reports it, for the example; null when no present movie has a file"
+          },
+          "posters_recorded": {
+            "type": "integer",
+            "title": "Posters Recorded",
+            "description": "Posters the library sync has recorded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "example_movie_file",
+          "posters_recorded"
+        ],
+        "title": "PosterNameInfo",
+        "description": "What the poster file name row shows beside the setting."
       },
       "ProfileItem": {
         "properties": {
