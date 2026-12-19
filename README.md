@@ -8,20 +8,15 @@ winner into the media folder, and learns from how you re-rank or override its ch
 
 Marquee works on movies managed by Radarr, and it needs an NVIDIA GPU.
 
-> **Status: mid-rebuild.** The selection engine builds its models, seeds a taste profile
-> from the posters already in your library, and ranks a movie's TMDB posters as a job: one
-> movie or a batch, with every run and its candidates recorded in the database. A pick can be
-> written into the movie's folder, with the poster it replaces backed up, and any write can
-> be undone byte for byte. You can review each run (approve the pick, choose another, re-rank
-> with a hate pile, reject them all, or take any of that back), and the taste profile is
-> rebuilt from your feedback. Nothing is written to your library unless you ask for it or turn
-> on `DEPLOY_POLICY`, and your own choice always beats the policy's. A web interface shows
-> the library, each movie's latest run and poster history, and the job queue; its review page
-> answers a run (keep the top pick, use another, rank the designs with a hate pile, or refuse them
-> all, then undo it), its taste page shows the profile, the agreement, and the exemplars, and
-> its system page shows how the installation is set. A learned correction to the score turns
-> on once there is enough feedback. All of it runs as a Docker Compose stack that dumps its
-> database on a schedule and deletes old runs by written rules.
+> **Scope:** Movie posters only. Marquee builds its models, seeds a taste profile from the
+> posters already in your library, and ranks each movie's TMDB posters as a job (single movie
+> or batch), recording every run and candidate in PostgreSQL. Chosen posters are written into
+> the movie folder with byte-for-byte backup and restore. The web interface covers Library,
+> Review, Taste (including the Taste Map and blind evaluations), Activity, and Settings
+> (Connections, Automation, Engine, Notifications, Backups and storage, and System). A learned
+> correction activates automatically once enough feedback is collected. All services run in a
+> Docker Compose stack with scheduled database dumps and rule-based retention. See
+> [docs/architecture.md#deferred](docs/architecture.md#deferred) for deferred work.
 
 ## Why
 
@@ -384,7 +379,8 @@ Once a day (`RETENTION_INTERVAL_HOURS`, default 24; 0 turns it off; both it and
 counts without deleting) the worker deletes what has gone stale, by these rules. The first pass comes one whole interval after the worker
 first runs with it, never at once, so you can look first: `marquee retention --dry-run`
 lists, rule by rule, everything that would go, with counts and sizes; `marquee retention`
-does it now. The System page shows what the last pass freed.
+does it now. Settings (Backups and storage) previews the next pass, and Settings (System)
+flags a failed pass.
 
 - **Notifications** sent, failed, or dropped more than 30 days ago.
 - **Finished jobs** (succeeded, failed, or cancelled) more than `RETENTION_DAYS` (default 90)
@@ -487,7 +483,7 @@ must match a SHA-256 in `marquee/model_fetch.py` (the CLIP files at a fixed revi
 DINOv2 code at a fixed commit and its weights, the YOLO weights, the OCR folders, the aesthetic
 head, the face detector), so a fresh machine builds the models every measurement was made
 with. Each build is checked before it is put in place, and `data/models/manifest.json`
-records every model's size, SHA-256, and origin. Their licences are in
+records every model's size, SHA-256, and origin. Their licenses are in
 [docs/third-party.md](docs/third-party.md).
 `--force ITEM` rebuilds one item.
 
@@ -513,7 +509,7 @@ of each ranked poster for looking at one closely in the web app. The copies the 
 into stage folders while it runs (`ranked/`, `gated/`, and so on) are deleted once the run is
 recorded; answering a run deletes the movie's older runs, and retention removes `large/` 30
 days after the newest answer. `marquee runs list` and
-`marquee runs show <id>` show them, and `marquee runs batch --scope never-run|no-poster|all`
+`marquee runs show <id>` show them, and `marquee runs batch --scope never-run|no-poster|needs-poster|all`
 queues runs of many movies at once (`--limit N` caps it). A movie can be run when Radarr has
 its file and the sync has fetched its TMDB details.
 
@@ -632,18 +628,19 @@ jobs it was running. Only one worker runs at a time. `marquee jobs list`, `show`
 
 `marquee api` serves a small HTTP API: `/health/live` and `/health/ready` for probes, and,
 under `/api`, the movie list (`/api/movies`, with search, filters, sorting, and paging), one
-movie, and its poster; runs (`POST /api/movies/{id}/run`, `POST /api/runs/batch`,
-`/api/runs`, one run with its candidates and what each ranked score is made of, and each
-candidate's image and large copy), deploys
-(`POST /api/runs/{id}/deploy`), the deployments and restoring one
-(`POST /api/deployments/{id}/restore`); review (`/api/review`, `POST` and `GET`
+movie, and its poster; runs (`POST /api/movies/{id}/run`, `GET /api/runs/batch/preview`,
+`POST /api/runs/batch`, `/api/runs`, one run with its candidates and what each ranked score is
+made of, each candidate's image, large copy, and evidence), deploys
+(`POST /api/runs/{id}/deploy`), the deployments, each deployment's backed-up poster image, and
+restoring one (`POST /api/deployments/{id}/restore`); review (`/api/review`, `POST` and `GET`
 `/api/runs/{id}/feedback`, `/api/feedback`, `POST /api/feedback/{id}/revoke`) and taste
-(`/api/taste`, `POST /api/taste/rebuild`, `/api/taste/exemplars` and each one's image,
-`POST /api/taste/evaluations`, the evaluations, one, and its results); a
-summary of the installation (`/api/system`); the jobs
-(`/api/jobs`, one job, its events, and a
-feed of every job's events after a cursor), cancel and retry, `POST /api/sync` to queue a
-sync, and `/api/worker`. Every `/api` request must carry the key in `API_KEY`, as
+(`/api/taste`, `POST /api/taste/rebuild`, `/api/taste/exemplars`, each exemplar's image and
+removal, `POST /api/taste/evaluations`, the evaluations, one, and its results, and `/api/taste/map`);
+settings (`/api/connections`, `/api/settings`, `/api/settings/engine`, `/api/notifications`,
+`/api/backups`, `/api/retention/preview`, `/api/storage/thumbnails/clear`, `/api/health/check`,
+and `/api/system`); the jobs (`/api/jobs`, one job, its events, and a feed of every job's events
+after a cursor), cancel and retry, `POST /api/sync` to queue a sync, and `/api/worker`. Every
+`/api` request must carry the key in `API_KEY`, as
 `Authorization: Bearer <key>` or `X-Api-Key: <key>`; with no key configured the API answers
 503. The interactive documentation (`/docs`) is served only when `MARQUEE_ENVIRONMENT` is
 `development`.
@@ -688,17 +685,18 @@ default; without `HOST` it listens on every address; `ORIGIN` is the address the
 uses, which the server needs for its same-origin check when no proxy sets it). The `.env`
 file is gitignored; `frontend/.env.example` names both settings with placeholders.
 
-The pages: **Library** (the grid, and each movie's poster, latest run, and poster history,
-where any write can be put back), **Review** (the runs waiting for your answer; the number
-waiting is in the navigation), **Taste** (the profile, the agreement, the residual, the blind
-evaluation with a button that runs one and a page of every poster's result, recent feedback,
-and the exemplars), **Activity** (the job queue), and **System** (what the installation is and how it
-is set, read-only). On a run's review page each card is one design, its variants folded
-under it; keep the top pick, use another design, put them in your order with a hate pile (with
-the buttons on each card, or by dragging), or refuse them all. "Write the chosen poster to
-the movie's folder" is on by default; the page asks first before anything replaces your own
-poster, and Undo takes an answer back without touching the folder (put the poster back from
-the movie's poster history).
+The pages: **Library** (the grid with search, filters, sort direction, multi-select batch runs,
+`Run missing`, and each movie's poster, latest run, and poster history with backup previews and
+restore), **Review** (the runs waiting for your answer; the count waiting is in the navigation),
+**Taste** (the profile, agreement, learned correction, blind evaluations with a page of every
+poster's result, taste map, recent answers, and training posters), **Activity** (the job queue
+with batch drill-down), and **Settings** (Connections, Automation, Engine, Notifications,
+Backups and storage, and System). On a run's review page each card is one design, its variants
+folded under it; keep the top pick, use another design, customize the ranking with a hate pile
+(with buttons, keyboard shortcuts, or dragging), or reject all, and inspect rejected candidates
+and their OCR/gate evidence. Choosing or saving a poster writes it to the movie's folder (backing
+up the current poster first), asking before replacing your own poster; Undo takes an answer back
+without touching the folder (restore the previous poster from the movie's Poster history).
 
 ## Development
 
@@ -754,7 +752,7 @@ rule, and how to add a module.
 
 Marquee is free software under the [GNU General Public License, version 3 only](LICENSE).
 
-The models `marquee models fetch` downloads come under their own licences, listed with
+The models `marquee models fetch` downloads come under their own licenses, listed with
 everything else Marquee uses in [docs/third-party.md](docs/third-party.md). **The YOLO11
 weights are AGPL-3.0, and the face detector (SCRFD, from InsightFace's `buffalo_sc` pack) is
 published for non-commercial research use only, so a Marquee installation with the default
@@ -766,4 +764,4 @@ exception) beneath them.
 
 Movie details and posters come from [TMDB](https://www.themoviedb.org/). This product uses
 TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. The
-web app's System page shows TMDB's logo with this notice, as TMDB's terms ask.
+web app's Settings page (System tab) shows TMDB's logo with this notice, as TMDB's terms ask.

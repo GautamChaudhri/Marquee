@@ -107,7 +107,7 @@ tools from the PostgreSQL project's apt repository (the PostgreSQL License).
 
 - **TMDB.** Marquee asks TMDB for each movie's details and its posters, with the user's own
   API read access token, under TMDB's API terms of use, which permit non-commercial use and
-  ask for attribution. The System page carries TMDB's logo and the notice their terms ask
+  ask for attribution. Settings (System tab) carries TMDB's logo and the notice their terms ask
   for: "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or
   otherwise approved by TMDB." Commercial use needs a commercial agreement with TMDB.
 - **Radarr.** Marquee reads the movie list from the user's own Radarr (GPL-3.0) through its
