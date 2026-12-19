@@ -332,7 +332,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 28px;
-		max-width: 1240px;
 	}
 	.status {
 		display: flex;
@@ -469,7 +468,6 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 16px;
-		max-width: 720px;
 	}
 	@media (max-width: 900px) {
 		.pair {

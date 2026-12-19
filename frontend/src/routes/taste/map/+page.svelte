@@ -430,7 +430,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 20px;
-		max-width: 1440px;
 	}
 	.head {
 		display: flex;

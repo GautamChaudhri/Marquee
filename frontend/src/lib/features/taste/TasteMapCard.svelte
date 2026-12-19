@@ -118,10 +118,13 @@
 		color: var(--gold-copy);
 		font-size: 13px;
 	}
+	/* The drawing keeps its shape as the card widens; past a height it stops growing, so on a
+	   wide window it does not make the row taller than the evaluation card beside it. */
 	.drawing {
 		flex: 1;
 		width: 100%;
 		min-height: 96px;
+		max-height: 280px;
 		border-radius: var(--radius-sm);
 		background: var(--panel2);
 	}
