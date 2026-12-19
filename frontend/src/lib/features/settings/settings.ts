@@ -163,6 +163,7 @@ export function needsAttention(items: Pick<Connection, 'id' | 'status'>[]): bool
 export const AUTOMATION_KEYS = [
 	'deploy_policy',
 	'run_new_movies',
+	'poster_file_name',
 	'sync_interval_minutes',
 	'db_backup_interval_hours',
 	'retention_interval_hours'
@@ -250,6 +251,102 @@ export function validNumber(key: keyof typeof NUMBER_BOUNDS, value: unknown): bo
  *  posters the owner chose. */
 export function needsAllConfirm(stored: AppSettings, update: AppSettingsUpdate): boolean {
 	return update.deploy_policy === 'all' && stored.deploy_policy !== 'all';
+}
+
+// ── The poster file name ──────────────────────────────────────────────────
+
+/** The one token a pattern may hold: the movie file's name without its extension. */
+export const POSTER_TOKEN = '{filename}';
+export const POSTER_EXTENSION = '.jpg';
+export const POSTER_PATTERN_MAX = 100;
+
+export type PosterNameMode = 'filename' | 'poster' | 'custom';
+export const POSTER_NAME_CHOICES: readonly { mode: PosterNameMode; label: string }[] = [
+	{ mode: 'filename', label: 'Movie file name' },
+	{ mode: 'poster', label: 'poster' },
+	{ mode: 'custom', label: 'Custom' }
+];
+export const POSTER_PRESETS: Record<Exclude<PosterNameMode, 'custom'>, string> = {
+	filename: POSTER_TOKEN,
+	poster: 'poster'
+};
+
+/** Which choice a stored pattern shows as. */
+export function posterNameMode(pattern: string): PosterNameMode {
+	if (pattern === POSTER_TOKEN) return 'filename';
+	if (pattern === 'poster') return 'poster';
+	return 'custom';
+}
+
+const FORBIDDEN = '/\\:*?"<>|';
+
+/** Why a pattern is refused, or `null`: the server's rules (`library/poster_name.py`), word
+ *  for word, so the page says why before Save. */
+export function posterPatternProblem(pattern: string): string | null {
+	if (pattern === '') return 'Enter a name.';
+	if (pattern.length > POSTER_PATTERN_MAX) return `At most ${POSTER_PATTERN_MAX} characters.`;
+	const found = [...new Set([...pattern].filter((c) => FORBIDDEN.includes(c)))].sort();
+	if (found.length > 0) return `Not allowed in a file name: ${found.join(' ')}`;
+	if ([...pattern].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+		return 'Control characters are not allowed.';
+	if (pattern.split(POSTER_TOKEN).length > 2) return `${POSTER_TOKEN} may appear once.`;
+	if (/[{}]/.test(pattern.replace(POSTER_TOKEN, '')))
+		return `Braces are allowed only as ${POSTER_TOKEN}.`;
+	if (/^[. ]/.test(pattern)) return 'Must not start with a dot or a space.';
+	if (/[. ]$/.test(pattern)) return 'Must not end with a dot or a space.';
+	if (/\.(jpe?g|png|webp)$/i.test(pattern))
+		return `Leave out the extension; ${POSTER_EXTENSION} is added.`;
+	return null;
+}
+
+/** The movie file's name without its extension, from Radarr's relative path. */
+export function movieFileStem(movieFile: string): string {
+	const name = movieFile.split(/[\\/]/).pop() ?? movieFile;
+	const dot = name.lastIndexOf('.');
+	return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/** The poster's name for one real movie, or `null` when the pattern is refused. Without an
+ *  example movie the token is shown as it is. */
+export function posterExample(pattern: string, movieFile: string | null): string | null {
+	if (posterPatternProblem(pattern) !== null) return null;
+	const stem = movieFile ? movieFileStem(movieFile) : POSTER_TOKEN;
+	return `${pattern.replace(POSTER_TOKEN, stem)}${POSTER_EXTENSION}`;
+}
+
+/** `value` with the token put in at `at` (the cursor), unless it is there already. */
+export function insertToken(value: string, at: number): { value: string; cursor: number } {
+	if (value.includes(POSTER_TOKEN)) return { value, cursor: at };
+	const position = Math.max(0, Math.min(at, value.length));
+	return {
+		value: value.slice(0, position) + POSTER_TOKEN + value.slice(position),
+		cursor: position + POSTER_TOKEN.length
+	};
+}
+
+/** A Save that changes the poster's name while posters are recorded asks first: the files
+ *  already in the library keep their names. */
+export function needsNameConfirm(
+	stored: AppSettings,
+	update: AppSettingsUpdate,
+	recorded: number | null
+): boolean {
+	return (
+		update.poster_file_name !== undefined &&
+		update.poster_file_name !== stored.poster_file_name &&
+		(recorded === null || recorded > 0)
+	);
+}
+
+/** The confirmation's message for a changed poster name; `recorded` is `null` when the count
+ *  could not be read. */
+export function nameChangeMessage(recorded: number | null, example: string | null): string {
+	const lines = [
+		...(recorded === null ? [] : [`Posters recorded: ${recorded}.`]),
+		'Files in the library are not renamed; the sync looks for, and a deploy writes, the new name from now on.'
+	];
+	if (example) lines.push(`New example: ${example}`);
+	return lines.join(' ');
 }
 
 export const DUMP_KINDS: Record<BackupDump['kind'], string> = {
