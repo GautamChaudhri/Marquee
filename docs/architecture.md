@@ -221,6 +221,7 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 | `taste_profiles` | Every profile built or registered: its SHA-256 (unique), the exemplar revision it was built from, `seed` or `rebuild`, its positive and negative counts, the movie ids of its positives (sorted; what makes a run blind), its copy's name in `data/ml/profiles/`, the job that built it, and whether it is the active one (a partial unique index allows one) |
 | `connections` | Stored Radarr and TMDB connections (migration `0009`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
 | `app_settings` | Page-editable settings key/JSON value store (migration `0010`): automation, backup/retention, `engine_*`, and notification event switches (see [Settings the page edits](#settings-the-page-edits)) |
+| `text_profiles` | Text profiles (migration `0016`): an id, a `key` (`title_only`, `textless`, or `custom-<id>`), a name unique without regard to case, `builtin`, `rules` (each element the profile allows and its rule; one not named is not allowed), and `is_active`, true on exactly one row. The two built-ins are inserted by the migration, Title only active (see [Engine settings the page edits](#engine-settings-the-page-edits)) |
 | `notification_targets`, `notifications`, `notification_watch` | Webhook destination, delivery outbox, and watcher state for connection/worker alerts (migrations `0012`, `0014`; see [Notifications](#notifications)) |
 | `health_checks` | Saved browser health-check snapshots (newest 10 kept, migration `0013`; see [The health check](#the-health-check)) |
 
@@ -317,9 +318,9 @@ connections nothing is imported: the table holds only what the page saved.
 
 ## Engine settings the page edits
 
-The Settings page's Engine tab edits a chosen set of engine values: the text a poster may
-carry (`title_only`, or `custom`: the title and, if chosen, studio marks), the learned correction (`auto` is `SCORER=auto`,
-`off` is `SCORER=weighted`), the eleven non-zero ranking weights, the minimum width
+The Settings page's Engine tab edits a chosen set of engine values: the learned correction
+(`auto` is `SCORER=auto`, `off` is `SCORER=weighted`), the eleven non-zero ranking weights,
+the minimum width
 (`GATE_MIN_WIDTH`), the two aesthetic minimums (`GATE_MIN_AESTHETIC`,
 `GATE_MIN_AESTHETIC_RESCUED`, the second not above the first), design grouping
 (`STACK_SIM_THRESHOLD`), and the text reader's three rules (`OCR_SMALL_COPY_RETRY`,
@@ -327,14 +328,33 @@ carry (`title_only`, or `custom`: the title and, if chosen, studio marks), the l
 under `engine_*` keys, behind their own resolver, `marquee/library/engine_settings.py`, whose
 `SPECS` hold the bounds. A saved value wins; with none saved, the environment's value or the
 code's default applies, so with nothing saved a run is exactly as before. No default and no
-rule of the engine changed. `textless` is not offered: on a scratch proof it let through
-posters whose stylised title the reader does not read as text (31 of 36 accepted posters
-looked at were textless, against a bar of 90%). Of `custom`'s categories only studio is
-offered: each was proven alone on the same posters as title only (those Custom accepts and
-title only rejects, judged by eye against the same bar), and the reader labels release
-dates, festival laurels, format marks, and names as tagline, director, or billing (9, 21,
-and 12 of 25 fit; studio 24 of 25), and never once found a rating alone in 155 movies. The
-engine's profile still knows all five.
+rule of the engine changed.
+
+**The text profile.** The text a poster may carry is not one of these values: it is the
+run's text profile, kept in its own table (`text_profiles`, migration `0016`) and edited in
+the text profile popup, which the Engine tab's "Text profile" row and the Review page open
+(see "The text gate" for the rules). A profile is a name and one rule per element (`title`,
+`tagline`, `billing`, `director`, `studio`, `rating`, `format`, `other`): `required`,
+`optional`, or `not_allowed`; `other` is never required, and an element a profile does not
+name is not allowed. Two are built in and never change: Title only (`title_only`, the title
+required; active on a new installation) and Textless (`textless`). The rest are the owner's,
+keyed `custom-<id>`, and a name is unique without regard to case. Exactly one profile is
+active (a partial unique index), and a change applies to runs started after it; it is not
+part of the tab's Save. `marquee/library/text_profiles.py` is the store and holds the
+resolver, `resolve(session, movie_id)`, the one place that decides which profile a run
+uses: today the active profile, with no additional allowed text, for every movie; it takes
+the movie's id so a per-movie override can be read there later. Writes take the settings'
+advisory lock. The popup shows each element's measured reliability (`RELIABILITY` there):
+each rule that lets one element in was proven alone on the same posters as Title only
+(those it accepts and Title only rejects, judged by eye against a bar of 90%); the reader
+labels release dates, festival laurels, format marks, and names as tagline, director, or
+billing (9, 21, and 12 of 25 fit; studio 24 of 25), and never once found a rating alone in
+155 movies; format marks and other text were never measured. Textless's own proof let
+through posters whose stylised title the reader does not read as text (31 of 36 accepted
+posters looked at were textless). Every element is offered, with its figure or "Not
+measured". Migration `0016` turned a `custom` text mode the tab had saved
+(`engine_text_mode`, `engine_text_allowed`) into an active custom profile ("Title and
+studio") and deleted both rows.
 
 **How a saved value reaches a run.** The worker and the API never change their own engine
 settings; where they need one (the scorer an evaluation expects, the weights a residual is
@@ -346,9 +366,15 @@ import): on the engine's `pipeline_settings` object in place, which the engine's
 a reference to, and in the process's environment. The text reader's worker processes are
 spawned by the child for each run and build their own settings from that environment, so the
 reader's rules reach the process that makes the text decision. Because every job states the
-full set, a value one job set never reaches the next. The text mode becomes the run's text
-profile (`custom` has the id `custom` and names its categories), set on the gate's context;
-`data/text_profiles.json` is not written. `marquee taste seed` applies the saved values in
+full set, a value one job set never reaches the next. Beside the values the payload carries
+the text policy the resolver gave (`engine.text`:
+`{"profile": {"key", "name", "builtin", "rules"}, "extra_allowed": []}`; a product-loop run
+asks for its movie, an evaluation and a rebuild for none), and the child sets it on the
+gate's context. A queued job or an evaluation's record may hold the older shape,
+`{"mode": null | "title_only" | "textless" | "custom", "allowed": [...]}`: it is read as the
+same policy (no mode or `title_only` is Title only, `custom` the title required and each
+category optional, with the id `custom`). `extra_allowed` is carried through and not yet read
+by the gate. `marquee taste seed` applies the saved values in
 its own process the same way. The run archive reports what a run used; its gates now include
 the aesthetic rescue values.
 
@@ -360,7 +386,9 @@ the aesthetic rescue values.
   `0011`; null for the five before it, which ran with the code's defaults), and all its
   masked runs use them, so a save while it runs cannot mix two configurations. The values are
   "measured" when the newest succeeded evaluation's recorded values equal the ones in effect,
-  compared by value, so a save that is reverted counts as measured again.
+  compared by value, so a save that is reverted counts as measured again. The text policy
+  counts too, by what it does: a built-in by its key, a custom profile by its rules, and the
+  additional allowed text, in either shape, never by a name or an id.
 - **Nothing starts by itself.** A save queues no run, rebuild, or evaluation; the tab offers
   a blind evaluation when the saved values are not measured.
 
@@ -744,8 +772,10 @@ later blind evaluation is in sample by about four picks. Any weight can still be
 
 ### The text gate
 
-`pipeline/ocr_filter.py` keeps a candidate only when it shows the movie's title and nothing
-else (the `title_only` text profile). It reads the candidate at the working size, 500 px wide,
+`pipeline/ocr_filter.py` decides which text a candidate may carry by the run's text profile
+(see "Engine settings the page edits"). Under the built-in Title only (`title_only`) it keeps a
+candidate only when it shows the movie's title and nothing else; the rules below are for it,
+and Textless keeps a candidate with no title and no significant leftover text. It reads the candidate at the working size, 500 px wide,
 with PaddleOCR: the whole poster, the top and bottom strips at twice their size, a
 contrast-boosted copy when nothing was read, and a low-threshold title recovery when nothing
 read matches the title. A box whose text matches the title (whole, a word of it, a fuzzy or
@@ -828,6 +858,41 @@ whether each rule ran and what it found, and every region carries `is_title_piec
 title-piece rule on and `is_second_read` with the second-read rule on. The run archive then
 keeps every candidate's regions, accepted ones too, each with the pass that read it, whether
 it counted as a piece of the title, and whether it was set aside as a second read.
+
+**Custom profiles.** A built-in hands the gate only its mode (`{"mode": "title_only"}` or
+`{"mode": "textless"}`), exactly as before custom profiles, so its decisions and traces are
+unchanged; only a custom profile reaches the rules here. A custom profile hands its rules
+(`{"mode": "custom", "rules": {...}}`), and `effective_gate_knobs` derives the knobs from them
+alone: an element is allowed when its rule is `optional` or `required`, the title is required
+when its rule is `required`, and the residual tolerances are the engine's own
+(`OCR_MAX_RESIDUAL_BOXES`, `OCR_MAX_RESIDUAL_AREA_FRACTION`), as for the built-ins. Each
+significant leftover box is classified (title, director, rating, studio, tagline, billing,
+other) and the poster is rejected as `text_heavy` on the ones the profile does not allow;
+then `has_title` (a title not allowed but found) and `no_title` (a required title not found)
+as before.
+
+- **Format marks are an element** under a custom profile: a leftover box with a word of
+  `FORMAT_BLOCKLIST` is classified `format` (straight after the title and season checks), and
+  when the rule allows format marks the `format_blocklist` rejection is skipped. With format
+  marks not allowed a custom profile rejects as `format_blocklist`, as the built-ins do. Under
+  a built-in the classifier never answers `format`, so no trace or region label changes.
+- **Other text is an element**: a box classified `other` is allowed when the rule is
+  `optional`; it cannot be required.
+- **Required elements.** After those checks pass, each element other than the title whose
+  rule is `required` must be read, or the poster is rejected as `missing_required`. An element
+  is read when a leftover box is classified as it. The leftover boxes under the significance
+  filter are classified for this too, without the position guesses, and count only by a
+  pattern or a name (`PRESENCE_BY_PATTERN`: a rating mark, a format word, the director's
+  credit, a studio, TMDB's tagline); a centred short box as a tagline or a bottom box as
+  billing counts only when it is significant. Boxes under the filter still never reject a
+  poster, apart from a format word. With nothing read at all a custom profile accepts only
+  when it requires nothing; otherwise the reason is `no_text`.
+- **The trace** of a custom profile's decision adds `required` (the elements other than the
+  title that it requires) and `missing` (those not read), and its `allow_map` names `format`
+  and `other`. A built-in's trace has neither.
+
+The three added rules above work the same under every profile. The run page explains
+`missing_required` under "Required text missing" and labels a `format` region "Format mark".
 
 ## Writing a poster
 
@@ -1211,7 +1276,7 @@ checking each item again just before it goes.
 | run_slim | `large/` in the folder of a run of the product loop that is not running, whose newest answer (a preference event on it that is not a revoke) was recorded more than `RUN_SLIM_DAYS` (30) days ago, and that `runs` does not delete whole. A run with no answer keeps `large/` at any age; a masked run has none. The run's downloads, archive, and log stay, so its page and evidence still answer; only `large_image_url` becomes null. Rows, candidates, answers, and deployments stay |
 | run_folders | A folder in `runs/` that no `poster_runs.run_folder` names, untouched for 7 days |
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
-| leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, a `.part` file in `ml/profiles/` or `ml/residuals/`, and `text_profiles.json.tmp`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
+| leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, and a `.part` file in `ml/profiles/` or `ml/residuals/`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
 | profiles, residuals | A copy in `ml/profiles/` or `ml/residuals/` that is not the active one, not among the newest 20 rows, and (profiles) not the seed's, or (residuals) not named by a pending record. Rows stay |
 | notifications | Notification outbox rows finished (sent, failed, or dropped) more than 30 days ago |
 
@@ -1284,9 +1349,14 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
 | `GET /api/settings` | yes | the seven editable values in effect (`values`), and for each schedule (`library_sync`, `db_backup`, `retention`) its setting, interval, next due time (null while off), and newest job (id, state, created and finished times) |
-| `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, the text modes offered, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
-| `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, `textless`, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
+| `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
+| `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
 | `POST /api/settings/engine/estimate` | yes | all eleven weights in; the newest succeeded evaluation's three figures with them and with the code's defaults, and how many hand picks were missing. Writes nothing; 409 when no evaluation can be used |
+| `GET /api/text-profiles` | yes | every text profile (id, key, name, builtin, active, its rules as a full element-to-rule map, its own measured reliability or null; the built-ins first, then the custom ones by name) and every element (key, the rules it takes, its measured reliability or null); a reliability is `{fit, sample}` |
+| `POST /api/text-profiles` | yes | `{name, rules}`: a new custom profile, not active; 201 with it. 422 for an unknown element or rule, `other` required, or a bad name (1 to 64 characters after trimming); 409 for a name in use, case ignored |
+| `PUT /api/text-profiles/{id}` | yes | a new `name`, new `rules`, or both; answers the profile. 404 for an unknown id; 409 for a built-in or a name in use; 422 as for a new one |
+| `DELETE /api/text-profiles/{id}` | yes | 204. 404 for an unknown id; 409 for a built-in or the active profile |
+| `POST /api/text-profiles/{id}/activate` | yes | makes it the active one, for runs started after; answers what `GET` answers. 404 for an unknown id |
 | `GET /api/notifications` | yes | the seven switches and their defaults; for the webhook whether an address is set, its last four characters, whether it can be decrypted, and the last attempt's time and outcome; one sample message an event (the tab's preview) |
 | `PUT /api/notifications/events` | yes | any subset of the switches, all or nothing |
 | `POST /api/notifications/targets/{kind}/test` | yes | sends one test message to the typed address, or to the stored one when none is given; its outcome in words. 422 for a wrong shape, 409 with none set, 429 within 5 s of the last test of that kind |
@@ -1416,13 +1486,13 @@ it sends one.
 |---|---|---|
 | `/` Library | the grid of movies with a file (`Unavailable` toggle adds movies without a file), width-320 thumbnails with their `version`, title and year, badges for no poster, Marquee's poster, and unavailable; search, filters (poster, source, runs, awaiting review), sort and sort direction (`↑`/`↓`), kept in the address; more load as you scroll | Sync now (`POST /api/sync`, refreshes the list on completion), Run missing (`POST /api/runs/batch` with `needs-poster`, behind a confirmation showing count and estimated time), and multi-select mode to queue a batch (`Run selected`) |
 | `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first, with thumbnails of backed-up previous posters | Run (`POST /api/movies/{id}/run`, follows the job, shows the new run, and refreshes the Review badge); put back what was there before a deployment, behind a confirmation |
-| `/review` | the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (from `GET /api/review`'s `design_image_urls`): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title `6 designs · 9 posters` | opens a run's review from its title, any poster, the Review button, or a gallery tile; Rerun all (behind a confirmation showing count and estimated time) |
+| `/review` | the active text profile first in the page's top row ("Text profile: <name>", opening the text profile popup: the profiles, one profile's rules with each element's measured reliability, and New profile, Duplicate, Save, Delete, Set as active), then the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (from `GET /api/review`'s `design_image_urls`): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title `6 designs · 9 posters` | opens a run's review from its title, any poster, the Review button, or a gallery tile; Rerun all (behind a confirmation showing count and estimated time) |
 | `/review/[runId]` | the movie, its current poster and source (`PreviewCard`), the run's line, earlier answers (newest first), the rank panel (`Ranked` tab), and rejected candidates grouped by reason (`Rejected` tab with OCR/gate evidence dialog) | the four answers, Undo, Next, Rerun, keyboard shortcuts (`←`/`→`, `Space`, `Enter`, `n`/`p`, `?`) |
 | `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Profile opens the profile's number, hash, source, counts by state, and revision). Headline cards for the latest succeeded evaluation's Top pick match and First 3 designs, Training posters (exemplars), and Learned correction (residual). Where your posters landed stacked bar beside the Taste map card; Training posters row; five newest answers with batched exemplar lookup. Each popup (*Evaluation*, *Posters* with Stop learning, *Learning*, *Reviews*, *Answers*) shows details without leaving the page | Rebuild; Run blind evaluation (behind a confirmation); Stop learning from an active exemplar; Undo an answer |
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details, toolbar (2D or 3D, Color by, Find poster, Reset view), canvas beside a detail panel (poster, source, landing, group, measured values, eight nearest neighbors, Stop learning, Open movie), and legend (shape legend shown only when 2+ shapes are present) | Build map, Try again, Rebuild map in Details |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie (linked to `/movies/[id]`): your poster, the blind pick, the outcome badge, how the poster was matched, filtered by outcome and source, paged | opens a movie page or a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events, error, linked parent batch, and child jobs list for batch jobs | Cancel, Stop, and Retry where the API allows |
-| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`). **Connections**: Radarr and TMDB cards with live checks on open, Edit/Test/Save, and Sync now on Radarr. **Automation**: After a run (Deploy policy: Off, Missing, All; Run new movies) and Schedules (Library sync, Database backup, Retention intervals + Next/Last, with Run now on Retention). **Engine**: Accepted text (Title only or Custom), Learned correction (Auto/Off), and behind Advanced: Ranking weights with live estimate, Filters, Text reader rules, plus Run blind evaluation when unmeasured. **Notifications**: Webhook destination (untested with a real receiver, deferred), Problems and Activity event switches with keyboard-accessible live Preview. **Backups and storage**: Database backups with Back up now, Retention days and Preview next pass, and Storage breakdown (including Thumbnails with Clear and Other caches). **System**: live Needs attention with direct links to Activity/Backups, Health check (`marquee doctor`) with links to Connections/Activity, Installation/Folders/Library tables, Model files, and Credits. `/system` redirects to `/settings?tab=system` | edit and save connections, automation, engine, notification, and backup/retention settings; Sync now, Back up now, Run retention now, Preview next pass, Clear thumbnails, Run health check, Run blind evaluation |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`). **Connections**: Radarr and TMDB cards with live checks on open, Edit/Test/Save, and Sync now on Radarr. **Automation**: After a run (Deploy policy: Off, Missing, All; Run new movies) and Schedules (Library sync, Database backup, Retention intervals + Next/Last, with Run now on Retention). **Engine**: Text profile (the active profile's name; opens the text profile popup, which applies a change at once, outside Save), Learned correction (Auto/Off), and behind Advanced: Ranking weights with live estimate, Filters, Text reader rules, plus Run blind evaluation when unmeasured. **Notifications**: Webhook destination (untested with a real receiver, deferred), Problems and Activity event switches with keyboard-accessible live Preview. **Backups and storage**: Database backups with Back up now, Retention days and Preview next pass, and Storage breakdown (including Thumbnails with Clear and Other caches). **System**: live Needs attention with direct links to Activity/Backups, Health check (`marquee doctor`) with links to Connections/Activity, Installation/Folders/Library tables, Model files, and Credits. `/system` redirects to `/settings?tab=system` | edit and save connections, automation, engine, notification, and backup/retention settings; Sync now, Back up now, Run retention now, Preview next pass, Clear thumbnails, Run health check, Run blind evaluation |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
 the shell loads and after each answer), Taste, Activity, and Settings; on a narrow screen it
@@ -1560,7 +1630,6 @@ data/
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
               database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
               manual-... from `marquee db backup`, pre-restore-<UTC time>.dump from a restore)
-  text_profiles.json
 ```
 
 PaddleX keeps its OCR weights wherever `PADDLE_PDX_CACHE_HOME` points. `marquee.ml.hardware`

@@ -45,7 +45,9 @@ title. The cheapest signals run first:
 1. Fetch candidate metadata from TMDB and gate on resolution before downloading anything.
 2. Drop byte-identical duplicates (SHA-256).
 3. Style features with CLIP: taste similarity, aesthetic score, zero-shot style axes. Style gate.
-4. OCR text gate: the title must be present and nothing else (taglines, credits, dates) may be.
+4. OCR text gate: by default the title must be present and nothing else (taglines, credits,
+   dates) may be. A text profile, chosen on the Review page or the Engine tab, can require or
+   allow other text, or no text at all.
 5. Group variants of the same design into stacks instead of deleting them.
 6. Detail features: faces, people, palette, composition, artifacts, title geometry. Final gate.
 7. Rank with a weighted scorer, plus a small learned correction once there is enough feedback.
