@@ -4,6 +4,7 @@
 	import type { PendingReview } from '#lib/api/types.ts';
 	import QueueCard from '#lib/features/review/QueueCard.svelte';
 	import QueueTile from '#lib/features/review/QueueTile.svelte';
+	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
 	import { asQueueView, QUEUE_VIEWS, queueView } from '#lib/features/review/queue.ts';
 	import { beingRunLine, rerunAllConfirmation } from '#lib/features/review/review.ts';
 	import { pendingReviews } from '#lib/stores/review.ts';
@@ -99,7 +100,10 @@
 <h1 class="sr-only">Review</h1>
 
 <div class="top">
-	<p class="intro">Each answer trains the taste profile.</p>
+	<div class="lead">
+		<TextProfileButton labelled />
+		<p class="intro">Each answer trains the taste profile.</p>
+	</div>
 	{#if items && items.length > 0}
 		<Button onclick={askRerunAll} data-testid="rerun-all">
 			<Icon name="refresh" size={14} />
@@ -171,13 +175,21 @@
 </ConfirmDialog>
 
 <style>
-	/* The page's first row: what the list is, and the page's own action at its right. */
+	/* The page's first row: the text profile runs use and what the list is, and the page's
+	   own action at its right. */
 	.top {
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 14px;
 		margin-bottom: 14px;
+	}
+	.lead {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 14px;
+		min-width: 0;
 	}
 	.top :global(.btn) {
 		flex: none;

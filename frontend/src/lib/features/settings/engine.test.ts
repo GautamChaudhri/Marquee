@@ -12,8 +12,6 @@ import {
 } from './engine.ts';
 
 const DEFAULTS: EngineValues = {
-	text_mode: 'title_only',
-	text_allowed: [],
 	learned_correction: 'auto',
 	weights: {
 		knn_sim: 0.2,
@@ -79,19 +77,8 @@ describe('a save', () => {
 		});
 	});
 
-	it('sends the categories only with a custom mode, in the page order', () => {
-		expect(engineChanges(DEFAULTS, form({ text_allowed: ['studio'] }))).toEqual({});
-		expect(
-			engineChanges(DEFAULTS, form({ text_mode: 'custom', text_allowed: ['studio'] }))
-		).toEqual({ text_mode: 'custom', text_allowed: ['studio'] });
-		const stored = form({ text_mode: 'custom', text_allowed: ['studio'] });
-		expect(engineChanges(stored, form({ text_mode: 'custom', text_allowed: ['studio'] }))).toEqual(
-			{}
-		);
-	});
-
-	it('allows custom with nothing chosen, and refuses the two broken forms', () => {
-		expect(engineValid(form({ text_mode: 'custom', text_allowed: [] }))).toBe(true);
+	it('refuses the two broken forms', () => {
+		expect(engineValid(form())).toBe(true);
 		expect(engineValid(form({ min_aesthetic: 3, min_aesthetic_rescued: 3.5 }))).toBe(false);
 		const none = form();
 		for (const key of WEIGHT_KEYS) none.weights[key] = 0;

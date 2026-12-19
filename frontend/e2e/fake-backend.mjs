@@ -246,6 +246,9 @@ function initialState() {
 		// The Engine tab's values, and the ones the newest blind evaluation ran with.
 		engineValues: structuredClone(DEFAULT_ENGINE),
 		engineMeasured: structuredClone(DEFAULT_ENGINE),
+		// The text profiles: the two built-ins, Title only active, and any made in a test.
+		textProfiles: builtInTextProfiles(),
+		textProfileSeq: 2,
 		// The Notifications tab: the switches and the two destinations.
 		notifyEvents: { ...DEFAULT_NOTIFY_EVENTS },
 		notifyTargets: { webhook: null },
@@ -502,8 +505,6 @@ function routeNotifications(req, res, path, method) {
 }
 
 const DEFAULT_ENGINE = {
-	text_mode: 'title_only',
-	text_allowed: [],
 	learned_correction: 'auto',
 	weights: {
 		knn_sim: 0.2,
@@ -535,11 +536,7 @@ const ENGINE_BOUNDS = {
 const EVALUATION_FIGURES = { top_pick: 77, first_three: 109, first_five: 121, total: 147 };
 
 function sameEngine(a, b) {
-	const text = (v) => (v.text_mode === 'custom' ? [...v.text_allowed].sort().join() : '');
-	return (
-		JSON.stringify({ ...a, text_allowed: text(a) }) ===
-		JSON.stringify({ ...b, text_allowed: text(b) })
-	);
+	return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function engineInfo() {
@@ -552,7 +549,6 @@ function engineInfo() {
 	return {
 		values: structuredClone(state.engineValues),
 		defaults: structuredClone(DEFAULT_ENGINE),
-		text_modes: ['title_only', 'custom'],
 		measured: state.engineEvaluation && sameEngine(state.engineValues, state.engineMeasured),
 		evaluation: state.engineEvaluation ? { id: 5, figures: { ...EVALUATION_FIGURES } } : null,
 		learned_correction: { answered: 3, needed: 25, in_use: false }
@@ -670,8 +666,132 @@ function settingsRefusal(body) {
 	return null;
 }
 
+const TEXT_ELEMENTS = [
+	['title', null],
+	['tagline', { fit: 9, sample: 25 }],
+	['billing', { fit: 12, sample: 25 }],
+	['director', { fit: 21, sample: 25 }],
+	['studio', { fit: 24, sample: 25 }],
+	['rating', null],
+	['format', null],
+	['other', null]
+];
+const TEXT_RULES = ['required', 'optional', 'not_allowed'];
+
+function textRules(given = {}) {
+	return Object.fromEntries(TEXT_ELEMENTS.map(([key]) => [key, given[key] ?? 'not_allowed']));
+}
+
+function builtInTextProfiles() {
+	return [
+		{
+			id: 1,
+			key: 'title_only',
+			name: 'Title only',
+			builtin: true,
+			active: true,
+			rules: textRules({ title: 'required' }),
+			reliability: null
+		},
+		{
+			id: 2,
+			key: 'textless',
+			name: 'Textless',
+			builtin: true,
+			active: false,
+			rules: textRules(),
+			reliability: { fit: 31, sample: 36 }
+		}
+	];
+}
+
+function textProfileList() {
+	const built = state.textProfiles.filter((p) => p.builtin);
+	const custom = state.textProfiles
+		.filter((p) => !p.builtin)
+		.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id - b.id);
+	return {
+		profiles: structuredClone([...built, ...custom]),
+		elements: TEXT_ELEMENTS.map(([key, reliability]) => ({
+			key,
+			rules: key === 'other' ? ['optional', 'not_allowed'] : [...TEXT_RULES],
+			reliability
+		}))
+	};
+}
+
+/** The server's checks: a name of 1 to 64 characters, unique without regard to case, and a
+ *  rule an element takes (other text is never required). */
+function textProfileRefusal(body, id, { needName }) {
+	if (body === null || typeof body !== 'object') return [422, 'a body'];
+	const extra = Object.keys(body).filter((key) => key !== 'name' && key !== 'rules');
+	if (extra.length) return [422, `${extra[0]}: extra inputs are not permitted`];
+	if (needName || body.name !== undefined) {
+		const name = typeof body.name === 'string' ? body.name.trim() : '';
+		if (!name) return [422, 'name: enter a name'];
+		if (name.length > 64) return [422, 'name: at most 64 characters'];
+		const lower = name.toLowerCase();
+		if (state.textProfiles.some((p) => p.id !== id && p.name.toLowerCase() === lower))
+			return [409, 'name: already in use'];
+	}
+	if (needName && (body.rules === undefined || body.rules === null))
+		return [422, 'rules: required'];
+	for (const [key, rule] of Object.entries(body.rules ?? {})) {
+		if (!TEXT_ELEMENTS.some(([k]) => k === key)) return [422, `rules: unknown element ${key}`];
+		if (!TEXT_RULES.includes(rule) || (key === 'other' && rule === 'required'))
+			return [422, `rules: ${key} does not take ${rule}`];
+	}
+	return null;
+}
+
+function routeTextProfiles(req, res, path, method) {
+	if (path === '/api/text-profiles' && method === 'GET') return send(res, 200, textProfileList());
+	if (path === '/api/text-profiles' && method === 'POST') {
+		const refusal = textProfileRefusal(req.body, null, { needName: true });
+		if (refusal) return send(res, refusal[0], { detail: refusal[1] });
+		const id = ++state.textProfileSeq;
+		const profile = {
+			id,
+			key: `custom-${id}`,
+			name: req.body.name.trim(),
+			builtin: false,
+			active: false,
+			rules: textRules(req.body.rules),
+			reliability: null
+		};
+		state.textProfiles.push(profile);
+		return send(res, 201, structuredClone(profile));
+	}
+	const m = path.match(/^\/api\/text-profiles\/(\d+)(\/activate)?$/);
+	if (!m) return null;
+	const profile = state.textProfiles.find((p) => p.id === Number(m[1]));
+	if (!profile) return send(res, 404, { detail: `no text profile ${m[1]}` });
+	if (m[2] && method === 'POST') {
+		for (const p of state.textProfiles) p.active = p === profile;
+		return send(res, 200, textProfileList());
+	}
+	if (m[2]) return null;
+	if (method === 'PUT') {
+		if (profile.builtin) return send(res, 409, { detail: 'a built-in profile cannot be changed' });
+		const refusal = textProfileRefusal(req.body, profile.id, { needName: false });
+		if (refusal) return send(res, refusal[0], { detail: refusal[1] });
+		if (req.body.name !== undefined) profile.name = req.body.name.trim();
+		if (req.body.rules) profile.rules = textRules(req.body.rules);
+		return send(res, 200, structuredClone(profile));
+	}
+	if (method === 'DELETE') {
+		if (profile.builtin) return send(res, 409, { detail: 'a built-in profile cannot be deleted' });
+		if (profile.active) return send(res, 409, { detail: 'the active profile cannot be deleted' });
+		state.textProfiles = state.textProfiles.filter((p) => p !== profile);
+		return send(res, 204, null);
+	}
+	return null;
+}
+
 function routeSettings(req, res, path, method) {
 	let m;
+	const profiled = routeTextProfiles(req, res, path, method);
+	if (profiled !== null) return profiled;
 	const notified = routeNotifications(req, res, path, method);
 	if (notified !== null) return notified;
 	const health = routeHealth(req, res, path, method);

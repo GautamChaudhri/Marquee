@@ -1,13 +1,11 @@
 /** What the Settings page's Engine tab decides without the browser: the weights' rows and
- *  labels (the Review page's), the text modes' words, what a save sends, the estimate's
+ *  labels (the Review page's), what a save sends, the estimate's
  *  verdict, and the options the filters offer. */
 import type {
 	EngineFigures,
 	EngineSettingsUpdate,
 	EngineValues,
-	EngineWeights,
-	TextCategory,
-	TextMode
+	EngineWeights
 } from '#lib/api/types.ts';
 import { FAMILIES, familyOf, featureLabel } from '#lib/features/review/score.ts';
 
@@ -48,22 +46,6 @@ export function weightGroups(): WeightGroup[] {
 	})).filter((group) => group.rows.length > 0);
 }
 
-export const TEXT_MODE_LABELS: Record<TextMode, string> = {
-	title_only: 'Title only',
-	custom: 'Custom'
-};
-
-export const TEXT_MODE_LINES: Record<TextMode, string> = {
-	title_only: 'Rejects posters with text besides the title.',
-	custom: 'Allows the title and selected text.'
-};
-
-export const CATEGORIES: readonly TextCategory[] = ['studio'];
-
-export const CATEGORY_LABELS: Record<TextCategory, string> = {
-	studio: 'Studio'
-};
-
 /** Two weights the slider cannot tell apart are the same. */
 export function sameWeight(a: number, b: number): boolean {
 	return Math.abs(a - b) < WEIGHT_STEP / 2;
@@ -73,18 +55,9 @@ export function sameWeights(a: EngineWeights, b: EngineWeights): boolean {
 	return WEIGHT_KEYS.every((key) => sameWeight(a[key], b[key]));
 }
 
-function sameList(a: readonly string[], b: readonly string[]): boolean {
-	return a.length === b.length && [...a].sort().join() === [...b].sort().join();
-}
-
-/** What a save sends: only the values the form changed. The categories go only with a
- *  custom mode, where they mean something. */
+/** What a save sends: only the values the form changed. */
 export function engineChanges(stored: EngineValues, form: EngineValues): EngineSettingsUpdate {
 	const update: EngineSettingsUpdate = {};
-	if (form.text_mode !== stored.text_mode) update.text_mode = form.text_mode;
-	if (form.text_mode === 'custom' && !sameList(form.text_allowed, stored.text_allowed)) {
-		update.text_allowed = CATEGORIES.filter((c) => form.text_allowed.includes(c));
-	}
 	if (form.learned_correction !== stored.learned_correction) {
 		update.learned_correction = form.learned_correction;
 	}

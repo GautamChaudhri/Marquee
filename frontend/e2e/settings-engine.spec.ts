@@ -4,7 +4,7 @@ import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 async function openEngine(page: import('@playwright/test').Page, advanced = true) {
 	await signIn(page);
 	await page.goto('/settings?tab=engine');
-	await expect(page.getByTestId('text-mode-line')).toBeVisible();
+	await expect(page.getByTestId('text-profile-row')).toBeVisible();
 	if (advanced) await page.getByTestId('advanced').click();
 }
 
@@ -97,41 +97,40 @@ test('Engine: Revert puts the form back; filters and reader rules save what chan
 	await expect(page.getByTestId('rule-small_copy_retry')).toHaveAttribute('aria-checked', 'false');
 });
 
-test('Engine: Custom with its categories, and the unsaved-changes question', async ({ page }) => {
+test('Engine: the text profile row opens the popup, outside Save and Reset', async ({ page }) => {
 	await resetBackend();
 	await openEngine(page, false);
-	await page.getByTestId('text-mode-custom').check();
-	await expect(page.getByTestId('text-mode-line')).toHaveText(
-		'Allows the title and selected text.'
-	);
-	// Studio is the one category proven alone against title only.
-	await expect(page.locator('[data-testid^="category-"]')).toHaveCount(1);
-	await page.getByTestId('category-studio').click();
-	await expect(page.getByTestId('category-studio')).toHaveAttribute('aria-pressed', 'true');
+	const row = page.getByTestId('text-profile-row');
+	// The row says "Text profile" once; the button shows only the name.
+	await expect(row.getByTestId('text-profile-button')).toHaveText('Title only');
+	await expect(row.getByText('Text profile', { exact: true })).toHaveCount(1);
+	await row.getByTestId('text-profile-button').click();
+	const popup = page.getByTestId('text-profiles');
+	await popup.getByTestId('profile-item-textless').click();
+	await popup.getByTestId('activate-profile').click();
+	await expect(page.getByText('Active text profile: Textless')).toBeVisible();
+	await popup.getByRole('button', { name: 'Close' }).click();
+	await expect(row.getByTestId('text-profile-button')).toHaveText('Textless');
+	await expect(row.getByTestId('text-profile-button')).toBeFocused();
+	// A change in the popup applies at once: the tab has nothing to save.
+	await expect(page.getByTestId('save-state')).toHaveText('No changes');
+	expect(await receivedBodies('/api/settings/engine')).toEqual([]);
+});
 
+test('Engine: the unsaved-changes question', async ({ page }) => {
+	await resetBackend();
+	await openEngine(page, false);
+	await page.getByTestId('correction-off').check();
 	// Leaving the tab with the edit unsaved asks first.
 	await page.getByRole('tab', { name: 'System' }).click();
 	await expect(page.getByText('Unsaved changes will be lost.')).toBeVisible();
 	await page.getByRole('button', { name: 'Keep editing' }).click();
-	await expect(page.getByTestId('category-studio')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('correction-off')).toBeChecked();
 
 	await page.getByTestId('save').click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-	expect(await receivedBodies('/api/settings/engine')).toEqual([
-		{ text_mode: 'custom', text_allowed: ['studio'] }
-	]);
-
-	// Custom with nothing chosen is title only text, and it is allowed.
-	await page.getByTestId('category-studio').click();
-	await page.getByTestId('save').click();
+	expect(await receivedBodies('/api/settings/engine')).toEqual([{ learned_correction: 'off' }]);
 	await expect(page.getByTestId('save-state')).toHaveText('No changes');
-	await page.getByTestId('text-mode-title_only').check();
-	await expect(page.getByTestId('category-studio')).toHaveCount(0);
-	await expect(page.getByTestId('text-mode-line')).toHaveText(
-		'Rejects posters with text besides the title.'
-	);
-	// Textless missed its bar on the scratch proof and is not offered.
-	await expect(page.getByTestId('text-mode-textless')).toHaveCount(0);
 });
 
 test('Engine: not measured offers a blind evaluation, asks first, and follows it', async ({

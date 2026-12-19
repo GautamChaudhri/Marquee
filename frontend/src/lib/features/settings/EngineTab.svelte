@@ -1,36 +1,29 @@
 <script lang="ts">
-	/** The Settings page's Engine tab: the text a poster may carry, the learned correction,
-	 *  and (behind Advanced) the ranking weights with an estimate from the newest blind
-	 *  evaluation, the filters, and the text reader's rules. Edits wait for Save; a save
-	 *  applies to runs started after it and starts nothing. */
+	/** The Settings page's Engine tab: the text profile, the learned correction, and (behind
+	 *  Advanced) the ranking weights with an estimate from the newest blind evaluation, the
+	 *  filters, and the text reader's rules. Edits wait for Save; a save applies to runs
+	 *  started after it and starts nothing. The text profile is not part of Save or Reset: a
+	 *  change in its popup applies at once. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type {
-		EngineEstimate,
-		EngineSettingsInfo,
-		EngineValues,
-		TextCategory,
-		TextMode
-	} from '#lib/api/types.ts';
+	import type { EngineEstimate, EngineSettingsInfo, EngineValues } from '#lib/api/types.ts';
 	import { EvaluationRun } from '#lib/features/taste/evaluationRun.svelte.ts';
 	import { duration } from '#lib/features/taste/evaluation.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
+	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
-		CATEGORIES,
-		CATEGORY_LABELS,
 		engineChanges,
 		engineValid,
 		filterOptions,
 		sameWeight,
 		sameWeights,
 		tasteBelowDefault,
-		TEXT_MODE_LABELS,
-		TEXT_MODE_LINES,
 		verdict,
 		WEIGHT_MAX,
 		WEIGHT_STEP,
@@ -139,17 +132,6 @@
 			: null
 	);
 
-	function setMode(mode: TextMode) {
-		if (form) form.text_mode = mode;
-	}
-
-	function toggleCategory(category: TextCategory) {
-		if (!form) return;
-		form.text_allowed = form.text_allowed.includes(category)
-			? form.text_allowed.filter((c) => c !== category)
-			: [...form.text_allowed, category];
-	}
-
 	function resetWeights() {
 		if (form && defaults) form.weights = { ...defaults.weights };
 	}
@@ -195,6 +177,11 @@
 		clearTimeout(timer);
 		run.stop();
 	});
+
+	const CORRECTION_OPTIONS = [
+		{ value: 'auto', label: 'Auto' },
+		{ value: 'off', label: 'Off' }
+	] as const;
 
 	const FILTERS: { key: FilterKey; label: string; note?: string }[] = [
 		{ key: 'min_width', label: 'Minimum width' },
@@ -249,60 +236,22 @@
 	<div class="st-cards">
 		<section class="st-card" aria-labelledby="posters">
 			<div class="st-head"><h2 id="posters">Posters</h2></div>
-			<div class="st-row">
-				<span class="st-label" id="text-mode-label">Accepted text</span>
-				<div class="st-value">
-					<div class="seg" role="radiogroup" aria-labelledby="text-mode-label">
-						{#each info.text_modes as mode (mode)}
-							<label class:on={form.text_mode === mode}>
-								<input
-									type="radio"
-									name="text-mode"
-									value={mode}
-									checked={form.text_mode === mode}
-									onchange={() => setMode(mode)}
-									data-testid="text-mode-{mode}"
-								/>
-								{TEXT_MODE_LABELS[mode]}
-							</label>
-						{/each}
-					</div>
-					<p class="st-note line" data-testid="text-mode-line">{TEXT_MODE_LINES[form.text_mode]}</p>
-					{#if form.text_mode === 'custom'}
-						<div class="chips" role="group" aria-label="Allowed extra text">
-							{#each CATEGORIES as category (category)}
-								<button
-									type="button"
-									class="chip"
-									class:on={form.text_allowed.includes(category)}
-									aria-pressed={form.text_allowed.includes(category)}
-									onclick={() => toggleCategory(category)}
-									data-testid="category-{category}">{CATEGORY_LABELS[category]}</button
-								>
-							{/each}
-						</div>
-					{/if}
-				</div>
+			<div class="st-row" data-testid="text-profile-row">
+				<span class="st-label">Text profile</span>
+				<span class="st-value"><TextProfileButton /></span>
 				<span></span>
 			</div>
 			<div class="st-row">
 				<span class="st-label" id="correction-label">Learned correction</span>
 				<span class="st-note" data-testid="correction-progress">{correctionNote}</span>
 				<span class="st-end">
-					<span class="seg" role="radiogroup" aria-labelledby="correction-label">
-						{#each ['auto', 'off'] as const as value (value)}
-							<label class:on={form.learned_correction === value}>
-								<input
-									type="radio"
-									name="learned-correction"
-									{value}
-									bind:group={form.learned_correction}
-									data-testid="correction-{value}"
-								/>
-								{value === 'auto' ? 'Auto' : 'Off'}
-							</label>
-						{/each}
-					</span>
+					<Segmented
+						name="learned-correction"
+						labelledby="correction-label"
+						options={CORRECTION_OPTIONS}
+						bind:value={form.learned_correction}
+						testid="correction"
+					/>
 				</span>
 			</div>
 		</section>
@@ -481,73 +430,6 @@
 />
 
 <style>
-	.seg {
-		display: inline-flex;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		overflow: hidden;
-	}
-	.seg label {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		min-height: 32px;
-		padding: 0 14px;
-		color: var(--muted);
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.seg label + label {
-		border-left: 1px solid var(--line2);
-	}
-	.seg label:hover {
-		color: var(--text);
-	}
-	.seg label.on {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-weight: 600;
-	}
-	.seg input {
-		position: absolute;
-		opacity: 0;
-		inset: 0;
-		margin: 0;
-		cursor: pointer;
-	}
-	.seg label:has(input:focus-visible) {
-		outline: 2px solid var(--gold);
-		outline-offset: -2px;
-	}
-	.line {
-		margin: 8px 0 0;
-	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
-		margin-top: 10px;
-	}
-	.chip {
-		min-height: 28px;
-		padding: 0 12px;
-		border: 1px solid var(--line2);
-		border-radius: 999px;
-		background: var(--panel2);
-		color: var(--muted);
-		font-size: 12.5px;
-		cursor: pointer;
-	}
-	.chip.on {
-		border-color: var(--gold);
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-	}
-	.chip:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 2px;
-	}
-
 	.advanced-head {
 		margin: 6px 2px 0;
 		font-weight: 600;
