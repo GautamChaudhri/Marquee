@@ -1023,3 +1023,88 @@ async def test_a_saved_policy_wins_at_write_time(
     owners = await _deploy(sessions, ids, by="policy")
     assert owners["skipped"] is True and "not Marquee's" in owners["note"]
     assert await _deployment_count(sessions) == 0
+
+
+# ── The poster file name setting ──────────────────────────────────────────
+
+MOVIE_FILE = "Heat (1995) - [Bluray-1080p].mkv"
+
+
+async def _name_posters(
+    sessions: async_sessionmaker[AsyncSession], pattern: str, *, movie_file: str | None = MOVIE_FILE
+) -> None:
+    async with sessions() as session:
+        await session.execute(Movie.__table__.update().values(file_relative_path=movie_file))
+        await session.commit()
+        await app_settings.save(session, {"poster_file_name": pattern})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "name"),
+    [
+        ("{filename}", "Heat (1995) - [Bluray-1080p].jpg"),
+        ("{filename}-poster", "Heat (1995) - [Bluray-1080p]-poster.jpg"),
+        ("poster", "poster.jpg"),
+    ],
+)
+async def test_a_deploy_writes_and_records_the_name_the_setting_gives(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    fetched: list[str],
+    pattern: str,
+    name: str,
+) -> None:
+    from marquee.artwork import verify
+    from marquee.fs.paths import PathMapper
+
+    ids = await _setup(sessions, library, owners_poster=False)
+    (library / name).write_bytes(OWNERS)  # what was there under that name is backed up
+    await _name_posters(sessions, pattern)
+
+    deployed = await _deploy(sessions, ids)
+
+    assert (library / name).read_bytes() == PICK
+    assert (settings.backups_dir / deployed["backup_file"]).read_bytes() == OWNERS
+    row = await _row(sessions)
+    assert row is not None and row.file_name == name
+    async with sessions() as session:
+        deployment = await session.get(Deployment, deployed["deployment_id"])
+        movie = await session.get(Movie, ids["movie"])
+    assert deployment is not None and movie is not None and deployment.file_name == name
+    check = verify.check_poster(movie, deployment, PathMapper.from_settings())
+    assert check.state == "as_recorded"
+
+    restored = await _restore(sessions, ids, deployed["deployment_id"])
+    assert restored["outcome"] == "written" and (library / name).read_bytes() == OWNERS
+
+
+async def test_a_poster_that_cannot_be_named_is_refused_and_nothing_is_written(
+    library: Path, sessions: async_sessionmaker[AsyncSession], fetched: list[str]
+) -> None:
+    ids = await _setup(sessions, library, owners_poster=True)
+    await _name_posters(sessions, "{filename}", movie_file=None)
+
+    with pytest.raises(PermanentJobError, match="cannot be named: The movie has no file"):
+        await _deploy(sessions, ids)
+    assert sorted(p.name for p in library.iterdir()) == ["poster.jpg"]
+    assert (library / "poster.jpg").read_bytes() == OWNERS
+    assert await _deployment_count(sessions) == 0
+
+
+async def test_a_restore_under_another_name_is_refused(
+    library: Path, sessions: async_sessionmaker[AsyncSession], fetched: list[str]
+) -> None:
+    ids = await _setup(sessions, library, owners_poster=True)
+    deployed = await _deploy(sessions, ids)
+    assert (library / "poster.jpg").read_bytes() == PICK
+    await _name_posters(sessions, "{filename}")
+
+    async with sessions() as session:
+        with pytest.raises(handler.WriteRefusedError, match="wrote poster.jpg.*not renamed"):
+            await handler.enqueue_restore(session, deployed["deployment_id"])
+    with pytest.raises(PermanentJobError, match=r"named Heat \(1995\) - \[Bluray-1080p\]\.jpg"):
+        await _restore(sessions, ids, deployed["deployment_id"])
+    # Neither file was touched: the deployed poster stays, nothing appeared under the new name.
+    assert sorted(p.name for p in library.iterdir()) == ["poster.jpg"]
+    assert (library / "poster.jpg").read_bytes() == PICK
+    assert await _deployment_count(sessions) == 1

@@ -321,6 +321,7 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
             movie = await session.get(Movie, undone.movie_id)
             assert movie is not None
             own = await session.scalar(select(Deployment).where(Deployment.job_id == ctx.job_id))
+            name = await deploy.current_name(session, movie)
             await session.commit()
         if movie.id != movie_id:
             raise PermanentJobError(f"deployment {deployment_id} is not movie {movie_id}'s")
@@ -328,6 +329,8 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
         if own is not None:
             result = deploy.recorded(own, "already_recorded", "this job already made its write")
             return {**base, **result.to_dict()}
+        if (refusal := deploy.restore_refusal(undone, name)) is not None:
+            raise PermanentJobError(refusal)
         if skipped := await _superseded(sessions, ctx.job_id, movie.id):
             return {**skipped, "restores_deployment_id": deployment_id}
         data: bytes | None = None
@@ -436,12 +439,19 @@ async def enqueue_deploy(
 
 async def enqueue_restore(session: AsyncSession, deployment_id: int) -> tuple[Job, bool]:
     """Queue a restore of any deployment of a movie, and commit: it puts back what was in
-    the folder before that deployment."""
+    the folder before that deployment. Refused when that deployment wrote a file under
+    another name than the movie's poster has now (:func:`deploy.restore_refusal`)."""
     undone = await session.get(Deployment, deployment_id)
     if undone is None:
         raise WriteRefusedError(f"no deployment {deployment_id}")
     movie = await session.get(Movie, undone.movie_id)
     assert movie is not None
+    try:
+        refusal = deploy.restore_refusal(undone, await deploy.current_name(session, movie))
+    except deploy.RefusedTargetError as exc:
+        raise WriteRefusedError(str(exc)) from exc
+    if refusal is not None:
+        raise WriteRefusedError(refusal)
     job, created = await add_write(
         session, POSTER_RESTORE, {"deployment_id": deployment_id, "movie_id": movie.id}
     )

@@ -17,11 +17,14 @@ One sync, in order:
    never retires anything.
 4. **Posters.** A movie's folder is the local form of the path Radarr reports for it, at
    whatever depth it sits; whether it is there comes from its root folder's listing, or from
-   a stat when it is not directly in one. Its ``poster.jpg`` is stat'ed, and read and hashed
-   only when there is no row for it yet or its size or modification time changed (compared
-   for equality: the share holds files dated in the future). When the file is gone from a
-   folder that is there, its row is deleted; a folder that is not there, or cannot be read,
-   leaves its row alone. A poster Marquee wrote (origin ``marquee``) is treated the same way, with one
+   a stat when it is not directly in one. Its poster is the file named by the poster file
+   name setting (:mod:`marquee.library.poster_name`); it is stat'ed, and read and hashed
+   only when there is no row for it yet, its row names another file, or its size or
+   modification time changed (compared for equality: the share holds files dated in the
+   future). When the file is gone from a folder that is there, its row is deleted, also when
+   the row names a file the setting no longer gives (a file still there under that name is
+   counted and left alone); a folder that is not there, or cannot be read, leaves its row
+   alone. A poster Marquee wrote (origin ``marquee``) is treated the same way, with one
    difference: when its bytes changed, the owner replaced it by hand, so its row becomes
    origin ``library`` and the report counts it. The ``deployments`` audit is never touched.
 5. **TMDB details** (director, production companies, tagline) for movies with a file that
@@ -63,7 +66,8 @@ from marquee.db.models.artwork import ORIGINS
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import PathMapper, PathMappingError, UnsafePathError
 from marquee.integrations.arr.exceptions import ArrConnectionError
-from marquee.library.folders import POSTER_NAME, folder_label, visible_subfolders
+from marquee.library import app_settings, poster_name
+from marquee.library.folders import folder_label, visible_subfolders
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +132,12 @@ class SyncReport:
     """Posters that could not be stat'ed or read this time; their rows were left alone."""
     posters_replaced_by_hand: int = 0
     """Posters Marquee wrote whose bytes changed since: the owner's again (origin library)."""
+    posters_other_name: int = 0
+    """Recorded posters still on disk under a name the poster file name setting no longer
+    gives; their rows went, their files were left alone."""
+    posters_unnamed: int = 0
+    """Movies whose poster cannot be named (the name needs a movie file it does not have, or
+    is too long); nothing was looked for and their rows were left alone."""
     tmdb_enriched: int = 0
     tmdb_failed: int = 0
     tmdb_skipped: bool = False
@@ -384,8 +394,9 @@ class PosterAction(StrEnum):
     HASH = "hash"
 
 
-def poster_action(row: Artwork | None, poster: PosterStat | None) -> PosterAction:
-    """What the sync does with a folder's poster, given its row and the file's stat.
+def poster_action(row: Artwork | None, poster: PosterStat | None, name: str) -> PosterAction:
+    """What the sync does with a folder's poster, given its row and the stat of the file the
+    movie's poster is named now (``name``).
 
     A row of origin ``library`` or ``marquee`` is kept, hashed again, or deleted the same way;
     what a new hash means for a ``marquee`` row is decided after hashing.
@@ -396,7 +407,7 @@ def poster_action(row: Artwork | None, poster: PosterStat | None) -> PosterActio
         return PosterAction.LEAVE if row is None else PosterAction.DELETE
     if (
         row is not None
-        and row.file_name == POSTER_NAME
+        and row.file_name == name
         and row.size_bytes == poster.size_bytes
         and row.file_modified_at == poster.modified_at
     ):
@@ -510,6 +521,7 @@ async def _sync_posters(
             await session.scalars(select(Artwork).where(Artwork.artwork_kind == ARTWORK_POSTER))
         ).all()
     }
+    pattern = await app_settings.read(session, "poster_file_name")
     named: set[Path] = set()
     kept: list[int] = []
     for movie in sorted(listed.values(), key=lambda m: m.radarr_id):
@@ -525,9 +537,25 @@ async def _sync_posters(
                 if movie.has_file:
                     report.movies_without_folder.append(_label(movie))
                 continue
-            path = local / POSTER_NAME  # type: ignore[operator]
+            try:
+                name = poster_name.file_name(pattern, movie.file_relative_path)
+            except poster_name.PosterNameError as exc:
+                report.posters_unnamed += 1
+                logger.warning("SYNC | poster of %s cannot be named: %s", _label(movie), exc)
+                continue
+            path = local / name  # type: ignore[operator]
             poster = await asyncio.to_thread(stat_poster, path)
-            action = poster_action(row, poster)
+            action = poster_action(row, poster, name)
+            if action is PosterAction.DELETE and row is not None and row.file_name != name:
+                old = await asyncio.to_thread(stat_poster, local / row.file_name)  # type: ignore[operator]
+                if old is not None:
+                    report.posters_other_name += 1
+                    logger.info(
+                        "SYNC | poster of %s is still named %s; it is looked for as %s now",
+                        _label(movie),
+                        row.file_name,
+                        name,
+                    )
             if action is PosterAction.HASH:
                 digest, hashed = await asyncio.to_thread(hash_poster, boundary, path)
         except (OSError, FilesystemBoundaryError) as exc:
@@ -557,7 +585,7 @@ async def _sync_posters(
                 row.origin = ORIGIN_LIBRARY
                 report.posters_replaced_by_hand += 1
                 logger.info("SYNC | poster of %s was replaced by hand", _label(movie))
-            row.file_name = POSTER_NAME
+            row.file_name = name
             row.sha256 = digest
             row.size_bytes = hashed.size_bytes
             row.file_modified_at = hashed.modified_at

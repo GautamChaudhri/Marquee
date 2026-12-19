@@ -91,7 +91,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0015"
+    assert after.current == migrate.head_revision() == "0016"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -168,7 +168,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -219,7 +219,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0015"
+    assert migrate.status(url=empty_database_url).current == "0016"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -530,8 +530,64 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
     assert {row.data_type for row in rows} == {"timestamp with time zone"}
 
 
+def _poster_file_name(url: str) -> object:
+    engine = _sync_engine(url)
+    try:
+        with engine.connect() as conn:
+            return conn.execute(
+                text("select value from app_settings where key = 'poster_file_name'")
+            ).scalar()
+    finally:
+        engine.dispose()
+
+
+def test_the_poster_name_migration_names_a_new_installations_posters_after_the_movie_file(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade(url=empty_database_url)
+    assert _poster_file_name(empty_database_url) == "{filename}"
+    assert migrate.downgrade("0015", url=empty_database_url).current == "0015"
+    assert _poster_file_name(empty_database_url) is None
+
+
+def test_the_poster_name_migration_keeps_poster_for_an_installation_with_movies(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into movies (radarr_id, title, sort_title, radarr_path, has_file, "
+                    "last_seen_at) values (1, 'M', 'm', '/r/M', true, now())"
+                )
+            )
+    finally:
+        engine.dispose()
+    assert migrate.upgrade(url=empty_database_url).current == "0016"
+    assert _poster_file_name(empty_database_url) == "poster"
+
+
+def test_the_poster_name_migration_leaves_a_saved_value_alone(empty_database_url: str) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into app_settings (key, value) "
+                    "values ('poster_file_name', '\"cover\"'::jsonb)"
+                )
+            )
+    finally:
+        engine.dispose()
+    migrate.upgrade(url=empty_database_url)
+    assert _poster_file_name(empty_database_url) == "cover"
+
+
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0016"
+    assert migrate._next_revision_id() == "0017"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1198,7 +1254,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1229,7 +1285,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
                     "values ('library_sync', 'network', 'failed') returning id"
                 )
             ).scalar_one()
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         assert "dismissed_at" in _columns(empty_database_url, "jobs")
         with engine.begin() as conn:
             conn.execute(text("update jobs set dismissed_at = now()"))
@@ -1244,7 +1300,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
         # A dismissed event is kept, so the old check cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0014", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0015"
+        assert migrate.status(url=empty_database_url).current == "0016"
         with engine.begin() as conn:
             conn.execute(text("delete from job_events"))
     finally:

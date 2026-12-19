@@ -1,9 +1,11 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Seven settings (the deploy policy, new-movie runs, the three schedule intervals, the dumps
-kept, and the retention days) are read here and nowhere else. A value the page saved, in
-the ``app_settings`` table, wins; with none saved, the environment's value or the code's
-default applies, so an installation that never opened the page behaves as before. Every
+Eight settings (the deploy policy, new-movie runs, the poster file name, the three schedule
+intervals, the dumps kept, and the retention days) are read here and nowhere else. A value
+the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
+value or the code's default applies, so an installation that never opened the page behaves
+as before. The poster file name has no environment variable: with nothing saved it is
+``poster`` (:mod:`marquee.library.poster_name`). Every
 reader asks when it needs the value, so a save takes effect without a restart; nothing is
 kept between reads.
 
@@ -27,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
 from marquee.db.models import AppSetting, JobSchedule
+from marquee.library import poster_name
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +41,12 @@ DEPLOY_POLICIES = ("off", "missing", "all")
 
 @dataclass(frozen=True)
 class Spec:
-    """One editable setting: its key, the ``Settings`` field it falls back to, and its
-    bounds."""
+    """One editable setting: its key, the ``Settings`` field it falls back to (or, with none,
+    its ``default``), and its bounds."""
 
     key: str
-    env: str
-    kind: Literal["choice", "bool", "int"]
+    env: str | None
+    kind: Literal["choice", "bool", "int", "text"]
     choices: tuple[str, ...] = ()
     low: int = 0
     high: int = 0
@@ -51,6 +54,8 @@ class Spec:
     """For an interval: what one step of it is. 0 turns its schedule off."""
     schedule: str | None = None
     """For an interval: the name of the schedule it drives."""
+    default: Any = None
+    """The value with nothing saved, for a setting with no environment variable."""
 
 
 _MINUTE = timedelta(minutes=1)
@@ -61,6 +66,7 @@ SPECS: dict[str, Spec] = {
     for spec in (
         Spec("deploy_policy", "DEPLOY_POLICY", "choice", choices=DEPLOY_POLICIES),
         Spec("run_new_movies", "RUN_NEW_MOVIES", "bool"),
+        Spec("poster_file_name", None, "text", default=poster_name.FALLBACK),
         Spec(
             "sync_interval_minutes",
             "SYNC_INTERVAL_MINUTES",
@@ -119,6 +125,11 @@ def validate(key: str, value: Any) -> Any:
         if not isinstance(value, bool):
             raise SettingError(key, f"{key}: true or false")
         return value
+    if spec.kind == "text":
+        try:
+            return poster_name.check_pattern(value)
+        except poster_name.PosterNameError as exc:
+            raise SettingError(key, f"{key}: {exc}") from exc
     if isinstance(value, bool) or not isinstance(value, int):
         raise SettingError(key, f"{key}: a whole number")
     if not spec.low <= value <= spec.high:
@@ -128,7 +139,8 @@ def validate(key: str, value: Any) -> Any:
 
 def fallback(key: str) -> Any:
     """The value with nothing saved: the environment's, or the code's default."""
-    return getattr(settings, SPECS[key].env)
+    spec = SPECS[key]
+    return spec.default if spec.env is None else getattr(settings, spec.env)
 
 
 def fallbacks() -> dict[str, Any]:
@@ -163,7 +175,7 @@ async def stored(session: AsyncSession) -> dict[str, Any]:
 
 
 async def read_all(session: AsyncSession) -> dict[str, Any]:
-    """The seven effective values: saved, else the fallback."""
+    """The effective values: saved, else the fallback."""
     return {**fallbacks(), **(await stored(session))}
 
 
@@ -185,7 +197,7 @@ async def interval_of(session: AsyncSession, key: str) -> timedelta:
 
 
 async def save(session: AsyncSession, changes: Mapping[str, Any]) -> dict[str, Any]:
-    """Save ``changes`` (any subset of the seven) and return the effective values.
+    """Save ``changes`` (any subset of the settings) and return the effective values.
 
     All or nothing: an unknown key or a bad value raises :class:`SettingError` before
     anything is written. A schedule turned on from off is next due one interval from now,

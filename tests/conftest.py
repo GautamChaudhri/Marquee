@@ -220,6 +220,17 @@ class _Server:
             )
         return self.url_for(name)
 
+    def empty_settings(self, name: str) -> None:
+        """Delete the settings a migration stored, so every test starts with nothing saved,
+        as the truncation after each test leaves it."""
+        import psycopg
+
+        libpq = self.url.set(drivername="postgresql", database=name).render_as_string(
+            hide_password=False
+        )
+        with psycopg.connect(libpq, autocommit=True, connect_timeout=_CONNECT_TIMEOUT_S) as conn:
+            conn.execute("DELETE FROM app_settings")
+
     def drop(self, name: str) -> None:
         from psycopg import sql
 
@@ -261,6 +272,7 @@ def database_url(database_server: _Server) -> Iterator[str]:
     url = HiddenUrl(database_server.create(name))
     try:
         migrate.upgrade(url=url)
+        database_server.empty_settings(name)
         yield url
     finally:
         database_server.drop(name)

@@ -47,7 +47,8 @@ from marquee.db.models.taste import (
     STATE_ACTIVE,
 )
 from marquee.fs.paths import PathMapper, PathMappingError
-from marquee.library.folders import POSTER_NAME, MovieFolder, folder_label, read_movie_folder
+from marquee.library import app_settings, poster_name
+from marquee.library.folders import MovieFolder, folder_label, read_movie_folder
 from marquee.ml.visual_features import STANDARD_WIDTH, standardize_width
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,8 @@ class LibraryMovie:
     """``None`` when the folder is not there or cannot be read; ``problem`` says which."""
     poster_origin: str | None
     """The origin of the poster the sync recorded for it; ``None`` when it recorded none."""
+    poster_file: str = poster_name.FALLBACK + poster_name.EXTENSION
+    """The file name its poster goes by under the poster file name setting."""
     problem: str | None = None
 
     @property
@@ -177,28 +180,28 @@ def _sha256(path: Path) -> str:
 
 
 def _read_folder(
-    movie: Movie, mapper: PathMapper, poster_name: str
+    movie: Movie, mapper: PathMapper, name: str
 ) -> tuple[MovieFolder | None, str | None]:
     try:
         local = mapper.to_local(movie.radarr_path)
     except PathMappingError:
         return None, "its folder is under no movie root"
     try:
-        return read_movie_folder(local, poster_name, movie.file_relative_path), None
+        return read_movie_folder(local, name, movie.file_relative_path), None
     except (FileNotFoundError, NotADirectoryError):
         return None, "its folder is not there"
     except OSError as exc:
         return None, f"its folder cannot be read ({exc.strerror or exc})"
 
 
-async def load_library(
-    session: AsyncSession, mapper: PathMapper, *, poster_name: str = POSTER_NAME
-) -> list[LibraryMovie]:
-    """Every present movie with a file, with its folder read at the path Radarr reports and
-    the origin of the poster the sync recorded. Raises :class:`SeedError` when the database
-    holds no movie at all (no sync has run)."""
+async def load_library(session: AsyncSession, mapper: PathMapper) -> list[LibraryMovie]:
+    """Every present movie with a file, with its folder read at the path Radarr reports, its
+    poster looked for under the poster file name setting, and the origin of the poster the
+    sync recorded. Raises :class:`SeedError` when the database holds no movie at all (no
+    sync has run)."""
     if not await session.scalar(select(Movie.id).limit(1)):
         raise SeedError("the database holds no movies; run `marquee sync` first")
+    pattern = await app_settings.read(session, "poster_file_name")
     rows = await session.execute(
         select(Movie, Artwork.origin)
         .outerjoin(
@@ -209,7 +212,13 @@ async def load_library(
     )
     out: list[LibraryMovie] = []
     for movie, origin in rows:
-        folder, problem = await asyncio.to_thread(_read_folder, movie, mapper, poster_name)
+        try:
+            name = poster_name.file_name(pattern, movie.file_relative_path)
+        except poster_name.PosterNameError as exc:
+            folder, problem = None, f"its poster cannot be named: {exc}"
+            name = poster_name.FALLBACK + poster_name.EXTENSION
+        else:
+            folder, problem = await asyncio.to_thread(_read_folder, movie, mapper, name)
         out.append(
             LibraryMovie(
                 radarr_id=movie.radarr_id,
@@ -220,6 +229,7 @@ async def load_library(
                 radarr_path=movie.radarr_path,
                 folder=folder,
                 poster_origin=origin,
+                poster_file=name,
                 problem=problem,
             )
         )
@@ -263,17 +273,17 @@ def plan_seed(movies: Sequence[LibraryMovie]) -> SeedPlan:
             plan.file_named.append(movie)
         if folder.poster is None:
             others = f" (holds {len(folder.images)} other image(s))" if folder.images else ""
-            plan.skipped.append(Skipped(movie, f"no {POSTER_NAME}{others}"))
+            plan.skipped.append(Skipped(movie, f"no {movie.poster_file}{others}"))
             continue
         if movie.poster_origin is None:
-            plan.skipped.append(Skipped(movie, f"{POSTER_NAME} is not recorded; run a sync"))
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} is not recorded; run a sync"))
             continue
         if movie.poster_origin != ORIGIN_LIBRARY:
-            plan.skipped.append(Skipped(movie, f"{POSTER_NAME} was written by Marquee"))
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} was written by Marquee"))
             continue
         image = cv2.imread(str(folder.poster), cv2.IMREAD_COLOR)
         if image is None:
-            plan.skipped.append(Skipped(movie, f"{POSTER_NAME} does not decode"))
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} does not decode"))
             continue
         sha = _sha256(folder.poster)
         if sha in by_sha:
@@ -457,7 +467,11 @@ def _print_plan(plan: SeedPlan, echo: Callable[[str], None]) -> None:
         folder = movie.folder
         assert folder is not None
         images = ", ".join(image.name for image in folder.file_named_images)
-        state = f"also has {POSTER_NAME}" if folder.poster else f"no {POSTER_NAME}, so ignored"
+        state = (
+            f"also has {movie.poster_file}"
+            if folder.poster
+            else f"no {movie.poster_file}, so ignored"
+        )
         echo(f"  {movie.label}: {images} ({state})")
     enlarged = [e for e in plan.exemplars if e.enlarged]
     echo(f"enlarged to {STANDARD_WIDTH} px wide: {len(enlarged)}")
@@ -514,7 +528,7 @@ def run_seed(
             echo(f"dry run: nothing written; took {time.perf_counter() - started:.0f} s")
             return 0
         if not plan.exemplars:
-            raise SeedError(f"no recorded library {POSTER_NAME} decoded; nothing to seed")
+            raise SeedError("no recorded library poster decoded; nothing to seed")
         stage(plan, paths)
         weights = {e.staged_name: SEED_WEIGHT for e in plan.exemplars}
         echo(

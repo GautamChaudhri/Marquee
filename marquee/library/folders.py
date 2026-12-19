@@ -16,7 +16,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-POSTER_NAME = "poster.jpg"
 IMAGE_EXTENSIONS = frozenset({".jpeg", ".jpg", ".png", ".webp"})
 
 _TITLE_YEAR = re.compile(r"^(?P<title>.*?)\s*\((?P<year>\d{4})\)$")

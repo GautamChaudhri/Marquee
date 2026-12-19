@@ -196,10 +196,13 @@ def _row(**values: Any) -> Artwork:
         # An origin the sync does not know is never changed, whatever is on disk.
         (_row(origin="deployed"), None, PosterAction.LEAVE),
         (_row(origin="deployed", size_bytes=99), _STAT, PosterAction.LEAVE),
+        # A row naming another file than the poster's name now is hashed under the new name.
+        (_row(file_name="Dune (2021).jpg"), _STAT, PosterAction.HASH),
+        (_row(file_name="Dune (2021).jpg"), None, PosterAction.DELETE),
     ],
 )
 def test_poster_action(row: Artwork | None, poster: PosterStat | None, action: str) -> None:
-    assert poster_action(row, poster) is action
+    assert poster_action(row, poster, "poster.jpg") is action
 
 
 def test_modification_times_compare_by_equality_even_in_the_future(tmp_path: Path) -> None:
@@ -210,9 +213,8 @@ def test_modification_times_compare_by_equality_even_in_the_future(tmp_path: Pat
     first = stat_poster(poster)
     assert first is not None
     assert first.modified_at == datetime(2099, 1, 1, 0, 0, 0, 123456, tzinfo=UTC)
-    assert poster_action(_row(size_bytes=1, file_modified_at=first.modified_at), first) is (
-        PosterAction.KEEP
-    )
+    row = _row(size_bytes=1, file_modified_at=first.modified_at)
+    assert poster_action(row, first, "poster.jpg") is PosterAction.KEEP
 
 
 def test_stat_poster_ignores_symbolic_links_and_missing_files(tmp_path: Path) -> None:
@@ -740,3 +742,73 @@ async def test_cancellation_between_phases_writes_nothing(
     with pytest.raises(JobCancelledError):
         await run(FakeRadarr([_radarr_movie()]), cancel=cancel)
     assert await _movies(factory) == []
+
+
+# ── The poster file name setting ──────────────────────────────────────────
+
+
+async def _name_posters(factory: async_sessionmaker, pattern: str) -> None:
+    from marquee.library import app_settings
+
+    async with factory() as session:
+        await app_settings.save(session, {"poster_file_name": pattern})
+
+
+@pytest.mark.db
+async def test_the_poster_is_the_file_the_setting_names(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    folder = library / "4K" / "Dune (2021)"
+    (folder / "Dune (2021) - [Bluray-1080p].jpg").write_bytes(b"named after the movie file")
+    await _name_posters(factory, "{filename}")
+    radarr = FakeRadarr(
+        [
+            _radarr_movie(
+                movieFile={"id": 11, "relativePath": "Dune (2021) - [Bluray-1080p].mkv", "size": 1}
+            )
+        ]
+    )
+
+    report = await run(radarr)
+
+    assert (report.posters_found, report.posters_hashed) == (1, 1)
+    (row,) = await _artwork(factory)
+    assert row.file_name == "Dune (2021) - [Bluray-1080p].jpg"
+    assert row.sha256 == hashlib.sha256(b"named after the movie file").hexdigest()
+
+
+@pytest.mark.db
+async def test_a_changed_name_leaves_the_old_file_alone_and_counts_it(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    poster = library / "4K" / "Dune (2021)" / "poster.jpg"
+    before = poster.read_bytes()
+    await run(FakeRadarr([_radarr_movie()]))
+    await _name_posters(factory, "{filename}-poster")
+
+    report = await run(FakeRadarr([_radarr_movie()]))
+
+    assert (report.posters_removed, report.posters_other_name, report.posters_found) == (1, 1, 0)
+    assert await _artwork(factory) == []
+    assert poster.read_bytes() == before  # nothing on disk is touched
+
+    # Once a file under the new name is there, it is the poster.
+    (poster.parent / "Dune (2021)-poster.jpg").write_bytes(b"new name")
+    report = await run(FakeRadarr([_radarr_movie()]))
+    (row,) = await _artwork(factory)
+    assert (report.posters_hashed, row.file_name) == (1, "Dune (2021)-poster.jpg")
+
+
+@pytest.mark.db
+async def test_a_poster_that_cannot_be_named_keeps_its_row(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    await run(FakeRadarr([_radarr_movie()]))
+    await _name_posters(factory, "{filename}")
+
+    # Radarr lost the movie's file: {filename} has nothing to stand for.
+    report = await run(FakeRadarr([_radarr_movie(hasFile=False)]))
+
+    assert (report.posters_unnamed, report.posters_removed) == (1, 0)
+    (row,) = await _artwork(factory)
+    assert row.file_name == "poster.jpg"
