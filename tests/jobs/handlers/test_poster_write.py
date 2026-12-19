@@ -345,7 +345,6 @@ async def _sync_posters(sessions: async_sessionmaker[AsyncSession]) -> None:
     from marquee.fs.boundary import boundary_for_roots
     from marquee.fs.paths import PathMapper
     from marquee.library import sync
-    from marquee.library.folders import scan_movie_roots
 
     roots = list(settings.MOVIE_ROOTS)
     async with sessions() as session:
@@ -353,7 +352,7 @@ async def _sync_posters(sessions: async_sessionmaker[AsyncSession]) -> None:
         await sync._sync_posters(
             session,
             listed,
-            scan_movie_roots(roots),
+            sync.list_root_folders([root / "4K" for root in roots]),  # Radarr's root folder
             PathMapper.from_settings(),
             boundary_for_roots({f"movies{i}": r for i, r in enumerate(roots)}, access="read"),
             datetime.now(UTC),

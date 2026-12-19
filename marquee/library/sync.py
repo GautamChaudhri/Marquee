@@ -6,18 +6,22 @@ One sync, in order:
    :mod:`marquee.fs.paths`, to a folder that exists here. If one does not (a wrong mapping,
    or the share is not mounted), the sync stops before it reads or writes anything else, so
    a missing share can never look like a library whose posters were all deleted.
-2. **Radarr and the library.** One request for every movie Radarr lists, and one scan of the
-   movie folders with :mod:`marquee.library.folders`.
+2. **Radarr and the library.** One request for every movie Radarr lists, and one listing of
+   the top level of each of Radarr's root folders. A root folder that shows no visible folder
+   while Radarr lists a movie with a file in it stops the sync the same way (the share is
+   probably not mounted).
 3. **Movies.** Under a PostgreSQL advisory lock held for the rest of the sync, every Radarr
    movie is upserted by its Radarr id. A movie that cannot be stored is counted and logged,
    and the others go on. Movies Radarr no longer lists are retired (kept, marked absent), and
    a retired movie that comes back is restored, but only when no movie failed: a partial sync
    never retires anything.
-4. **Posters.** Each scanned folder is matched to its movie through the translated Radarr
-   path. A ``poster.jpg`` is stat'ed, and read and hashed only when there is no row for it
-   yet or its size or modification time changed (compared for equality: the share holds
-   files dated in the future). When the file is gone from a folder the scan found, its row
-   is deleted. A poster Marquee wrote (origin ``marquee``) is treated the same way, with one
+4. **Posters.** A movie's folder is the local form of the path Radarr reports for it, at
+   whatever depth it sits; whether it is there comes from its root folder's listing, or from
+   a stat when it is not directly in one. Its ``poster.jpg`` is stat'ed, and read and hashed
+   only when there is no row for it yet or its size or modification time changed (compared
+   for equality: the share holds files dated in the future). When the file is gone from a
+   folder that is there, its row is deleted; a folder that is not there, or cannot be read,
+   leaves its row alone. A poster Marquee wrote (origin ``marquee``) is treated the same way, with one
    difference: when its bytes changed, the owner replaced it by hand, so its row becomes
    origin ``library`` and the report counts it. The ``deployments`` audit is never touched.
 5. **TMDB details** (director, production companies, tagline) for movies with a file that
@@ -59,7 +63,7 @@ from marquee.db.models.artwork import ORIGINS
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import PathMapper, PathMappingError, UnsafePathError
 from marquee.integrations.arr.exceptions import ArrConnectionError
-from marquee.library.folders import POSTER_NAME, LibraryRootError, MovieFolder, scan_movie_roots
+from marquee.library.folders import POSTER_NAME, folder_label, visible_subfolders
 
 logger = logging.getLogger(__name__)
 
@@ -129,9 +133,9 @@ class SyncReport:
     tmdb_skipped: bool = False
     """True when no TMDB token is configured, so nothing was enriched."""
     folders_without_movie: list[str] = field(default_factory=list)
-    """Folders on disk (``<quality>/<name>``) that no Radarr movie points at."""
+    """Folders in Radarr's root folders (their last two path parts) that no movie's path names."""
     movies_without_folder: list[str] = field(default_factory=list)
-    """Movies Radarr says have a file whose folder the scan did not find."""
+    """Movies Radarr says have a file whose folder is not there."""
     failed_radarr_ids: list[int | None] = field(default_factory=list)
     seconds: float = 0.0
 
@@ -290,6 +294,48 @@ def check_root_folders(root_folders: Any, mapper: PathMapper) -> int:
     return len(root_folders)
 
 
+def root_folder_paths(root_folders: list[dict], mapper: PathMapper) -> list[Path]:
+    """The local form of each root folder Radarr reports, once :func:`check_root_folders`
+    has passed them."""
+    return [mapper.to_local(entry["path"]) for entry in root_folders]
+
+
+def list_root_folders(roots: Sequence[Path]) -> dict[Path, frozenset[Path]]:
+    """The visible folders directly in each root folder. Blocking: call it off the loop."""
+    listing: dict[Path, frozenset[Path]] = {}
+    for root in roots:
+        try:
+            listing[root] = frozenset(visible_subfolders(root))
+        except OSError as exc:
+            raise SyncPathError(
+                f"Radarr's root folder {root} cannot be listed: {exc.strerror or exc} "
+                "(is the share mounted?)"
+            ) from exc
+    return listing
+
+
+def check_listing(
+    listing: dict[Path, frozenset[Path]], raw_movies: list[Any], mapper: PathMapper
+) -> None:
+    """A root folder that shows nothing while Radarr lists a movie with a file in it is a
+    share that is not mounted, never a library whose posters were all deleted."""
+    empty = [root for root, folders in listing.items() if not folders]
+    if not empty:
+        return
+    for data in raw_movies:
+        try:
+            record = parse_radarr_movie(data)
+        except MovieDataError:
+            continue
+        local = _local_folder(mapper, record.radarr_path) if record.has_file else None
+        for root in empty:
+            if local is not None and root in local.parents:
+                raise SyncPathError(
+                    f"Radarr's root folder {root} has no visible folder although Radarr lists "
+                    "a movie with a file in it (is the share mounted?)"
+                )
+
+
 # ── Posters on disk ───────────────────────────────────────────────────────
 
 
@@ -372,6 +418,19 @@ def _local_folder(mapper: PathMapper, radarr_path: str) -> Path | None:
         return None
 
 
+async def _folder_present(folder: Path, listing: dict[Path, frozenset[Path]]) -> bool:
+    """Whether a movie's folder is there: from its root folder's listing when it sits directly
+    in one, otherwise from a stat. Raises ``OSError`` when the share cannot tell."""
+    known = listing.get(folder.parent)
+    if known is not None:
+        return folder in known
+    try:
+        st = await asyncio.to_thread(os.stat, folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISDIR(st.st_mode)
+
+
 async def _upsert_movies(
     session: AsyncSession,
     raw_movies: list[Any],
@@ -438,40 +497,42 @@ async def _upsert_movies(
 async def _sync_posters(
     session: AsyncSession,
     listed: dict[int, Movie],
-    folders: Sequence[MovieFolder],
+    listing: dict[Path, frozenset[Path]],
     mapper: PathMapper,
     boundary: FilesystemBoundary,
     now: datetime,
     report: SyncReport,
     cancel: CancellationSignal | None,
 ) -> None:
-    by_path = {folder.path: folder for folder in folders}
     rows = {
         row.movie_id: row
         for row in (
             await session.scalars(select(Artwork).where(Artwork.artwork_kind == ARTWORK_POSTER))
         ).all()
     }
-    matched: set[Path] = set()
+    named: set[Path] = set()
     kept: list[int] = []
     for movie in sorted(listed.values(), key=lambda m: m.radarr_id):
         raise_if_cancelled(cancel, _CANCELLED)
         local = _local_folder(mapper, movie.radarr_path)
-        folder = by_path.get(local) if local is not None else None
-        if folder is None:
-            if movie.has_file:
-                report.movies_without_folder.append(_label(movie))
-            continue
-        matched.add(folder.path)
+        if local is not None:
+            named.add(local)
+            named.update(local.parents)
         row = rows.get(movie.id)
         try:
-            poster = await asyncio.to_thread(stat_poster, folder.poster) if folder.poster else None
+            present = local is not None and await _folder_present(local, listing)
+            if not present:
+                if movie.has_file:
+                    report.movies_without_folder.append(_label(movie))
+                continue
+            path = local / POSTER_NAME  # type: ignore[operator]
+            poster = await asyncio.to_thread(stat_poster, path)
             action = poster_action(row, poster)
             if action is PosterAction.HASH:
-                digest, hashed = await asyncio.to_thread(hash_poster, boundary, folder.poster)
+                digest, hashed = await asyncio.to_thread(hash_poster, boundary, path)
         except (OSError, FilesystemBoundaryError) as exc:
             report.posters_unreadable += 1
-            logger.warning("SYNC | poster of %s unreadable: %s", folder.path, exc)
+            logger.warning("SYNC | poster of %s unreadable: %s", local, exc)
             continue
         if poster is not None and action is not PosterAction.LEAVE:
             report.posters_found += 1
@@ -509,7 +570,10 @@ async def _sync_posters(
             .execution_options(synchronize_session=False)
         )
     report.folders_without_movie = sorted(
-        f"{folder.quality}/{folder.name}" for folder in folders if folder.path not in matched
+        folder_label(folder)
+        for folders in listing.values()
+        for folder in folders
+        if folder not in named
     )
     await session.flush()
 
@@ -583,10 +647,8 @@ async def sync_library(
     if not isinstance(raw_movies, list):
         raise SyncError("Radarr's movie list is not a list")
     report.movies_listed = len(raw_movies)
-    try:
-        folders = await asyncio.to_thread(scan_movie_roots, movie_roots)
-    except LibraryRootError as exc:
-        raise SyncPathError(str(exc)) from exc
+    listing = await asyncio.to_thread(list_root_folders, root_folder_paths(root_folders, mapper))
+    check_listing(listing, raw_movies, mapper)
     boundary = boundary_for_roots(
         {f"movies{i}": Path(root) for i, root in enumerate(movie_roots)}, access="read"
     )
@@ -598,7 +660,7 @@ async def sync_library(
             raise SyncAlreadyRunningError("another sync is running")
         listed = await _upsert_movies(session, raw_movies, mapper, now, report)
         raise_if_cancelled(cancel, _CANCELLED)
-        await _sync_posters(session, listed, folders, mapper, boundary, now, report, cancel)
+        await _sync_posters(session, listed, listing, mapper, boundary, now, report, cancel)
         raise_if_cancelled(cancel, _CANCELLED)
         if tmdb is not None:
             await _enrich_from_tmdb(tmdb, listed, now, report)

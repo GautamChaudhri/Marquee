@@ -62,10 +62,11 @@ def _build_parser() -> argparse.ArgumentParser:
     taste_commands = taste.add_subparsers(dest="taste_command", required=True, metavar="command")
     seed = taste_commands.add_parser(
         "seed",
-        help="build the first taste profile from the library's poster.jpg files",
-        description="Stage every movie folder's poster.jpg as a 500 px wide PNG exemplar at "
-        "weight 1.0 and build the taste profile from them. Folders without a poster.jpg "
-        "are ignored. Refuses to run again once a staged set exists unless told how, and in "
+        help="build the first taste profile from the library's posters",
+        description="Stage the poster of every movie with a file that the last sync recorded "
+        "as a library poster, as a 500 px wide PNG exemplar at weight 1.0, and build the taste "
+        "profile from them. Each movie is read at the folder Radarr reports for it; movies "
+        "without a recorded poster are ignored. Needs a finished sync. Refuses to run again once a staged set exists unless told how, and in "
         "every form once exemplar records exist (`marquee taste rebuild` builds from them).",
     )
     seed.add_argument(
@@ -289,8 +290,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "sync",
         help="copy the movie list from Radarr and record the posters on disk",
         description="Check that Radarr's root folders map to folders here, copy every movie "
-        "Radarr lists into the database, record each movie folder's poster.jpg (hashing only "
-        "new or changed files), and fetch TMDB details for movies never enriched. Writes "
+        "Radarr lists into the database, record each movie's poster.jpg in the folder Radarr "
+        "reports for it (hashing only new or changed files), and fetch TMDB details for movies never enriched. Writes "
         "nothing to the media library. Exits 1 when a movie failed or the path check failed.",
     )
     sync.add_argument(
@@ -1957,7 +1958,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _quiet_logging()
         return model_fetch.fetch(force=args.force)
     if args.command == "taste" and args.taste_command == "seed":
-        from marquee.library.folders import LibraryRootError
         from marquee.taste import seed
 
         _quiet_logging()
@@ -1972,7 +1972,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _apply_engine_values()
         try:
             return seed.run_seed(mode=mode, dry_run=args.dry_run)
-        except (seed.SeedError, LibraryRootError) as exc:
+        except seed.SeedError as exc:
             print(f"marquee taste seed: {exc}", file=sys.stderr)
             return 1
     if args.command == "taste" and args.taste_command == "import-seed":

@@ -267,7 +267,7 @@ def test_the_path_check_needs_at_least_one_root_folder(tmp_path: Path) -> None:
 def _title_folder(root: Path, quality: str, name: str, *, poster: bytes | None = None) -> Path:
     folder = root / quality / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{name} {{imdbid-tt0000001}} - [Bluray-1080p].mkv").write_bytes(b"")
+    (folder / f"{name} - [Bluray-1080p].mkv").write_bytes(b"")
     if poster is not None:
         (folder / "poster.jpg").write_bytes(poster)
     return folder
@@ -540,6 +540,7 @@ async def test_a_poster_that_is_gone_loses_its_row(
 async def test_a_folder_the_scan_did_not_find_keeps_its_row(
     run: Run, factory: async_sessionmaker, library: Path
 ) -> None:
+    _title_folder(library, "4K", "Other (2000)")
     await run(FakeRadarr([_radarr_movie()]))
     (library / "4K" / "Dune (2021)").rename(library / "4K" / ".moved away")
     report = await run(FakeRadarr([_radarr_movie()]))
@@ -563,6 +564,81 @@ async def test_folders_and_movies_that_do_not_match_are_reported(run: Run, libra
     assert report.folders_without_movie == ["1080p/Not In Radarr (1999)"]
     assert report.movies_without_folder == ["Gone (2001)"]
     assert report.with_file == 2
+
+
+@pytest.mark.db
+async def test_movies_at_any_depth_in_a_root_folder_are_found(
+    factory: async_sessionmaker, tmp_path: Path
+) -> None:
+    """The folder is wherever Radarr's path says, with no quality folder and no id in a name."""
+    root = tmp_path / "flat"
+    heat = root / "Heat (1995)"
+    heat.mkdir(parents=True)
+    (heat / "Heat.1995.1080p.mkv").write_bytes(b"")
+    (heat / "poster.jpg").write_bytes(b"heat poster")
+    alien = root / "Collections" / "Alien" / "Alien (1979)"
+    alien.mkdir(parents=True)
+    (alien / "poster.jpg").write_bytes(b"alien poster")
+    (root / "Stray").mkdir()
+    (root / ".marquee").mkdir()
+    deep = f"{RADARR_ROOT}/Collections"
+    radarr = FakeRadarr(
+        [
+            _radarr_movie(id=1, title="Heat", year=1995, path=f"{RADARR_ROOT}/Heat (1995)"),
+            _radarr_movie(id=2, title="Alien", year=1979, path=f"{deep}/Alien/Alien (1979)"),
+            _radarr_movie(id=3, title="Gone", year=2001, path=f"{deep}/Gone (2001)"),
+        ],
+        roots=[RADARR_ROOT],
+    )
+    report = await sync.sync_library(
+        session_factory=factory, radarr=radarr, mapper=_mapper(root), movie_roots=[root]
+    )
+    assert (report.posters_found, report.posters_hashed) == (2, 2)
+    assert report.movies_without_folder == ["Gone (2001)"]
+    assert report.folders_without_movie == ["flat/Stray"]
+    names = {row.movie_id: row.sha256 for row in await _artwork(factory)}
+    assert sorted(names.values()) == sorted(
+        hashlib.sha256(data).hexdigest() for data in (b"heat poster", b"alien poster")
+    )
+
+
+@pytest.mark.db
+async def test_a_root_folder_showing_nothing_stops_the_sync_before_any_write(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    """Only hidden entries in a root folder Radarr has a movie with a file in: not mounted."""
+    for entry in (library / "4K" / "Dune (2021)").iterdir():
+        entry.unlink()
+    (library / "4K" / "Dune (2021)").rmdir()
+    (library / "4K" / ".marquee").mkdir()
+    with pytest.raises(SyncPathError, match=r"4K has no visible folder.*is the share mounted"):
+        await run(FakeRadarr([_radarr_movie()]))
+    assert await _movies(factory) == []
+    # A movie Radarr only wants (no file) may well have no folder yet.
+    report = await run(FakeRadarr([_radarr_movie(hasFile=False)]))
+    assert report.movies_without_folder == [] and report.created == 1
+
+
+@pytest.mark.db
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+async def test_a_folder_that_cannot_be_read_keeps_its_row(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    await run(FakeRadarr([_radarr_movie()]))
+    folder = library / "4K" / "Dune (2021)"
+    folder.chmod(0)
+    try:
+        report = await run(FakeRadarr([_radarr_movie()]))
+    finally:
+        folder.chmod(0o755)
+    assert (report.posters_unreadable, report.posters_removed) == (1, 0)
+    assert report.movies_without_folder == []
+    assert len(await _artwork(factory)) == 1
+
+
+def test_a_root_folder_that_cannot_be_listed_is_a_path_error(tmp_path: Path) -> None:
+    with pytest.raises(SyncPathError, match="cannot be listed.*is the share mounted"):
+        sync.list_root_folders([tmp_path / "absent"])
 
 
 @pytest.mark.db
