@@ -46,9 +46,7 @@ describe('events', () => {
 
 	it('shows the event the API returned, and a key used before', () => {
 		const event = { ...base, id: 12, action: 'approval' as const, context: {} };
-		expect(recordedLine(event, 201, 'approval')).toEqual([
-			'Answer 12 recorded: kept top pick.'
-		]);
+		expect(recordedLine(event, 201, 'approval')).toEqual(['Answer 12 recorded: kept top pick.']);
 		expect(recordedLine(event, 201, 'override')).toContain('Recorded as Kept top pick.');
 		expect(recordedLine(event, 200, 'approval')).toContain('Already recorded; no change.');
 	});

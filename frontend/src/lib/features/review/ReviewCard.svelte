@@ -97,8 +97,7 @@
 		{#if hated}
 			<span class="rank faded">Hated</span>
 		{:else}
-			<span class="rank" title="Position in your order" data-testid="design-rank">#{position}</span
-			>
+			<span class="rank" title="Position in your order" data-testid="design-rank">#{position}</span>
 		{/if}
 		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>

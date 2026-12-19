@@ -60,9 +60,7 @@
 							<span class="meta" data-testid="region-meta">
 								<span class="kind">{region.kind}</span>
 								{#if region.confidence !== null}
-									<span class="conf" title="Reader confidence"
-										>{percent(region.confidence)}</span
-									>
+									<span class="conf" title="Reader confidence">{percent(region.confidence)}</span>
 								{/if}
 							</span>
 							{#if region.note}<span class="note">{region.note}</span>{/if}

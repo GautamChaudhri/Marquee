@@ -24,7 +24,9 @@ describe('library filters', () => {
 			sort: 'year',
 			order: 'asc'
 		});
-		const odd = new URLSearchParams('poster=maybe&origin=tmdb&run=1&review=maybe&sort=rating&order=side');
+		const odd = new URLSearchParams(
+			'poster=maybe&origin=tmdb&run=1&review=maybe&sort=rating&order=side'
+		);
 		expect(filtersFromParams(odd)).toEqual(DEFAULT_FILTERS);
 		expect(filtersFromParams(new URLSearchParams(`q=${'x'.repeat(300)}`)).q).toHaveLength(200);
 	});

@@ -400,14 +400,17 @@
 		const items = result.data.items;
 		if (direction === 1) {
 			const idx = items.findIndex((item) => item.run_id === runId);
-			const next =
-				idx >= 0 ? items[idx + 1] ?? items[0] : nextRun(items, runId);
+			const next = idx >= 0 ? (items[idx + 1] ?? items[0]) : nextRun(items, runId);
 			if (next && next.run_id !== runId) await goto(`/review/${next.run_id}`);
 			else nextNote = 'No other runs to review.';
 		} else {
 			const idx = items.findIndex((item) => item.run_id === runId);
 			const prev =
-				idx > 0 ? items[idx - 1] : items.length > 1 ? items[items.length - 1] : nextRun(items, runId);
+				idx > 0
+					? items[idx - 1]
+					: items.length > 1
+						? items[items.length - 1]
+						: nextRun(items, runId);
 			if (prev && prev.run_id !== runId) await goto(`/review/${prev.run_id}`);
 			else nextNote = 'No other runs to review.';
 		}
@@ -425,17 +428,20 @@
 			.map((c) => shown[c.key] ?? c.variants[0]!.id);
 		if (!orderedIds.length) return;
 		const current = previewId !== null ? orderedIds.indexOf(previewId) : -1;
-		const nextIdx =
-			current < 0
-				? 0
-				: (current + delta + orderedIds.length) % orderedIds.length;
+		const nextIdx = current < 0 ? 0 : (current + delta + orderedIds.length) % orderedIds.length;
 		preview(orderedIds[nextIdx]!, false);
 	}
 
 	function isInteractiveTarget(target: EventTarget | null): boolean {
 		if (!(target instanceof HTMLElement)) return false;
 		const tag = target.tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') {
+		if (
+			tag === 'INPUT' ||
+			tag === 'TEXTAREA' ||
+			tag === 'SELECT' ||
+			tag === 'BUTTON' ||
+			tag === 'A'
+		) {
 			return true;
 		}
 		if (target.isContentEditable) return true;

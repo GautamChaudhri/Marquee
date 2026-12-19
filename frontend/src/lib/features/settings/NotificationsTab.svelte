@@ -116,9 +116,7 @@
 		<section class="st-card" aria-labelledby="problems">
 			<div class="st-head"><h2 id="problems">Problems</h2></div>
 			{@render eventRows(PROBLEM_ROWS)}
-			<p class="st-note foot-note">
-				Recovery messages are sent for connections and the worker.
-			</p>
+			<p class="st-note foot-note">Recovery messages are sent for connections and the worker.</p>
 		</section>
 
 		<section class="st-card" aria-labelledby="activity">

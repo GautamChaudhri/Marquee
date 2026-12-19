@@ -187,7 +187,8 @@ export const POLICY_LABELS: Record<DeployPolicy, string> = {
 };
 export const POLICY_LINES: Record<DeployPolicy, string> = {
 	off: 'Writes nothing until you answer in Review.',
-	missing: 'Writes the top pick only when a movie has no poster, or has one written by this policy.',
+	missing:
+		'Writes the top pick only when a movie has no poster, or has one written by this policy.',
 	all: 'Writes the top pick after every run, replacing your posters.'
 };
 

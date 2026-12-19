@@ -527,9 +527,7 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste/map');
 		await expect(
-			page.getByText(
-				'Map build failed: the taste map’s process died (signal 9, SIGKILL).'
-			)
+			page.getByText('Map build failed: the taste map’s process died (signal 9, SIGKILL).')
 		).toBeVisible();
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60', { timeout: 10_000 });
@@ -539,9 +537,7 @@ test.describe('the taste map’s states', () => {
 		await resetBackend({ map: 'too_few' });
 		await signIn(page);
 		await page.goto('/taste/map');
-		await expect(
-			page.getByText('Needs at least 5 posters in the taste profile.')
-		).toBeVisible();
+		await expect(page.getByText('Needs at least 5 posters in the taste profile.')).toBeVisible();
 		await resetBackend({ map: 'no_profile' });
 		await page.reload();
 		await expect(page.getByText('No taste profile yet. Seed your library first.')).toBeVisible();

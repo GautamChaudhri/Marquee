@@ -309,9 +309,9 @@ test('the panel shows one card per design, the pick marked', async ({ page }) =>
 	await expect(never).toContainText('File not downloaded');
 	await expect(never.getByRole('button', { name: /^Hate / })).toBeDisabled();
 	// A card has no magnifier (that is in the popup), and its handle is at the bottom right.
-	await expect(
-		page.getByTestId('order-list').getByRole('button', { name: /^Zoom / })
-	).toHaveCount(0);
+	await expect(page.getByTestId('order-list').getByRole('button', { name: /^Zoom / })).toHaveCount(
+		0
+	);
 	const grip = (await cards
 		.first()
 		.getByRole('button', { name: /^Drag / })
@@ -983,9 +983,10 @@ test('Undo takes the answer back and says the poster was not put back; Next move
 	await result.getByRole('button', { name: 'Undo' }).click();
 	const undone = page.getByTestId('undo-result');
 	await expect(undone).toContainText('Answer 1 undone. Folder poster unchanged.');
-	await expect(
-		undone.getByRole('link', { name: 'Restore from poster history' })
-	).toHaveAttribute('href', '/movies/5');
+	await expect(undone.getByRole('link', { name: 'Restore from poster history' })).toHaveAttribute(
+		'href',
+		'/movies/5'
+	);
 	await expect(result.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 	expect(await receivedBodies('/api/feedback/1/revoke')).toEqual([]);
 

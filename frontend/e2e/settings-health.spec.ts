@@ -40,7 +40,9 @@ test('Health: without a worker the GPU rows are not checked and the live fact sh
 	await expect(page.getByTestId('health-when')).not.toHaveText(/Checking|None/);
 	await expect(page.getByTestId('health-run')).toBeEnabled();
 	// "Worker stopped" is in Needs attention; the check does not repeat it.
-	await expect(page.getByTestId('problems')).toContainText('Worker stopped; queued jobs will not run.');
+	await expect(page.getByTestId('problems')).toContainText(
+		'Worker stopped; queued jobs will not run.'
+	);
 	await expect(
 		page.getByTestId('health-row').filter({ has: page.getByText('Worker', { exact: true }) })
 	).toHaveCount(0);

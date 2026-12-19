@@ -292,7 +292,9 @@
 				class="control order-btn"
 				onclick={toggleOrder}
 				aria-label="Sort direction: {currentOrder === 'asc' ? 'ascending' : 'descending'}"
-				title={currentOrder === 'asc' ? 'Ascending (click to reverse)' : 'Descending (click to reverse)'}
+				title={currentOrder === 'asc'
+					? 'Ascending (click to reverse)'
+					: 'Descending (click to reverse)'}
 				data-testid="sort-order"
 			>
 				{currentOrder === 'asc' ? '↑' : '↓'}
@@ -420,7 +422,9 @@
 <ConfirmDialog
 	open={confirmMissing && (missing ?? 0) > 0}
 	title={missing === 1 ? 'Run 1 missing poster?' : `Run ${missing ?? 0} missing posters?`}
-	message="Estimated time: {rerunEstimate(missing ?? 0)}. Movies appear in Review as their runs finish."
+	message="Estimated time: {rerunEstimate(
+		missing ?? 0
+	)}. Movies appear in Review as their runs finish."
 	confirmLabel="Run"
 	onConfirm={runMissing}
 	onCancel={() => (confirmMissing = false)}
@@ -431,7 +435,9 @@
 	title={selectedIds.length === 1
 		? 'Run 1 selected movie?'
 		: `Run ${selectedIds.length} selected movies?`}
-	message="Estimated time: {rerunEstimate(selectedIds.length)}. Movies appear in Review as their runs finish."
+	message="Estimated time: {rerunEstimate(
+		selectedIds.length
+	)}. Movies appear in Review as their runs finish."
 	confirmLabel="Run"
 	onConfirm={runSelected}
 	onCancel={() => (confirmSelected = false)}

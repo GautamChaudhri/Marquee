@@ -54,9 +54,10 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 		'/activity'
 	);
 	await expect(problems.nth(3)).toContainText('Database dump overdue');
-	await expect(
-		problems.nth(3).getByRole('link', { name: 'Backups and storage' })
-	).toHaveAttribute('href', '/settings?tab=backups');
+	await expect(problems.nth(3).getByRole('link', { name: 'Backups and storage' })).toHaveAttribute(
+		'href',
+		'/settings?tab=backups'
+	);
 	await expect(problems.nth(4)).toContainText('Last database backup failed (job 42).');
 	await expect(problems.nth(4).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
