@@ -36,7 +36,7 @@ test('Text profile: opens from Review on the active built-in, read only', async 
 	await expect(ruleOf(popup, 'rating')).toContainText('Not measured');
 	await expect(ruleOf(popup, 'rating')).toContainText('PG-13, R');
 	await expect(ruleOf(popup, 'title')).not.toContainText('Not measured');
-	await expect(popup.getByText('Applies to: new runs')).toBeVisible();
+	await expect(popup.getByText('Applies to: New runs')).toBeVisible();
 	await expect(popup.getByTestId('duplicate-profile')).toBeVisible();
 	for (const absent of ['delete-profile', 'save-profile', 'activate-profile']) {
 		await expect(popup.getByTestId(absent)).toHaveCount(0);

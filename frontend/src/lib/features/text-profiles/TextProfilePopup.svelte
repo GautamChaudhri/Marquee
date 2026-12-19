@@ -233,7 +233,7 @@
 	</div>
 
 	<footer class="foot">
-		<span class="applies">Applies to: new runs</span>
+		<span class="applies">Applies to: New runs</span>
 		<span class="buttons">
 			{#if actions.delete}
 				<Button onclick={() => (deleting = true)} disabled={busy} data-testid="delete-profile">
@@ -251,12 +251,7 @@
 				</Button>
 			{/if}
 			{#if actions.save}
-				<Button
-					variant={draft?.id === null ? 'primary' : 'secondary'}
-					onclick={save}
-					{busy}
-					data-testid="save-profile">Save</Button
-				>
+				<Button variant="primary" onclick={save} {busy} data-testid="save-profile">Save</Button>
 			{/if}
 			{#if actions.activate}
 				<Button variant="primary" onclick={activate} {busy} data-testid="activate-profile"
