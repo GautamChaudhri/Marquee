@@ -15,7 +15,7 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 		'Present',
 		'Missing'
 	]);
-	await expect(page.getByLabel('Source').locator('option')).toHaveText(['Any', 'Owner', 'Marquee']);
+	await expect(page.getByLabel('Source').locator('option')).toHaveText(['Any', 'Yours', 'Marquee']);
 	await expect(page.getByLabel('Runs').locator('option')).toHaveText([
 		'Any',
 		'Has run',
@@ -139,12 +139,16 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 
 test('a restore asks first, then follows its job', async ({ page }) => {
 	await page.goto('/movies/1');
-	await expect(page.getByTestId('poster-history')).toContainText(/Previous: Owner’s poster/);
+	await expect(page.getByTestId('poster-history')).toContainText(/Previous: Your poster/);
+	await expect(page.getByTestId('poster-history').locator('img').first()).toHaveAttribute(
+		'src',
+		/\/api\/deployments\/\d+\/backup/
+	);
 	const buttons = page.getByRole('button', { name: 'Restore previous' });
 	await buttons.last().click();
 	const dialog = page.getByRole('dialog', { name: 'Restore previous poster?' });
-	await expect(dialog).toContainText(/Restores: Owner’s poster \(before deployment \d+\)\./);
-	await expect(dialog).toContainText('Current poster: backed up first.');
+	await expect(dialog).toContainText(/Restores your poster \(from before deployment \d+\)\./);
+	await expect(dialog).toContainText('Current poster is backed up first.');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toHaveCount(0);
 
@@ -158,7 +162,7 @@ test('a restore asks first, then follows its job', async ({ page }) => {
 test('the caption says who chose the poster', async ({ page }) => {
 	// Heat's poster is the owner's own file; Alien's the deploy policy wrote.
 	await page.goto('/movies/1');
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Owner');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Yours');
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
 	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Deploy policy');
@@ -167,7 +171,7 @@ test('the caption says who chose the poster', async ({ page }) => {
 	await resetBackend({ deployedBy: 'owner' });
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Chosen by owner');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Chosen by you');
 	await expect(page.locator('main')).not.toContainText('Deploy policy');
 });
 
@@ -229,6 +233,17 @@ test('Run missing counts the movies, queues their runs, and follows the batch', 
 	await expect(button).toBeEnabled();
 
 	await button.click();
+	const confirm = page.getByRole('dialog', { name: 'Run 3 missing posters?' });
+	await expect(confirm).toContainText('Estimated time: ~1 min.');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toHaveCount(0);
+	expect(await receivedBodies('/api/runs/batch')).toEqual([]);
+
+	await button.click();
+	await page
+		.getByRole('dialog', { name: 'Run 3 missing posters?' })
+		.getByRole('button', { name: 'Run', exact: true })
+		.click();
 	await expect(page.getByText('Runs queued: 3')).toBeVisible();
 	const sent = await receivedBodies('/api/runs/batch');
 	expect(sent.at(-1)).toEqual({ scope: 'needs-poster' });
@@ -272,4 +287,37 @@ test('Sync now spins until its sync job ends', async ({ page }) => {
 	await expect(page.getByTestId('sync-note')).toContainText('Done', { timeout: 10_000 });
 	await expect(button).toBeEnabled();
 	await expect(button).not.toHaveAttribute('aria-busy');
+});
+
+test('Library filters by review status, reverses sort, and runs selected movies', async ({
+	page
+}) => {
+	await page.getByLabel('Review').selectOption('yes');
+	const tiles = page.getByTestId('movie-tile');
+	await expect(tiles).toHaveCount(4);
+	await page.getByLabel('Review').selectOption('any');
+	await expect(tiles).toHaveCount(48);
+
+	// Reverse sort order (Title descending starts at Moon, not Alien).
+	await expect(tiles.first()).toContainText('Alien');
+	await page.getByTestId('sort-order').click();
+	await expect(page).toHaveURL(/order=desc/);
+	await expect(tiles.first()).toContainText('Moon');
+	await page.getByTestId('sort-order').click();
+	await expect(tiles.first()).toContainText('Alien');
+
+	// Multi-select batch run queues only the chosen movies after confirmation.
+	await page.getByTestId('toggle-select').click();
+	await expect(page.getByTestId('select-bar')).toBeVisible();
+	await tiles.filter({ hasText: 'Alien' }).click();
+	await tiles.filter({ hasText: 'Film 07' }).click();
+	await expect(page.getByTestId('select-bar')).toContainText('Selected: 2');
+	await page.getByTestId('run-selected').click();
+	const dialog = page.getByRole('dialog', { name: 'Run 2 selected movies?' });
+	await expect(dialog).toContainText('Estimated time: ~1 min.');
+	await dialog.getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(page.getByTestId('runs-note')).toContainText(/Runs: job \d+ · /);
+	const sent = await receivedBodies('/api/runs/batch');
+	expect((sent.at(-1) as { movie_ids?: number[] }).movie_ids).toEqual([2, 7]);
+	await expect(page.getByTestId('select-bar')).toHaveCount(0);
 });

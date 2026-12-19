@@ -395,16 +395,16 @@ function healthView() {
 		let line = null;
 		if (key === 'Worker') {
 			rowState = workerUp ? 'passed' : 'failed';
-			line = workerUp ? null : 'Runs, syncs, and backups wait until it starts.';
+			line = workerUp ? null : 'Worker stopped; runs, syncs, and backups are paused.';
 		} else if (GPU_CHECKS.has(key) && !workerUp) {
 			rowState = 'not_checked';
-			line = 'The worker is stopped';
+			line = 'Worker stopped';
 		} else if (running) {
 			rowState = 'waiting';
 			line = GPU_CHECKS.has(key) ? `Job ${check.job}` : null;
 		} else if (key === 'CUDA kernel cache') {
 			rowState = 'warning';
-			line = "Near the driver's limit. Runs slow down past it; CUDA_CACHE_MAXSIZE raises it.";
+			line = 'Near driver cache limit. Increase CUDA_CACHE_MAXSIZE to avoid slowdowns.';
 		}
 		return { check: key, name, state: rowState, line };
 	}).sort((a, b) => RANK[a.state] - RANK[b.state]);
@@ -838,7 +838,7 @@ function sameOrigin(first, second) {
 		return false;
 	}
 }
-const ADDRESS_CHANGED = 'Enter the API key again: the address changed';
+const ADDRESS_CHANGED = 'Address changed. Enter the API key again.';
 
 function routeConnections(req, res, path, method) {
 	const body = req.body ?? {};
@@ -1641,6 +1641,21 @@ function scopeMovieIds(scope) {
 	return rule ? eligible.filter(rule).map((m) => m.id) : null;
 }
 
+/** First candidate image URL per design (up to 6), in rank order. */
+function designImageUrls(run) {
+	const seen = new Set();
+	const urls = [];
+	const ranked = run.candidates.filter((c) => c.rank !== null).sort((a, b) => a.rank - b.rank);
+	for (const c of ranked) {
+		const key = /^(\d+)/.exec(c.stack ?? '')?.[1] ?? `c${c.id}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		urls.push(c.image_url ?? null);
+		if (urls.length >= 6) break;
+	}
+	return urls;
+}
+
 function pendingReviews() {
 	const away = moviesBeingRun();
 	const movieIds = [...new Set(Object.values(state.runs).map((r) => r.movie_id))].filter(
@@ -1664,7 +1679,8 @@ function pendingReviews() {
 				policy_deployed: run.policy_deployed,
 				blind: run.blind,
 				poster: movie.poster,
-				pick_image_url: pick ? pick.image_url : null
+				pick_image_url: pick ? pick.image_url : null,
+				design_image_urls: designImageUrls(run)
 			};
 		})
 		.sort((a, b) => Number(b.policy_deployed) - Number(a.policy_deployed) || b.run_id - a.run_id);
@@ -2280,9 +2296,12 @@ const page = (items, query, defaultSize = 50) => {
 };
 
 function listMovies(query) {
+	const waiting = new Set(pendingReviews().map((p) => p.movie_id));
 	let items = [...state.movies];
 	const q = query.get('q');
 	if (q) items = items.filter((m) => m.title.toLowerCase().includes(q.toLowerCase()));
+	const includeUnavailable = query.get('include_unavailable') === 'true';
+	if (!includeUnavailable) items = items.filter((m) => m.has_file);
 	const hasPoster = query.get('has_poster');
 	if (hasPoster !== null)
 		items = items.filter((m) => (m.poster !== null) === (hasPoster === 'true'));
@@ -2291,15 +2310,22 @@ function listMovies(query) {
 	const hasRun = query.get('has_run');
 	if (hasRun !== null)
 		items = items.filter((m) => (m.latest_run_id !== null) === (hasRun === 'true'));
+	const awaitingReview = query.get('awaiting_review');
+	if (awaitingReview !== null)
+		items = items.filter((m) => waiting.has(m.id) === (awaitingReview === 'true'));
 	const sort = query.get('sort') ?? 'title';
-	items.sort((a, b) =>
-		sort === 'year'
-			? (b.year ?? 0) - (a.year ?? 0)
-			: sort === 'added'
-				? b.added_at.localeCompare(a.added_at)
-				: a.sort_title.localeCompare(b.sort_title)
-	);
-	const waiting = new Set(pendingReviews().map((p) => p.movie_id));
+	const order = query.get('order') ?? (sort === 'title' ? 'asc' : 'desc');
+	const dir = order === 'desc' ? -1 : 1;
+	items.sort((a, b) => {
+		if (sort === 'year') {
+			if (a.year === null && b.year === null) return a.sort_title.localeCompare(b.sort_title);
+			if (a.year === null) return 1;
+			if (b.year === null) return -1;
+			return dir * (a.year - b.year) || a.sort_title.localeCompare(b.sort_title);
+		}
+		if (sort === 'added') return dir * a.added_at.localeCompare(b.added_at);
+		return dir * a.sort_title.localeCompare(b.sort_title);
+	});
 	return page(
 		items.map((movie) => withReview(movie, waiting)),
 		query
@@ -2484,6 +2510,11 @@ function route(req, res, url) {
 		let items = state.exemplars;
 		if (query.get('movie_id'))
 			items = items.filter((x) => x.movie_id === Number(query.get('movie_id')));
+		const movieIds = query.getAll('movie_ids').map(Number).filter(Number.isFinite);
+		if (movieIds.length > 0) {
+			const allowed = new Set(movieIds);
+			items = items.filter((x) => allowed.has(x.movie_id));
+		}
 		if (query.get('polarity')) items = items.filter((x) => x.polarity === query.get('polarity'));
 		if (query.get('state')) items = items.filter((x) => x.state === query.get('state'));
 		if (query.get('source')) items = items.filter((x) => x.source === query.get('source'));
@@ -2535,10 +2566,18 @@ function route(req, res, url) {
 	}
 	if (path === '/api/deployments' && method === 'GET') {
 		const movieId = query.get('movie_id');
-		const items = state.deployments.filter(
-			(d) => movieId === null || d.movie_id === Number(movieId)
-		);
+		const items = state.deployments
+			.filter((d) => movieId === null || d.movie_id === Number(movieId))
+			.map((d) => ({
+				...d,
+				backup_image_url: d.backup_file ? `/api/deployments/${d.id}/backup` : null
+			}));
 		return send(res, 200, page(items, query));
+	}
+	if ((m = path.match(/^\/api\/deployments\/(\d+)\/backup$/)) && method === 'GET') {
+		const deployment = state.deployments.find((d) => d.id === Number(m[1]));
+		if (!deployment?.backup_file) return send(res, 404, { detail: 'backup not found' });
+		return send(res, 200, IMAGE);
 	}
 	if ((m = path.match(/^\/api\/deployments\/(\d+)\/restore$/)) && method === 'POST') {
 		const deployment = state.deployments.find((d) => d.id === Number(m[1]));
@@ -2572,6 +2611,10 @@ function route(req, res, url) {
 		});
 	}
 	if (path === '/api/jobs/events' && method === 'GET') {
+		if (query.get('tail') === 'true') {
+			const latest = state.events.length ? state.events[state.events.length - 1].id : 0;
+			return send(res, 200, { items: [], next_after: latest });
+		}
 		const after = Number(query.get('after') ?? 0);
 		const limit = Number(query.get('limit') ?? 100);
 		const items = state.events.filter((e) => e.id > after).slice(0, limit);
@@ -2581,6 +2624,8 @@ function route(req, res, url) {
 		let items = state.jobs;
 		if (query.get('state')) items = items.filter((j) => j.state === query.get('state'));
 		if (query.get('kind')) items = items.filter((j) => j.kind === query.get('kind'));
+		if (query.get('parent_id'))
+			items = items.filter((j) => j.parent_id === Number(query.get('parent_id')));
 		const result = page(items, query);
 		return send(res, 200, { ...result, items: result.items.map(publicJob) });
 	}

@@ -3,7 +3,7 @@
 	import { messageFor } from '#lib/api/errors.ts';
 
 	const message = $derived(
-		page.status === 404 ? 'There is no page here.' : messageFor(page.status, page.error)
+		page.status === 404 ? 'Page not found.' : messageFor(page.status, page.error)
 	);
 </script>
 
@@ -14,7 +14,7 @@
 <section class="error">
 	<h1>{page.status === 404 ? 'Not found' : 'Something went wrong'}</h1>
 	<p>{message}</p>
-	<a href="/">Back to the library</a>
+	<a href="/">Back to Library</a>
 </section>
 
 <style>

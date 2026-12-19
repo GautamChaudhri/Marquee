@@ -18,7 +18,7 @@ test('Engine: Advanced is closed by default and stays as left', async ({ page })
 	await page.reload();
 	await expect(page.getByTestId('advanced')).toHaveAttribute('aria-checked', 'true');
 	await expect(page.getByTestId('weight-knn_sim')).toBeVisible();
-	await expect(page.getByTestId('save-note')).toHaveText('Applies to: runs started after saving');
+	await expect(page.getByTestId('save-note')).toHaveText('Applies to: New runs after saving');
 	// The Review page's labels, with provenance renamed.
 	await expect(page.getByLabel('TMDB rating')).toBeVisible();
 	await expect(page.getByLabel('Taste match', { exact: true })).toBeVisible();
@@ -102,7 +102,7 @@ test('Engine: Custom with its categories, and the unsaved-changes question', asy
 	await openEngine(page, false);
 	await page.getByTestId('text-mode-custom').check();
 	await expect(page.getByTestId('text-mode-line')).toHaveText(
-		'Accepts the title and the selected text.'
+		'Allows the title and selected text.'
 	);
 	// Studio is the one category proven alone against title only.
 	await expect(page.locator('[data-testid^="category-"]')).toHaveCount(1);
@@ -111,7 +111,7 @@ test('Engine: Custom with its categories, and the unsaved-changes question', asy
 
 	// Leaving the tab with the edit unsaved asks first.
 	await page.getByRole('tab', { name: 'System' }).click();
-	await expect(page.getByText('The changes on this tab are not saved.')).toBeVisible();
+	await expect(page.getByText('Unsaved changes will be lost.')).toBeVisible();
 	await page.getByRole('button', { name: 'Keep editing' }).click();
 	await expect(page.getByTestId('category-studio')).toHaveAttribute('aria-pressed', 'true');
 
@@ -128,7 +128,7 @@ test('Engine: Custom with its categories, and the unsaved-changes question', asy
 	await page.getByTestId('text-mode-title_only').check();
 	await expect(page.getByTestId('category-studio')).toHaveCount(0);
 	await expect(page.getByTestId('text-mode-line')).toHaveText(
-		'Rejects a poster with any text besides the title.'
+		'Rejects posters with text besides the title.'
 	);
 	// Textless missed its bar on the scratch proof and is not offered.
 	await expect(page.getByTestId('text-mode-textless')).toHaveCount(0);
@@ -140,7 +140,7 @@ test('Engine: not measured offers a blind evaluation, asks first, and follows it
 	await resetBackend({ engineUnmeasured: true, hold: true });
 	await openEngine(page, false);
 	const card = page.getByTestId('not-measured');
-	await expect(card).toContainText('Not measured since the last change');
+	await expect(card).toContainText('Not measured since last change');
 	// Hidden while the form has unsaved changes.
 	await page.getByTestId('correction-off').check();
 	await expect(card).toHaveCount(0);
@@ -148,7 +148,10 @@ test('Engine: not measured offers a blind evaluation, asks first, and follows it
 	await expect(card).toBeVisible();
 
 	await page.getByTestId('run-evaluation').click();
-	await expect(page.getByText('Run a blind evaluation?')).toBeVisible();
+	const dialog = page.getByRole('dialog', { name: 'Run blind evaluation?' });
+	await expect(dialog).toBeVisible();
+	// Live positive exemplar count (59) from /api/taste, not a hardcoded number.
+	await expect(dialog).toContainText('Movies: 59 · Estimated time: ~20 min');
 	await page.getByRole('button', { name: 'Run evaluation' }).click();
 	await expect(card).toContainText('running');
 	await expect(page.getByTestId('run-evaluation')).toBeDisabled();

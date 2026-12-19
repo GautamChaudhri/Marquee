@@ -1,6 +1,7 @@
 /** What the Review pages say: answers, events, confirmations, and what comes next. */
 import type { FeedbackEvent, FeedbackListItem, PendingReview, RunDetail } from '#lib/api/types.ts';
 import { runSummary } from '#lib/features/runs/runs.ts';
+import { formatEstimate } from '#lib/format.ts';
 
 type EventLike = Pick<
 	FeedbackEvent,
@@ -18,19 +19,18 @@ function plural(n: number, one: string, many = `${one}s`): string {
 
 /** One line for an act of feedback. */
 export function eventLine(event: EventLike): string {
-	const chosen = event.chosen_source_file ?? 'a candidate';
 	const hated = list(event.context ?? {}, 'hated').length;
 	switch (event.action) {
 		case 'approval':
-			return `Kept the top pick (${chosen})`;
+			return 'Kept top pick';
 		case 'override':
-			return `Chose ${chosen}`;
+			return 'Chose another poster';
 		case 'rank': {
 			const order = list(event.context ?? {}, 'order').length;
-			return `Ranked ${plural(order, 'design')} with ${chosen} first; ${plural(hated, 'hated design')}`;
+			return `Ranked ${plural(order, 'design')}; ${plural(hated, 'hated design')}`;
 		}
 		case 'reject':
-			return `Refused every design; ${plural(hated, 'hated design')}`;
+			return `Rejected all designs; ${plural(hated, 'hated design')}`;
 		case 'revoke':
 			return `Undid answer ${event.revokes_event_id ?? ''}`.trim();
 		case 'remove':
@@ -52,7 +52,7 @@ export function recordedLine(
 	const said = eventLine({ ...blank, ...event });
 	const lines = [`Answer ${event.id} recorded: ${said.charAt(0).toLowerCase()}${said.slice(1)}.`];
 	if (asked === 'override' && event.action === 'approval') {
-		lines.push('Recorded as Keep top pick (it is the top pick).');
+		lines.push('Recorded as Kept top pick.');
 	}
 	if (status === 200) lines.push('Already recorded; no change.');
 	return lines;
@@ -75,18 +75,18 @@ export function folderLine(
 	if (action === 'reject') return 'Folder unchanged.';
 	if (deployJob) return `Deploy job: ${deployJob}`;
 	if (deployNote) return `Not written: ${deployNote}`;
-	return 'No deploy was queued.';
+	return 'Deploy: None';
 }
 
 /** The confirmation for using a poster with a saved ranking. `first` is the poster used, in
  *  words ("the poster you chose"); how many designs are hated is on the page beside it. */
 export function rankConfirmation(first: string, hated: number, deploy: boolean): string {
 	const folder = deploy
-		? `Writes ${first} to the movie’s folder (the current poster is backed up).`
-		: `Records ${first} as the choice; the folder is unchanged.`;
+		? `Writes ${first} to the movie folder (current poster backed up).`
+		: `Records ${first} as the choice; folder unchanged.`;
 	return hated === 0
 		? folder
-		: `${folder} Hated designs ranked 1–10 become negative examples (8 per movie at most).`;
+		: `${folder} Hated designs in ranks 1–10 become negative examples (max 8 per movie).`;
 }
 
 /** The confirmation for "Reject all". */
@@ -102,7 +102,7 @@ export function replaceConfirmation(
 	posterOrigin: string | null | undefined
 ): string | null {
 	if (!deploy || posterOrigin !== 'library') return null;
-	return `Replaces your poster with ${chosen}. Yours is backed up and can be restored from the poster history.`;
+	return `Replaces your poster with ${chosen}. Current poster is backed up and can be restored from Poster history.`;
 }
 
 /** The line under a run page's title: the run, when it ran, its run time, its text profile,
@@ -149,7 +149,7 @@ export const RUN_SECONDS = 20;
 /** The estimated time to rerun `n` movies, in whole minutes, rounded up so it never promises
  *  less than it takes: 1 movie is "1 min", 4 are "2 min", 21 are "7 min". */
 export function rerunEstimate(n: number): string {
-	return `${Math.max(1, Math.ceil((n * RUN_SECONDS) / 60))} min`;
+	return formatEstimate(n * RUN_SECONDS);
 }
 
 /** The confirmation for "Rerun all", for the `n` movies the list shows. */

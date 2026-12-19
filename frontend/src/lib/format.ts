@@ -25,7 +25,19 @@ export function formatDuration(
 	const seconds = Math.round(ms / 1000);
 	if (seconds < 60) return `${seconds} s`;
 	const minutes = Math.floor(seconds / 60);
-	return `${minutes} min ${seconds % 60} s`;
+	if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
+	const hours = Math.floor(minutes / 60);
+	const remMin = minutes % 60;
+	return remMin > 0 ? `${hours} h ${remMin} min` : `${hours} h`;
+}
+
+/** An approximate duration in whole minutes (rounded up), for batch and evaluation estimates. */
+export function formatEstimate(seconds: number): string {
+	const minutes = Math.max(1, Math.ceil(seconds / 60));
+	if (minutes < 60) return `~${minutes} min`;
+	const hours = Math.floor(minutes / 60);
+	const remMin = minutes % 60;
+	return remMin > 0 ? `~${hours} h ${remMin} min` : `~${hours} h`;
 }
 
 export function formatBytes(bytes: number | null | undefined): string {

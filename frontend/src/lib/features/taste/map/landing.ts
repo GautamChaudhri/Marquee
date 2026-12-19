@@ -9,5 +9,5 @@ export function landingText(landing: MapPoint['landing']): string {
 	if (!key) return 'Not evaluated';
 	const label = OUTCOMES.find((o) => o.key === key)?.label ?? key;
 	if (key === 'top' || landing?.outcome !== 'ranked') return label;
-	return landing.card ? `Rank ${landing.card}` : label;
+	return landing.card ? `Design ${landing.card}` : label;
 }

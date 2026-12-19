@@ -24,7 +24,7 @@ export function apartRows(agreement: TasteStatus['agreement']): string[] {
 export function exemplarCounts(counts: TasteStatus['exemplars']): string {
 	const order = ['active', 'superseded', 'revoked', 'removed'];
 	const states = Object.keys(counts).sort((a, b) => order.indexOf(a) - order.indexOf(b));
-	if (states.length === 0) return 'No exemplars yet.';
+	if (states.length === 0) return 'None';
 	return states
 		.map((state) => {
 			const byPolarity = counts[state] ?? {};
@@ -45,9 +45,7 @@ export function exemplarEnding(
 	if (exemplar.state === 'active') return null;
 	if (exemplar.state === 'removed') return 'Removed by you';
 	const how = exemplar.state === 'revoked' ? 'Revoked' : 'Replaced';
-	return exemplar.ended_by_event_id
-		? `${how} by answer ${exemplar.ended_by_event_id}`
-		: `${how} (before that was recorded)`;
+	return exemplar.ended_by_event_id ? `${how} by answer ${exemplar.ended_by_event_id}` : how;
 }
 
 /** The one marker a poster carries, only where it differs from the common case (a liked
@@ -66,7 +64,7 @@ export function exemplarSentence(
 ): string {
 	const liked = exemplar.polarity === 'positive' ? 'Liked' : 'Disliked';
 	const ending = exemplarEnding(exemplar);
-	return `${liked}. ${exemplarSource(exemplar)}. ${ending ? `${ending}.` : 'Still used.'}`;
+	return `${liked}. ${exemplarSource(exemplar)}. ${ending ? `${ending}.` : 'In use.'}`;
 }
 
 /** The Posters popup's two facts about a poster: where it came from ("Library", "Answer 12")
@@ -98,7 +96,7 @@ export function answerAction(
 		case 'rank': {
 			const order = item.context?.['order'];
 			const n = Array.isArray(order) ? order.length : 0;
-			return n > 0 ? `Ranked ${plural(n, 'design')}` : 'Ranked the designs';
+			return n > 0 ? `Ranked ${plural(n, 'design')}` : 'Ranked designs';
 		}
 		case 'reject':
 			return 'Rejected all';
@@ -106,7 +104,7 @@ export function answerAction(
 			return `Undo of answer ${item.revokes_event_id ?? ''}`.trim();
 		case 'remove':
 			return item.context?.['polarity'] === 'negative'
-				? 'Stopped learning, disliked poster'
+				? 'Stopped learning (disliked)'
 				: 'Stopped learning';
 	}
 }
@@ -187,8 +185,7 @@ export function agreementRows(
 
 /** The confirmation for "Stop learning from this". */
 export const REMOVE_CONFIRMATION =
-	'The profile is rebuilt without this poster. The file in the movie’s folder is not changed. ' +
-	'Undo: Your answers.';
+	'Rebuilds the profile without this poster. Folder poster unchanged. Can be undone in Your answers.';
 
 /** What the page says once a removal was recorded: the answer, or that the same request had
  *  been recorded before (status 200). */

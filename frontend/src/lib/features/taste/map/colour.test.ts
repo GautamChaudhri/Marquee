@@ -152,7 +152,7 @@ describe('colourise', () => {
 	it('uses the Taste page’s labels and colours for where it landed', () => {
 		const result = checkWhole(ORDINARY, 'landing');
 		const labels = result.classes.map((c) => c.label);
-		expect(labels).toEqual(['Top pick', 'Cards 2–3', 'Cards 4–5', 'Lower', 'Not evaluated']);
+		expect(labels).toEqual(['Top pick', 'Designs 2–3', 'Designs 4–5', 'Lower', 'Not evaluated']);
 		expect(result.classes[0].colour).toBe('l-top');
 		expect(result.classes.at(-1)?.shape).toBe('ring');
 		const gated = colourise(
@@ -160,7 +160,7 @@ describe('colourise', () => {
 			'landing',
 			PALETTE
 		);
-		expect(gated.classes[0]).toMatchObject({ label: 'Removed by a gate', colour: 'l-gated' });
+		expect(gated.classes[0]).toMatchObject({ label: 'Gated', colour: 'l-gated' });
 	});
 
 	it('classifies a landing exactly as the evaluation tallies it', () => {

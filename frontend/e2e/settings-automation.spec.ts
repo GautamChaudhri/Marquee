@@ -12,7 +12,7 @@ test('Automation: an edit enables Save, Save sends only what changed, Revert put
 	await expect(page.getByTestId('save')).toBeDisabled();
 	await expect(page.getByTestId('revert')).toBeDisabled();
 	await expect(page.getByTestId('policy-line')).toHaveText(
-		'No poster is written without an answer on the Review page.'
+		'Writes nothing until you answer in Review.'
 	);
 	await expect(page.getByTestId('schedule-library_sync-next')).toContainText('Next: ');
 	await expect(page.getByTestId('schedule-library_sync-interval')).toHaveValue('360');
@@ -48,7 +48,7 @@ test('Automation: saving the policy "All" asks first', async ({ page }) => {
 	await expect(page.getByTestId('policy-line')).toHaveClass(/bad/);
 	await page.getByTestId('save').click();
 	const dialog = page.getByRole('dialog', { name: 'Deploy policy: All?' });
-	await expect(dialog).toContainText('replacing posters chosen by the owner');
+	await expect(dialog).toContainText('replacing your posters');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(await receivedBodies('/api/settings')).toEqual([]);
 	await expect(page.getByTestId('save-state')).toHaveText('Unsaved changes');
@@ -69,7 +69,7 @@ test('Automation: leaving the tab with edits not saved asks first', async ({ pag
 	await page.getByTestId('schedule-db_backup-interval').selectOption({ label: 'Every 2 days' });
 	await page.getByRole('tab', { name: 'Backups and storage' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Discard changes?' });
-	await expect(dialog).toContainText('The changes on this tab are not saved.');
+	await expect(dialog).toContainText('Unsaved changes will be lost.');
 	await dialog.getByRole('button', { name: 'Keep editing' }).click();
 	await expect(page).toHaveURL(/tab=automation/);
 	await page.getByRole('tab', { name: 'Backups and storage' }).click();
@@ -81,23 +81,17 @@ test('Automation: leaving the tab with edits not saved asks first', async ({ pag
 	expect(await receivedBodies('/api/settings')).toEqual([]);
 });
 
-test('Automation: "Run now" follows the job to its end, and retention asks first', async ({
+test('Automation: "Run now" lives only on Retention, asks first, and follows the job to its end', async ({
 	page
 }) => {
 	await resetBackend({ hold: true });
 	await signIn(page);
 	await page.goto('/settings?tab=automation');
-	const before = await page.getByTestId('schedule-library_sync-next').textContent();
-	await page.getByTestId('schedule-library_sync-run').click();
-	await expect(page.getByTestId('schedule-library_sync-run')).toBeDisabled();
-	await expect(page.getByTestId('schedule-library_sync-last')).toContainText('queued');
-	await releaseJobs();
-	await expect(page.getByText('Library sync: Done')).toBeVisible({ timeout: 10_000 });
-	await expect(page.getByTestId('schedule-library_sync-run')).toBeEnabled();
-	await expect(page.getByTestId('schedule-library_sync-last')).toContainText('succeeded');
-	// "Run now" does not move the schedule.
-	await expect(page.getByTestId('schedule-library_sync-next')).toHaveText(before ?? '');
+	// Library sync and Database backup already have dedicated triggers on Library/Connections and Backups.
+	await expect(page.getByTestId('schedule-library_sync-run')).toHaveCount(0);
+	await expect(page.getByTestId('schedule-db_backup-run')).toHaveCount(0);
 
+	const before = await page.getByTestId('schedule-retention-next').textContent();
 	await page.getByTestId('schedule-retention-run').click();
 	const dialog = page.getByRole('dialog', { name: 'Run retention now?' });
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -107,7 +101,14 @@ test('Automation: "Run now" follows the job to its end, and retention asks first
 		.getByRole('dialog', { name: 'Run retention now?' })
 		.getByRole('button', { name: 'Run now' })
 		.click();
+	await expect(page.getByTestId('schedule-retention-run')).toBeDisabled();
+	await expect(page.getByTestId('schedule-retention-last')).toContainText('queued');
+	await releaseJobs();
 	await expect(page.getByText('Retention: Done')).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByTestId('schedule-retention-run')).toBeEnabled();
+	await expect(page.getByTestId('schedule-retention-last')).toContainText('succeeded');
+	// "Run now" does not move the schedule.
+	await expect(page.getByTestId('schedule-retention-next')).toHaveText(before ?? '');
 });
 
 test('Backups and storage: dumps, the kept number, the retention preview, and Clear', async ({
@@ -139,6 +140,7 @@ test('Backups and storage: dumps, the kept number, the retention preview, and Cl
 	await expect(page.getByTestId('preview')).toContainText('Finished jobs: 4, Thumbnails: 212');
 
 	await expect(page.getByTestId('storage-thumbnails')).toHaveText('5.7 MB');
+	await expect(page.getByTestId('storage-other-caches')).toBeVisible();
 	await page.getByTestId('clear-thumbnails').click();
 	await expect(page.getByText('Cleared: 180 thumbnails, 5.7 MB')).toBeVisible();
 	await expect(page.getByTestId('storage-thumbnails')).toHaveText('0 B');

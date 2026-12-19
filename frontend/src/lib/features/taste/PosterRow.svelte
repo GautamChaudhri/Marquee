@@ -42,13 +42,13 @@
 
 <div bind:clientWidth={width}>
 	{#if error}
-		<Notice tone="bad" message="The posters could not be loaded. {error}">
+		<Notice tone="bad" message="Failed to load: {error}">
 			{#snippet action()}<Button onclick={() => load(version)}>Try again</Button>{/snippet}
 		</Notice>
 	{:else if items === null}
-		<Notice tone="loading" message="Loading the posters…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else if items.length === 0}
-		<Notice message="No posters" />
+		<Notice message="No posters." />
 	{:else}
 		<ul class="row" style:--fits={fits} data-testid="poster-row">
 			{#each shown as exemplar (exemplar.id)}

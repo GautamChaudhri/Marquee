@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HealthCheck, HealthRow, SystemInfo, WorkerInfo } from '#lib/api/types.ts';
-import { countLine, coveredByLive, headLine, shownRows } from './health.ts';
+import { countLine, coveredByLive, headLine, rowLink, shownRows } from './health.ts';
 
 function row(check: string, state: HealthRow['state']): HealthRow {
 	return { check, name: check, state, line: state === 'passed' ? null : 'A line.' };
@@ -62,5 +62,22 @@ describe('the health check', () => {
 		expect(headLine(check)).toMatch(/^Last check: /);
 		expect(headLine({ ...check, running: true })).toBe('Checking');
 		expect(headLine(null)).toBe('Last check: None');
+	});
+
+	it('links failing or warning connection and activity rows', () => {
+		expect(rowLink(row('TMDB', 'failed'))).toEqual({
+			href: '/settings?tab=connections',
+			label: 'Connections'
+		});
+		expect(rowLink(row('Worker', 'failed'))).toEqual({
+			href: '/activity',
+			label: 'View in Activity'
+		});
+		expect(rowLink(row('Database dumps', 'warning'))).toEqual({
+			href: '/activity',
+			label: 'View in Activity'
+		});
+		expect(rowLink(row('TMDB', 'passed'))).toBeNull();
+		expect(rowLink(row('Python', 'failed'))).toBeNull();
 	});
 });

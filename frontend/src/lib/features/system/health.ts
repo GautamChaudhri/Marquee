@@ -60,3 +60,17 @@ export function headLine(check: HealthCheck | null): string {
 	if (check.running) return 'Checking';
 	return `Last check: ${formatWhen(check.finished_at ?? check.started_at)}`;
 }
+
+const CHECK_LINKS: Record<string, { href: string; label: string }> = {
+	TMDB: { href: '/settings?tab=connections', label: 'Connections' },
+	Radarr: { href: '/settings?tab=connections', label: 'Connections' },
+	'Path mapping': { href: '/settings?tab=connections', label: 'Connections' },
+	Worker: { href: '/activity', label: 'View in Activity' },
+	'Database dumps': { href: '/activity', label: 'View in Activity' }
+};
+
+/** Where a failing or warning check can be inspected or fixed in the browser. */
+export function rowLink(row: HealthRow): { href: string; label: string } | null {
+	if (row.state !== 'failed' && row.state !== 'warning') return null;
+	return CHECK_LINKS[row.check] ?? null;
+}

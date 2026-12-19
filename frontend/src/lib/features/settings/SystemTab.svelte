@@ -40,21 +40,27 @@
 </script>
 
 {#if error}
-	<Notice tone="bad" message="The system summary could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !system}
-	<Notice tone="loading" message="Loading the system summary…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	{#if found.length > 0}
 		<section class="problems" data-testid="problems" aria-label="Problems">
 			<h2>Needs attention</h2>
 			<ul>
-				{#each found as problem (problem)}<li>{problem}</li>{/each}
+				{#each found as problem (problem.text)}
+					<li>
+						{problem.text}{#if problem.href}
+							<a href={problem.href}>{problem.linkLabel}</a>
+						{/if}
+					</li>
+				{/each}
 			</ul>
 		</section>
 	{:else}
-		<p class="ok" data-testid="no-problems">Nothing needs attention.</p>
+		<p class="ok" data-testid="no-problems">No issues.</p>
 	{/if}
 
 	<HealthCard {system} {worker} />
@@ -69,10 +75,8 @@
 					<tr>
 						<th>Database schema</th>
 						<td data-testid="schema" class:bad={!system.schema.at_head}>
-							{system.schema.current ?? 'none'}
-							{system.schema.at_head
-								? '(the newest)'
-								: `(behind: this code needs ${system.schema.head})`}
+							{system.schema.current ?? 'None'}
+							{system.schema.at_head ? '(latest)' : `(behind; needs ${system.schema.head})`}
 						</td>
 					</tr>
 					<tr>
@@ -83,10 +87,9 @@
 							{:else if !worker}
 								…
 							{:else if worker.running}
-								Running since {formatWhen(worker.since)}; {worker.queued} queued, {worker.running_jobs}
-								running, {worker.failed} failed
+								Running{worker.since ? ` · Since: ${formatWhen(worker.since)}` : ''} · Active: {worker.running_jobs} · Queued: {worker.queued} · Failed: {worker.failed}
 							{:else}
-								Not running; {worker.queued} queued
+								Stopped · Queued: {worker.queued}
 							{/if}
 						</td>
 					</tr>
@@ -99,14 +102,14 @@
 			<table data-testid="settings">
 				<tbody>
 					<tr>
-						<th>Movie folders{inContainers ? ' (in the containers)' : ''}</th>
+						<th>Movie folders{inContainers ? ' (container)' : ''}</th>
 						<td>
 							{#each system.settings.movie_roots as root (root)}<code>{root}</code><br
-								/>{:else}none{/each}
+								/>{:else}None{/each}
 						</td>
 					</tr>
 					<tr>
-						<th>Data directory{inContainers ? ' (in the containers)' : ''}</th>
+						<th>Data directory{inContainers ? ' (container)' : ''}</th>
 						<td><code>{system.settings.data_dir}</code></td>
 					</tr>
 					{#if pathsNote(system.environment)}
@@ -144,8 +147,8 @@
 			<Notice
 				tone="bad"
 				message={system.models.manifest === 'missing'
-					? 'There is no model manifest.'
-					: 'The model manifest cannot be read.'}
+					? 'Model manifest missing.'
+					: 'Model manifest unreadable.'}
 			/>
 		{:else}
 			<table data-testid="models" class="wide">
@@ -182,7 +185,7 @@
 	</p>
 	<p>
 		Marquee is free software under the GNU GPL v3. The models it downloads come under their own
-		licences; with the default models an installation is for personal, non-commercial use (see
+		licenses; with the default models an installation is for personal, non-commercial use (see
 		docs/third-party.md in the source).
 	</p>
 </section>
@@ -205,6 +208,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+	.problems a {
+		color: var(--gold-copy);
+		margin-left: 6px;
 	}
 	.ok {
 		margin: 0 0 18px;

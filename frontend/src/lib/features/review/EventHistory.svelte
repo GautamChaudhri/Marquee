@@ -23,7 +23,7 @@
 	{#each newestFirst as event (event.id)}
 		<li class:revoked={event.revoked_by}>
 			<span class="what">{eventLine(event)}</span>
-			<span class="when">answer {event.id} · {formatWhen(event.created_at)}</span>
+			<span class="when">Answer {event.id} · {formatWhen(event.created_at)}</span>
 			{#if event.revoked_by}<span class="undone">Undone by answer {event.revoked_by}</span>{/if}
 			{#if canUndo(event)}
 				<Button busy={busyId === event.id} disabled={busyId !== null} onclick={() => onUndo(event)}>

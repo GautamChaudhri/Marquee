@@ -168,7 +168,7 @@
 
 <section class="card" aria-labelledby="{prefix}-name" data-testid="connection-{kind}">
 	<header>
-		<h3 id="{prefix}-name">{connection.name}</h3>
+		<h2 id="{prefix}-name">{connection.name}</h2>
 		<span class="status {view.tone}" data-testid="{kind}-status">
 			<StatusDot inline quiet tone={view.tone} label={view.label} />
 			{view.label}
@@ -254,7 +254,7 @@
 
 			{#if addressMoved}
 				<p class="why" id="{prefix}-key-why" data-testid="{kind}-key-why">
-					The address changed: enter the API key again.
+					Address changed. Enter the API key again.
 				</p>
 			{/if}
 
@@ -266,7 +266,7 @@
 						>{resultLine(result)}</span
 					>
 				{:else}
-					<span class="hint">Test the connection to enable Save.</span>
+					<span class="hint">Run Test to enable Save.</span>
 				{/if}
 			</div>
 
@@ -300,7 +300,7 @@
 		flex-wrap: wrap;
 		gap: 8px 14px;
 	}
-	h3 {
+	h2 {
 		margin: 0;
 		font-size: 15px;
 		font-weight: 650;

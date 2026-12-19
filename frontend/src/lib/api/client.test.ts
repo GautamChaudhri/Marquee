@@ -48,7 +48,7 @@ describe('the API client', () => {
 		const api = createApi({ baseUrl: 'http://localhost:3000', fetch: broken });
 		const result = await call(api.GET('/api/worker'));
 		expect(result.ok).toBe(false);
-		expect(result.ok ? '' : result.message).toMatch(/not reachable/);
+		expect(result.ok ? '' : result.message).toMatch(/unreachable/i);
 	});
 });
 

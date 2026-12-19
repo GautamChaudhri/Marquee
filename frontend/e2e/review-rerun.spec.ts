@@ -62,7 +62,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await page.getByTestId('rerun-all').click();
 	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
 	await expect(dialog).toContainText(
-		'Estimated time: 2 min. Movies return to this list as their runs finish.'
+		'Estimated time: ~2 min. Movies return to this list as their runs finish.'
 	);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toHaveCount(0);
@@ -181,7 +181,7 @@ test('Rerun this movie is on every run page, a reviewed, older, or masked run’
 	}
 	// An unknown run shows no button: there is no movie to run.
 	await page.goto('/review/999');
-	await expect(page.getByText('There is no such run.')).toBeVisible();
+	await expect(page.getByText('Run not found.')).toBeVisible();
 	await expect(page.getByTestId('rerun-movie')).toHaveCount(0);
 });
 

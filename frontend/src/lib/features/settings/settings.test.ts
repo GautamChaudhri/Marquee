@@ -246,6 +246,6 @@ describe('the Automation and Backups tabs', () => {
 
 	it('words a clear with the button’s verb', () => {
 		expect(clearedLine(1, 2048)).toBe('Cleared: 1 thumbnail, 2.0 KB');
-		expect(POLICY_LINES.all).toContain('replacing posters chosen by the owner');
+		expect(POLICY_LINES.all).toContain('replacing your posters');
 	});
 });

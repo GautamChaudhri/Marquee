@@ -102,24 +102,25 @@ describe('the evaluation in words', () => {
 			'3 of 147 movies'
 		);
 		expect(stateLine(evaluation({ state: 'cancelled', not_run: 40 }))).toBe(
-			'Cancelled: 40 movies not evaluated.'
+			'Canceled: 40 movies not evaluated.'
 		);
 		expect(stateLine(evaluation())).toBeNull();
-		expect(duration(147)).toBe('about 49 minutes');
+		expect(duration(147)).toBe('~49 min');
+		expect(duration(225)).toBe('~1 h 15 min');
 		expect(chosenLine({ evaluated: 1, same_design: 1 })).toBe('1 poster, 1 top pick match');
 		expect(chosenLine({ evaluated: 3, same_design: 0 })).toBe('3 posters, 0 top pick match');
-		expect(duration(1)).toBe('about a minute');
+		expect(duration(1)).toBe('~1 min');
 	});
 
 	it('gives each poster one badge in its outcome’s colour', () => {
 		expect(outcomeBadge(result({}))).toEqual({
-			label: 'Card 4 of 16',
+			label: 'Design 4 of 16',
 			token: '--land-top5',
 			note: null,
 			title: null
 		});
 		expect(outcomeBadge(result({ card: 2, cards: 3 }))).toMatchObject({
-			label: 'Card 2 of 3',
+			label: 'Design 2 of 3',
 			token: '--land-top3'
 		});
 		expect(outcomeBadge(result({ card: 9, cards: 30 })).token).toBe('--land-lower');
@@ -142,7 +143,7 @@ describe('the evaluation in words', () => {
 		expect(outcomeBadge(result({ outcome: 'not_offered', best_cosine: 0.912 }))).toEqual({
 			label: 'Not on TMDB',
 			token: '--land-none',
-			note: 'Closest likeness: 0.91',
+			note: 'Closest similarity: 0.91',
 			title: null
 		});
 		expect(outcomeBadge(result({ outcome: 'not_offered', best_cosine: null })).note).toBeNull();
@@ -153,6 +154,10 @@ describe('the evaluation in words', () => {
 			title: null
 		});
 		expect(gateLabel('no_title')).toBe('No title found');
+		expect(gateLabel('resolution_floor')).toBe('Too small');
+		expect(gateLabel('off_style_floor')).toBe('Style mismatch');
+		expect(gateLabel('fan_junk_combo')).toBe('Below the quality floor');
+		expect(gateLabel('download_error: timed out')).toBe('Processing failed');
 		expect(gateLabel('something_new')).toBe('something_new');
 	});
 });
@@ -290,15 +295,15 @@ describe('where the posters landed', () => {
 		const segments = outcomeSegments(fifth);
 		expect(segments.map((s) => [s.label, s.count])).toEqual([
 			['Top pick', 77],
-			['Cards 2–3', 32],
-			['Cards 4–5', 12],
+			['Designs 2–3', 32],
+			['Designs 4–5', 12],
 			['Lower', 14],
-			['Removed by a gate', 11],
+			['Gated', 11],
 			['Not on TMDB', 1]
 		]);
 		expect(segments.reduce((sum, s) => sum + s.share, 0)).toBeCloseTo(1);
 		expect(outcomeLabel(segments)).toBe(
-			'Top pick: 77, Cards 2–3: 32, Cards 4–5: 12, Lower: 14, Removed by a gate: 11, Not on TMDB: 1'
+			'Top pick: 77, Designs 2–3: 32, Designs 4–5: 12, Lower: 14, Gated: 11, Not on TMDB: 1'
 		);
 	});
 
@@ -306,7 +311,7 @@ describe('where the posters landed', () => {
 		const segments = outcomeSegments(
 			tally({ evaluated: 3, ranked: 1, top3: 1, top5: 1, gated: 2 })
 		);
-		expect(outcomeLabel(segments)).toBe('Cards 2–3: 1, Removed by a gate: 2');
+		expect(outcomeLabel(segments)).toBe('Designs 2–3: 1, Gated: 2');
 	});
 
 	it('keeps an empty outcome in the segments, and "Failed" only when a run failed', () => {
@@ -363,7 +368,7 @@ describe('where the posters landed', () => {
 				evaluation({ id: 5 })
 			])
 		).toEqual([
-			{ id: 3, text: 'evaluation 3 (cancelled)' },
+			{ id: 3, text: 'evaluation 3 (canceled)' },
 			{ id: 6, text: 'evaluation 6 (failed)' }
 		]);
 	});

@@ -11,7 +11,7 @@
 		$props();
 
 	const ABOUT =
-		'Counted over blind runs only: runs made while the movie had no liked poster in the profile.';
+		'Counted over blind runs only (runs where the movie had no liked poster in the profile).';
 
 	const blind = $derived(agreement.blind);
 	const apart = $derived(apartRows(agreement));
@@ -24,7 +24,7 @@
 		<thead>
 			<tr
 				><th scope="col">{first}</th><th scope="col">Reviews</th><th scope="col">Top pick kept</th
-				><th scope="col">Choice in top three</th></tr
+				><th scope="col">In first 3 designs</th></tr
 			>
 		</thead>
 		<tbody>
@@ -57,7 +57,7 @@
 					>
 				</div>
 				<div class="figure" data-testid="agreement-top3">
-					<span class="label">Choice in top three</span>
+					<span class="label">In first 3 designs</span>
 					<span class="value">{blind.top3} <span class="of">of {blind.reviewed}</span></span>
 				</div>
 			</div>

@@ -186,9 +186,9 @@ export const POLICY_LABELS: Record<DeployPolicy, string> = {
 	all: 'All'
 };
 export const POLICY_LINES: Record<DeployPolicy, string> = {
-	off: 'No poster is written without an answer on the Review page.',
-	missing: 'Writes the top pick only where a movie has no poster, or has one Marquee wrote.',
-	all: 'Writes the top pick after every run, replacing posters chosen by the owner.'
+	off: 'Writes nothing until you answer in Review.',
+	missing: 'Writes the top pick only when a movie has no poster, or has one written by this policy.',
+	all: 'Writes the top pick after every run, replacing your posters.'
 };
 
 export const SCHEDULE_LABELS: Record<ScheduleName, string> = {
@@ -254,7 +254,7 @@ export function needsAllConfirm(stored: AppSettings, update: AppSettingsUpdate):
 export const DUMP_KINDS: Record<BackupDump['kind'], string> = {
 	scheduled: 'Scheduled',
 	manual: 'Manual',
-	'pre-restore': 'Before a restore'
+	'pre-restore': 'Pre-restore'
 };
 
 /** How many dumps the card lists before "Show all". */
@@ -265,13 +265,13 @@ export const RETENTION_RULES: Record<string, string> = {
 	runs: 'Old runs',
 	run_copies: 'Stage folder copies',
 	run_slim: 'Large poster copies',
-	run_folders: 'Run folders with no run',
+	run_folders: 'Orphan run folders',
 	thumbnails: 'Thumbnails',
 	embeddings: 'Embeddings',
 	leftovers: 'Leftover files',
 	profiles: 'Old profile copies',
 	residuals: 'Old residual files',
-	notifications: 'Notifications sent over 30 days ago'
+	notifications: 'Old notifications'
 };
 
 /** The preview's total in one line, and each rule that would delete something. */

@@ -61,7 +61,7 @@ describe('the stacked score bar', () => {
 
 	it('gives the residual its own segment when it added something', () => {
 		const bar = segments([part('knn_sim', 0.4), part('residual', 0.1)]);
-		expect(bar.map((segment) => segment.label)).toEqual(['Taste', 'Learned']);
+		expect(bar.map((segment) => segment.label)).toEqual(['Taste', 'Learned correction']);
 	});
 
 	it('is never wider than the track, and empty without parts', () => {
@@ -86,7 +86,7 @@ describe('the full breakdown', () => {
 		expect(rows.map((row) => row.label)).toEqual([
 			'Taste match',
 			'Aesthetic',
-			'Learned from your rankings'
+			'Learned correction'
 		]);
 		expect(rows[0]).toMatchObject({ family: 'taste', familyLabel: 'Taste' });
 	});
@@ -101,8 +101,8 @@ describe('the full breakdown', () => {
 		expect(rows.map((row) => [row.label, row.width])).toEqual([
 			['Taste match', 1],
 			['Aesthetic', 0.5],
-			['Title colour', expect.closeTo(1 / 3, 6)],
-			['Learned from your rankings', 0]
+			['Title color', expect.closeTo(1 / 3, 6)],
+			['Learned correction', 0]
 		]);
 		// Nothing added: no bar at all.
 		expect(breakdown([part('residual', -0.02)])[0]!.width).toBe(0);

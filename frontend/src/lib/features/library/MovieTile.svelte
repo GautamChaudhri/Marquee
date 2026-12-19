@@ -3,11 +3,21 @@
 	import StatusDot from '#lib/ui/StatusDot.svelte';
 	import { thumbnailUrl } from './poster';
 
-	let { movie }: { movie: Movie } = $props();
+	let {
+		movie,
+		selectable = false,
+		selected = false,
+		onToggle
+	}: {
+		movie: Movie;
+		selectable?: boolean;
+		selected?: boolean;
+		onToggle?: (movieId: number) => void;
+	} = $props();
 	let broken = $state(false);
 </script>
 
-<a class="tile" href="/movies/{movie.id}" data-testid="movie-tile">
+{#snippet tileBody()}
 	<div class="frame">
 		{#if movie.poster && !broken}
 			<img
@@ -27,15 +37,40 @@
 		{#if movie.poster_origin === 'marquee'}
 			<span class="mark" title="Poster source: Marquee">Marquee</span>
 		{/if}
+		{#if !movie.has_file}
+			<span class="mark unavailable" title="No movie file on disk">Unavailable</span>
+		{/if}
 		{#if movie.awaiting_review}
 			<StatusDot label="Awaiting review" testid="review-dot" />
+		{/if}
+		{#if selectable && movie.has_file}
+			<span class="check" class:checked={selected} aria-hidden="true">{selected ? '✓' : ''}</span>
 		{/if}
 	</div>
 	<div class="caption">
 		<span class="title">{movie.title}</span>
 		<span class="year">{movie.year ?? ''}</span>
 	</div>
-</a>
+{/snippet}
+
+{#if selectable}
+	<button
+		type="button"
+		class="tile selectable"
+		class:selected
+		disabled={!movie.has_file}
+		aria-pressed={selected}
+		title={movie.has_file ? undefined : 'No file on disk'}
+		onclick={() => onToggle?.(movie.id)}
+		data-testid="movie-tile"
+	>
+		{@render tileBody()}
+	</button>
+{:else}
+	<a class="tile" href="/movies/{movie.id}" data-testid="movie-tile">
+		{@render tileBody()}
+	</a>
+{/if}
 
 <style>
 	.tile {
@@ -43,6 +78,19 @@
 		flex-direction: column;
 		gap: 6px;
 		min-width: 0;
+		text-align: left;
+	}
+	button.tile {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	button.tile:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
 	.frame {
 		position: relative;
@@ -54,6 +102,9 @@
 	}
 	.tile:hover .frame {
 		border-color: var(--faint);
+	}
+	.tile.selected .frame {
+		border: 2px solid var(--gold);
 	}
 	img {
 		width: 100%;
@@ -84,6 +135,33 @@
 		font-size: 10.5px;
 		font-weight: 700;
 		letter-spacing: 0.02em;
+	}
+	.mark.unavailable {
+		top: auto;
+		bottom: 6px;
+		background: var(--panel);
+		color: var(--muted);
+		border: 1px solid var(--line2);
+		font-weight: 600;
+	}
+	.check {
+		position: absolute;
+		bottom: 6px;
+		right: 6px;
+		width: 22px;
+		height: 22px;
+		border-radius: var(--radius-pill);
+		border: 1.5px solid var(--line2);
+		background: color-mix(in srgb, var(--ink) 80%, transparent);
+		color: var(--on-gold);
+		display: grid;
+		place-items: center;
+		font-size: 12px;
+		font-weight: 700;
+	}
+	.check.checked {
+		background: var(--gold);
+		border-color: var(--gold);
 	}
 	.caption {
 		display: flex;

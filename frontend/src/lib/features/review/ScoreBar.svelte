@@ -10,7 +10,7 @@
 
 	const bar = $derived(segments(parts));
 	const label = $derived(
-		bar.length > 0 ? `Score parts: ${barLabel(bar)}` : 'This run kept no score breakdown'
+		bar.length > 0 ? `Score parts: ${barLabel(bar)}` : 'No score breakdown'
 	);
 </script>
 

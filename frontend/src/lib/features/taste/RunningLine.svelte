@@ -10,8 +10,8 @@
 {#if run.current}
 	<p class="running" role="status" data-testid="evaluation-progress">
 		Evaluation {run.current.id} running: {progressLine(run.current)}
-		{#if run.batch}<a href="/activity?job={run.batch.id}">Activity</a>{/if}
-		<a href="/taste/evaluations/{run.current.id}">Results so far</a>
+		{#if run.batch}<a href="/activity?job={run.batch.id}">View in Activity</a>{/if}
+		<a href="/taste/evaluations/{run.current.id}">View results</a>
 	</p>
 {/if}
 

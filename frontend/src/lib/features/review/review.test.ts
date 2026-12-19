@@ -21,16 +21,14 @@ const base = { chosen_source_file: 'a.jpg', revokes_event_id: null, revoked_by: 
 
 describe('events', () => {
 	it('says what each act did', () => {
-		expect(eventLine({ ...base, action: 'approval', context: {} })).toBe(
-			'Kept the top pick (a.jpg)'
-		);
-		expect(eventLine({ ...base, action: 'override', context: {} })).toBe('Chose a.jpg');
+		expect(eventLine({ ...base, action: 'approval', context: {} })).toBe('Kept top pick');
+		expect(eventLine({ ...base, action: 'override', context: {} })).toBe('Chose another poster');
 		expect(
 			eventLine({ ...base, action: 'rank', context: { order: ['a.jpg', 'b.jpg'], hated: ['c'] } })
-		).toBe('Ranked 2 designs with a.jpg first; 1 hated design');
+		).toBe('Ranked 2 designs; 1 hated design');
 		expect(
 			eventLine({ ...base, action: 'reject', chosen_source_file: null, context: { hated: [] } })
-		).toBe('Refused every design; 0 hated designs');
+		).toBe('Rejected all designs; 0 hated designs');
 		expect(eventLine({ ...base, action: 'revoke', revokes_event_id: 7, context: {} })).toBe(
 			'Undid answer 7'
 		);
@@ -49,11 +47,9 @@ describe('events', () => {
 	it('shows the event the API returned, and a key used before', () => {
 		const event = { ...base, id: 12, action: 'approval' as const, context: {} };
 		expect(recordedLine(event, 201, 'approval')).toEqual([
-			'Answer 12 recorded: kept the top pick (a.jpg).'
+			'Answer 12 recorded: kept top pick.'
 		]);
-		expect(recordedLine(event, 201, 'override')).toContain(
-			'Recorded as Keep top pick (it is the top pick).'
-		);
+		expect(recordedLine(event, 201, 'override')).toContain('Recorded as Kept top pick.');
 		expect(recordedLine(event, 200, 'approval')).toContain('Already recorded; no change.');
 	});
 });
@@ -65,21 +61,21 @@ describe('the folder', () => {
 		expect(folderLine('override', null, 'the movie has no folder')).toBe(
 			'Not written: the movie has no folder'
 		);
-		expect(folderLine('approval', null, null)).toBe('No deploy was queued.');
+		expect(folderLine('approval', null, null)).toBe('Deploy: None');
 	});
 });
 
 describe('confirmations', () => {
 	it('says which poster is written and what the hate pile becomes', () => {
 		expect(rankConfirmation('the poster you chose', 2, true)).toBe(
-			'Writes the poster you chose to the movie’s folder (the current poster is backed up). Hated designs ranked 1–10 become negative examples (8 per movie at most).'
+			'Writes the poster you chose to the movie folder (current poster backed up). Hated designs in ranks 1–10 become negative examples (max 8 per movie).'
 		);
 		// Nothing hated: nothing said about the hate pile.
 		expect(rankConfirmation('the poster you chose', 0, true)).toBe(
-			'Writes the poster you chose to the movie’s folder (the current poster is backed up).'
+			'Writes the poster you chose to the movie folder (current poster backed up).'
 		);
 		expect(rankConfirmation('the poster you chose', 0, false)).toBe(
-			'Records the poster you chose as the choice; the folder is unchanged.'
+			'Records the poster you chose as the choice; folder unchanged.'
 		);
 		expect(rejectConfirmation()).toBe(
 			'Folder unchanged. The best-ranked 8 designs among ranks 1–10 become negative examples.'
@@ -88,7 +84,7 @@ describe('confirmations', () => {
 
 	it('asks before replacing the owner’s own poster, and only then', () => {
 		expect(replaceConfirmation('the top pick', true, 'library')).toBe(
-			'Replaces your poster with the top pick. Yours is backed up and can be restored from the poster history.'
+			'Replaces your poster with the top pick. Current poster is backed up and can be restored from Poster history.'
 		);
 		expect(replaceConfirmation('the top pick', false, 'library')).toBeNull();
 		expect(replaceConfirmation('the top pick', true, 'marquee')).toBeNull();
@@ -142,23 +138,23 @@ describe('running movies again', () => {
 	it('asks with the number of movies, and says how long and where they come back', () => {
 		expect(rerunAllConfirmation(21)).toEqual({
 			title: 'Rerun all 21 movies?',
-			message: 'Estimated time: 7 min. Movies return to this list as their runs finish.'
+			message: 'Estimated time: ~7 min. Movies return to this list as their runs finish.'
 		});
 		expect(rerunAllConfirmation(1)).toEqual({
 			title: 'Rerun 1 movie?',
-			message: 'Estimated time: 1 min. Movies return to this list as their runs finish.'
+			message: 'Estimated time: ~1 min. Movies return to this list as their runs finish.'
 		});
 	});
 
 	it('estimates 20 s a movie in whole minutes, rounded up', () => {
 		expect(RUN_SECONDS).toBe(20);
 		expect([1, 3, 4, 6, 7, 21].map(rerunEstimate)).toEqual([
-			'1 min',
-			'1 min',
-			'2 min',
-			'2 min',
-			'3 min',
-			'7 min'
+			'~1 min',
+			'~1 min',
+			'~2 min',
+			'~2 min',
+			'~3 min',
+			'~7 min'
 		]);
 	});
 });

@@ -75,7 +75,7 @@ for (const width of [390, 1440]) {
 		}
 		expect(variants.y).toBeGreaterThanOrEqual(selected.y + selected.height);
 		expect(variants.y).toBeGreaterThanOrEqual(scores.y);
-		await dialog.getByRole('button', { name: 'Look closer at variant 1', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Zoom variant 1', exact: true }).click();
 		// The large copy (1000 by 1500 px) is whole, in a poster's shape, inside the window.
 		const picture = page.getByTestId('lightbox-image');
 		await expect(picture).toHaveJSProperty('naturalHeight', 1500);
@@ -93,7 +93,7 @@ for (const width of [390, 1440]) {
 		await expect(dialog).toHaveCount(0);
 		await page.getByTestId('preview').getByTestId('use-poster').click();
 		await page
-			.getByRole('dialog', { name: 'Replace your own poster?' })
+			.getByRole('dialog', { name: 'Replace your poster?' })
 			.getByRole('button', { name: 'Use this poster' })
 			.click();
 		await expect(page.getByTestId('answer-result')).toBeVisible();

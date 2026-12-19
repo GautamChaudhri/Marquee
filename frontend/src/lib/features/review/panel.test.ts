@@ -175,9 +175,9 @@ describe('the four answers', () => {
 		const oddShown = initialShown(odd);
 		const start = initialRanking(odd);
 		expect(rankProblem(odd, oddShown, start)).toBeNull();
-		expect(rankProblem(odd, oddShown, moveUp(start, 's2'))).toMatch(/never downloaded/);
+		expect(rankProblem(odd, oddShown, moveUp(start, 's2'))).toMatch(/not downloaded/);
 		expect(rankProblem(odd, oddShown, hate(start, 's2'))).toMatch(/cannot be hated/);
-		expect(rankProblem(odd, oddShown, hate(hate(start, 's1'), 's2'))).toMatch(/at least one/);
+		expect(rankProblem(odd, oddShown, hate(hate(start, 's1'), 's2'))).toMatch(/At least one/i);
 	});
 });
 

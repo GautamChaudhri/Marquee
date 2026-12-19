@@ -2,11 +2,11 @@
  *  request to the backend with the API key attached, so the key never reaches the browser.
  *
  *  It drops hop-by-hop headers, the browser's cookies, and any credential the browser sent;
- *  limits a request body to 1 MB; gives up after 20 s; and streams the answer back with its
+ *  limits a request body to 1 MB; gives up after 45 s; and streams the answer back with its
  *  status, ETag, and Cache-Control unchanged (a 304 stays a 304). The same-origin check for
  *  requests that change something happens in `hooks.server.ts`, before this runs. */
 
-export const PROXY_TIMEOUT_MS = 20_000;
+export const PROXY_TIMEOUT_MS = 45_000;
 export const MAX_REQUEST_BODY_BYTES = 1_048_576;
 
 /** RFC 9110 section 7.6.1, and the headers this proxy sets or must never pass on. */
@@ -118,9 +118,9 @@ export async function forward(
 	} catch (err) {
 		if (tooLarge) return problem(413, 'The request body is larger than 1 MB.');
 		if (err instanceof DOMException && err.name === 'TimeoutError') {
-			return problem(504, 'The API did not answer within 20 seconds.');
+			return problem(504, 'API timed out.');
 		}
-		return problem(502, 'The API is not reachable.');
+		return problem(502, 'API unreachable.');
 	}
 
 	const responseHeaders = withoutHopByHop(upstream.headers, DROPPED_RESPONSE_HEADERS);

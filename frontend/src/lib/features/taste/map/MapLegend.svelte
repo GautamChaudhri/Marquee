@@ -20,6 +20,8 @@
 		onToggle: (index: number, add: boolean) => void;
 		onShowAll: () => void;
 	} = $props();
+
+	const hasRing = $derived(classes.some((c) => c.shape === 'ring'));
 </script>
 
 <section class="legend" aria-label="Legend" data-testid="map-legend">
@@ -51,17 +53,19 @@
 			</li>
 		{/if}
 	</ul>
-	<p class="shapes">
-		<span class="shape disc" aria-hidden="true"></span> Liked poster
-		{#if disliked}
-			<span class="shape diamond" aria-hidden="true"></span> Disliked poster
-		{/if}
-		{#if classes.some((c) => c.shape === 'ring')}
-			<span class="ring-note"
-				><span class="shape hollow" aria-hidden="true"></span> Hollow: no value</span
-			>
-		{/if}
-	</p>
+	{#if disliked || hasRing}
+		<p class="shapes">
+			<span class="shape disc" aria-hidden="true"></span> Liked poster
+			{#if disliked}
+				<span class="shape diamond" aria-hidden="true"></span> Disliked poster
+			{/if}
+			{#if hasRing}
+				<span class="ring-note"
+					><span class="shape hollow" aria-hidden="true"></span> Hollow: no value</span
+				>
+			{/if}
+		</p>
+	{/if}
 </section>
 
 <style>

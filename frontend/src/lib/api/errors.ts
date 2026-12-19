@@ -3,18 +3,18 @@
  *  what is wrong with them, and anything else as a plain description of the status. */
 
 const BY_STATUS: Record<number, string> = {
-	0: 'The web server is not reachable. Check the connection and try again.',
-	400: 'The request was not understood.',
-	401: 'Your session has ended. Sign in again.',
-	403: 'That was refused.',
+	0: 'Web server unreachable. Check your connection and try again.',
+	400: 'Bad request.',
+	401: 'Session expired. Sign in again.',
+	403: 'Request refused.',
 	404: 'Not found.',
-	409: 'That cannot be done right now.',
-	413: 'The request is too large.',
-	422: 'The request was not valid.',
-	429: 'Too many requests. Wait a moment and try again.',
-	502: 'The API is not reachable.',
-	503: 'The API is not ready.',
-	504: 'The API did not answer in time.'
+	409: 'Action unavailable right now.',
+	413: 'Request too large.',
+	422: 'Invalid request.',
+	429: 'Too many requests. Try again shortly.',
+	502: 'API unreachable.',
+	503: 'API not ready.',
+	504: 'API timed out.'
 };
 
 function sentence(text: string): string {
@@ -58,6 +58,6 @@ export function messageFor(status: number, error?: unknown): string {
 	const detail = detailOf(error);
 	if (detail) return detail;
 	if (status in BY_STATUS) return BY_STATUS[status]!;
-	if (status >= 500) return `The API failed (status ${status}).`;
-	return `Something went wrong (status ${status}).`;
+	if (status >= 500) return `API error (${status}).`;
+	return `Request failed (${status}).`;
 }

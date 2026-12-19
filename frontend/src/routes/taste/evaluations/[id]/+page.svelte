@@ -41,7 +41,7 @@
 		);
 		if (id !== evaluationId) return;
 		if (!result.ok) {
-			itemError = result.status === 404 ? 'No such evaluation' : result.message;
+			itemError = result.status === 404 ? 'Evaluation not found.' : result.message;
 			return;
 		}
 		item = result.data;
@@ -88,7 +88,7 @@
 {#if itemError}
 	<Notice tone="bad" message={itemError} />
 {:else if !item}
-	<Notice tone="loading" message="Loading the evaluation…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<section class="summary" data-testid="evaluation-summary">
 		<h1>Blind evaluation {item.id}</h1>
@@ -106,39 +106,39 @@
 		</div>
 		{#if item.summary.feedback.evaluated > 0}
 			<p class="line" data-testid="evaluation-feedback">
-				Chosen in a review: {chosenLine(item.summary.feedback)}
+				From reviews: {chosenLine(item.summary.feedback)}
 			</p>
 		{/if}
 	</section>
 
 	<div class="filters">
 		<label class="field">
-			What happened
+			Outcome
 			<select class="control" bind:value={outcome} onchange={() => (pageNo = 1)}>
 				<option value="">Any</option>
 				<option value="ranked">Ranked</option>
-				<option value="gated">Removed by a gate</option>
+				<option value="gated">Gated</option>
 				<option value="not_offered">Not on TMDB</option>
 				<option value="failed">Failed</option>
 			</select>
 		</label>
 		<label class="field">
-			Your poster
+			Source
 			<select class="control" bind:value={source} onchange={() => (pageNo = 1)}>
 				<option value="">Any</option>
 				<option value="seed">Library</option>
 				<option value="feedback">Answer</option>
 			</select>
 		</label>
-		{#if rows !== null}<span class="count">{total} {total === 1 ? 'movie' : 'movies'}</span>{/if}
+		{#if rows !== null}<span class="count">Movies: {total}</span>{/if}
 	</div>
 
 	{#if error}
-		<Notice tone="bad" message="The results could not be loaded. {error}" />
+		<Notice tone="bad" message="Failed to load: {error}" />
 	{:else if rows === null}
-		<Notice tone="loading" message="Loading the results…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else if rows.length === 0}
-		<Notice message={outcome || source ? 'No movie matches' : 'No results yet'} />
+		<Notice message={outcome || source ? 'No matches.' : 'No results.'} />
 	{:else}
 		<ul class="rows" aria-busy={loading}>
 			{#each rows as row (row.movie_id)}
@@ -157,7 +157,9 @@
 						<figcaption>Blind pick</figcaption>
 					</figure>
 					<div class="text">
-						<span class="title">{row.title} <span class="year">{row.year ?? ''}</span></span>
+						<a class="title" href="/movies/{row.movie_id}"
+							>{row.title} <span class="year">{row.year ?? ''}</span></a
+						>
 						<span class="outcome">
 							<Badge token={badge.token} title={badge.title} testid="outcome-badge"
 								>{badge.label}</Badge
@@ -169,7 +171,7 @@
 							<span class="meta">
 								Matched by: {row.matched_by === 'file'
 									? 'file'
-									: `likeness${row.match_cosine != null ? ` ${row.match_cosine.toFixed(2)}` : ''}`}
+									: `similarity${row.match_cosine != null ? ` ${row.match_cosine.toFixed(2)}` : ''}`}
 							</span>
 						{/if}
 						{#if row.run_id}
@@ -282,14 +284,18 @@
 	}
 	.title {
 		font-weight: 600;
+		color: var(--text);
 		overflow-wrap: anywhere;
+	}
+	.title:hover {
+		text-decoration: underline;
 	}
 	.year,
 	.meta {
 		color: var(--muted);
 		font-weight: 400;
 	}
-	.text a {
+	.text a:not(.title) {
 		color: var(--gold-copy);
 	}
 	.outcome {

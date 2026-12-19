@@ -7,6 +7,7 @@ test('Settings opens on Connections with Radarr and TMDB at a glance', async ({ 
 	await resetBackend();
 	await signIn(page);
 	await page.goto('/settings');
+	await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toHaveClass(/sr-only/);
 	await expect(page.getByRole('tab', { name: 'Connections' })).toHaveAttribute(
 		'aria-selected',
 		'true'
@@ -32,7 +33,7 @@ test('Settings opens on Connections with Radarr and TMDB at a glance', async ({ 
 	await expect(page.getByTestId('connection-tmdb')).not.toContainText('Read access token');
 	await expect(page.getByTestId('connection-tmdb')).not.toContainText('9c1e');
 	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
-	await expect(page.locator('main')).toContainText('Later: more Radarr instances, Sonarr.');
+	await expect(page.locator('main')).not.toContainText('Later: more Radarr instances, Sonarr.');
 	// Opening the tab checked each stored connection again.
 	expect(await answeredBodies('/api/connections/1/check')).toHaveLength(1);
 	expect(await answeredBodies('/api/connections/2/check')).toHaveLength(1);
@@ -77,7 +78,7 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	// Any edit clears the pass.
 	await page.getByTestId('radarr-address').fill('http://radarr.example:7879');
 	await expect(save).toBeDisabled();
-	await expect(page.getByTestId('radarr-result')).toHaveText('Test the connection to enable Save.');
+	await expect(page.getByTestId('radarr-result')).toHaveText('Run Test to enable Save.');
 	await page.getByTestId('radarr-test').click();
 	await expect(save).toBeEnabled();
 	await save.click();
@@ -135,7 +136,7 @@ test('A new address needs the key again before anything is sent', async ({ page 
 	await page.getByTestId('radarr-address').fill('http://elsewhere.example:7878');
 	await expect(key).toHaveAttribute('placeholder', '');
 	await expect(key).toHaveAttribute('required', '');
-	await expect(why).toHaveText('The address changed: enter the API key again.');
+	await expect(why).toHaveText('Address changed. Enter the API key again.');
 	await expect(testButton).toBeDisabled();
 	await key.fill(KEY);
 	await expect(testButton).toBeEnabled();
@@ -227,10 +228,7 @@ test('The menu marks Settings while Radarr fails its check', async ({ page }) =>
 	await signIn(page);
 	const nav = page.getByRole('navigation', { name: 'Main' });
 	await expect(nav.getByTestId('nav-alert')).toBeVisible();
-	await expect(nav.getByTestId('nav-alert')).toHaveAttribute(
-		'title',
-		'A connection needs attention'
-	);
+	await expect(nav.getByTestId('nav-alert')).toHaveAttribute('title', 'Connection issue');
 	await page.goto('/settings');
 	await expect(page.getByTestId('radarr-status')).toHaveText('Unreachable');
 	await expect(page.getByTestId('connection-radarr')).toContainText('No answer at this address');

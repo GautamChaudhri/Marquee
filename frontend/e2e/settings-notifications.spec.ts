@@ -94,6 +94,9 @@ test('Notifications: the switches save what changed, and the preview follows the
 	await page.getByTestId('event-failed_backup-preview').click();
 	await expect(page.getByTestId('preview-title')).toHaveText('Database backup failed');
 	await expect(page.getByTestId('preview')).toHaveClass(/problem/);
+	// Keyboard focus on an event switch updates the preview too (no click or hover needed).
+	await page.getByTestId('event-worker_stopped').focus();
+	await expect(page.getByTestId('preview-title')).toHaveText('Worker: Stopped');
 	await expect(page.getByTestId('save-state')).toHaveText('Unsaved changes');
 
 	await page.getByTestId('revert').click();

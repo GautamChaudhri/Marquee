@@ -27,19 +27,16 @@
 	/>
 	<div class="body">
 		{#if feed.error && feed.items === null}
-			<Notice tone="bad" message="Your answers could not be loaded. {feed.error}">
+			<Notice tone="bad" message="Failed to load: {feed.error}">
 				{#snippet action()}<Button onclick={() => feed.reload()}>Try again</Button>{/snippet}
 			</Notice>
 		{:else if feed.items === null}
-			<Notice tone="loading" message="Loading your answers…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else if feed.items.length === 0}
-			<Notice message="No answers yet" />
+			<Notice message="No answers." />
 		{:else}
 			<AnswerRows {feed} items={feed.items} full {onChanged} />
-			{#if feed.error}<Notice
-					tone="bad"
-					message="More answers could not be loaded. {feed.error}"
-				/>{/if}
+			{#if feed.error}<Notice tone="bad" message="Failed to load more: {feed.error}" />{/if}
 			{#if feed.more}
 				<LoadMore busy={feed.loading} paused={feed.error !== null} onMore={() => feed.loadMore()} />
 			{/if}

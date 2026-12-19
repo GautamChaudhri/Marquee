@@ -98,15 +98,29 @@ export function describeJob(
 		case 'failed':
 			return job.error ? `Failed · ${job.error}` : 'Failed';
 		case 'cancelled':
-			return 'Cancelled';
+			return 'Canceled';
 	}
 }
 
-/** The line at the top of a job's detail, where its error is shown in full just below. */
+/** Extra status line under the job header, only when it adds detail beyond the state badge. */
 export function detailHeadline(
 	job: Pick<Job, 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>
-): string {
-	return job.state === 'failed' ? 'Failed' : describeJob(job);
+): string | null {
+	if (job.state === 'running') {
+		if (job.cancel_requested) return 'Stopping…';
+		const p = job.progress;
+		const count = p && p.total ? `${p.current ?? 0}/${p.total}` : '';
+		const parts = [count, p?.message ?? ''].filter(Boolean).join(' · ');
+		return parts || null;
+	}
+	if (job.state === 'succeeded') {
+		const skipped =
+			job.result && typeof job.result === 'object' && 'skipped' in job.result
+				? (job.result as { skipped: unknown }).skipped
+				: null;
+		return typeof skipped === 'string' && skipped ? `Skipped: ${skipped}` : null;
+	}
+	return null;
 }
 
 /** Read a job every `intervalMs` until it reaches a final state; `onUpdate` sees each read,

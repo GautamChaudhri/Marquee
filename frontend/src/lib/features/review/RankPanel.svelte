@@ -17,6 +17,7 @@
 		hate,
 		moveDown,
 		moveUp,
+		rankProblem,
 		rankingLine,
 		showVariant,
 		shownVariant,
@@ -75,8 +76,9 @@
 	/** Moves are off while an answer is sent and while the ranking is saved. */
 	const locked = $derived(disabled || saved);
 	const changed = $derived(differsFromEngine(ranking, cards));
+	const problem = $derived(rankProblem(cards, shown, ranking));
 	const SAVE_TIP =
-		'Your order and hated designs are sent with the poster you use, which moves to the top. Marquee learns the used poster as liked and hated designs ranked 1–10 as disliked (8 per movie at most). Nothing is sent until you use a poster.';
+		'Sent when you click Use this poster (which moves to #1). Marquee learns the chosen poster as liked and hated designs in ranks 1–10 as disliked (max 8 per movie).';
 
 	type Item = { id: string; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 	const FLIP_MS = 150;
@@ -169,8 +171,12 @@
 			<Button onclick={onEdit} {disabled}>Edit</Button>
 			<InfoTip label="About a saved ranking" text={SAVE_TIP} />
 		{:else if changed}
-			<Button variant="primary" onclick={onSave} {disabled} data-testid="save-ranking"
-				>Save customised ranking</Button
+			<Button
+				variant="primary"
+				onclick={onSave}
+				disabled={disabled || problem !== null}
+				title={problem ?? undefined}
+				data-testid="save-ranking">Save customized ranking</Button
 			>
 			<InfoTip label="About saving a ranking" text={SAVE_TIP} testid="save-ranking-tip" />
 		{/if}

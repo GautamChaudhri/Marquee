@@ -16,7 +16,7 @@
 </script>
 
 <Modal label="Taste profile" {onClose} maxWidth="520px" testid="profile-dialog">
-	<ModalHead label="Taste profile" term="profile" {onClose} />
+	<ModalHead label="Taste profile" {onClose} />
 	<div class="body" data-testid="profile">
 		{#if status.profile}
 			<dl>

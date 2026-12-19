@@ -35,6 +35,9 @@
 	let detailError = $state<string | null>(null);
 	let events = $state<JobEvent[] | null>(null);
 	let eventsError = $state<string | null>(null);
+	let children = $state<Job[] | null>(null);
+	let childrenTotal = $state<number | null>(null);
+	let childrenError = $state<string | null>(null);
 	let busy = $state<'cancel' | 'retry' | null>(null);
 	let cursor: number | null = null;
 	let listToken = 0;
@@ -90,6 +93,22 @@
 		if (result.ok) events = result.data.items;
 	}
 
+	async function readChildren(parentId: number) {
+		const result = await call(
+			api.GET('/api/jobs', {
+				params: { query: { parent_id: parentId, page: 1, page_size: 50 } }
+			})
+		);
+		if (detail?.id !== parentId && query.job !== parentId) return;
+		if (!result.ok) {
+			childrenError = result.message;
+			return;
+		}
+		childrenError = null;
+		children = result.data.items;
+		childrenTotal = result.data.total;
+	}
+
 	async function readJob(jobId: number): Promise<Job | null> {
 		const result = await call(
 			api.GET('/api/jobs/{job_id}', { params: { path: { job_id: jobId } } })
@@ -103,6 +122,7 @@
 		if (query.job === job.id) {
 			detail = job;
 			detailError = null;
+			if (job.kind === 'batch') void readChildren(job.id);
 		}
 		return job;
 	}
@@ -120,6 +140,9 @@
 		events = null;
 		detailError = null;
 		eventsError = null;
+		children = null;
+		childrenTotal = null;
+		childrenError = null;
 		if (jobId === null) return;
 		void readJob(jobId);
 		void readEvents(jobId);
@@ -127,16 +150,8 @@
 
 	/** Find where the feed ends, so the page follows what happens from now on. */
 	async function feedEnd(): Promise<number | null> {
-		let after = 0;
-		for (let step = 0; step < 50; step += 1) {
-			const result = await call(
-				api.GET('/api/jobs/events', { params: { query: { after, limit: FEED_LIMIT } } })
-			);
-			if (!result.ok) return null;
-			after = result.data.next_after;
-			if (result.data.items.length < FEED_LIMIT) return after;
-		}
-		return after;
+		const result = await call(api.GET('/api/jobs/events', { params: { query: { tail: true } } }));
+		return result.ok ? result.data.next_after : null;
 	}
 
 	async function readFeed() {
@@ -154,6 +169,14 @@
 		const { reread, listChanged } = digestFeed(result.data.items, shown);
 		await Promise.all(reread.map((id) => readJob(id)));
 		if (query.job !== null && reread.includes(query.job)) await readEvents(query.job);
+		if (
+			detail?.kind === 'batch' &&
+			(listChanged ||
+				(children !== null &&
+					children.some((c) => result.data.items.some((e) => e.job_id === c.id))))
+		) {
+			await readChildren(detail.id);
+		}
 		if (listChanged) await readList();
 		await readWorker();
 	}
@@ -194,7 +217,7 @@
 		toast(
 			kind === 'cancel'
 				? `Job ${result.data.id}: ${describeJob(result.data)}`
-				: `Job ${result.data.id} is queued again.`,
+				: `Job ${result.data.id}: Queued`,
 			'good'
 		);
 		await readJob(result.data.id);
@@ -211,19 +234,19 @@
 
 <section class="worker" data-testid="worker-panel">
 	{#if workerError}
-		<Notice tone="bad" message="The worker's state could not be read. {workerError}" />
+		<Notice tone="bad" message="Failed to load worker: {workerError}" />
 	{:else if !worker}
-		<Notice tone="loading" message="Reading the worker’s state…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else}
 		<span class="dot" class:on={worker.running}></span>
-		<strong>{worker.running ? 'The worker is running' : 'No worker is running'}</strong>
-		{#if worker.running && worker.since}<span class="muted">since {formatWhen(worker.since)}</span
+		<strong>{worker.running ? 'Worker running' : 'Worker stopped'}</strong>
+		{#if worker.running && worker.since}<span class="muted">Since: {formatWhen(worker.since)}</span
 			>{/if}
 		<span class="counts">
-			{worker.queued} queued · {worker.running_jobs} running · {worker.failed} failed
+			Active: {worker.running_jobs} · Queued: {worker.queued} · Failed: {worker.failed}
 		</span>
 		{#if !worker.running && worker.queued}
-			<span class="muted">Queued jobs wait until a worker starts.</span>
+			<span class="muted">Queued jobs wait for a worker.</span>
 		{/if}
 	{/if}
 </section>
@@ -242,7 +265,7 @@
 			<option value="running">Running</option>
 			<option value="succeeded">Succeeded</option>
 			<option value="failed">Failed</option>
-			<option value="cancelled">Cancelled</option>
+			<option value="cancelled">Canceled</option>
 		</select>
 	</label>
 	<label class="field">
@@ -258,21 +281,21 @@
 			{/each}
 		</select>
 	</label>
-	<span class="total">{total === null ? '' : `${total} ${total === 1 ? 'job' : 'jobs'}`}</span>
+	<span class="total">{total === null ? '' : `Jobs: ${total}`}</span>
 </div>
 
 <div class="layout" class:with-detail={query.job !== null}>
 	<div class="list">
 		{#if listError && jobs.length === 0}
-			<Notice tone="bad" message="The jobs could not be loaded. {listError}">
+			<Notice tone="bad" message="Failed to load: {listError}">
 				{#snippet action()}<Button onclick={() => readList()}>Try again</Button>{/snippet}
 			</Notice>
 		{:else if total === null}
-			<Notice tone="loading" message="Loading the jobs…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else if total === 0}
-			<Notice message={query.state || query.kind ? 'No job matches.' : 'No job has run yet.'} />
+			<Notice message={query.state || query.kind ? 'No matches.' : 'No jobs.'} />
 		{:else}
-			{#if listError}<Notice tone="bad" message="The list may be out of date. {listError}" />{/if}
+			{#if listError}<Notice tone="bad" message="Refresh failed: {listError}" />{/if}
 			<table data-testid="jobs">
 				<thead>
 					<tr>
@@ -329,17 +352,20 @@
 					job={detail}
 					{events}
 					{eventsError}
+					{children}
+					{childrenTotal}
+					{childrenError}
 					{busy}
 					onCancel={() => act('cancel')}
 					onRetry={() => act('retry')}
 					onClose={() => go({ job: null })}
 				/>
 			{:else if detailError}
-				<Notice tone="bad" message="Job {query.job} could not be loaded. {detailError}">
+				<Notice tone="bad" message="Failed to load job {query.job}: {detailError}">
 					{#snippet action()}<Button onclick={() => go({ job: null })}>Close</Button>{/snippet}
 				</Notice>
 			{:else}
-				<Notice tone="loading" message="Loading job {query.job}…" />
+				<Notice tone="loading" message="Loading…" />
 			{/if}
 		</div>
 	{/if}

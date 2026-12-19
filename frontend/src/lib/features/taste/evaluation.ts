@@ -1,5 +1,6 @@
 /** What the Taste page and the results page say about a blind evaluation and the residual. */
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
+import { formatEstimate } from '#lib/format.ts';
 
 /** Roughly how long one masked run takes on the GPU, for the confirmation. */
 export const SECONDS_PER_MOVIE = 20;
@@ -19,7 +20,7 @@ export function progressLine(item: Evaluation): string {
 /** Why an evaluation stopped short, when it did. */
 export function stateLine(item: Evaluation): string | null {
 	if (item.state === 'cancelled') {
-		return `Cancelled: ${plural(item.not_run, 'movie')} not evaluated.`;
+		return `Canceled: ${plural(item.not_run, 'movie')} not evaluated.`;
 	}
 	if (item.state === 'failed') {
 		return `Finished with failures: ${item.summary.all.failed} of ${item.queued} runs failed.`;
@@ -32,10 +33,9 @@ export function chosenLine(tally: Pick<EvaluationTally, 'evaluated' | 'same_desi
 	return `${plural(tally.evaluated, 'poster')}, ${tally.same_design} top pick match`;
 }
 
-/** About how long an evaluation of `movies` takes, in words. */
+/** About how long an evaluation of `movies` takes, formatted consistently with batch estimates. */
 export function duration(movies: number): string {
-	const minutes = Math.max(1, Math.round((movies * SECONDS_PER_MOVIE) / 60));
-	return minutes === 1 ? 'about a minute' : `about ${minutes} minutes`;
+	return formatEstimate(movies * SECONDS_PER_MOVIE);
 }
 
 const STAGES: Record<string, string> = {
@@ -68,7 +68,7 @@ export function outcomeBadge(row: EvaluationResult): {
 				? 'Top pick'
 				: row.same_design
 					? 'Top pick, other variant'
-					: `Card ${row.card ?? '?'} of ${row.cards ?? '?'}`;
+					: `Design ${row.card ?? '?'} of ${row.cards ?? '?'}`;
 			return { label, token, note: null, title: null };
 		}
 		case 'gated': {
@@ -86,7 +86,7 @@ export function outcomeBadge(row: EvaluationResult): {
 				token,
 				note:
 					row.best_cosine !== null && row.best_cosine !== undefined
-						? `Closest likeness: ${row.best_cosine.toFixed(2)}`
+						? `Closest similarity: ${row.best_cosine.toFixed(2)}`
 						: null,
 				title: null
 			};
@@ -167,10 +167,10 @@ export type OutcomeKey = 'top' | 'top3' | 'top5' | 'lower' | 'gated' | 'not_offe
  *  token: the Taste page's bar and the taste map both read them from here. */
 export const OUTCOMES: readonly { key: OutcomeKey; label: string; token: string }[] = [
 	{ key: 'top', label: 'Top pick', token: '--land-top' },
-	{ key: 'top3', label: 'Cards 2–3', token: '--land-top3' },
-	{ key: 'top5', label: 'Cards 4–5', token: '--land-top5' },
+	{ key: 'top3', label: 'Designs 2–3', token: '--land-top3' },
+	{ key: 'top5', label: 'Designs 4–5', token: '--land-top5' },
 	{ key: 'lower', label: 'Lower', token: '--land-lower' },
-	{ key: 'gated', label: 'Removed by a gate', token: '--land-gated' },
+	{ key: 'gated', label: 'Gated', token: '--land-gated' },
 	{ key: 'not_offered', label: 'Not on TMDB', token: '--land-none' },
 	{ key: 'failed', label: 'Failed', token: '--land-failed' }
 ];
@@ -241,18 +241,31 @@ export function outcomeLabel(segments: readonly OutcomeSegment[]): string {
 		.join(', ');
 }
 
-/** The section names the review page's Rejected tab uses for the same reasons. */
+/** The section names the review page's Rejected tab uses for the same reasons (every code in
+ *  marquee/artwork/evidence.py). */
 const GATE_REASONS: Record<string, string> = {
-	text_heavy: 'Excess text',
+	dedup_sha256: 'Duplicate',
+	dedup_phash: 'Duplicate',
+	dedup_min_width: 'Too small',
+	resolution_floor: 'Too small',
+	off_style_floor: 'Style mismatch',
 	no_text: 'No text found',
 	no_title: 'No title found',
+	text_heavy: 'Excess text',
+	format_blocklist: 'Format badge',
+	has_title: 'Title present',
 	aesthetic_floor: 'Below the quality floor',
-	format_blocklist: 'Format badge'
+	fan_junk_combo: 'Below the quality floor',
+	download_error: 'Processing failed',
+	feature_error: 'Processing failed',
+	ocr_error: 'Processing failed',
+	ocr_rejected: 'Text gate'
 };
 
 /** A gate's reason in plain words; one this page does not know shows as the engine wrote it. */
 export function gateLabel(reason: string): string {
-	return GATE_REASONS[reason] ?? reason;
+	const code = reason.includes(':') ? reason.slice(0, reason.indexOf(':')).trim() : reason;
+	return GATE_REASONS[code] ?? reason;
 }
 
 /** Why a gate removed the owner's posters, most frequent first. A key is "stage: reason";
@@ -263,9 +276,10 @@ export function gateRows(
 ): { label: string; term: string | null; count: number }[] {
 	return Object.entries(gatedBy)
 		.map(([key, count]) => {
-			const reason = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
-			const plain = GATE_REASONS[reason];
-			return plain ? { label: plain, term: reason, count } : { label: key, term: null, count };
+			const rest = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
+			const code = rest.includes(':') ? rest.slice(0, rest.indexOf(':')).trim() : rest;
+			const plain = GATE_REASONS[code];
+			return plain ? { label: plain, term: code, count } : { label: key, term: null, count };
 		})
 		.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
@@ -300,5 +314,8 @@ export function notCharted(items: readonly Evaluation[]): { id: number; text: st
 	return items
 		.filter((item) => item.state === 'cancelled' || item.state === 'failed')
 		.sort((a, b) => a.id - b.id)
-		.map((item) => ({ id: item.id, text: `evaluation ${item.id} (${item.state})` }));
+		.map((item) => ({
+			id: item.id,
+			text: `evaluation ${item.id} (${item.state === 'cancelled' ? 'canceled' : item.state})`
+		}));
 }

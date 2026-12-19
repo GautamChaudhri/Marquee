@@ -14,8 +14,8 @@
 	let { residual, onClose }: { residual: Residual; onClose: () => void } = $props();
 
 	const ABOUT =
-		'A correction to the score, learned from your answers. It is used only when it improves ' +
-		'accuracy on movies it has not seen.';
+		'Score adjustment learned from your answers. Activated only when it improves accuracy on ' +
+		'held-out movies.';
 
 	const badge = $derived(residualBadge(residual));
 	const why = $derived(residualWhy(residual));
@@ -34,8 +34,8 @@
 	</div>
 {/snippet}
 
-<Modal label="Learning from your answers" {onClose} maxWidth="640px" testid="learning-dialog">
-	<ModalHead label="Learning from your answers" term="residual" tip={ABOUT} {onClose} />
+<Modal label="Learned correction" {onClose} maxWidth="640px" testid="learning-dialog">
+	<ModalHead label="Learned correction" term="residual" tip={ABOUT} {onClose} />
 	<div class="body" data-testid="residual">
 		<div class="state">
 			<div class="badge">
@@ -48,6 +48,11 @@
 				{/if}
 			</div>
 			{#if why}<p class="why" data-testid="residual-why">{why}</p>{/if}
+			{#if badge.label === 'Off'}
+				<p class="why">
+					<a class="settings-link" href="/settings?tab=engine">Change in Settings → Engine</a>
+				</p>
+			{/if}
 		</div>
 
 		{#if residual.in_use}
@@ -90,7 +95,7 @@
 
 		{#if features.length > 0}
 			<section>
-				<h3>Leans on</h3>
+				<h3>Top weights</h3>
 				<ul class="features" data-testid="residual-features">
 					{#each features as feature (feature.name)}
 						{@const size = (Math.abs(feature.weight) / largest) * 50}
@@ -144,6 +149,9 @@
 	.why {
 		color: var(--muted);
 		line-height: 1.5;
+	}
+	.settings-link {
+		color: var(--gold-copy);
 	}
 	.bars {
 		display: grid;

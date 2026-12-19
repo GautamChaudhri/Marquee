@@ -71,12 +71,12 @@ describe('runs', () => {
 			source_file: 'x.jpg',
 			restores_deployment_id: null
 		};
-		expect(deploymentSummary(deploy)).toBe('Deployed: x.jpg');
+		expect(deploymentSummary(deploy)).toBe('Deployed: Marquee pick');
 		expect(deploymentSummary({ ...deploy, initiated_by: 'policy' })).toBe(
-			'Deployed: x.jpg · Deploy policy'
+			'Deployed: Marquee pick · Deploy policy'
 		);
 		expect(deploymentSummary({ ...deploy, action: 'restore', restores_deployment_id: 4 })).toBe(
-			'Restored: poster from before deployment 4'
+			'Restored: before deployment 4'
 		);
 		expect(
 			deploymentSummary({
@@ -85,15 +85,15 @@ describe('runs', () => {
 				new_sha256: null,
 				restores_deployment_id: 4
 			})
-		).toBe('Removed: poster, as before deployment 4');
-		expect(restoreTarget(deploy)).toBe('Owner’s poster');
-		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe('Marquee’s poster');
+		).toBe('Removed: before deployment 4');
+		expect(restoreTarget(deploy)).toBe('Your poster');
+		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe("Marquee's poster");
 		expect(restoreTarget({ previous_sha256: null, previous_origin: null })).toBe('None');
 		expect(restoreMessage({ ...deploy, id: 2 })).toBe(
-			'Restores: Owner’s poster (before deployment 2). Current poster: backed up first.'
+			'Restores your poster (from before deployment 2). Current poster is backed up first.'
 		);
 		expect(restoreMessage({ id: 2, previous_sha256: null, previous_origin: null })).toBe(
-			'Removes the poster (as before deployment 2). Current poster: backed up first.'
+			'Removes the current poster (state before deployment 2). Current poster is backed up first.'
 		);
 	});
 });

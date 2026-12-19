@@ -19,6 +19,8 @@
 		'/review': 'Review',
 		'/review/[runId]': 'Review',
 		'/taste': 'Taste',
+		'/taste/map': 'Taste map',
+		'/taste/evaluations/[id]': 'Blind evaluation',
 		'/activity': 'Activity',
 		'/settings': 'Settings'
 	};
@@ -39,14 +41,14 @@
 			active: route.startsWith('/review'),
 			count: $pendingReviews || null
 		},
-		{ href: '/taste', label: 'Taste', icon: 'taste', active: route === '/taste' },
+		{ href: '/taste', label: 'Taste', icon: 'taste', active: route.startsWith('/taste') },
 		{ href: '/activity', label: 'Activity', icon: 'activity', active: route === '/activity' },
 		{
 			href: '/settings',
 			label: 'Settings',
 			icon: 'settings',
 			active: route === '/settings',
-			alert: $connectionsAttention ? 'A connection needs attention' : null
+			alert: $connectionsAttention ? 'Connection issue' : null
 		}
 	]);
 

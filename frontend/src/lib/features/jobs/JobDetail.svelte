@@ -11,6 +11,9 @@
 		job,
 		events,
 		eventsError = null,
+		children = null,
+		childrenTotal = null,
+		childrenError = null,
 		busy = null,
 		onCancel,
 		onRetry,
@@ -19,20 +22,25 @@
 		job: Job;
 		events: JobEvent[] | null;
 		eventsError?: string | null;
+		children?: Job[] | null;
+		childrenTotal?: number | null;
+		childrenError?: string | null;
 		busy?: 'cancel' | 'retry' | null;
 		onCancel: () => void;
 		onRetry: () => void;
 		onClose: () => void;
 	} = $props();
+
+	const headline = $derived(detailHeadline(job));
 </script>
 
 <section class="detail" aria-label="Job {job.id}" data-testid="job-detail">
 	<header>
 		<h2>Job {job.id} · {kindLabel(job.kind)}</h2>
 		<StateBadge state={job.state} />
-		<button class="close" onclick={onClose} aria-label="Close the job">×</button>
+		<button class="close" onclick={onClose} aria-label="Close job">×</button>
 	</header>
-	<p class="line">{detailHeadline(job)}</p>
+	{#if headline}<p class="line">{headline}</p>{/if}
 	{#if job.error}<p class="error" role="alert">{job.error}</p>{/if}
 	<dl>
 		{#if job.subject}<dt>Movie</dt>
@@ -47,30 +55,53 @@
 		<dd>{formatWhen(job.started_at)}</dd>
 		<dt>Finished</dt>
 		<dd>{formatWhen(job.finished_at)}</dd>
-		<dt>Took</dt>
+		<dt>Run time</dt>
 		<dd>{formatDuration(job.started_at, job.finished_at)}</dd>
 		<dt>Attempt</dt>
 		<dd>{job.attempt} of {job.max_attempts}</dd>
 		{#if job.parent_id}<dt>Batch</dt>
-			<dd>job {job.parent_id}</dd>{/if}
+			<dd><a href="/activity?job={job.parent_id}" data-testid="job-parent">Job {job.parent_id}</a></dd>{/if}
 	</dl>
 	<div class="buttons">
 		{#if canCancel(job)}
 			<Button variant="danger" busy={busy === 'cancel'} disabled={busy !== null} onclick={onCancel}>
-				{job.state === 'running' ? 'Ask it to stop' : 'Cancel'}
+				{job.state === 'running' ? 'Stop' : 'Cancel'}
 			</Button>
 		{/if}
 		{#if canRetry(job)}
 			<Button busy={busy === 'retry'} disabled={busy !== null} onclick={onRetry}>Retry</Button>
 		{/if}
 	</div>
+	{#if job.kind === 'batch'}
+		<h3>Jobs{childrenTotal !== null ? ` (${childrenTotal})` : ''}</h3>
+		{#if childrenError}
+			<Notice tone="bad" message="Failed to load: {childrenError}" />
+		{:else if children === null}
+			<Notice tone="loading" message="Loading…" />
+		{:else if children.length === 0}
+			<Notice message="No jobs." />
+		{:else}
+			<ul class="children" data-testid="batch-children">
+				{#each children as child (child.id)}
+					<li>
+						<a href="/activity?job={child.id}">#{child.id}</a>
+						<span class="child-subject">{subjectLabel(child.subject) ?? kindLabel(child.kind)}</span>
+						<StateBadge state={child.state} />
+					</li>
+				{/each}
+			</ul>
+			{#if childrenTotal !== null && childrenTotal > children.length}
+				<p class="more">Showing first {children.length} of {childrenTotal}.</p>
+			{/if}
+		{/if}
+	{/if}
 	<h3>Events</h3>
 	{#if eventsError}
-		<Notice tone="bad" message="The events could not be loaded. {eventsError}" />
+		<Notice tone="bad" message="Failed to load: {eventsError}" />
 	{:else if events === null}
-		<Notice tone="loading" message="Loading the events…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else if events.length === 0}
-		<Notice message="No events yet." />
+		<Notice message="No events." />
 	{:else}
 		<ol class="events" data-testid="job-events">
 			{#each events as event (event.id)}
@@ -156,6 +187,37 @@
 		flex-direction: column;
 		gap: 6px;
 		font-size: 12.5px;
+	}
+	.children {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: 12.5px;
+	}
+	.children li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.children a,
+	dd a {
+		color: var(--gold-copy);
+		font-variant-numeric: tabular-nums;
+	}
+	.child-subject {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.more {
+		margin: 0;
+		font-size: 12px;
+		color: var(--muted);
 	}
 	.events li {
 		display: grid;

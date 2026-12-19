@@ -13,7 +13,7 @@ test('a page without a session goes to sign-in, and comes back after it', async 
 
 	await page.getByLabel('API key').fill('not-the-key');
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByRole('alert')).toHaveText('That is not the API key.');
+	await expect(page.getByRole('alert')).toHaveText('Invalid API key.');
 	await expect(page).toHaveURL(/\/signin/);
 
 	await signIn(page, '/movies/1');

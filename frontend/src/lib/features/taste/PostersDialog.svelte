@@ -156,8 +156,8 @@
 	onDestroy(() => clearTimeout(timer));
 </script>
 
-<Modal label="Posters it learns from" {onClose} maxWidth="1120px" testid="posters-dialog">
-	<ModalHead label="Posters it learns from" term="exemplars" {onClose} />
+<Modal label="Training posters" {onClose} maxWidth="1120px" testid="posters-dialog">
+	<ModalHead label="Training posters" term="exemplars" {onClose} />
 	<div class="tools">
 		<label class="search">
 			<span class="sr-only">Search by title</span>
@@ -190,13 +190,13 @@
 	<div class="body" class:picked={picked !== null}>
 		<div class="scroll">
 			{#if error && items === null}
-				<Notice tone="bad" message="The posters could not be loaded. {error}">
+				<Notice tone="bad" message="Failed to load: {error}">
 					{#snippet action()}<Button onclick={() => load(true)}>Try again</Button>{/snippet}
 				</Notice>
 			{:else if items === null}
-				<Notice tone="loading" message="Loading the posters…" />
+				<Notice tone="loading" message="Loading…" />
 			{:else if items.length === 0}
-				<Notice message={q || filter !== 'active' ? 'No poster matches' : 'No posters'} />
+				<Notice message={q || filter !== 'active' ? 'No matches.' : 'No posters.'} />
 			{:else}
 				<ul class="grid" data-testid="exemplars" aria-busy={loading}>
 					{#each items as exemplar (exemplar.id)}
@@ -210,7 +210,7 @@
 					{/each}
 				</ul>
 				{#if error}
-					<Notice tone="bad" message="More posters could not be loaded. {error}" />
+					<Notice tone="bad" message="Failed to load more: {error}" />
 				{/if}
 				{#if more}
 					<LoadMore busy={loading} paused={error !== null} onMore={() => load(false)} />
@@ -251,8 +251,8 @@
 					onRemoved={removed}
 				/>
 				<div class="links">
-					<a class="link" href="/movies/{picked.movie_id}">Open the movie</a>
-					{#if seeAnswer}<a class="link" href={seeAnswer}>See the answer</a>{/if}
+					<a class="link" href="/movies/{picked.movie_id}">Open movie</a>
+					{#if seeAnswer}<a class="link" href={seeAnswer}>View answer</a>{/if}
 				</div>
 				<details>
 					<summary>Details</summary>

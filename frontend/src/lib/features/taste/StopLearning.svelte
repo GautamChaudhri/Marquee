@@ -68,8 +68,8 @@
 		<p>{removedLine(done.result.event, done.status)}</p>
 		{#if done.result.jobs.rebuild}
 			<p class="job" data-testid="removed-rebuild">
-				Rebuild job {done.result.jobs.rebuild}: {rebuild ? describeJob(rebuild) : 'reading…'}
-				<a href="/activity?job={done.result.jobs.rebuild}">Activity</a>
+				Rebuild job {done.result.jobs.rebuild}: {rebuild ? describeJob(rebuild) : 'Loading…'}
+				<a href="/activity?job={done.result.jobs.rebuild}">View in Activity</a>
 			</p>
 		{/if}
 	</div>
@@ -79,12 +79,12 @@
 	>
 {/if}
 {#if error}
-	<Notice tone="bad" message="Not recorded. {error}" />
+	<Notice tone="bad" message="Failed: {error}" />
 {/if}
 
 <ConfirmDialog
 	open={asking}
-	title="Stop learning from {exemplar.title}’s {exemplar.liked ? '' : 'disliked '}poster?"
+	title="Stop learning from {exemplar.title}'s {exemplar.liked ? '' : 'disliked '}poster?"
 	message={REMOVE_CONFIRMATION}
 	confirmLabel="Stop learning from this"
 	tone="bad"

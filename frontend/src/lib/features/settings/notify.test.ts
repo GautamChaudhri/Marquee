@@ -39,7 +39,7 @@ describe('the events', () => {
 		expect(PROBLEM_ROWS).toHaveLength(5);
 		expect(ACTIVITY_ROWS).toHaveLength(2);
 		expect(new Set(EVENT_KEYS)).toEqual(new Set(Object.keys(EVENTS)));
-		expect(eventLabel('policy_write')).toBe('Poster written by the deploy policy');
+		expect(eventLabel('policy_write')).toBe('Poster deployed by policy');
 	});
 
 	it('a save sends only the switches that changed', () => {

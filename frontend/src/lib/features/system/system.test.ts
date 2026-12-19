@@ -1,16 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SystemInfo, WorkerInfo } from '#lib/api/types.ts';
-import {
-	backupLine,
-	backupSettingLine,
-	countsLine,
-	deployPolicyLine,
-	pathsNote,
-	problems,
-	retentionLine,
-	retentionSettingLine,
-	syncLine
-} from './system';
+import { countsLine, pathsNote, problems } from './system';
 
 function system(overrides: Partial<SystemInfo> = {}): SystemInfo {
 	return {
@@ -98,59 +88,48 @@ describe('problems', () => {
 			{ ...running, running: false }
 		);
 		expect(found).toEqual([
-			'The database schema is at 0004, and this code needs 0005. Run “marquee db upgrade”.',
-			'The model file models/clip.onnx is missing. Run “marquee models fetch”.',
-			'No worker is running, so nothing queued will run. Start “marquee worker”.'
+			{ text: 'Database schema at 0004 (needs 0005). Run marquee db upgrade.' },
+			{ text: 'Model file missing: models/clip.onnx. Run marquee models fetch.' },
+			{
+				text: 'Worker stopped; queued jobs will not run. Start marquee worker.',
+				href: '/activity',
+				linkLabel: 'View in Activity'
+			}
+		]);
+	});
+
+	it('uses container commands in production', () => {
+		const found = problems(
+			system({
+				environment: 'production',
+				schema: { current: '0004', head: '0005', at_head: false },
+				models: { manifest: 'missing', files: [] }
+			}),
+			{ ...running, running: false }
+		);
+		expect(found).toEqual([
+			{
+				text: 'Database schema at 0004 (needs 0005). Run docker compose exec worker marquee db upgrade.'
+			},
+			{ text: 'Model manifest missing. Run docker compose exec worker marquee models fetch.' },
+			{
+				text: 'Worker stopped; queued jobs will not run. Start the worker container.',
+				href: '/activity',
+				linkLabel: 'View in Activity'
+			}
 		]);
 	});
 
 	it('names a missing or unreadable manifest', () => {
 		expect(problems(system({ models: { manifest: 'missing', files: [] } }), running)).toEqual([
-			'There is no model manifest. Run “marquee models fetch”.'
+			{ text: 'Model manifest missing. Run marquee models fetch.' }
 		]);
 		expect(problems(system({ models: { manifest: 'unreadable', files: [] } }), running)).toEqual([
-			'The model manifest cannot be read.'
+			{ text: 'Model manifest unreadable.' }
 		]);
 	});
-});
 
-describe('settings in words', () => {
-	it('says what the deploy policy does', () => {
-		expect(deployPolicyLine('off')).toMatch(/^Off: /);
-		expect(deployPolicyLine('missing')).toMatch(/where there is no poster/);
-		expect(deployPolicyLine('all')).toMatch(/yours included/);
-	});
-
-	it('says how often the library syncs', () => {
-		expect(syncLine(360)).toBe('Every 6 h');
-		expect(syncLine(90)).toBe('Every 90 min');
-		expect(syncLine(0)).toBe('Off');
-	});
-
-	it('lists counts by key', () => {
-		expect(countsLine({ library: 147, marquee: 1 })).toBe('library 147, marquee 1');
-		expect(countsLine({})).toBe('none');
-	});
-});
-
-describe('whose paths', () => {
-	it('names the host folders in production, where the paths are the containers’', () => {
-		expect(pathsNote('production')).toContain('Paths inside Marquee’s containers');
-		expect(pathsNote('production')).toContain('MOVIE_LIBRARY_HOST_PATH');
-		expect(pathsNote('production')).toContain('MARQUEE_DATA_HOST_PATH');
-		expect(pathsNote('development')).toBeNull();
-	});
-});
-
-describe('backups and retention', () => {
-	const job = (state: 'failed' | 'succeeded', job_id: number) => ({
-		job_id,
-		state,
-		created_at: '2026-11-24T12:00:00Z',
-		finished_at: '2026-11-24T12:00:00Z'
-	});
-
-	it('names an overdue or missing dump and a failed backup or retention job', () => {
+	it('names an overdue or missing dump and links failed backup or retention jobs', () => {
 		const base = system();
 		const found = problems(
 			system({
@@ -160,53 +139,53 @@ describe('backups and retention', () => {
 			running
 		);
 		expect(found).toHaveLength(3);
-		expect(found[0]).toMatch(/older than two intervals \(48 h\)\. Is the backup job failing\?$/);
-		expect(found[1]).toBe(
-			'The last database backup (job 42) failed. Its error is on the Activity page.'
-		);
-		expect(found[2]).toBe(
-			'The last retention pass (job 43) failed. Its error is on the Activity page.'
-		);
+		expect(found[0].text).toMatch(/^Database dump overdue \(last: .*, > 48 h\)\.$/);
+		expect(found[0].href).toBe('/settings?tab=backups');
+		expect(found[1]).toEqual({
+			text: 'Last database backup failed (job 42).',
+			href: '/activity?job=42',
+			linkLabel: 'View in Activity'
+		});
+		expect(found[2]).toEqual({
+			text: 'Last retention pass failed (job 43).',
+			href: '/activity?job=43',
+			linkLabel: 'View in Activity'
+		});
 		const none = problems(
 			system({ backups: { ...base.backups, stale: true, newest_at: null, count: 0 } }),
 			running
 		);
 		expect(none).toEqual([
-			'No database dump has been made yet. The worker makes one when it starts; “marquee db backup” makes one now.'
+			{
+				text: 'No database dump yet. Run marquee db backup or trigger one in Backups and storage.',
+				href: '/settings?tab=backups',
+				linkLabel: 'Backups and storage'
+			}
 		]);
 		expect(
 			problems(system({ backups: { ...base.backups, last_job: job('succeeded', 40) } }), running)
 		).toEqual([]);
 	});
 
-	it('says the newest dump, what retention freed, and both settings in words', () => {
-		const base = system();
-		expect(backupLine(base.backups)).toMatch(/^Newest .*\(2\.0 KB\); 2 dumps, 3\.0 KB in all$/);
-		expect(backupLine({ ...base.backups, newest_at: null, count: 0 })).toBe('No dump yet');
-		expect(retentionLine(base.retention)).toBe(
-			'Not run yet: the first pass is one interval (24 h) after the worker first starts with it'
-		);
-		expect(
-			retentionLine({
-				...base.retention,
-				freed_items: 1,
-				freed_bytes: 1024,
-				freed_at: '2026-11-25T12:00:00Z'
-			})
-		).toMatch(/^Last pass .*: deleted 1 item, 1.0 KB$/);
-		expect(backupSettingLine(base.backups)).toBe('Every 24 h; the newest 14 kept');
-		expect(backupSettingLine({ ...base.backups, interval_hours: 0 })).toBe(
-			'Off: only the dumps you make with “marquee db backup”'
-		);
-		expect(retentionSettingLine(base.retention)).toBe(
-			'Every 24 h; finished jobs and unneeded runs after 90 days'
-		);
-		expect(retentionSettingLine({ ...base.retention, interval_hours: 0 })).toBe(
-			'Off: nothing is deleted by itself'
-		);
+	const job = (state: 'failed' | 'succeeded', job_id: number) => ({
+		job_id,
+		state,
+		created_at: '2026-11-24T12:00:00Z',
+		finished_at: '2026-11-24T12:00:00Z'
+	});
+});
+
+describe('counts and paths', () => {
+	it('maps raw counts to display labels', () => {
+		expect(countsLine({ library: 147, marquee: 1 })).toBe('Yours: 147 · Marquee: 1');
+		expect(countsLine({ completed: 27, cancelled: 1 })).toBe('Completed: 27 · Canceled: 1');
+		expect(countsLine({})).toBe('None');
 	});
 
-	it('says the missing policy leaves your choices alone', () => {
-		expect(deployPolicyLine('missing')).toMatch(/never over a poster you chose/);
+	it('names the host folders in production, where the paths are the containers’', () => {
+		expect(pathsNote('production')).toContain('Container paths.');
+		expect(pathsNote('production')).toContain('MOVIE_LIBRARY_HOST_PATH');
+		expect(pathsNote('production')).toContain('MARQUEE_DATA_HOST_PATH');
+		expect(pathsNote('development')).toBeNull();
 	});
 });

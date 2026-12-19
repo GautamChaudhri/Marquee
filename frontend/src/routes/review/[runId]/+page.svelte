@@ -110,15 +110,13 @@
 	const readOnly = $derived.by(() => {
 		if (!run) return null;
 		if (run.masked) {
-			return 'Masked run (blind evaluation): read-only; nothing is deployed.';
+			return 'Blind evaluation run: read-only.';
 		}
 		if (run.state !== 'completed') {
 			return `Run state: ${run.state.charAt(0).toUpperCase()}${run.state.slice(1)}. Only completed runs can be answered.`;
 		}
 		if (latest !== undefined && latest !== run.id) {
-			return latest === null
-				? 'The movie has no completed run to answer.'
-				: 'Not the latest completed run.';
+			return latest === null ? 'No completed run to review.' : 'Not the latest completed run.';
 		}
 		if (cards.length === 0) {
 			return 'No ranked posters.';
@@ -131,7 +129,7 @@
 		const result = await call(api.GET('/api/runs/{run_id}', { params: { path: { run_id: id } } }));
 		if (id !== runId) return;
 		if (!result.ok) {
-			runError = result.status === 404 ? 'There is no such run.' : result.message;
+			runError = result.status === 404 ? 'Run not found.' : result.message;
 			return;
 		}
 		run = result.data;
@@ -186,7 +184,7 @@
 		rerunBusy = false;
 		rerunError = null;
 		if (!Number.isInteger(id) || id < 1) {
-			runError = 'There is no such run.';
+			runError = 'Run not found.';
 			return;
 		}
 		void loadRun(id);
@@ -304,7 +302,7 @@
 		);
 		ask(
 			used.answer,
-			message ? { title: 'Replace your own poster?', message, label: 'Use this poster' } : null
+			message ? { title: 'Replace your poster?', message, label: 'Use this poster' } : null
 		);
 	}
 
@@ -348,8 +346,10 @@
 	let undoError = $state<string | null>(null);
 	let historyBusy = $state<number | null>(null);
 	let historyNote = $state<string | null>(null);
+	let historyCanRestore = $state(false);
 	let nextBusy = $state(false);
 	let nextNote = $state<string | null>(null);
+	let shortcutsOpen = $state(false);
 
 	async function revoke(eventId: number) {
 		return call(
@@ -381,13 +381,14 @@
 			toast(result.message, 'bad');
 			return;
 		}
-		historyNote = `Answer ${event.id} undone; the folder’s poster was not restored.`;
+		historyNote = `Answer ${event.id} undone. Folder poster unchanged.`;
+		historyCanRestore = event.action !== 'reject' && event.action !== 'remove';
 		if (answer?.result.event.id === event.id) answer.undone = result.data;
 		void loadEvents(runId);
 		void refreshPendingReviews();
 	}
 
-	async function goNext() {
+	async function stepQueue(direction: 1 | -1) {
 		nextBusy = true;
 		nextNote = null;
 		const result = await call(api.GET('/api/review'));
@@ -396,11 +397,95 @@
 			nextNote = result.message;
 			return;
 		}
-		const next = nextRun(result.data.items, runId);
-		if (next) await goto(`/review/${next.run_id}`);
-		else nextNote = 'No other runs to review.';
+		const items = result.data.items;
+		if (direction === 1) {
+			const idx = items.findIndex((item) => item.run_id === runId);
+			const next =
+				idx >= 0 ? items[idx + 1] ?? items[0] : nextRun(items, runId);
+			if (next && next.run_id !== runId) await goto(`/review/${next.run_id}`);
+			else nextNote = 'No other runs to review.';
+		} else {
+			const idx = items.findIndex((item) => item.run_id === runId);
+			const prev =
+				idx > 0 ? items[idx - 1] : items.length > 1 ? items[items.length - 1] : nextRun(items, runId);
+			if (prev && prev.run_id !== runId) await goto(`/review/${prev.run_id}`);
+			else nextNote = 'No other runs to review.';
+		}
+	}
+
+	async function goNext() {
+		await stepQueue(1);
+	}
+
+	function stepDesign(delta: -1 | 1) {
+		if (!cards.length) return;
+		const orderedIds = ranking.order
+			.map((key) => cards.find((c) => c.key === key))
+			.filter((c): c is (typeof cards)[number] => c !== undefined)
+			.map((c) => shown[c.key] ?? c.variants[0]!.id);
+		if (!orderedIds.length) return;
+		const current = previewId !== null ? orderedIds.indexOf(previewId) : -1;
+		const nextIdx =
+			current < 0
+				? 0
+				: (current + delta + orderedIds.length) % orderedIds.length;
+		preview(orderedIds[nextIdx]!, false);
+	}
+
+	function isInteractiveTarget(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		const tag = target.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') {
+			return true;
+		}
+		if (target.isContentEditable) return true;
+		return Boolean(target.closest('button, a, [role="button"], [role="tab"], dialog'));
+	}
+
+	function onKeydown(e: KeyboardEvent) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		if (opened !== null || closeup !== null || confirming !== null) return;
+		if (isInteractiveTarget(e.target)) return;
+		if (e.key === '?') {
+			e.preventDefault();
+			shortcutsOpen = !shortcutsOpen;
+			return;
+		}
+		if (e.key === 'Escape' && shortcutsOpen) {
+			shortcutsOpen = false;
+			return;
+		}
+		if (!run) return;
+		if (e.key === 'ArrowRight' && tab === 'ranked') {
+			e.preventDefault();
+			stepDesign(1);
+		} else if (e.key === 'ArrowLeft' && tab === 'ranked') {
+			e.preventDefault();
+			stepDesign(-1);
+		} else if (e.key === ' ' && previewed) {
+			e.preventDefault();
+			zoom(previewed.id);
+		} else if (
+			e.key === 'Enter' &&
+			!readOnly &&
+			sending === null &&
+			previewed &&
+			previewed.group === 'ranked' &&
+			answerable(previewed)
+		) {
+			e.preventDefault();
+			useThis(previewed.id);
+		} else if (e.key === 'n' && !nextBusy) {
+			e.preventDefault();
+			void stepQueue(1);
+		} else if (e.key === 'p' && !nextBusy) {
+			e.preventDefault();
+			void stepQueue(-1);
+		}
 	}
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <svelte:head>
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
@@ -409,12 +494,29 @@
 <div class="top">
 	<a class="back" href="/review">← Review</a>
 	{#if run}
-		<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
-			{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
-			Rerun this movie
-		</Button>
+		<div class="top-actions">
+			<Button
+				onclick={() => (shortcutsOpen = !shortcutsOpen)}
+				aria-expanded={shortcutsOpen}
+				title="Keyboard shortcuts (?)"
+				data-testid="shortcuts-toggle">?</Button
+			>
+			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
+				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
+				Rerun this movie
+			</Button>
+		</div>
 	{/if}
 </div>
+{#if shortcutsOpen}
+	<p class="shortcuts" role="region" aria-label="Keyboard shortcuts" data-testid="shortcuts-legend">
+		<span><kbd>←</kbd>/<kbd>→</kbd> Design</span>
+		<span><kbd>Space</kbd> Zoom</span>
+		<span><kbd>Enter</kbd> Use poster</span>
+		<span><kbd>n</kbd>/<kbd>p</kbd> Next/prev run</span>
+		<span><kbd>?</kbd> Toggle help</span>
+	</p>
+{/if}
 {#if rerunError}
 	<div class="rerun-failed">
 		<Notice tone="bad" message="Rerun failed: {rerunError}" />
@@ -428,7 +530,7 @@
 		{/snippet}
 	</Notice>
 {:else if !run}
-	<Notice tone="loading" message="Loading the run…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<section class="head">
 		<h1>
@@ -503,7 +605,7 @@
 				{ key: 'rejected', label: 'Rejected', count: rejectedTotal }
 			]}
 			active={tab}
-			label="The run’s posters"
+			label="Run posters"
 			idPrefix="run-tabs"
 			onChange={setTab}
 		/>
@@ -517,14 +619,16 @@
 		data-testid="ranked-panel"
 	>
 		{#if eventsError}
-			<Notice tone="bad" message="The earlier answers could not be loaded. {eventsError}" />
+			<Notice tone="bad" message="Failed to load answers: {eventsError}" />
 		{:else if events && events.length > 0}
 			<section class="block">
 				<h2>Earlier answers</h2>
 				{#if historyNote}
 					<p class="note" role="status">
 						{historyNote}
-						<a href="/movies/{run.movie_id}">Restore from poster history</a>
+						{#if historyCanRestore}
+							<a href="/movies/{run.movie_id}">Restore from poster history</a>
+						{/if}
 					</p>
 				{/if}
 				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
@@ -642,6 +746,32 @@
 	}
 	.top :global(.btn) {
 		flex: none;
+	}
+	.top-actions {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.shortcuts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px 14px;
+		margin: 0 0 14px;
+		padding: 8px 12px;
+		border-radius: var(--radius-sm);
+		border: 1px solid var(--line);
+		background: var(--panel);
+		font-size: 12px;
+		color: var(--muted);
+	}
+	.shortcuts kbd {
+		padding: 1px 5px;
+		border-radius: 4px;
+		border: 1px solid var(--line2);
+		background: var(--panel2);
+		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: 11px;
 	}
 	.back {
 		display: inline-block;
