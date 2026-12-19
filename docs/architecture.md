@@ -37,7 +37,7 @@ marquee/
                    page-editable settings (app_settings.py, engine_settings.py,
                    notification_settings.py), and notification outbox/watchers (notifications.py)
   artwork/         what Marquee chooses and writes: the run record (runs.py), poster backups
-                   (backup.py), the one path that writes poster.jpg into a movie folder,
+                   (backup.py), the one path that writes a poster into a movie folder,
                    for a deploy and for a restore (deploy.py), large copies for review
                    (large.py), structured rejection/ranking evidence (evidence.py), and the
                    small copies of library posters, backups, and exemplar images the web app
@@ -150,8 +150,8 @@ Everything an operator runs goes through the `marquee` command:
 |---|---|
 | `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the Compose stack sets) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a fall-back to the CPU, a missing GPU, a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
 | `marquee models fetch [--force ITEM]` | Builds every model that is missing (CLIP, DINOv2, zero-shot axes, YOLO person, OCR weights) and downloads the LAION aesthetic head and the SCRFD face detector. Every input is pinned in `marquee/model_fetch.py`: each downloaded file is checked against its SHA-256 before anything uses it (the CLIP files at a fixed Hugging Face revision, the DINOv2 code at a fixed commit and its weights, the YOLO weights, the aesthetic head, the face detector, and the three OCR folders by a digest over their files); the exported models are pinned through those inputs. Checks each build before putting it in place, and writes `data/models/manifest.json`, which records what each machine built. The models' licences are in [third-party.md](third-party.md). CLIP, DINOv2, the zero-shot axes, and the aesthetic head's conversion need the `export` dependency group; the YOLO exporter runs in its own isolated `uv` tool environment |
-| `marquee taste seed [--dry-run] [--rescan \| --reuse]` | Builds the first taste profile from the `poster.jpg` in each movie folder, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
-| `marquee taste import-seed` | Makes each staged seed poster an exemplar record (matched to its movie by IMDb id) and registers the profile file as it is; writes nothing and exits 1 if anything does not match; a second run changes nothing |
+| `marquee taste seed [--dry-run] [--rescan \| --reuse]` | Needs a finished sync: builds the first taste profile from the library poster the sync recorded for each present movie with a file, read at the folder Radarr reports, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
+| `marquee taste import-seed` | Makes each staged seed poster an exemplar record (matched to its movie by Radarr id; a format-1 record by IMDb id, then by its folder) and registers the profile file as it is; writes nothing and exits 1 if anything does not match; a second run changes nothing |
 | `marquee taste rebuild [--force] [--no-wait]` | Queues a `taste_rebuild` of the active exemplars and follows it |
 | `marquee taste status [--json]` | Exemplars by state and polarity, the active profile and whether a rebuild is due, agreement, and the residual's state: whether runs use it and why, its evidence against its thresholds, the active artifact, and the last training |
 | `marquee taste evaluate [--movie ID ...] [--limit N] [--wait]` | Queues a blind evaluation (see [Blind evaluation](#blind-evaluation)); refused while one runs or when a rebuild is due |
@@ -166,7 +166,7 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee deploy <run id> [--candidate N]` | Queues the owner's deploy of the run's pick, or of another candidate |
 | `marquee deployments list [--movie-id N] [--json]` | The newest 50 deployments, with what a restore of each would put back |
 | `marquee restore <deployment id>` | Queues a restore of any deployment of a movie: it puts back what was in the folder before it |
-| `marquee deployments verify [--json]` | Read-only: for each movie's newest deployment, whether its `poster.jpg` is the file recorded, was replaced since, is gone, or cannot be read; for every backup a deployment names, whether it exists with its recorded hash. Compares hashes, never times. Exits 1 when a backup is missing or damaged |
+| `marquee deployments verify [--json]` | Read-only: for each movie's newest deployment, whether the file it wrote (by the name it recorded) still holds what it recorded, was replaced since, is gone, or cannot be read; for every backup a deployment names, whether it exists with its recorded hash. Compares hashes, never times. Exits 1 when a backup is missing or damaged |
 | `marquee db backup` | Dumps the database now, in this process (no worker or job), to `backups/db/manual-<UTC time>-<revision>.dump`; never deleted by Marquee |
 | `marquee db backups [--json]` | Every dump in `backups/db/`, newest first |
 | `marquee db restore <file> --yes` | Replaces the database's contents with a dump (see [Database dumps](#database-dumps)) |
@@ -284,8 +284,9 @@ Radarr's address and API key and TMDB's read access token live in the database, 
 
 ## Settings the page edits
 
-Seven settings can be changed on the Settings page and take effect without a restart: the
-deploy policy (`DEPLOY_POLICY`), new-movie runs (`RUN_NEW_MOVIES`), the three schedule
+Eight settings can be changed on the Settings page and take effect without a restart: the
+deploy policy (`DEPLOY_POLICY`), new-movie runs (`RUN_NEW_MOVIES`), the poster file name
+(no environment variable; see [The poster file name](#the-poster-file-name)), the three schedule
 intervals (`SYNC_INTERVAL_MINUTES`, `DB_BACKUP_INTERVAL_HOURS`,
 `RETENTION_INTERVAL_HOURS`), the scheduled dumps kept (`DB_BACKUP_KEEP`), and the retention
 days (`RETENTION_DAYS`). A value the page saved lives in the `app_settings` table (migration
@@ -295,7 +296,7 @@ connections nothing is imported: the table holds only what the page saved.
 
 - **One resolver.** `marquee/library/app_settings.py` (beside `connections.py`, at the
   library layer, so `maintenance/retention.py` can reach it) reads one value, reads all
-  seven, and saves a partial set. Its `SPECS` is the one place the bounds live (`off`,
+  eight, and saves a partial set. Its `SPECS` is the one place the bounds live (`off`,
   `missing`, `all`; a boolean; sync 0 to 10080 minutes; backup and retention 0 to 720 hours;
   1 to 365 dumps; 1 to 3650 days), and the API's request schema is built from them. A save is
   all or nothing: an unknown key or a bad value raises before anything is written. A stored
@@ -304,7 +305,7 @@ connections nothing is imported: the table holds only what the page saved.
   policy deploy when it is queued and again when it writes, the sync job after a sync, the
   backup job before it prunes, retention on every pass, `GET /api/system`, the doctor's
   dump line, and `marquee retention`'s header. A test holds that nothing outside the resolver
-  and `marquee/config/` reads these seven names from `settings`.
+  and `marquee/config/` reads these names from `settings`.
 - **Schedules.** A save that turns a schedule on from off (0 to an interval) sets its next
   due time to now plus that interval, in the same transaction, so switching retention back on
   never deletes at once; a schedule never seen gets its row then. While a schedule is off its
@@ -314,6 +315,32 @@ connections nothing is imported: the table holds only what the page saved.
 - **Not editable.** GPU idle time and memory limit, the engine settings that are not on the
   Engine tab (next section), `RADARR_MOVIE_ROOTS`, the other retention rules (constants), and
   restoring a dump (a command only).
+
+### The poster file name
+
+`poster_file_name` names a movie's poster: text with at most one token, `{filename}`, which
+stands for the movie file's name without its extension as Radarr reports it
+(`movies.file_relative_path`); Marquee adds `.jpg`, because a deploy writes JPEG only.
+`{filename}` gives `Die Hard (1988) [Bluray-1080p].jpg`, `{filename}-poster` gives
+`Die Hard (1988) [Bluray-1080p]-poster.jpg`, and `poster` gives `poster.jpg`.
+`marquee/library/poster_name.py` is the one module that checks a pattern and builds the name
+(pure functions; a test holds that nothing else builds it). A pattern is refused when it is
+empty or longer than 100 characters, holds a character Windows refuses in a file name
+(`/ \ : * ? " < > |`, the library is usually an SMB share) or a control character, holds a
+brace that is not the token or the token twice, starts or ends with a dot or a space, or
+already ends in an image extension. A name is refused at use when the pattern has the token
+and the movie has no file, or the name is longer than 255 bytes: a deploy or restore then
+fails with that reason and writes nothing, and the sync records no poster for the movie.
+
+The setting has no environment variable. With nothing stored it is `poster`, the name every
+installation used before it existed; migration `0016` stores `{filename}` when the `movies`
+table is empty (a new installation) and `poster` when it is not. Changing it renames nothing
+(see [Deferred](#deferred)): from then on the sync looks for, and a deploy writes, the new
+name; a restore of a deployment that recorded another file name is refused with the reason;
+`marquee deployments verify` checks each deployment against the name it recorded. The
+Automation tab offers "Movie file name", "poster", and "Custom", shows an example built from a
+real movie (`GET /api/settings/poster-name`), and asks before saving a changed name while
+posters are recorded.
 
 ## Engine settings the page edits
 
@@ -465,16 +492,24 @@ check. No schedule, and no notification from a health check.
 1. Every root folder Radarr reports must translate to a folder that exists here. If one
    does not, the sync stops before it reads or writes anything else: a missing share must
    never look like a library whose posters were all deleted.
-2. One request for Radarr's movie list, and one read-only scan of the movie folders
-   (`library/folders.py`).
+2. One request for Radarr's movie list, and one listing of the top level of each of Radarr's
+   root folders (`library/folders.py`). A root folder that shows no visible folder while
+   Radarr lists a movie with a file in it stops the sync the same way as step 1.
 3. Under a PostgreSQL advisory lock (a second sync started meanwhile exits with "another
    sync is running"), every Radarr movie is upserted by its Radarr id. A movie that cannot be
    stored is counted and logged, and the others go on. Movies Radarr no longer lists are
    retired, and come back if they return, but only when no movie failed.
-4. Each scanned folder is matched to its movie through the translated Radarr path. A
-   `poster.jpg` is stat'ed, and read and hashed only when it has no row yet or its size or
-   modification time changed (compared for equality, never "newer than"). When the file is
-   gone from a folder the scan found, its row is deleted. A row of origin `marquee` is treated
+4. A movie's folder is the local form of the path Radarr reports for it
+   (`PathMapper.to_local`), at whatever depth it sits; no id is read from a file or folder
+   name. Whether it is there comes from its root folder's listing, or a stat when it is not
+   directly in one. Its poster is the file the poster file name setting names
+   (`library/poster_name.py`), stat'ed directly; it is read and hashed only when it has no row
+   yet, its row names another file, or its size or modification time changed (compared for
+   equality, never "newer than"). When the file is gone from a folder that is there, its row
+   is deleted, also when the row names a file the setting no longer gives (a file still there
+   under that name is counted as "under another name" and left alone); a folder that is not
+   there, or cannot be read, leaves its row alone. A movie whose poster cannot be named (the
+   name needs a movie file it does not have) is counted and its row left alone. A row of origin `marquee` is treated
    the same way, except that new bytes make it origin `library` (see
    [Writing a poster](#writing-a-poster)).
 5. TMDB details for movies with a file that were never enriched, at most five requests at a
@@ -831,12 +866,14 @@ it counted as a piece of the title, and whether it was set aside as a second rea
 
 ## Writing a poster
 
-`artwork/deploy.py::write_poster` is the one path that writes `poster.jpg` into a movie folder,
+`artwork/deploy.py::write_poster` is the one path that writes a poster into a movie folder,
 for a deploy and for a restore, in this order:
 
 1. The folder comes from `PathMapper.to_local(movie.radarr_path)` every time; it must exist
-   and is never created. The target is confined to the movie roots through `fs/boundary.py`;
-   a symbolic link, as the folder or as `poster.jpg`, is refused.
+   and is never created. The target is the file the poster file name setting names; a movie
+   whose poster cannot be named is refused before anything is read. The target is confined
+   to the movie roots through `fs/boundary.py`; a symbolic link, as the folder or as the
+   poster, is refused.
 2. The new bytes arrive validated: a deploy fetches the candidate's file at TMDB's `original`
    size (asked for as `.jpg`), through `fs/download_guard.py`, and decodes it fully off the
    event loop; it must be a JPEG of 500 to 10,000 px on each side, and it is never converted.
@@ -865,7 +902,7 @@ step 3 finds the new bytes in place because an earlier attempt renamed them and 
 previous poster is the one that attempt's intent names, not the `artwork` row, which a sync may
 have rewritten in between (it records what it finds: the new bytes, as the library's); its
 backup must exist. The intent is removed once the write is recorded. A refusal no retry can
-change (a `poster.jpg` that is a symbolic link or not a regular file, a movie folder that is
+change (a poster that is a symbolic link or not a regular file, a movie folder that is
 missing or a link, a path outside the roots) fails the job on its first attempt; a read-back
 mismatch or an I/O error retries. When
 the row and the newest deployment already describe the new bytes, nothing is added and the
@@ -922,7 +959,8 @@ The loop: a run picks (rank 1), the pick may be deployed, the owner reviews the 
 review changes the exemplars, which a rebuild turns into the next taste profile.
 
 **Exemplars are records.** `marquee taste import-seed` makes each poster the seed staged
-(`data/ml/seed/movies.json`, matched to its movie by IMDb id) an active positive with source
+(`data/ml/seed/movies.json`, matched to its movie by Radarr id, or a format-1 record by IMDb
+id, then by its folder) an active positive with source
 `seed`, keeping a copy of the staged PNG in `data/ml/exemplars/<sha256>.png`, and registers the
 profile file built from them as it is (a `taste_profiles` row, source `seed`, active, with a
 copy in `data/ml/profiles/`). It writes nothing when an entry matches no movie or the profile
@@ -1283,7 +1321,7 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/taste/map` | yes | the taste map (see [The taste map](#the-taste-map)): `state` (`ready`, `none`, `too_few`, `no_profile`), `current`, the newest map job while it is queued or running or when it failed after the map shown, the method, when it was built, the profile, the rows tied to no exemplar, every point (exemplar, movie, title, year, genres, liked or disliked, source, image URL, 2D and 3D positions, group, four measured values, the eight nearest by exemplar id, where the movie's hand pick landed), the groups with names, and the evaluation the landings come from. It only reads. An `ETag` over the whole answer, 304 to a match, `Cache-Control: private, no-cache` |
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
 | `GET /api/system` | yes | what this installation is and how it is set (below) |
-| `GET /api/settings` | yes | the seven editable values in effect (`values`), and for each schedule (`library_sync`, `db_backup`, `retention`) its setting, interval, next due time (null while off), and newest job (id, state, created and finished times) |
+| `GET /api/settings` | yes | the eight editable values in effect (`values`), and for each schedule (`library_sync`, `db_backup`, `retention`) its setting, interval, next due time (null while off), and newest job (id, state, created and finished times) |
 | `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, the text modes offered, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
 | `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, `textless`, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
 | `POST /api/settings/engine/estimate` | yes | all eleven weights in; the newest succeeded evaluation's three figures with them and with the code's defaults, and how many hand picks were missing. Writes nothing; 409 when no evaluation can be used |
@@ -1294,7 +1332,8 @@ of it. `marquee api` serves it under uvicorn.
 | `DELETE /api/notifications/targets/{kind}` | yes | forgets the address and its messages; 404 when none is set |
 | `GET /api/health/check` | yes | the last health check: when it started and ended, whether it runs, its rows (check, plain name, state, a line for a problem), and "passed of total"; none before the first |
 | `POST /api/health/check` | yes | starts one (202), or answers the running one (200): the API's 16 checks here, the four that touch CUDA as a `health_check` job in the worker |
-| `PUT /api/settings` | yes | any subset of the seven; all or nothing (422 on an unknown key or a bad value, with no request input in the answer); answers what `GET` answers. A schedule turned on from off is next due one interval from now |
+| `GET /api/settings/poster-name` | yes | one present movie's file name as Radarr reports it (for the poster file name's example; null when none has a file), and how many posters are recorded |
+| `PUT /api/settings` | yes | any subset of the eight; all or nothing (422 on an unknown key or a bad value, with no request input in the answer); answers what `GET` answers. A schedule turned on from off is next due one interval from now |
 | `POST /api/schedules/{name}/run` | yes | queues that schedule's job under its dedupe key without moving its due time, even while it is off: 202 with the job; 200 with the one already queued or running; 404 for an unknown name. `POST /api/sync` stays as it is |
 | `GET /api/backups` | yes | every dump in `backups/db`, newest first: file name, kind (`scheduled`, `manual`, `pre-restore`), made-at time, size, schema revision. Names, never paths |
 | `GET /api/retention/preview` | yes | what the next retention pass would delete now (`retention.plan`): counts, bytes, and database rows per rule, the totals, the items kept, and the days used. Never an item's path; deletes nothing; 409 with the reason when retention refuses |
@@ -1732,10 +1771,11 @@ Items intentionally deferred outside the current scope:
 - **Webhook live testing and additional notification destinations.** Webhook delivery has been
   verified only against a local development receiver, not against a real service (such as Home
   Assistant). Live verification and any additional destinations remain deferred.
-- **Generalizing movie folder layout.** `marquee/library/folders.py` currently assumes a
-  two-level root layout (`<root>/<Title (Year) {imdb-tt...}>`) and `marquee taste import-seed`
-  matches staged posters to Radarr movies by IMDb ID. Supporting flat Radarr roots and a
-  path-based import fallback is deferred.
+- **Renaming existing posters, and following a renamed movie file.** Changing the poster file
+  name renames nothing: the posters already in the library keep their names, the sync counts
+  them as "under another name", and a deployment under the old name cannot be restored.
+  Renaming them to the new name, and following a movie file Radarr renamed (which changes
+  `{filename}`), is deferred.
 - **Guided first-run setup in the browser.** Onboarding a fresh installation with zero
   exemplars (guiding through connection setup, initial sync, and taste profile seeding in the
   web UI) is deferred.

@@ -85,8 +85,9 @@ cp .env.example .env
 #    - COMPOSE_PROFILES=app (uncomment it), so `docker compose up -d` starts the stack
 #    - POSTGRES_PASSWORD and API_KEY: long random values, for example from
 #      python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-#    - MOVIE_LIBRARY_HOST_PATH: the library's folder on this host (it may hold several
-#      Radarr root folders, such as 1080p/ and 4K/)
+#    - MOVIE_LIBRARY_HOST_PATH: the library's folder on this host: a folder that holds
+#      Radarr's root folders, at any depth (it may be one of them, or hold several, such
+#      as 1080p/ and 4K/)
 #    - RADARR_MOVIE_ROOTS: that same folder as Radarr sees it, if Radarr sees it at another
 #      path (Radarr in a container, or on another machine)
 #    - TMDB_READ_ACCESS_TOKEN, RADARR_URL, RADARR_API_KEY: starting values only. Marquee
@@ -447,15 +448,15 @@ uv sync --extra nvidia --group export
 uv run marquee models fetch
 uv sync --extra nvidia              # optional: remove the export tools again
 
-# 5. Build the first taste profile from the posters already in your library.
-uv run marquee taste seed --dry-run # see what would be seeded; writes nothing
-uv run marquee taste seed
-
-# 6. Copy the movie list from Radarr and record the posters already on disk.
+# 5. Copy the movie list from Radarr and record the posters already on disk.
 uv run marquee sync --dry-run       # see what would change; writes nothing
 uv run marquee sync
 
-# 7. Make the seeded posters the first exemplar records, matched to movies by IMDb id.
+# 6. Build the first taste profile from the posters the sync recorded.
+uv run marquee taste seed --dry-run # see what would be seeded; writes nothing
+uv run marquee taste seed
+
+# 7. Make the seeded posters the first exemplar records, matched to movies by Radarr id.
 uv run marquee taste import-seed
 
 # 8. Check the machine.
@@ -487,8 +488,9 @@ records every model's size, SHA-256, and origin. Their licenses are in
 [docs/third-party.md](docs/third-party.md).
 `--force ITEM` rebuilds one item.
 
-`marquee taste seed` treats the `poster.jpg` in each movie folder as a poster you chose, at
-full weight. A movie without a `poster.jpg` is ignored. Each poster is staged as a lossless
+`marquee taste seed` treats the poster the sync recorded in each movie's folder as a poster
+you chose, at full weight, so it needs a finished sync. A movie without a recorded poster is
+ignored, and so is a poster Marquee wrote. Each poster is staged as a lossless
 copy 500 px wide under `data/ml/seed/`, the size every candidate is measured at, and the
 taste profile is built from those copies. The report lists what was seeded, what was
 skipped and why, and any folder holding an image named after the movie file. Once a staged
@@ -513,10 +515,10 @@ days after the newest answer. `marquee runs list` and
 queues runs of many movies at once (`--limit N` caps it). A movie can be run when Radarr has
 its file and the sync has fetched its TMDB details.
 
-`marquee deploy <run id>` writes the run's pick into the movie's folder as `poster.jpg`;
-`--candidate N` deploys another candidate of the run instead. The worker fetches TMDB's
-original-size file of the candidate (it must be a JPEG, and it is never converted), backs up
-the `poster.jpg` already there to `data/backups/`, writes the new file under a temporary name
+`marquee deploy <run id>` writes the run's pick into the movie's folder under the poster
+file name (below); `--candidate N` deploys another candidate of the run instead. The worker
+fetches TMDB's original-size file of the candidate (it must be a JPEG, and it is never
+converted), backs up the poster already there to `data/backups/`, writes the new file under a temporary name
 and renames it into place, reads it back to check it, and records the write.
 `marquee deployments verify` checks, reading only, that each movie's newest deployment is
 still what is in its folder (or reports it replaced since, gone, or unreadable when the share
@@ -599,9 +601,11 @@ yours, and the staged copies in `data/ml/seed/` stay the record of your own.
 `marquee db status` shows where it is (it exits non-zero when the schema is behind).
 
 `marquee sync` copies every movie Radarr lists into the database, including the ones Radarr
-still wants and has no file for, and records each movie folder's `poster.jpg`. It first
-checks that every root folder Radarr reports maps to a folder Marquee can see, so a missing
-share stops the sync instead of looking like an empty library. A poster is read and hashed
+still wants and has no file for, and records each movie's poster. A movie's folder is the
+path Radarr reports for it, at whatever depth it sits, and no id is read from a file or
+folder name. The sync first checks that every root folder Radarr reports maps to a folder
+Marquee can see, and stops when one shows no folder while Radarr lists a movie with a file
+in it, so a missing share stops the sync instead of looking like an empty library. A poster is read and hashed
 only when it is new or its size or modification time changed, so a repeat sync over a
 network share only lists and stats. Movies Radarr no longer lists are kept and marked as
 retired. Movies with a file get their director, studios, and tagline from TMDB once. A
@@ -613,6 +617,16 @@ JSON. The sync reads the library; it never writes to it.
 The database stores paths as Radarr reports them. If Radarr sees your library at a
 different path than Marquee does (Radarr in a container, for example), set
 `RADARR_MOVIE_ROOTS` to the folders in `MOVIE_ROOTS` as Radarr sees them, in the same order.
+`MOVIE_ROOTS` only has to contain Radarr's root folders, at any depth.
+
+**The poster file name.** The poster is named by the Settings page (Automation, "Poster file
+name"): the movie file's name with `.jpg` in place of its extension, `poster.jpg`, or a
+custom name built around the movie file's name (`{filename}-poster` gives
+`<movie file name>-poster.jpg`). Marquee adds `.jpg` itself. A new installation uses the
+movie file's name; an installation that already had movies keeps `poster.jpg`. Changing the
+name renames nothing: the files already in the library stay as they are, and from then on
+the sync looks for, and a deploy writes, the new name. A deployment made under the old name
+can no longer be restored, and the page asks before the change.
 
 `marquee worker` runs the job queue. It queues a library sync by itself every
 `SYNC_INTERVAL_MINUTES` (default 360; 0 turns it off), a database dump every
