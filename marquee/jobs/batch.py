@@ -10,7 +10,13 @@ A child keeps its kind's dedupe key: a child whose key already has an active job
 repeats another child's key) is left out, and the parent's ``queued`` event counts it as
 skipped.
 
-Retrying a child after its batch has finished does not reopen the batch.
+A child retried after its batch has finished does not reopen it: the batch stays finished
+while the child is queued or running, is never claimed, and keeps its ``started_at`` and
+``finished_at`` (its duration is the first pass's). When the retried child reaches a final
+state, in that same transaction, the batch's state and counts are worked out again from its
+children, once none of them is active: succeeded when every child succeeded (even if a
+cancel was once asked for), otherwise cancelled when a cancel was asked for, else failed.
+Only a change is written, as one event with the new counts; nothing is announced again.
 """
 
 from __future__ import annotations
@@ -114,19 +120,8 @@ async def enqueue_batch(
     return parent, jobs
 
 
-async def finish_parent_if_done(session: AsyncSession, parent_id: int) -> str | None:
-    """Finish the parent if no child is still active; returns its final state, if any.
-
-    Runs inside the transaction that finished a child, and does not commit.
-    """
-    cancel_requested = await session.scalar(
-        select(Job.cancel_requested)
-        .where(Job.id == parent_id, Job.job_class == BATCH, Job.state == "running")
-        .with_for_update()
-    )
-    if cancel_requested is None:
-        return None
-    counts = (
+async def _child_counts(session: AsyncSession, parent_id: int) -> Any:
+    return (
         await session.execute(
             select(
                 func.count().label("total"),
@@ -137,18 +132,46 @@ async def finish_parent_if_done(session: AsyncSession, parent_id: int) -> str | 
             ).where(Job.parent_id == parent_id)
         )
     ).one()
-    if counts.active:
-        return None
+
+
+def _outcome(counts: Any, cancel_requested: bool) -> tuple[str, dict[str, int]]:
+    """A finished batch's state and result from its children's counts."""
     result = {
         "total": counts.total,
         "succeeded": counts.succeeded,
         "failed": counts.failed,
         "cancelled": counts.cancelled,
     }
-    if cancel_requested:
-        state = "cancelled"
+    if counts.succeeded == counts.total:
+        return "succeeded", result
+    return ("cancelled" if cancel_requested else "failed"), result
+
+
+async def finish_parent_if_done(session: AsyncSession, parent_id: int) -> str | None:
+    """Finish the parent if no child is still active; returns its final state, if any.
+
+    A parent that had already finished (a retried child ended) has its state and counts
+    worked out again instead; it returns its state only when they changed. Runs inside the
+    transaction that finished a child, and does not commit.
+    """
+    parent = (
+        await session.execute(
+            select(Job.state, Job.cancel_requested, Job.result)
+            .where(Job.id == parent_id, Job.job_class == BATCH)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if parent is None:
+        return None
+    if parent.state != "running":
+        return await _settle_again(session, parent_id, parent)
+    counts = await _child_counts(session, parent_id)
+    if counts.active:
+        return None
+    if parent.cancel_requested:
+        state, result = "cancelled", _outcome(counts, True)[1]
     else:
-        state = "succeeded" if counts.succeeded == counts.total else "failed"
+        state, result = _outcome(counts, False)
     await session.execute(
         update(Job)
         .where(Job.id == parent_id, Job.state == "running")
@@ -156,6 +179,26 @@ async def finish_parent_if_done(session: AsyncSession, parent_id: int) -> str | 
     )
     await add_event(session, parent_id, state, data=result)
     await notifications.on_batch_finished(session, parent_id)
+    return state
+
+
+async def _settle_again(session: AsyncSession, parent_id: int, parent: Any) -> str | None:
+    """A finished batch whose child ended again: its state and counts from its children, as
+    they are now. It stays as it is while a child is still active, and writes nothing (no
+    event, no notification) when nothing changed. ``finished_at`` does not move."""
+    counts = await _child_counts(session, parent_id)
+    if counts.active:
+        return None
+    state, result = _outcome(counts, bool(parent.cancel_requested))
+    if state == parent.state and result == parent.result:
+        return None
+    await session.execute(
+        update(Job).where(Job.id == parent_id).values(state=state, result=result),
+        execution_options={"synchronize_session": False},
+    )
+    await add_event(
+        session, parent_id, state, message="worked out again after a retried child", data=result
+    )
     return state
 
 

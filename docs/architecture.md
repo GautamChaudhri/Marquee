@@ -575,7 +575,17 @@ exits 0.
 never runs the parent; the transaction that moves its last active child to a final state
 also finishes it, after locking the parent's row: succeeded if every child did, cancelled if
 a cancel was asked for, otherwise failed, with the counts in its result. Cancelling a batch
-cancels its queued children and asks its running ones to stop.
+cancels its queued children and asks its running ones to stop. A child retried after its batch
+finished does not reopen it: the batch stays finished (never claimed, its `started_at` and
+`finished_at` unchanged) while the child waits and runs. When the child reaches a final
+state, in that transaction and once no other child is active, the batch's state and counts are
+worked out again from its children: succeeded when every child succeeded (even if a cancel
+was once asked for), otherwise cancelled when a cancel was asked for, else failed. A change
+is written as one event on the batch with the new counts; an unchanged batch gets none, and
+nothing is announced again. A blind evaluation whose failed masked runs are retried can so
+become succeeded; each retried run records its own result (measured against the profile
+active then, so a profile rebuilt in between records that movie as "the taste profile
+changed while the evaluation ran", as during a first pass).
 
 **Schedules** are declared in code (`schedules.py`), with their intervals in the settings
 store (see [Settings the page edits](#settings-the-page-edits)), read on every check; the

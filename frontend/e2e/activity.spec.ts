@@ -397,7 +397,7 @@ test('a running batch’s parts add up to its movies', async ({ page }) => {
 	await releaseJobs();
 });
 
-test('a finished batch’s panel follows a retried movie', async ({ page }) => {
+test('a finished batch’s panel and state follow a retried movie', async ({ page }) => {
 	await resetBackend({ batch: 'done' });
 	await page.goto('/activity');
 	// The failed movie was allowed one attempt: its issue says nothing about attempts.
@@ -408,9 +408,12 @@ test('a finished batch’s panel follows a retried movie', async ({ page }) => {
 	const detail = page.getByTestId('job-detail');
 	await expect(detail.getByTestId('detail-batch')).toContainText('59 of 60 succeeded · Failed: 1');
 	await detail.getByRole('button', { name: 'Retry failed' }).click();
-	// The batch itself stays finished, but its counts follow the movie to its end.
+	// Once the movie succeeds, the finished batch is worked out again: every movie has
+	// succeeded, so the batch reads Succeeded, in its row and in the open detail.
 	await expect(detail.getByTestId('detail-batch')).toContainText('60 of 60 succeeded', {
 		timeout: 10_000
 	});
+	await expect(detail.locator('header .badge')).toHaveText('succeeded');
 	await expect(batch).toContainText('60 of 60 succeeded');
+	await expect(batch.locator('.state .badge')).toHaveText('succeeded');
 });

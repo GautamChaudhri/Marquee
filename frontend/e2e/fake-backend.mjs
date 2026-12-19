@@ -2289,6 +2289,32 @@ setInterval(() => {
 			}
 		}
 	}
+	// A finished batch is worked out again once a retried child ends, as the API does:
+	// succeeded when every child succeeded, with one event, and nothing when unchanged.
+	for (const parent of state.jobs) {
+		if (parent.kind !== 'batch' || ['queued', 'running'].includes(parent.state)) continue;
+		const children = state.jobs.filter((j) => j.parent_id === parent.id);
+		if (children.length === 0 || children.some((j) => ['queued', 'running'].includes(j.state)))
+			continue;
+		const count = (s) => children.filter((j) => j.state === s).length;
+		const result = {
+			total: children.length,
+			succeeded: count('succeeded'),
+			failed: count('failed'),
+			cancelled: count('cancelled')
+		};
+		const next =
+			result.succeeded === result.total
+				? 'succeeded'
+				: parent.state === 'cancelled'
+					? 'cancelled'
+					: 'failed';
+		if (next === parent.state && JSON.stringify(result) === JSON.stringify(parent.result ?? {}))
+			continue;
+		if (next === parent.state && parent.result === null) continue;
+		Object.assign(parent, { state: next, result, updated_at: new Date().toISOString() });
+		addEvent(state, parent.id, next, 'worked out again after a retried child');
+	}
 	// A batch of runs finishes with its last child.
 	for (const parent of state.jobs) {
 		if (parent.kind !== 'batch' || parent.auto || parent.state !== 'running') continue;
