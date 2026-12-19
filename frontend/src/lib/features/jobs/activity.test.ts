@@ -178,6 +178,19 @@ describe('batches', () => {
 		expect(batchResult(job({ state: 'running', children })).text).toBe(
 			'12 done · 1 running · 8 queued'
 		);
+		// Each child once: the parts add up to the total, a part at zero left out.
+		const mixed = { queued: 0, running: 1, succeeded: 1, failed: 0, cancelled: 1, total: 3 };
+		expect(batchResult(job({ state: 'running', children: mixed })).text).toBe(
+			'1 done · 1 running · 1 cancelled'
+		);
+		const some = { queued: 2, running: 1, succeeded: 3, failed: 1, cancelled: 1, total: 8 };
+		expect(batchResult(job({ state: 'running', children: some })).text).toBe(
+			'3 done · 1 running · 2 queued · 1 failed · 1 cancelled'
+		);
+		const started = { ...some, succeeded: 0, failed: 0, cancelled: 0, total: 3 };
+		expect(batchResult(job({ state: 'running', children: started })).text).toBe(
+			'1 running · 2 queued'
+		);
 		const done = { ...children, queued: 0, running: 0, succeeded: 20, failed: 1 };
 		expect(batchResult(job({ state: 'failed', children: done }))).toEqual({
 			text: '20 of 21 succeeded · Failed: 1',
@@ -335,6 +348,13 @@ describe('issues', () => {
 				job: job({ id: 982, state: 'queued', attempt: 2, max_attempts: 3 })
 			})
 		).toEqual({ text: 'Library sync: Retrying · Job 982 · Attempt: 2 of 3', action: null });
+		// One attempt allowed: no attempt line.
+		expect(
+			lines({
+				kind: 'failed_job',
+				job: job({ id: 12, state: 'failed', attempt: 1, max_attempts: 1 })
+			}).text
+		).toBe('Library sync: Failed · Job 12');
 		expect(lines({ kind: 'health_check', failed_checks: 2 })).toEqual({
 			text: 'Health check: Failed: 2',
 			action: 'health'
@@ -356,7 +376,7 @@ describe('issues', () => {
 			subject: { movie_id: 1, title: 'Heat', year: 1995 }
 		});
 		expect(issueLine({ kind: 'failed_job', job: run } as WorkerIssue).text).toBe(
-			'Run · Heat (1995): Failed · Job 7 · Attempt: 1 of 1'
+			'Run · Heat (1995): Failed · Job 7'
 		);
 	});
 });

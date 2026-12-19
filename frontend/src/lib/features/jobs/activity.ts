@@ -176,8 +176,9 @@ export function batchSegments(
 	}));
 }
 
-/** A batch's result: "148 of 148 succeeded" once done, "12 done · 1 running · 8 queued" while
- *  it runs. */
+/** A batch's result: "148 of 148 succeeded" once done; while it runs, its children by state,
+ *  each once so the parts add up to the total: "12 done · 1 running · 8 queued · 1 failed"
+ *  ("done" is the succeeded ones; a part at zero is left out). */
 export function batchResult(job: Pick<Job, 'state' | 'children'>): {
 	text: string;
 	tone: 'bad' | null;
@@ -185,11 +186,13 @@ export function batchResult(job: Pick<Job, 'state' | 'children'>): {
 	const c = job.children;
 	if (!c) return { text: '', tone: null };
 	if (job.state === 'running' || job.state === 'queued') {
-		const done = c.succeeded + c.failed + c.cancelled;
-		const parts = [`${done} done`];
-		if (c.running) parts.push(`${c.running} running`);
-		if (c.queued) parts.push(`${c.queued} queued`);
-		if (c.failed) parts.push(`${c.failed} failed`);
+		const parts = [
+			c.succeeded ? `${c.succeeded} done` : '',
+			c.running ? `${c.running} running` : '',
+			c.queued ? `${c.queued} queued` : '',
+			c.failed ? `${c.failed} failed` : '',
+			c.cancelled ? `${c.cancelled} cancelled` : ''
+		].filter(Boolean);
 		return { text: parts.join(' · '), tone: null };
 	}
 	const parts = [`${c.succeeded} of ${c.total} succeeded`];
@@ -444,8 +447,11 @@ export function issueLine(
 			if (!job) return { text: '', action: null };
 			const what = [kindLabel(job.kind), subjectLabel(job.subject)].filter(Boolean).join(' · ');
 			const word = issue.kind === 'failed_job' ? 'Failed' : 'Retrying';
+			// A job allowed one attempt says nothing about attempts, as the Result column.
+			const attempt =
+				job.max_attempts > 1 ? ` · Attempt: ${job.attempt} of ${job.max_attempts}` : '';
 			return {
-				text: `${what}: ${word} · Job ${job.id} · Attempt: ${job.attempt} of ${job.max_attempts}`,
+				text: `${what}: ${word} · Job ${job.id}${attempt}`,
 				action: issue.kind === 'failed_job' ? 'retry_dismiss' : null
 			};
 		}
