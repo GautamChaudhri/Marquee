@@ -2199,9 +2199,9 @@ def _process_image(
     they fall back to the worker-global tokens (the single-movie / test path).
 
     ``extras`` carries the optional per-movie text-gate context: a resolved
-    text profile dict (``TextProfileSettings`` as a plain dict — must survive
-    pickling into worker processes). When absent, ``_decide`` falls back to the
-    raw ``pipeline_settings`` knobs.
+    text profile's gate payload (``TextProfile.gate_payload()``, a plain dict that
+    survives pickling into worker processes). When absent, ``_decide`` falls back
+    to the raw ``pipeline_settings`` knobs.
     """
     profile: dict | None = (extras or {}).get("profile") or None
     profile_id = (extras or {}).get("profile_id")
