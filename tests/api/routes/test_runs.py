@@ -371,9 +371,10 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
     (folder / "pipeline_run.json").write_text(json.dumps(payload))
     base = f"/api/runs/{ids['run']}/candidates"
 
-    # The run's text profile comes from its record, once for the run.
+    # The run's text profile comes from its record, once for the run; a built-in recorded as
+    # "Title Only" is named as it is now.
     run_body = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
-    assert run_body["text_profile"] == "Title Only"
+    assert run_body["text_profile"] == "Title only"
 
     answer = await client.get(f"{base}/{removed.id}/evidence", headers=headers)
     assert answer.status_code == 200
