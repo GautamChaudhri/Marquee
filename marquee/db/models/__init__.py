@@ -20,6 +20,7 @@ from marquee.db.models.notification import Notification, NotificationTarget, Not
 from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.run import PosterRun, RunCandidate
 from marquee.db.models.taste import Exemplar, PreferenceEvent, TasteProfile
+from marquee.db.models.text_profile import TextProfileRow
 
 __all__ = [
     "ARTWORK_POSTER",
@@ -46,5 +47,6 @@ __all__ = [
     "ResidualTraining",
     "RunCandidate",
     "TasteProfile",
+    "TextProfileRow",
     "WorkerGpu",
 ]

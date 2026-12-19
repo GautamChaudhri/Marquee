@@ -277,9 +277,19 @@ def empty_database_url(database_server: _Server) -> Iterator[str]:
         database_server.drop(name)
 
 
+BUILTIN_TEXT_PROFILES = (
+    "INSERT INTO text_profiles (key, name, builtin, rules, is_active) VALUES "
+    "('title_only', 'Title only', true, '{\"title\": \"required\"}', true), "
+    "('textless', 'Textless', true, '{}', false)"
+)
+"""What migration 0016 inserts: the two built-ins, Title only active."""
+
+
 @pytest.fixture
 async def db_engine(database_url: str) -> AsyncIterator[object]:
-    """An async engine on the session's test database. Every row is gone after the test."""
+    """An async engine on the session's test database. Every row is gone after the test,
+    but for the two built-in text profiles, which the migration inserts and every
+    migrated database holds."""
     from sqlalchemy import text
 
     from marquee.db.base import Base
@@ -292,6 +302,7 @@ async def db_engine(database_url: str) -> AsyncIterator[object]:
         tables = ", ".join(Base.metadata.tables)
         async with engine.begin() as conn:
             await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+            await conn.execute(text(BUILTIN_TEXT_PROFILES))
         await engine.dispose()
 
 

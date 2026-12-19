@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -91,7 +92,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0015"
+    assert after.current == migrate.head_revision() == "0016"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -107,6 +108,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
         "notification_watch",
         "health_checks",
         "worker_gpu",
+        "text_profiles",
     }
 
 
@@ -168,7 +170,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -219,7 +221,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0015"
+    assert migrate.status(url=empty_database_url).current == "0016"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -531,7 +533,7 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0016"
+    assert migrate._next_revision_id() == "0017"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1198,7 +1200,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1229,7 +1231,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
                     "values ('library_sync', 'network', 'failed') returning id"
                 )
             ).scalar_one()
-        assert migrate.upgrade(url=empty_database_url).current == "0015"
+        assert migrate.upgrade(url=empty_database_url).current == "0016"
         assert "dismissed_at" in _columns(empty_database_url, "jobs")
         with engine.begin() as conn:
             conn.execute(text("update jobs set dismissed_at = now()"))
@@ -1244,7 +1246,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
         # A dismissed event is kept, so the old check cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0014", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0015"
+        assert migrate.status(url=empty_database_url).current == "0016"
         with engine.begin() as conn:
             conn.execute(text("delete from job_events"))
     finally:
@@ -1254,3 +1256,125 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
     assert "worker_gpu" not in _tables(empty_database_url)
     assert "dismissed" not in _check_definition(empty_database_url, "ck_job_events_type")
     assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def _text_profiles(url: str) -> list[tuple[str, str, bool, dict, bool]]:
+    engine = _sync_engine(url)
+    try:
+        with engine.connect() as conn:
+            return [
+                tuple(row)
+                for row in conn.execute(
+                    text(
+                        "select key, name, builtin, rules, is_active from text_profiles order by id"
+                    )
+                )
+            ]
+    finally:
+        engine.dispose()
+
+
+def _engine_text_rows(url: str) -> dict[str, object]:
+    engine = _sync_engine(url)
+    try:
+        with engine.connect() as conn:
+            return dict(
+                conn.execute(
+                    text("select key, value from app_settings where key like 'engine_text_%'")
+                ).all()
+            )
+    finally:
+        engine.dispose()
+
+
+def _save_text_mode(url: str, mode: str, allowed: list[str]) -> None:
+    engine = _sync_engine(url)
+    try:
+        with engine.begin() as conn:
+            for key, value in (("engine_text_mode", mode), ("engine_text_allowed", allowed)):
+                conn.execute(
+                    text(
+                        "insert into app_settings (key, value) values (:key, cast(:value as jsonb))"
+                    ),
+                    {"key": key, "value": json.dumps(value)},
+                )
+    finally:
+        engine.dispose()
+
+
+BUILT_INS = [
+    ("title_only", "Title only", True, {"title": "required"}, True),
+    ("textless", "Textless", True, {}, False),
+]
+
+
+def test_the_text_profiles_migration_adds_the_built_ins_with_title_only_active(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade(url=empty_database_url)
+    assert _text_profiles(empty_database_url) == BUILT_INS
+    engine = _sync_engine(empty_database_url)
+    try:
+        # Only one row can be active, and a name is unique without regard to case.
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text("update text_profiles set is_active = true"))
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text("insert into text_profiles (key, name) values ('custom-9', 'TITLE ONLY')")
+            )
+    finally:
+        engine.dispose()
+
+
+def test_the_text_profiles_migration_turns_a_saved_custom_mode_into_the_active_profile(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    _save_text_mode(empty_database_url, "custom", ["studio"])
+    assert migrate.upgrade(url=empty_database_url).current == "0016"
+    found = _text_profiles(empty_database_url)
+    assert found[:2] == [(*BUILT_INS[0][:4], False), BUILT_INS[1]]
+    assert found[2] == (
+        "custom-3",
+        "Title and studio",
+        False,
+        {"title": "required", "studio": "optional"},
+        True,
+    )
+    assert _engine_text_rows(empty_database_url) == {}
+    # The downgrade puts back what the old store can hold.
+    assert migrate.downgrade("0015", url=empty_database_url).current == "0015"
+    assert _engine_text_rows(empty_database_url) == {
+        "engine_text_mode": "custom",
+        "engine_text_allowed": ["studio"],
+    }
+    assert "text_profiles" not in _tables(empty_database_url)
+    assert migrate.upgrade(url=empty_database_url).at_head
+    assert _text_profiles(empty_database_url)[2][1] == "Title and studio"
+
+
+def test_the_text_profiles_migration_leaves_title_only_for_a_saved_title_only(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    _save_text_mode(empty_database_url, "title_only", [])
+    migrate.upgrade(url=empty_database_url)
+    assert _text_profiles(empty_database_url) == BUILT_INS
+    assert _engine_text_rows(empty_database_url) == {}
+
+
+def test_the_text_profiles_downgrade_saves_nothing_it_cannot_hold(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade(url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("update text_profiles set is_active = false"))
+            conn.execute(text("update text_profiles set is_active = true where key = 'textless'"))
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0015", url=empty_database_url).current == "0015"
+    assert _engine_text_rows(empty_database_url) == {}
+    migrate.upgrade(url=empty_database_url)
+    assert _text_profiles(empty_database_url) == BUILT_INS
