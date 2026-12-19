@@ -5,8 +5,14 @@
 	/** Where the owner's hand-picked posters landed, as one stacked bar and a legend that says
 	 *  every count in words, so colour never carries a number alone. An outcome that counts
 	 *  nothing is left out of the legend. `table` lays the legend out in two columns with each
-	 *  outcome's percent (the popup and the results page); otherwise it is one wrapping line. */
-	let { tally, table = false }: { tally: EvaluationTally; table?: boolean } = $props();
+	 *  outcome's percent (the popup); with `fill` as well, each outcome is one unit of label,
+	 *  count, and percent, and the units share the row evenly (the results page, at any
+	 *  width); otherwise it is one wrapping line. */
+	let {
+		tally,
+		table = false,
+		fill = false
+	}: { tally: EvaluationTally; table?: boolean; fill?: boolean } = $props();
 
 	const segments = $derived(outcomeSegments(tally).filter((s) => s.count > 0));
 </script>
@@ -17,7 +23,12 @@
 	{/each}
 </div>
 {#if table}
-	<dl class="table" style:--rows={Math.ceil(segments.length / 2)} data-testid="outcome-legend">
+	<dl
+		class="table"
+		class:fill
+		style:--rows={Math.ceil(segments.length / 2)}
+		data-testid="outcome-legend"
+	>
 		{#each segments as segment (segment.key)}
 			<div class="row">
 				<dt><span class="swatch {segment.key}" aria-hidden="true"></span>{segment.label}</dt>
@@ -124,8 +135,25 @@
 	.failed {
 		background: var(--land-failed);
 	}
+	/* The units fill the row in order, as many across as fit (six on a wide window), each
+	   keeping its count and percent beside its label however wide the unit grows. */
+	.table.fill {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+		grid-template-rows: none;
+		grid-auto-flow: row;
+		column-gap: 28px;
+	}
+	.fill .row {
+		grid-template-columns: auto auto auto;
+		justify-content: start;
+		column-gap: 10px;
+	}
+	.fill dd {
+		text-align: left;
+	}
 	@media (max-width: 560px) {
-		.table {
+		.table,
+		.table.fill {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: none;
 			grid-auto-flow: row;

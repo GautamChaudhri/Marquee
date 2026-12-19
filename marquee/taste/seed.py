@@ -1,15 +1,17 @@
 """`marquee taste seed`: build the first taste profile from the owner's library posters.
 
-Every movie folder's ``poster.jpg`` was picked by hand, so each one that decodes becomes a
-positive exemplar at weight 1.0. A folder with no ``poster.jpg`` is ignored entirely, even
-when it holds another image. Byte-identical posters give one exemplar; two folders with the
-same name and different posters keep the first in path order.
+The seed plans from the database, so it needs a finished sync: every present movie with a
+file is read at the folder Radarr reports for it. Its poster was picked by hand when the sync
+recorded it as a library poster (a poster Marquee wrote is not a hand pick), so each one
+that decodes becomes a positive exemplar at weight 1.0. A movie with no recorded poster is
+ignored entirely, even when its folder holds another image. Byte-identical posters give one
+exemplar; two folders with the same name and different posters keep the first in path order.
 
 Each exemplar is staged as a lossless PNG 500 px wide (``standardize_width``), named after
 its folder (``Die Hard (1988).png``), because the trainer measures exemplars the way the
 pipeline measures candidates: at the TMDB ``w500`` working size, with the title read from the
-file name. The staged set and ``movies.json`` (what was seeded, from where, with which
-checksum) stay in ``TASTE_SEEDING_DIR`` as the lasting record of the owner's picks: once
+file name. The staged set and ``movies.json`` (what was seeded, from where, for which
+Radarr movie, with which checksum) stay in ``TASTE_SEEDING_DIR`` as the lasting record of the owner's picks: once
 deploys replace library posters, the library itself stops being that record. That is
 why the command refuses to scan again unless told to.
 """
@@ -27,8 +29,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Literal
+from pathlib import Path, PurePath
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -36,22 +38,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings, settings
+from marquee.db.models import ARTWORK_POSTER, ORIGIN_LIBRARY, Artwork, Movie, TasteProfile
 from marquee.db.models import Exemplar as ExemplarRow
-from marquee.db.models import Movie, TasteProfile
 from marquee.db.models.taste import (
     POLARITY_POSITIVE,
     PROFILE_SOURCE_SEED,
     SOURCE_SEED,
     STATE_ACTIVE,
 )
-from marquee.library.folders import MovieFolder, scan_movie_roots
+from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.library import app_settings, poster_name
+from marquee.library.folders import MovieFolder, folder_label, read_movie_folder
 from marquee.ml.visual_features import STANDARD_WIDTH, standardize_width
 
 logger = logging.getLogger(__name__)
 
 LIBRARY = "movies"
 SEED_WEIGHT = 1.0
-RECORD_FORMAT = 1
+RECORD_FORMAT = 2
 TITLE_BOX_FEATURE = "title_height_frac"
 
 Mode = Literal["first", "rescan", "reuse"]
@@ -63,12 +67,40 @@ class SeedError(Exception):
 
 
 @dataclass(frozen=True)
+class LibraryMovie:
+    """One present movie with a file, as the database records it and its folder shows it."""
+
+    radarr_id: int
+    tmdb_id: int | None
+    imdb_id: str | None
+    title: str
+    year: int | None
+    radarr_path: str
+    folder: MovieFolder | None
+    """``None`` when the folder is not there or cannot be read; ``problem`` says which."""
+    poster_origin: str | None
+    """The origin of the poster the sync recorded for it; ``None`` when it recorded none."""
+    poster_file: str = poster_name.FALLBACK + poster_name.EXTENSION
+    """The file name its poster goes by under the poster file name setting."""
+    problem: str | None = None
+
+    @property
+    def label(self) -> str:
+        return folder_label(self.radarr_path)
+
+
+@dataclass(frozen=True)
 class Exemplar:
-    folder: MovieFolder
+    movie: LibraryMovie
     staged_name: str
     source_sha256: str
     source_width: int
     source_height: int
+
+    @property
+    def folder(self) -> MovieFolder:
+        assert self.movie.folder is not None
+        return self.movie.folder
 
     @property
     def enlarged(self) -> bool:
@@ -77,7 +109,7 @@ class Exemplar:
 
 @dataclass(frozen=True)
 class Skipped:
-    folder: MovieFolder
+    movie: LibraryMovie
     reason: str
 
 
@@ -88,7 +120,7 @@ class SeedPlan:
     skipped: list[Skipped] = field(default_factory=list)
     duplicates: list[Skipped] = field(default_factory=list)
     same_name: list[Skipped] = field(default_factory=list)
-    file_named: list[MovieFolder] = field(default_factory=list)
+    file_named: list[LibraryMovie] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -144,42 +176,128 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _label(folder: MovieFolder) -> str:
-    return f"{folder.quality}/{folder.name}"
+# ── The library, from the database ────────────────────────────────────────
+
+
+def _read_folder(
+    movie: Movie, mapper: PathMapper, name: str
+) -> tuple[MovieFolder | None, str | None]:
+    try:
+        local = mapper.to_local(movie.radarr_path)
+    except PathMappingError:
+        return None, "its folder is under no movie root"
+    try:
+        return read_movie_folder(local, name, movie.file_relative_path), None
+    except (FileNotFoundError, NotADirectoryError):
+        return None, "its folder is not there"
+    except OSError as exc:
+        return None, f"its folder cannot be read ({exc.strerror or exc})"
+
+
+async def load_library(session: AsyncSession, mapper: PathMapper) -> list[LibraryMovie]:
+    """Every present movie with a file, with its folder read at the path Radarr reports, its
+    poster looked for under the poster file name setting, and the origin of the poster the
+    sync recorded. Raises :class:`SeedError` when the database holds no movie at all (no
+    sync has run)."""
+    if not await session.scalar(select(Movie.id).limit(1)):
+        raise SeedError("the database holds no movies; run `marquee sync` first")
+    pattern = await app_settings.read(session, "poster_file_name")
+    rows = await session.execute(
+        select(Movie, Artwork.origin)
+        .outerjoin(
+            Artwork, (Artwork.movie_id == Movie.id) & (Artwork.artwork_kind == ARTWORK_POSTER)
+        )
+        .where(Movie.is_present.is_(True), Movie.has_file.is_(True))
+        .order_by(Movie.radarr_path)
+    )
+    out: list[LibraryMovie] = []
+    for movie, origin in rows:
+        try:
+            name = poster_name.file_name(pattern, movie.file_relative_path)
+        except poster_name.PosterNameError as exc:
+            folder, problem = None, f"its poster cannot be named: {exc}"
+            name = poster_name.FALLBACK + poster_name.EXTENSION
+        else:
+            folder, problem = await asyncio.to_thread(_read_folder, movie, mapper, name)
+        out.append(
+            LibraryMovie(
+                radarr_id=movie.radarr_id,
+                tmdb_id=movie.tmdb_id,
+                imdb_id=movie.imdb_id,
+                title=movie.title,
+                year=movie.year,
+                radarr_path=movie.radarr_path,
+                folder=folder,
+                poster_origin=origin,
+                poster_file=name,
+                problem=problem,
+            )
+        )
+    return out
+
+
+def read_library_from_settings() -> list[LibraryMovie]:
+    """:func:`load_library` with the configured database and movie roots."""
+    from marquee.db.engine import create_engine, create_session_factory
+
+    try:
+        mapper = PathMapper.from_settings(settings)
+    except PathMappingError as exc:
+        raise SeedError(str(exc)) from exc
+
+    async def read() -> list[LibraryMovie]:
+        engine = create_engine()
+        try:
+            async with create_session_factory(engine)() as session:
+                return await load_library(session, mapper)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
 
 
 # ── Selection ──────────────────────────────────────────────────────────────
 
 
-def plan_seed(folders: Sequence[MovieFolder]) -> SeedPlan:
-    """Decide what seeds, reading each poster.jpg but writing nothing."""
-    plan = SeedPlan(scanned=len(folders))
+def plan_seed(movies: Sequence[LibraryMovie]) -> SeedPlan:
+    """Decide what seeds, reading each recorded library poster but writing nothing."""
+    plan = SeedPlan(scanned=len(movies))
     by_sha: dict[str, Exemplar] = {}
     by_name: dict[str, Exemplar] = {}
-    for folder in sorted(folders, key=lambda f: str(f.path)):
+    for movie in sorted(movies, key=lambda m: m.radarr_path):
+        folder = movie.folder
+        if folder is None:
+            plan.skipped.append(Skipped(movie, movie.problem or "its folder cannot be read"))
+            continue
         if folder.has_file_named_image:
-            plan.file_named.append(folder)
+            plan.file_named.append(movie)
         if folder.poster is None:
             others = f" (holds {len(folder.images)} other image(s))" if folder.images else ""
-            plan.skipped.append(Skipped(folder, f"no poster.jpg{others}"))
+            plan.skipped.append(Skipped(movie, f"no {movie.poster_file}{others}"))
+            continue
+        if movie.poster_origin is None:
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} is not recorded; run a sync"))
+            continue
+        if movie.poster_origin != ORIGIN_LIBRARY:
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} was written by Marquee"))
             continue
         image = cv2.imread(str(folder.poster), cv2.IMREAD_COLOR)
         if image is None:
-            plan.skipped.append(Skipped(folder, "poster.jpg does not decode"))
+            plan.skipped.append(Skipped(movie, f"{movie.poster_file} does not decode"))
             continue
         sha = _sha256(folder.poster)
         if sha in by_sha:
-            kept = by_sha[sha].folder
-            plan.duplicates.append(Skipped(folder, f"byte-identical to {_label(kept)}"))
+            kept = by_sha[sha].movie
+            plan.duplicates.append(Skipped(movie, f"byte-identical to {kept.label}"))
             continue
         if folder.name in by_name:
-            kept = by_name[folder.name].folder
+            kept = by_name[folder.name].movie
             plan.same_name.append(
-                Skipped(folder, f"same folder name as {_label(kept)}, different poster")
+                Skipped(movie, f"same folder name as {kept.label}, different poster")
             )
             continue
         height, width = image.shape[:2]
-        exemplar = Exemplar(folder, f"{folder.name}.png", sha, int(width), int(height))
+        exemplar = Exemplar(movie, f"{folder.name}.png", sha, int(width), int(height))
         by_sha[sha] = exemplar
         by_name[folder.name] = exemplar
         plan.exemplars.append(exemplar)
@@ -204,14 +322,9 @@ def _stage_one(exemplar: Exemplar, target_dir: Path) -> None:
 
 
 def _record(plan: SeedPlan) -> dict[str, object]:
-    def skipped(entries: list[Skipped]) -> list[dict[str, str]]:
+    def skipped(entries: list[Skipped]) -> list[dict[str, object]]:
         return [
-            {
-                "folder": e.folder.name,
-                "quality": e.folder.quality,
-                "path": str(e.folder.path),
-                "reason": e.reason,
-            }
+            {"folder": e.movie.label, "radarr_id": e.movie.radarr_id, "reason": e.reason}
             for e in entries
         ]
 
@@ -227,10 +340,12 @@ def _record(plan: SeedPlan) -> dict[str, object]:
                 "source_sha256": e.source_sha256,
                 "source_width": e.source_width,
                 "source_height": e.source_height,
-                "quality": e.folder.quality,
-                "title": e.folder.title,
-                "year": e.folder.year,
-                "imdb_id": e.folder.imdb_id,
+                "folder": e.movie.label,
+                "title": e.movie.title,
+                "year": e.movie.year,
+                "radarr_id": e.movie.radarr_id,
+                "tmdb_id": e.movie.tmdb_id,
+                "imdb_id": e.movie.imdb_id,
                 "weight": SEED_WEIGHT,
             }
             for e in plan.exemplars
@@ -238,12 +353,12 @@ def _record(plan: SeedPlan) -> dict[str, object]:
         "skipped": skipped(plan.skipped + plan.duplicates + plan.same_name),
         "file_named_images": [
             {
-                "folder": f.name,
-                "quality": f.quality,
-                "images": [image.name for image in f.file_named_images],
-                "has_poster": f.poster is not None,
+                "folder": m.label,
+                "radarr_id": m.radarr_id,
+                "images": [image.name for image in m.folder.file_named_images],  # type: ignore[union-attr]
+                "has_poster": m.folder.poster is not None,  # type: ignore[union-attr]
             }
-            for f in plan.file_named
+            for m in plan.file_named
         ],
     }
 
@@ -336,7 +451,7 @@ def summarize_profile(path: Path) -> ProfileSummary:
 
 
 def _print_plan(plan: SeedPlan, echo: Callable[[str], None]) -> None:
-    echo(f"scanned       {plan.scanned} movie folders")
+    echo(f"read          {plan.scanned} movies with a file")
     echo(f"exemplars     {len(plan.exemplars)} at weight {SEED_WEIGHT}")
     sections = [
         ("skipped", plan.skipped),
@@ -346,32 +461,41 @@ def _print_plan(plan: SeedPlan, echo: Callable[[str], None]) -> None:
     for title, entries in sections:
         echo(f"{title:<13} {len(entries)}")
         for entry in entries:
-            echo(f"  {_label(entry.folder)}: {entry.reason}")
+            echo(f"  {entry.movie.label}: {entry.reason}")
     echo(f"named after the movie file, for the owner to rule on: {len(plan.file_named)}")
-    for folder in plan.file_named:
+    for movie in plan.file_named:
+        folder = movie.folder
+        assert folder is not None
         images = ", ".join(image.name for image in folder.file_named_images)
-        state = "also has poster.jpg" if folder.poster else "no poster.jpg, so ignored"
-        echo(f"  {_label(folder)}: {images} ({state})")
+        state = (
+            f"also has {movie.poster_file}"
+            if folder.poster
+            else f"no {movie.poster_file}, so ignored"
+        )
+        echo(f"  {movie.label}: {images} ({state})")
     enlarged = [e for e in plan.exemplars if e.enlarged]
     echo(f"enlarged to {STANDARD_WIDTH} px wide: {len(enlarged)}")
     for exemplar in enlarged:
-        echo(f"  {_label(exemplar.folder)}: {exemplar.source_width}x{exemplar.source_height}")
+        echo(f"  {exemplar.movie.label}: {exemplar.source_width}x{exemplar.source_height}")
 
 
 def run_seed(
     *,
     mode: Mode = "first",
     dry_run: bool = False,
-    roots: Sequence[Path] | None = None,
+    movies: Sequence[LibraryMovie] | Callable[[], Sequence[LibraryMovie]] | None = None,
     paths: SeedPaths | None = None,
     models: Mapping[str, Path] | None = None,
     build: ProfileBuilder = build_with_trainer,
     echo: Callable[[str], None] = print,
 ) -> int:
-    """Run the seed and return the process exit code. Raises :class:`SeedError` on refusal."""
+    """Run the seed and return the process exit code. Raises :class:`SeedError` on refusal.
+
+    ``movies`` is the library to plan from, or what reads it; by default the configured
+    database is read (:func:`read_library_from_settings`), and only when the plan needs it.
+    """
     started = time.perf_counter()
     paths = paths or SeedPaths.from_settings()
-    roots = list(settings.MOVIE_ROOTS if roots is None else roots)
     if dry_run and mode == "reuse":
         raise SeedError("--dry-run scans the library; it cannot be combined with --reuse")
 
@@ -396,13 +520,15 @@ def run_seed(
         weights = load_staged_weights(paths)
         echo(f"reusing       {len(weights)} staged exemplars in {paths.staged_dir}")
     else:
-        plan = plan_seed(scan_movie_roots(roots))
+        if movies is None:
+            movies = read_library_from_settings
+        plan = plan_seed(movies() if callable(movies) else movies)
         _print_plan(plan, echo)
         if dry_run:
             echo(f"dry run: nothing written; took {time.perf_counter() - started:.0f} s")
             return 0
         if not plan.exemplars:
-            raise SeedError("no poster.jpg decoded; nothing to seed")
+            raise SeedError("no recorded library poster decoded; nothing to seed")
         stage(plan, paths)
         weights = {e.staged_name: SEED_WEIGHT for e in plan.exemplars}
         echo(
@@ -448,10 +574,53 @@ def _staged_hashes(paths: SeedPaths, names: list[str]) -> dict[str, str | None]:
     return out
 
 
+class _MovieIndex:
+    """Matches a ``movies.json`` entry to its movie. A format-2 entry names its Radarr id. A
+    format-1 entry (written before the seed read the database) names an IMDb id read from a
+    file name, and the poster's path: it matches by the IMDb id, then by its folder (the last
+    two parts of the folder, compared with each movie's Radarr path)."""
+
+    def __init__(self, rows: Sequence[Any]) -> None:
+        self.by_radarr: dict[int, int] = {}
+        self.by_imdb: dict[str, list[int]] = {}
+        self.by_folder: dict[str, list[int]] = {}
+        for movie_id, radarr_id, imdb_id, radarr_path in rows:
+            self.by_radarr[radarr_id] = movie_id
+            if imdb_id:
+                self.by_imdb.setdefault(imdb_id, []).append(movie_id)
+            self.by_folder.setdefault(folder_label(radarr_path), []).append(movie_id)
+
+    def match(self, entry: Any, record_format: object) -> tuple[int | None, str]:
+        if not isinstance(entry, dict):
+            return None, "the entry is not an object"
+        if record_format != 1:
+            radarr_id = entry.get("radarr_id")
+            found = self.by_radarr.get(radarr_id) if isinstance(radarr_id, int) else None
+            return (
+                (found, "") if found is not None else (None, f"no movie has Radarr id {radarr_id}")
+            )
+        imdb_id = entry.get("imdb_id")
+        by_imdb = self.by_imdb.get(imdb_id, []) if isinstance(imdb_id, str) else []
+        if len(by_imdb) == 1:
+            return by_imdb[0], ""
+        if len(by_imdb) > 1:
+            return None, f"{len(by_imdb)} movies have IMDb id {imdb_id}"
+        source = entry.get("source_path")
+        folder = folder_label(PurePath(source).parent) if isinstance(source, str) else None
+        by_folder = self.by_folder.get(folder, []) if folder else []
+        if len(by_folder) == 1:
+            return by_folder[0], ""
+        if len(by_folder) > 1:
+            return None, f"{len(by_folder)} movies have the folder {folder}"
+        if folder is None:
+            return None, f"no movie has IMDb id {imdb_id}"
+        return None, f"no movie has IMDb id {imdb_id} or the folder {folder}"
+
+
 async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) -> ImportReport:
     """Make the staged seed the first exemplar records, and register the profile built from it.
 
-    Each entry of ``movies.json`` is matched to a movie by its IMDb id; its staged file is
+    Each entry of ``movies.json`` is matched to its movie (:class:`_MovieIndex`); its staged file is
     kept in the exemplar store and becomes an active positive (source ``seed``, the record's
     weight, the name it was staged under). The profile file is then registered as it is. It
     never builds a profile and never writes ``TASTE_PROFILE_PATH``.
@@ -491,22 +660,21 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
         return report
 
     names = [str(entry.get("staged_name")) for entry in entries]
-    imdb_ids = [entry.get("imdb_id") for entry in entries]
-    rows = await session.execute(
-        select(Movie.id, Movie.imdb_id).where(Movie.imdb_id.in_([i for i in imdb_ids if i]))
+    record_format = record.get("format", 1) if isinstance(record, dict) else 1
+    movies = _MovieIndex(
+        (
+            await session.execute(
+                select(Movie.id, Movie.radarr_id, Movie.imdb_id, Movie.radarr_path)
+            )
+        ).all()
     )
-    by_imdb: dict[str, list[int]] = {}
-    for movie_id, imdb_id in rows:
-        by_imdb.setdefault(imdb_id, []).append(movie_id)
     movie_of: dict[str, int] = {}
-    for name, imdb_id in zip(names, imdb_ids, strict=True):
-        found = by_imdb.get(imdb_id or "", [])
-        if not found:
-            report.problems.append(f"{name}: no movie has IMDb id {imdb_id}")
-        elif len(found) > 1:
-            report.problems.append(f"{name}: {len(found)} movies have IMDb id {imdb_id}")
+    for name, entry in zip(names, entries, strict=True):
+        found, problem = movies.match(entry, record_format)
+        if found is None:
+            report.problems.append(f"{name}: {problem}")
         else:
-            movie_of[name] = found[0]
+            movie_of[name] = found
     seen: dict[int, str] = {}
     for name, movie_id in movie_of.items():
         if movie_id in seen:

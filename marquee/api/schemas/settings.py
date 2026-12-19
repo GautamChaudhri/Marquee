@@ -7,10 +7,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from marquee.api.schemas.system import MaintenanceJob
 from marquee.library.app_settings import SPECS
+from marquee.library.poster_name import EXTENSION, MAX_PATTERN, TOKEN
 
 DeployPolicy = Literal["off", "missing", "all"]
 
@@ -20,11 +21,15 @@ def _bounds(key: str) -> dict[str, int]:
 
 
 class AppSettingsValues(BaseModel):
-    """The seven effective values: saved on the page, else the environment's or the code's
+    """The effective values: saved on the page, else the environment's or the code's
     default."""
 
     deploy_policy: DeployPolicy
     run_new_movies: bool
+    poster_file_name: str = Field(
+        description="The poster's file name without its extension: text with at most one "
+        f"{TOKEN} token (the movie file's name without its extension); {EXTENSION} is added"
+    )
     sync_interval_minutes: int = Field(description="0: the scheduled sync is off")
     db_backup_interval_hours: int = Field(description="0: the scheduled dump is off")
     db_backup_keep: int = Field(description="Scheduled dumps kept")
@@ -33,12 +38,17 @@ class AppSettingsValues(BaseModel):
 
 
 class AppSettingsUpdate(BaseModel):
-    """Any subset of the seven. All or nothing: one bad value refuses the whole save."""
+    """Any subset of the values. All or nothing: one bad value refuses the whole save."""
 
     model_config = ConfigDict(extra="forbid")
 
     deploy_policy: DeployPolicy | None = None
     run_new_movies: StrictBool | None = None
+    poster_file_name: StrictStr | None = Field(
+        default=None,
+        max_length=MAX_PATTERN,
+        description="Checked like the page checks it; a refused pattern answers 422 with why",
+    )
     sync_interval_minutes: StrictInt | None = Field(
         default=None, **_bounds("sync_interval_minutes")
     )
@@ -50,6 +60,16 @@ class AppSettingsUpdate(BaseModel):
         default=None, **_bounds("retention_interval_hours")
     )
     retention_days: StrictInt | None = Field(default=None, **_bounds("retention_days"))
+
+
+class PosterNameInfo(BaseModel):
+    """What the poster file name row shows beside the setting."""
+
+    example_movie_file: str | None = Field(
+        description="One movie's file name as Radarr reports it, for the example; null when "
+        "no present movie has a file"
+    )
+    posters_recorded: int = Field(description="Posters the library sync has recorded")
 
 
 class ScheduleState(BaseModel):

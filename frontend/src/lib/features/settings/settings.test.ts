@@ -7,8 +7,15 @@ import {
 	clearedLine,
 	intervalLabel,
 	intervalOptions,
+	insertToken,
+	movieFileStem,
+	nameChangeMessage,
 	needsAllConfirm,
+	needsNameConfirm,
 	POLICY_LINES,
+	posterExample,
+	posterNameMode,
+	posterPatternProblem,
 	previewSummary,
 	TABS,
 	validNumber,
@@ -165,6 +172,7 @@ describe('the Automation and Backups tabs', () => {
 	const stored: AppSettings = {
 		deploy_policy: 'off',
 		run_new_movies: false,
+		poster_file_name: 'poster',
 		sync_interval_minutes: 360,
 		db_backup_interval_hours: 24,
 		db_backup_keep: 14,
@@ -247,5 +255,69 @@ describe('the Automation and Backups tabs', () => {
 	it('words a clear with the button’s verb', () => {
 		expect(clearedLine(1, 2048)).toBe('Cleared: 1 thumbnail, 2.0 KB');
 		expect(POLICY_LINES.all).toContain('replacing your posters');
+	});
+});
+
+describe('the poster file name', () => {
+	const stored = { poster_file_name: 'poster' } as AppSettings;
+	const FILE = 'Die Hard (1988) [Bluray-1080p].mkv';
+
+	it('shows a stored pattern as one of three choices', () => {
+		expect(posterNameMode('{filename}')).toBe('filename');
+		expect(posterNameMode('poster')).toBe('poster');
+		expect(posterNameMode('{filename}-poster')).toBe('custom');
+		expect(posterNameMode('cover')).toBe('custom');
+	});
+
+	it.each([
+		['', 'Enter a name.'],
+		['x'.repeat(101), 'At most 100 characters.'],
+		['a/b', 'Not allowed in a file name: /'],
+		['a\\b', 'Not allowed in a file name: \\'],
+		['a<b>:', 'Not allowed in a file name: : < >'],
+		['a\tb', 'Control characters are not allowed.'],
+		['{filename}{filename}', '{filename} may appear once.'],
+		['{title}', 'Braces are allowed only as {filename}.'],
+		['.poster', 'Must not start with a dot or a space.'],
+		['poster ', 'Must not end with a dot or a space.'],
+		['poster.jpg', 'Leave out the extension; .jpg is added.'],
+		['cover.PNG', 'Leave out the extension; .jpg is added.']
+	])('refuses %j as the server does', (pattern, says) => {
+		expect(posterPatternProblem(pattern)).toBe(says);
+	});
+
+	it('allows the presets and a pattern around the token', () => {
+		for (const pattern of ['{filename}', 'poster', '{filename}-poster', 'x'.repeat(100)])
+			expect(posterPatternProblem(pattern)).toBeNull();
+	});
+
+	it('builds the example from a real movie file, with .jpg added', () => {
+		expect(posterExample('{filename}', FILE)).toBe('Die Hard (1988) [Bluray-1080p].jpg');
+		expect(posterExample('{filename}-poster', FILE)).toBe(
+			'Die Hard (1988) [Bluray-1080p]-poster.jpg'
+		);
+		expect(posterExample('poster', FILE)).toBe('poster.jpg');
+		expect(posterExample('{filename}', null)).toBe('{filename}.jpg');
+		expect(posterExample('poster.jpg', FILE)).toBeNull();
+		expect(movieFileStem('Extras/Die Hard.2160p.mkv')).toBe('Die Hard.2160p');
+	});
+
+	it('inserts the token at the cursor, once', () => {
+		expect(insertToken('-poster', 0)).toEqual({ value: '{filename}-poster', cursor: 10 });
+		expect(insertToken('cover ', 6)).toEqual({ value: 'cover {filename}', cursor: 16 });
+		expect(insertToken('{filename}', 3)).toEqual({ value: '{filename}', cursor: 3 });
+	});
+
+	it('asks before a changed name is saved while posters are recorded, and only then', () => {
+		expect(needsNameConfirm(stored, { poster_file_name: '{filename}' }, 59)).toBe(true);
+		expect(needsNameConfirm(stored, { poster_file_name: '{filename}' }, 0)).toBe(false);
+		expect(needsNameConfirm(stored, { poster_file_name: '{filename}' }, null)).toBe(true);
+		expect(needsNameConfirm(stored, { poster_file_name: 'poster' }, 59)).toBe(false);
+		expect(needsNameConfirm(stored, { deploy_policy: 'all' }, 59)).toBe(false);
+		expect(nameChangeMessage(59, 'Die Hard.jpg')).toBe(
+			'Posters recorded: 59. Files in the library are not renamed; the sync looks for, and a ' +
+				'deploy writes, the new name from now on. New example: Die Hard.jpg'
+		);
+		expect(nameChangeMessage(null, null)).not.toContain('Posters recorded');
 	});
 });

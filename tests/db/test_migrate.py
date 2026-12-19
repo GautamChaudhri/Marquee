@@ -532,6 +532,62 @@ def test_every_timestamp_column_is_timestamptz(database_url: str) -> None:
     assert {row.data_type for row in rows} == {"timestamp with time zone"}
 
 
+def _poster_file_name(url: str) -> object:
+    engine = _sync_engine(url)
+    try:
+        with engine.connect() as conn:
+            return conn.execute(
+                text("select value from app_settings where key = 'poster_file_name'")
+            ).scalar()
+    finally:
+        engine.dispose()
+
+
+def test_the_poster_name_migration_names_a_new_installations_posters_after_the_movie_file(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade(url=empty_database_url)
+    assert _poster_file_name(empty_database_url) == "{filename}"
+    assert migrate.downgrade("0015", url=empty_database_url).current == "0015"
+    assert _poster_file_name(empty_database_url) is None
+
+
+def test_the_poster_name_migration_keeps_poster_for_an_installation_with_movies(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into movies (radarr_id, title, sort_title, radarr_path, has_file, "
+                    "last_seen_at) values (1, 'M', 'm', '/r/M', true, now())"
+                )
+            )
+    finally:
+        engine.dispose()
+    assert migrate.upgrade(url=empty_database_url).current == "0016"
+    assert _poster_file_name(empty_database_url) == "poster"
+
+
+def test_the_poster_name_migration_leaves_a_saved_value_alone(empty_database_url: str) -> None:
+    migrate.upgrade("0015", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into app_settings (key, value) "
+                    "values ('poster_file_name', '\"cover\"'::jsonb)"
+                )
+            )
+    finally:
+        engine.dispose()
+    migrate.upgrade(url=empty_database_url)
+    assert _poster_file_name(empty_database_url) == "cover"
+
+
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
     assert migrate._next_revision_id() == "0017"
 

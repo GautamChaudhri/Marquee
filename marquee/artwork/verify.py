@@ -3,8 +3,8 @@ records say? Read-only: nothing here writes to the library or the data folder.
 
 Two checks:
 
-- **Posters.** For each movie's newest deployment, the movie's ``poster.jpg`` is read and
-  hashed: it is the file the deployment recorded, it was replaced since (by the owner, by
+- **Posters.** For each movie's newest deployment, the file it wrote (by the name it
+  recorded, whatever the poster file name setting says now) is read and hashed: it is the file the deployment recorded, it was replaced since (by the owner, by
   hand or with another tool), or it is gone. A restore of "no poster" expects no file. A
   folder that cannot be read (the share is not mounted) is reported as unreadable.
 - **Backups.** Every backup a deployment names (the poster that deployment replaced) must
@@ -31,7 +31,6 @@ from marquee.config import settings
 from marquee.db.models import Deployment, Movie
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import PathMapper, PathMappingError
-from marquee.library.folders import POSTER_NAME
 from marquee.library.sync import hash_poster
 
 PosterState = Literal["as_recorded", "replaced", "gone", "unreadable"]
@@ -116,7 +115,7 @@ def check_poster(movie: Movie, deployment: Deployment, mapper: PathMapper) -> Po
                 found_sha256=None,
                 note="the movie's folder is missing or not a plain folder (is the share mounted?)",
             )
-        poster = folder / POSTER_NAME
+        poster = folder / deployment.file_name
         try:
             mode = os.lstat(poster).st_mode
         except FileNotFoundError:
@@ -127,7 +126,7 @@ def check_poster(movie: Movie, deployment: Deployment, mapper: PathMapper) -> Po
                     **base,
                     state="replaced",
                     found_sha256=None,
-                    note=f"{POSTER_NAME} is not a regular file",
+                    note=f"{deployment.file_name} is not a regular file",
                 )
             boundary = boundary_for_roots(
                 {f"movies{i}": m.local for i, m in enumerate(mapper.mappings)},

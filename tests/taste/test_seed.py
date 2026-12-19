@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 import cv2
 import numpy as np
 import pytest
 
 from marquee import cli
-from marquee.library.folders import scan_movie_roots
+from marquee.fs.paths import PathMapper, RootMapping
+from marquee.library.folders import read_movie_folder
 from marquee.ml.artifact_codec import unicode_array
 from marquee.ml.calibration import CALIB_NAMES_KEY, CALIB_VALUES_KEY
 from marquee.ml.visual_features import standardize_width
-from marquee.taste.seed import SeedError, SeedPaths, plan_seed, run_seed
+from marquee.taste.seed import LibraryMovie, SeedError, SeedPaths, plan_seed, run_seed
+
+RADARR = "/radarr/movies"
 
 
 def _image(width: int, height: int, seed: int) -> np.ndarray:
@@ -21,12 +25,15 @@ def _image(width: int, height: int, seed: int) -> np.ndarray:
     return rng.integers(0, 255, (height, width, 3), dtype=np.uint8)
 
 
-def _movie(root: Path, quality: str, name: str, poster: np.ndarray | bytes | None, *extra: str):
-    folder = root / quality / name
+def _movie_file(folder: Path) -> str:
+    """The movie file's name as Radarr reports it: no id in braces anywhere."""
+    return f"{folder.name} - [Bluray-1080p].mkv"
+
+
+def _movie(root: Path, rel: str, poster: np.ndarray | bytes | None, *extra: str) -> Path:
+    folder = root / rel
     folder.mkdir(parents=True)
-    (folder / f"{name} {{imdbid-tt{sum(map(ord, name)):07d}}} - [Bluray-1080p].mkv").write_bytes(
-        b""
-    )
+    (folder / _movie_file(folder)).write_bytes(b"")
     if isinstance(poster, bytes):
         (folder / "poster.jpg").write_bytes(poster)
     elif poster is not None:
@@ -36,21 +43,62 @@ def _movie(root: Path, quality: str, name: str, poster: np.ndarray | bytes | Non
     return folder
 
 
+@dataclass
+class Library:
+    """Movie folders on disk, and what the database would say about them: the order Radarr
+    numbered them in, and the origin of the poster the sync recorded (``None``: none)."""
+
+    root: Path
+    entries: dict[str, str | None] = field(default_factory=dict)
+
+    def add(
+        self,
+        rel: str,
+        poster: np.ndarray | bytes | None,
+        *extra: str,
+        origin: str | None = "library",
+    ) -> Path:
+        folder = _movie(self.root, rel, poster, *extra)
+        self.entries[rel] = origin if poster is not None else None
+        return folder
+
+    def movies(self) -> list[LibraryMovie]:
+        out = []
+        for n, (rel, origin) in enumerate(self.entries.items(), start=1):
+            folder = self.root / rel
+            out.append(
+                LibraryMovie(
+                    radarr_id=n,
+                    tmdb_id=1000 + n,
+                    imdb_id=f"tt{n:07d}",
+                    title=folder.name.split(" (")[0],
+                    year=None,
+                    radarr_path=f"{RADARR}/{rel}",
+                    folder=read_movie_folder(folder, "poster.jpg", _movie_file(folder)),
+                    poster_origin=origin,
+                )
+            )
+        return out
+
+
 @pytest.fixture
-def library(tmp_path: Path) -> Path:
-    root = tmp_path / "Movies"
-    _movie(root, "1080p", "Alien (1979)", _image(800, 1200, 1))
-    _movie(root, "1080p", "Narrow (2001)", _image(300, 450, 2))
-    _movie(root, "1080p", "No Poster (2002)", None, "fanart.jpg")
-    _movie(root, "1080p", "Broken (2003)", b"not a jpeg at all")
-    alien_bytes = (root / "1080p" / "Alien (1979)" / "poster.jpg").read_bytes()
-    _movie(root, "4K", "Alien Copy (1979)", alien_bytes)
-    _movie(root, "4K", "Narrow (2001)", _image(600, 900, 3))
-    name = "File Named (2024)"
-    folder = _movie(root, "4K", name, None)
-    video = next(folder.glob("*.mkv"))
-    assert cv2.imwrite(str(video.with_suffix(".jpg")), _image(500, 750, 4))
-    return root
+def library(tmp_path: Path) -> Library:
+    lib = Library(tmp_path / "Movies")
+    lib.add("1080p/Alien (1979)", _image(800, 1200, 1))
+    lib.add("1080p/Narrow (2001)", _image(300, 450, 2))
+    lib.add("1080p/No Poster (2002)", None, "fanart.jpg")
+    lib.add("1080p/Broken (2003)", b"not a jpeg at all")
+    alien_bytes = (lib.root / "1080p" / "Alien (1979)" / "poster.jpg").read_bytes()
+    lib.add("4K/Alien Copy (1979)", alien_bytes)
+    lib.add("4K/Narrow (2001)", _image(600, 900, 3))
+    folder = lib.add("4K/File Named (2024)", None)
+    assert cv2.imwrite(str(folder / f"{folder.name} - [Bluray-1080p].jpg"), _image(500, 750, 4))
+    # Radarr's folders at other depths: one in the root itself, one two levels down.
+    lib.add("Heat (1995)", _image(500, 750, 6))
+    lib.add("Collections/Alien/Aliens (1986)", _image(500, 750, 7))
+    lib.add("Marquee Pick (2020)", _image(500, 750, 8), origin="marquee")
+    lib.add("Unrecorded (2021)", _image(500, 750, 9), origin=None)
+    return lib
 
 
 @pytest.fixture
@@ -91,86 +139,125 @@ class StubTrainer:
         return self.profile
 
 
-def _seed(library: Path, paths: SeedPaths, models: dict[str, Path], **kwargs):
+def _seed(library: Library | None, paths: SeedPaths, models: dict[str, Path], **kwargs):
     lines: list[str] = []
     trainer = kwargs.pop("trainer", StubTrainer(paths.profile))
+
+    def unread() -> list[LibraryMovie]:
+        raise AssertionError("the library was read")
+
     code = run_seed(
-        roots=[library], paths=paths, models=models, build=trainer, echo=lines.append, **kwargs
+        movies=library.movies if library is not None else unread,
+        paths=paths,
+        models=models,
+        build=trainer,
+        echo=lines.append,
+        **kwargs,
     )
     return code, lines, trainer
 
 
-def test_selection_rules(library: Path) -> None:
-    plan = plan_seed(scan_movie_roots([library]))
+EXEMPLARS = [
+    "Alien (1979).png",
+    "Aliens (1986).png",
+    "Heat (1995).png",
+    "Narrow (2001).png",
+]
 
-    assert plan.scanned == 7
-    assert [e.staged_name for e in plan.exemplars] == ["Alien (1979).png", "Narrow (2001).png"]
-    assert {s.folder.name: s.reason for s in plan.skipped} == {
-        "Broken (2003)": "poster.jpg does not decode",
-        "No Poster (2002)": "no poster.jpg (holds 1 other image(s))",
-        "File Named (2024)": "no poster.jpg (holds 1 other image(s))",
+
+def test_selection_rules(library: Library) -> None:
+    plan = plan_seed(library.movies())
+
+    assert plan.scanned == 11
+    assert sorted(e.staged_name for e in plan.exemplars) == EXEMPLARS
+    assert {s.movie.label: s.reason for s in plan.skipped} == {
+        "1080p/Broken (2003)": "poster.jpg does not decode",
+        "1080p/No Poster (2002)": "no poster.jpg (holds 1 other image(s))",
+        "4K/File Named (2024)": "no poster.jpg (holds 1 other image(s))",
+        "movies/Marquee Pick (2020)": "poster.jpg was written by Marquee",
+        "movies/Unrecorded (2021)": "poster.jpg is not recorded; run a sync",
     }
     (duplicate,) = plan.duplicates
-    assert duplicate.folder.name == "Alien Copy (1979)"
+    assert duplicate.movie.label == "4K/Alien Copy (1979)"
     assert duplicate.reason == "byte-identical to 1080p/Alien (1979)"
     (same_name,) = plan.same_name
-    assert (same_name.folder.quality, same_name.folder.name) == ("4K", "Narrow (2001)")
-    assert [f.name for f in plan.file_named] == ["File Named (2024)"]
-    assert [e.folder.name for e in plan.exemplars if e.enlarged] == ["Narrow (2001)"]
+    assert same_name.movie.label == "4K/Narrow (2001)"
+    assert [m.label for m in plan.file_named] == ["4K/File Named (2024)"]
+    assert [e.movie.label for e in plan.exemplars if e.enlarged] == ["1080p/Narrow (2001)"]
+
+
+def test_a_movie_whose_folder_cannot_be_read_is_skipped_with_its_reason(library: Library) -> None:
+    gone = LibraryMovie(
+        radarr_id=99,
+        tmdb_id=None,
+        imdb_id=None,
+        title="Gone",
+        year=None,
+        radarr_path=f"{RADARR}/4K/Gone (2001)",
+        folder=None,
+        poster_origin="library",
+        problem="its folder is not there",
+    )
+    plan = plan_seed([gone])
+    assert [(s.movie.label, s.reason) for s in plan.skipped] == [
+        ("4K/Gone (2001)", "its folder is not there")
+    ]
 
 
 def test_seed_stages_lossless_500px_pngs_and_builds(
-    library: Path, paths: SeedPaths, models: dict[str, Path]
+    library: Library, paths: SeedPaths, models: dict[str, Path]
 ) -> None:
     code, lines, trainer = _seed(library, paths, models)
 
     assert code == 0
     staged = sorted(paths.staged_dir.iterdir())
-    assert [p.name for p in staged] == ["Alien (1979).png", "Narrow (2001).png"]
+    assert [p.name for p in staged] == EXEMPLARS
     for path in staged:
         assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
         assert cv2.imread(str(path)).shape[1] == 500
-    source = cv2.imread(str(library / "1080p" / "Alien (1979)" / "poster.jpg"))
+    source = cv2.imread(str(library.root / "1080p" / "Alien (1979)" / "poster.jpg"))
     np.testing.assert_array_equal(
         cv2.imread(str(paths.staged_dir / "Alien (1979).png")), standardize_width(source)
     )
     ((training_dir, weights, files),) = trainer.calls
     assert training_dir == paths.staged_dir
-    assert weights == {"Alien (1979).png": 1.0, "Narrow (2001).png": 1.0}
-    assert files == ["Alien (1979).png", "Narrow (2001).png"]
-    assert "title box     1 of 2 exemplars (a finite title_height_frac)" in lines
+    assert weights == dict.fromkeys(EXEMPLARS, 1.0)
+    assert files == EXEMPLARS
+    assert "title box     1 of 4 exemplars (a finite title_height_frac)" in lines
     assert any(line.startswith("profile") and "DINOv2 embeddings: yes" in line for line in lines)
     assert not list(paths.seed_dir.glob(".staging-*"))
 
 
-def test_seed_record(library: Path, paths: SeedPaths, models: dict[str, Path]) -> None:
+def test_seed_record(library: Library, paths: SeedPaths, models: dict[str, Path]) -> None:
     _seed(library, paths, models)
 
     record = json.loads(paths.record.read_text())
-    alien = record["exemplars"][0]
-    assert alien["staged_name"] == "Alien (1979).png"
-    assert alien["source_path"] == str(library / "1080p" / "Alien (1979)" / "poster.jpg")
+    assert record["format"] == 2
+    alien = next(e for e in record["exemplars"] if e["staged_name"] == "Alien (1979).png")
+    assert alien["source_path"] == str(library.root / "1080p" / "Alien (1979)" / "poster.jpg")
     assert len(alien["source_sha256"]) == 64
     assert (alien["source_width"], alien["source_height"]) == (800, 1200)
-    assert (alien["quality"], alien["title"], alien["year"], alien["weight"]) == (
-        "1080p",
+    assert (alien["folder"], alien["title"], alien["weight"]) == (
+        "1080p/Alien (1979)",
         "Alien",
-        1979,
         1.0,
     )
-    assert alien["imdb_id"].startswith("tt")
+    # The ids come from Radarr's record of the movie, never from a file name.
+    assert (alien["radarr_id"], alien["tmdb_id"], alien["imdb_id"]) == (1, 1001, "tt0000001")
     assert {s["folder"] for s in record["skipped"]} == {
-        "Broken (2003)",
-        "No Poster (2002)",
-        "File Named (2024)",
-        "Alien Copy (1979)",
-        "Narrow (2001)",
+        "1080p/Broken (2003)",
+        "1080p/No Poster (2002)",
+        "4K/File Named (2024)",
+        "4K/Alien Copy (1979)",
+        "4K/Narrow (2001)",
+        "movies/Marquee Pick (2020)",
+        "movies/Unrecorded (2021)",
     }
     assert record["seeded_at"].endswith("+00:00")
 
 
 def test_dry_run_writes_nothing(
-    library: Path, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
+    library: Library, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
 ) -> None:
     before = sorted(p for p in tmp_path.rglob("*"))
 
@@ -180,11 +267,11 @@ def test_dry_run_writes_nothing(
     assert trainer.calls == []
     assert sorted(p for p in tmp_path.rglob("*")) == before
     assert lines[-1].startswith("dry run: nothing written")
-    assert "exemplars     2 at weight 1.0" in lines
+    assert "exemplars     4 at weight 1.0" in lines
 
 
 def test_refuses_when_a_staged_set_exists(
-    library: Path, paths: SeedPaths, models: dict[str, Path]
+    library: Library, paths: SeedPaths, models: dict[str, Path]
 ) -> None:
     _seed(library, paths, models)
 
@@ -193,45 +280,41 @@ def test_refuses_when_a_staged_set_exists(
 
 
 def test_rescan_replaces_the_staged_set(
-    library: Path, paths: SeedPaths, models: dict[str, Path]
+    library: Library, paths: SeedPaths, models: dict[str, Path]
 ) -> None:
     _seed(library, paths, models)
     (paths.staged_dir / "stale.png").write_bytes(b"old")
-    _movie(library, "1080p", "Zulu (1964)", _image(500, 750, 5))
+    library.add("1080p/Zulu (1964)", _image(500, 750, 5))
 
     code, _, trainer = _seed(library, paths, models, mode="rescan")
 
     assert code == 0
-    assert sorted(p.name for p in paths.staged_dir.iterdir()) == [
-        "Alien (1979).png",
-        "Narrow (2001).png",
-        "Zulu (1964).png",
-    ]
-    assert len(json.loads(paths.record.read_text())["exemplars"]) == 3
+    assert sorted(p.name for p in paths.staged_dir.iterdir()) == sorted(
+        [*EXEMPLARS, "Zulu (1964).png"]
+    )
+    assert len(json.loads(paths.record.read_text())["exemplars"]) == 5
 
 
 def test_reuse_rebuilds_without_reading_the_library(
-    library: Path, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
+    library: Library, paths: SeedPaths, models: dict[str, Path]
 ) -> None:
     _seed(library, paths, models)
 
-    code, lines, trainer = _seed(tmp_path / "no-such-root", paths, models, mode="reuse")
+    code, lines, trainer = _seed(None, paths, models, mode="reuse")
 
     assert code == 0
     ((_, weights, _),) = trainer.calls
-    assert weights == {"Alien (1979).png": 1.0, "Narrow (2001).png": 1.0}
-    assert lines[0].startswith("reusing       2 staged exemplars")
+    assert weights == dict.fromkeys(EXEMPLARS, 1.0)
+    assert lines[0].startswith("reusing       4 staged exemplars")
 
 
-def test_reuse_without_a_staged_set_fails(
-    paths: SeedPaths, models: dict[str, Path], tmp_path: Path
-) -> None:
+def test_reuse_without_a_staged_set_fails(paths: SeedPaths, models: dict[str, Path]) -> None:
     with pytest.raises(SeedError, match="no staged set"):
-        _seed(tmp_path, paths, models, mode="reuse")
+        _seed(None, paths, models, mode="reuse")
 
 
 def test_refuses_without_the_style_models(
-    library: Path, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
+    library: Library, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
 ) -> None:
     models["YOLO person"] = tmp_path / "absent.onnx"
 
@@ -240,7 +323,7 @@ def test_refuses_without_the_style_models(
     assert not paths.seed_dir.exists()
 
 
-def test_dry_run_cannot_reuse(library: Path, paths: SeedPaths, models: dict[str, Path]) -> None:
+def test_dry_run_cannot_reuse(library: Library, paths: SeedPaths, models: dict[str, Path]) -> None:
     with pytest.raises(SeedError, match="--reuse"):
         _seed(library, paths, models, mode="reuse", dry_run=True)
 
@@ -422,3 +505,185 @@ async def test_import_seed_notices_a_staged_file_that_changed(
     assert report.problems == [
         "Heat (1995).png: the staged file is not the one the profile was built from"
     ]
+
+
+# ── Matching and reading the library from the database ─────────────────────
+
+
+async def _movie_row(session, *, radarr_id: int, path: str, imdb_id: str | None = None, **kw):
+    from datetime import UTC, datetime
+
+    from marquee.db.models import Movie
+
+    movie = Movie(
+        radarr_id=radarr_id,
+        title=kw.pop("title", f"Movie {radarr_id}"),
+        sort_title=f"movie {radarr_id}",
+        radarr_path=path,
+        imdb_id=imdb_id,
+        has_file=kw.pop("has_file", True),
+        is_present=kw.pop("is_present", True),
+        file_relative_path=kw.pop("file_relative_path", None),
+        last_seen_at=datetime.now(UTC),
+    )
+    session.add(movie)
+    await session.flush()
+    return movie
+
+
+async def _poster_row(session, movie_id: int, origin: str) -> None:
+    from datetime import UTC, datetime
+
+    from marquee.db.models import Artwork
+
+    now = datetime.now(UTC)
+    session.add(
+        Artwork(
+            movie_id=movie_id,
+            artwork_kind="poster",
+            file_name="poster.jpg",
+            sha256="0" * 64,
+            size_bytes=1,
+            file_modified_at=now,
+            origin=origin,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    await session.flush()
+
+
+@pytest.mark.db
+async def test_load_library_reads_present_movies_with_a_file_at_radarrs_paths(
+    db_session, tmp_path: Path
+) -> None:
+    from marquee.taste.seed import load_library
+
+    root = tmp_path / "Movies"
+    _movie(root, "Heat (1995)", _image(500, 750, 1))
+    _movie(root, "Deep/Under/Alien (1979)", _image(500, 750, 2))
+    heat = await _movie_row(db_session, radarr_id=1, path=f"{RADARR}/Heat (1995)")
+    alien = await _movie_row(db_session, radarr_id=2, path=f"{RADARR}/Deep/Under/Alien (1979)")
+    await _movie_row(db_session, radarr_id=3, path=f"{RADARR}/Gone (2001)")
+    await _movie_row(db_session, radarr_id=4, path=f"{RADARR}/Wanted (2030)", has_file=False)
+    await _movie_row(db_session, radarr_id=5, path=f"{RADARR}/Retired (1990)", is_present=False)
+    await _movie_row(db_session, radarr_id=6, path="/elsewhere/Lost (1999)")
+    await _poster_row(db_session, heat.id, "library")
+    await _poster_row(db_session, alien.id, "marquee")
+
+    mapper = PathMapper([RootMapping(PurePosixPath(RADARR), root)])
+    movies = {m.radarr_id: m for m in await load_library(db_session, mapper)}
+
+    assert sorted(movies) == [1, 2, 3, 6]
+    assert movies[1].poster_origin == "library" and movies[1].folder is not None
+    assert movies[1].folder.poster == root / "Heat (1995)" / "poster.jpg"
+    assert movies[2].poster_origin == "marquee" and movies[2].label == "Under/Alien (1979)"
+    assert (movies[3].folder, movies[3].problem) == (None, "its folder is not there")
+    assert (movies[6].folder, movies[6].problem) == (None, "its folder is under no movie root")
+
+
+@pytest.mark.db
+async def test_load_library_needs_a_sync_first(db_session, tmp_path: Path) -> None:
+    from marquee.taste.seed import load_library
+
+    mapper = PathMapper([RootMapping(PurePosixPath(RADARR), tmp_path)])
+    with pytest.raises(SeedError, match="no movies; run `marquee sync` first"):
+        await load_library(db_session, mapper)
+
+
+def _record(paths: SeedPaths, entries: list[dict], record_format: int | None) -> None:
+    record: dict = {"exemplars": entries}
+    if record_format is not None:
+        record["format"] = record_format
+    paths.record.write_text(json.dumps(record))
+
+
+@pytest.mark.db
+async def test_import_matches_a_format_2_record_by_radarr_id(
+    db_session, paths: SeedPaths, data_dir: Path
+) -> None:
+    from marquee.taste.seed import import_seed
+
+    _staged_seed(paths)
+    heat = await _movie_row(db_session, radarr_id=7, path=f"{RADARR}/Heat (1995)")
+    alien = await _movie_row(db_session, radarr_id=8, path=f"{RADARR}/Alien (1979)")
+    _record(
+        paths,
+        [
+            {"staged_name": "Alien (1979).png", "radarr_id": 8, "weight": 1.0},
+            {"staged_name": "Heat (1995).png", "radarr_id": 7, "weight": 1.0},
+        ],
+        2,
+    )
+
+    report = await import_seed(db_session, paths=paths)
+
+    assert report.problems == [] and report.created == 2
+    from sqlalchemy import select
+
+    from marquee.db.models import Exemplar
+
+    rows = {r.staged_name: r.movie_id for r in await db_session.scalars(select(Exemplar))}
+    assert rows == {"Alien (1979).png": alien.id, "Heat (1995).png": heat.id}
+
+
+@pytest.mark.db
+async def test_import_matches_a_format_1_record_by_imdb_id_then_by_folder(
+    db_session, paths: SeedPaths, data_dir: Path
+) -> None:
+    from marquee.taste.seed import import_seed
+
+    _staged_seed(paths)
+    alien = await _movie_row(
+        db_session, radarr_id=1, path=f"{RADARR}/1080p/Alien (1979)", imdb_id="tt0078748"
+    )
+    heat = await _movie_row(db_session, radarr_id=2, path=f"{RADARR}/4K/Heat (1995)")
+    _record(
+        paths,
+        [
+            {"staged_name": "Alien (1979).png", "imdb_id": "tt0078748", "weight": 1.0},
+            {
+                "staged_name": "Heat (1995).png",
+                "imdb_id": None,
+                "source_path": "/mnt/library/4K/Heat (1995)/poster.jpg",
+                "weight": 1.0,
+            },
+        ],
+        None,
+    )
+
+    report = await import_seed(db_session, paths=paths)
+
+    assert report.problems == [] and report.created == 2
+    from sqlalchemy import select
+
+    from marquee.db.models import Exemplar
+
+    rows = {r.staged_name: r.movie_id for r in await db_session.scalars(select(Exemplar))}
+    assert rows == {"Alien (1979).png": alien.id, "Heat (1995).png": heat.id}
+
+
+@pytest.mark.db
+async def test_import_names_each_record_that_matches_nothing(
+    db_session, paths: SeedPaths, data_dir: Path
+) -> None:
+    from sqlalchemy import func, select
+
+    from marquee.db.models import Exemplar
+    from marquee.taste.seed import import_seed
+
+    _staged_seed(paths)
+    await _movie_row(db_session, radarr_id=7, path=f"{RADARR}/Heat (1995)")
+    _record(
+        paths,
+        [
+            {"staged_name": "Alien (1979).png", "radarr_id": 77, "weight": 1.0},
+            {"staged_name": "Heat (1995).png", "radarr_id": 7, "weight": 1.0},
+        ],
+        2,
+    )
+
+    report = await import_seed(db_session, paths=paths)
+
+    assert report.problems == ["Alien (1979).png: no movie has Radarr id 77"]
+    assert await db_session.scalar(select(func.count()).select_from(Exemplar)) == 0

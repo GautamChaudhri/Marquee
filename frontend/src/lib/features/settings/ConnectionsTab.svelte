@@ -147,14 +147,14 @@
 {/if}
 
 <style>
+	/* Side by side when each card has room for its edit form, else one above the other. */
 	.cards {
-		display: flex;
-		flex-direction: column;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+		align-items: start;
 		gap: 14px;
-		max-width: 920px;
 	}
 	.error {
 		margin-bottom: 14px;
-		max-width: 920px;
 	}
 </style>

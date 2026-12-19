@@ -53,6 +53,7 @@ export type ConnectionStatus = Connection['status'];
 export type AppSettingsInfo = Schemas['AppSettingsInfo'];
 export type AppSettings = Schemas['AppSettingsValues'];
 export type AppSettingsUpdate = Schemas['AppSettingsUpdate'];
+export type PosterNameInfo = Schemas['PosterNameInfo'];
 export type ScheduleState = Schemas['ScheduleState'];
 export type ScheduleName = ScheduleState['name'];
 export type DeployPolicy = AppSettings['deploy_policy'];

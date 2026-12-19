@@ -3,8 +3,10 @@
 Every write follows the same steps (house rules, "Writing media files"):
 
 1. The folder comes from :class:`marquee.fs.paths.PathMapper` every time; it must exist and
-   is never created. The target, ``poster.jpg`` in it, is confined to the movie roots through
-   :mod:`marquee.fs.boundary` (no symbolic links).
+   is never created. The target, the file in it the poster file name setting names
+   (:mod:`marquee.library.poster_name`), is confined to the movie roots through
+   :mod:`marquee.fs.boundary` (no symbolic links). A movie whose poster cannot be named is
+   refused before anything is read or written.
 2. The new bytes arrive validated: a JPEG fetched from TMDB for a deploy
    (:func:`fetch_original`), a verified backup for a restore, or nothing for a restore of "no
    poster".
@@ -66,7 +68,7 @@ from marquee.fs.boundary import (
 from marquee.fs.download_guard import ensure_image_response
 from marquee.fs.paths import PathMapper
 from marquee.integrations.tmdb.client import IMAGE_BASE_URL
-from marquee.library.folders import POSTER_NAME
+from marquee.library import app_settings, poster_name
 from marquee.library.sync import SYNC_LOCK_KEY, stat_poster
 
 logger = logging.getLogger(__name__)
@@ -91,8 +93,9 @@ class VerificationError(DeployError):
 
 
 class RefusedTargetError(DeployError):
-    """The folder or its ``poster.jpg`` is not something Marquee writes to (missing, a
-    symbolic link, not a regular file, outside the roots); retrying will not change that."""
+    """The folder or its poster is not something Marquee writes to (missing, a symbolic link,
+    not a regular file, outside the roots, a name that cannot be built); retrying will not
+    change that."""
 
 
 # ── The new bytes of a deploy ─────────────────────────────────────────────
@@ -190,6 +193,10 @@ class Target:
     poster: ClassifiedPath
     poster_path: Path
 
+    @property
+    def file_name(self) -> str:
+        return self.poster_path.name
+
 
 @dataclass(frozen=True)
 class OnDisk:
@@ -198,16 +205,43 @@ class OnDisk:
     mode: int
 
 
-def locate(radarr_path: str, title: str) -> Target:
-    """Step 1: the movie's folder, which must exist, and its confined ``poster.jpg``."""
+def target_name(movie: Movie, pattern: str) -> str:
+    """The poster's file name for ``movie`` under ``pattern``; refused, with the reason in
+    words, when it cannot be built (the pattern needs a movie file the movie does not have,
+    or the name is too long)."""
+    try:
+        return poster_name.file_name(pattern, movie.file_relative_path)
+    except poster_name.PosterNameError as exc:
+        raise RefusedTargetError(f"the poster of {movie.title} cannot be named: {exc}") from exc
+
+
+async def current_name(session: AsyncSession, movie: Movie) -> str:
+    """The name ``movie``'s poster goes by now, under the saved poster file name setting."""
+    return target_name(movie, await app_settings.read(session, "poster_file_name"))
+
+
+def restore_refusal(undone: Deployment, name: str) -> str | None:
+    """Why a deployment cannot be restored while the movie's poster is named ``name``: it
+    wrote another file, and Marquee renames nothing, so putting its poster back would write
+    a file that is not the movie's poster. ``None`` when it can."""
+    if undone.file_name == name:
+        return None
+    return (
+        f"deployment {undone.id} wrote {undone.file_name}, and the poster is named {name} now; "
+        "files in the library are not renamed, so it cannot be restored"
+    )
+
+
+def locate(radarr_path: str, title: str, file_name: str) -> Target:
+    """Step 1: the movie's folder, which must exist, and its confined poster ``file_name``."""
     folder = PathMapper.from_settings().to_local(radarr_path)
     if folder.is_symlink() or not folder.is_dir():
         raise RefusedTargetError(
             f"the folder of {title} is missing or not a plain folder; Marquee never creates one"
         )
-    poster_path = folder / POSTER_NAME
+    poster_path = folder / file_name
     if poster_path.is_symlink():
-        raise RefusedTargetError(f"{POSTER_NAME} of {title} is a symbolic link; it is left alone")
+        raise RefusedTargetError(f"{file_name} of {title} is a symbolic link; it is left alone")
     boundary = boundary_for_roots(
         {f"movies{i}": Path(root) for i, root in enumerate(settings.MOVIE_ROOTS)},
         access="read_write",
@@ -227,13 +261,13 @@ def locate(radarr_path: str, title: str) -> Target:
 
 
 def read_current(target: Target) -> OnDisk | None:
-    """What ``poster.jpg`` holds now, or ``None`` when there is none. Blocking."""
+    """What the poster file holds now, or ``None`` when there is none. Blocking."""
     try:
         st = os.lstat(target.poster_path)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(st.st_mode):
-        raise RefusedTargetError(f"{POSTER_NAME} is not a regular file; it is left alone")
+        raise RefusedTargetError(f"{target.file_name} is not a regular file; it is left alone")
     fd = target.boundary.open_read(target.poster)
     with os.fdopen(fd, "rb") as handle:
         data = handle.read()
@@ -332,7 +366,7 @@ def remove_intent(job_id: int | None) -> None:
 
 @dataclass(frozen=True)
 class Write:
-    """One write to a movie's ``poster.jpg`` and how to record it."""
+    """One write to a movie's poster file and how to record it."""
 
     movie: Movie
     new: bytes | None
@@ -402,15 +436,17 @@ async def already_deployed(
     nothing, without fetching TMDB's file again (which can arrive as other bytes)."""
     async with sessions() as session:
         _, row, newest = await _rows(session, movie.id, None)
+        name = await current_name(session, movie)
     if (
         newest is None
         or newest.action != "deploy"
         or newest.candidate_id != candidate_id
+        or newest.file_name != name
         or row is None
         or row.sha256 != newest.new_sha256
     ):
         return None
-    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title)
+    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
     return newest if current is not None and current.sha256 == newest.new_sha256 else None
 
@@ -430,14 +466,17 @@ def recorded(deployment: Deployment, outcome: str, note: str) -> WriteResult:
 async def write_poster(
     sessions: async_sessionmaker[AsyncSession], write: Write, *, guard: Guard | None = None
 ) -> WriteResult:
-    """Put ``write.new`` in the movie's folder as ``poster.jpg`` (or remove it), and record it."""
+    """Put ``write.new`` in the movie's folder under its poster's name (or remove it), and
+    record it."""
     movie = write.movie
     async with sessions() as session:
         own, row, newest = await _rows(session, movie.id, write.job_id)
+        pattern = await app_settings.read(session, "poster_file_name")
     if own is not None:
         await asyncio.to_thread(remove_intent, write.job_id)
         return recorded(own, "already_recorded", "this job already made its write")
-    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title)
+    name = target_name(movie, pattern)
+    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
     new_sha = backup.sha256_of(write.new) if write.new is not None else None
     current_sha = current.sha256 if current is not None else None
@@ -471,7 +510,7 @@ async def write_poster(
                 backup.exists, movie.id, previous_sha
             ):
                 raise DeployError(
-                    f"{POSTER_NAME} already holds the new bytes but the backup of the poster "
+                    f"{target.file_name} already holds the new bytes but the backup of the poster "
                     "it replaced is missing; nothing recorded"
                 )
             note = "the file was already in place; an earlier attempt of this job wrote it"
@@ -480,7 +519,7 @@ async def write_poster(
             backup_file = backup.backup_key(movie.id, row.sha256)
             if not await asyncio.to_thread(backup.exists, movie.id, row.sha256):
                 raise DeployError(
-                    f"{POSTER_NAME} already holds the new bytes but the backup of the poster "
+                    f"{target.file_name} already holds the new bytes but the backup of the poster "
                     "the database describes is missing; nothing recorded"
                 )
             note = "the file was already in place; an earlier attempt wrote it"
@@ -531,7 +570,7 @@ async def write_poster(
             else:
                 await asyncio.to_thread(remove_file, target)
             raise VerificationError(
-                f"{POSTER_NAME} of {movie.title} did not read back as written; the previous "
+                f"{target.file_name} of {movie.title} did not read back as written; the previous "
                 "poster was put back"
             )
         outcome = "written" if write.new is not None else "removed"
@@ -587,7 +626,7 @@ async def _record(
         on_disk = await asyncio.to_thread(stat_poster, target.poster_path)
         if on_disk is None:
             raise DeployError(
-                f"{POSTER_NAME} of {write.movie.title} vanished before it was recorded"
+                f"{target.file_name} of {write.movie.title} vanished before it was recorded"
             )
         if row is None:
             row = Artwork(
@@ -597,7 +636,7 @@ async def _record(
                 first_seen_at=now,
             )
             session.add(row)
-        row.file_name = POSTER_NAME
+        row.file_name = target.file_name
         row.sha256 = new_sha
         row.size_bytes = on_disk.size_bytes
         row.file_modified_at = on_disk.modified_at
@@ -613,7 +652,7 @@ async def _record(
         candidate_id=write.candidate_id,
         source_file=write.source_file,
         job_id=write.job_id,
-        file_name=POSTER_NAME,
+        file_name=target.file_name,
         new_sha256=new_sha,
         new_size_bytes=len(write.new) if write.new is not None else None,
         previous_sha256=previous_sha,

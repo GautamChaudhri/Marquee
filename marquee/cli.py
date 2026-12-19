@@ -62,10 +62,11 @@ def _build_parser() -> argparse.ArgumentParser:
     taste_commands = taste.add_subparsers(dest="taste_command", required=True, metavar="command")
     seed = taste_commands.add_parser(
         "seed",
-        help="build the first taste profile from the library's poster.jpg files",
-        description="Stage every movie folder's poster.jpg as a 500 px wide PNG exemplar at "
-        "weight 1.0 and build the taste profile from them. Folders without a poster.jpg "
-        "are ignored. Refuses to run again once a staged set exists unless told how, and in "
+        help="build the first taste profile from the library's posters",
+        description="Stage the poster of every movie with a file that the last sync recorded "
+        "as a library poster, as a 500 px wide PNG exemplar at weight 1.0, and build the taste "
+        "profile from them. Each movie is read at the folder Radarr reports for it; movies "
+        "without a recorded poster are ignored. Needs a finished sync. Refuses to run again once a staged set exists unless told how, and in "
         "every form once exemplar records exist (`marquee taste rebuild` builds from them).",
     )
     seed.add_argument(
@@ -192,7 +193,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="write a run's pick (or another candidate) into the movie's folder, as a job",
         description="Queue the owner's deploy of a candidate of a completed run: the run's "
         "pick unless --candidate names another. The worker fetches TMDB's original, backs up "
-        "the poster.jpg already there, writes and verifies the new one, and records it.",
+        "the poster already there, writes and verifies the new one under the poster file name "
+        "the Settings page gives, and records it.",
     )
     deploy_cmd.add_argument("run_id", type=int)
     deploy_cmd.add_argument("--candidate", type=int, help="a candidate id of that run")
@@ -208,8 +210,8 @@ def _build_parser() -> argparse.ArgumentParser:
     deployments_verify = deployments_commands.add_parser(
         "verify",
         help="check deployed posters and their backups against the records (read-only)",
-        description="For each movie's newest deployment, whether its poster.jpg is the file "
-        "recorded, was replaced since, or is gone; and for every backup a deployment names, "
+        description="For each movie's newest deployment, whether the file it wrote still holds "
+        "what it recorded, was replaced since, or is gone; and for every backup a deployment names, "
         "whether it exists with its recorded hash. Reads only. Exits 1 when a backup is "
         "missing or damaged.",
     )
@@ -289,8 +291,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "sync",
         help="copy the movie list from Radarr and record the posters on disk",
         description="Check that Radarr's root folders map to folders here, copy every movie "
-        "Radarr lists into the database, record each movie folder's poster.jpg (hashing only "
-        "new or changed files), and fetch TMDB details for movies never enriched. Writes "
+        "Radarr lists into the database, record each movie's poster (named as the Settings page "
+        "says) in the folder Radarr reports for it (hashing only new or changed files), and fetch TMDB details for movies never enriched. Writes "
         "nothing to the media library. Exits 1 when a movie failed or the path check failed.",
     )
     sync.add_argument(
@@ -482,6 +484,11 @@ def _print_sync_report(report: Any) -> None:
         f"{report.posters_removed} removed, {report.posters_unreadable} unreadable, "
         f"{report.posters_replaced_by_hand} of Marquee's replaced by hand"
     )
+    if report.posters_other_name or report.posters_unnamed:
+        print(
+            f"          {report.posters_other_name} under another name (left alone), "
+            f"{report.posters_unnamed} cannot be named"
+        )
     if report.tmdb_skipped:
         print("tmdb      skipped: TMDB is not set (Settings page)")
     else:
@@ -1957,7 +1964,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _quiet_logging()
         return model_fetch.fetch(force=args.force)
     if args.command == "taste" and args.taste_command == "seed":
-        from marquee.library.folders import LibraryRootError
         from marquee.taste import seed
 
         _quiet_logging()
@@ -1972,7 +1978,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _apply_engine_values()
         try:
             return seed.run_seed(mode=mode, dry_run=args.dry_run)
-        except (seed.SeedError, LibraryRootError) as exc:
+        except seed.SeedError as exc:
             print(f"marquee taste seed: {exc}", file=sys.stderr)
             return 1
     if args.command == "taste" and args.taste_command == "import-seed":

@@ -102,7 +102,7 @@
 		{/if}
 		{#if stateLine(item)}<p class="line warn">{stateLine(item)}</p>{/if}
 		<div class="outcomes">
-			<OutcomeBar tally={item.summary.seed} table />
+			<OutcomeBar tally={item.summary.seed} table fill />
 		</div>
 		{#if item.summary.feedback.evaluated > 0}
 			<p class="line" data-testid="evaluation-feedback">
@@ -219,7 +219,6 @@
 		color: var(--warn-copy);
 	}
 	.outcomes {
-		max-width: 760px;
 		margin: 8px 0 4px;
 	}
 	code {

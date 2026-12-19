@@ -32,8 +32,17 @@ def test_media_root_counts_visible_folders_only(tmp_path: Path) -> None:
     _make_library(tmp_path)
     status, detail = doctor._describe_root(tmp_path)
     assert status == ("PASS" if os.access(tmp_path, os.W_OK) else "WARN")
-    assert "1080p 2, 4K 1 (3 folders)" in detail
+    assert "2 folders (1080p, 4K)" in detail
     assert ".marquee" not in detail
+
+
+def test_media_root_names_its_first_folders_at_any_layout(tmp_path: Path) -> None:
+    for name in ("A (2001)", "B (2002)", "C (2003)", "D (2004)", "E (2005)"):
+        (tmp_path / name).mkdir()
+    assert (
+        "5 folders (A (2001), B (2002), C (2003), D (2004), …)"
+        in doctor._describe_root(tmp_path)[1]
+    )
 
 
 def test_media_root_missing_or_empty_fails(tmp_path: Path) -> None:
@@ -48,7 +57,7 @@ def test_media_roots_are_movie_roots_only(monkeypatch: pytest.MonkeyPatch, tmp_p
 
     _make_library(tmp_path)
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [tmp_path])
-    assert "(3 folders)" in doctor.check_media_roots().detail
+    assert "2 folders (1080p, 4K)" in doctor.check_media_roots().detail
 
 
 def test_run_with_timeout_gives_up_on_a_hung_call() -> None:
@@ -627,7 +636,7 @@ def test_a_writable_library_passes_for_every_role(
     monkeypatch.setattr(doctor.os, "access", lambda path, mode: True)
     assert doctor._describe_root(tmp_path, "worker") == (
         "PASS",
-        f"{tmp_path}: 1080p 2, 4K 1 (3 folders); writable",
+        f"{tmp_path}: 2 folders (1080p, 4K); writable",
     )
     assert doctor._describe_root(tmp_path, "api")[0] == "PASS"
 

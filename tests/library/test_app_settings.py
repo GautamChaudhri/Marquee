@@ -42,10 +42,11 @@ async def _due(session: AsyncSession, name: str) -> datetime | None:
     return found
 
 
-def test_the_seven_settings_and_their_bounds() -> None:
+def test_the_eight_settings_and_their_bounds() -> None:
     assert app_settings.KEYS == (
         "deploy_policy",
         "run_new_movies",
+        "poster_file_name",
         "sync_interval_minutes",
         "db_backup_interval_hours",
         "db_backup_keep",
@@ -82,6 +83,10 @@ def test_the_seven_settings_and_their_bounds() -> None:
         ("db_backup_keep", 0),
         ("retention_days", 3651),
         ("gpu_idle_seconds", 10),
+        ("poster_file_name", ""),
+        ("poster_file_name", 7),
+        ("poster_file_name", "poster.jpg"),
+        ("poster_file_name", "{filename}{filename}"),
     ],
 )
 def test_a_bad_value_or_an_unknown_key_is_refused(key: str, value: object) -> None:
@@ -113,6 +118,18 @@ async def test_nothing_saved_falls_back_to_the_environment(
     assert values["deploy_policy"] == "missing" and values["retention_days"] == 30
     assert await app_settings.read(session, "db_backup_keep") == settings.DB_BACKUP_KEEP
     assert await _rows(session) == {}
+
+
+@pytest.mark.db
+async def test_the_poster_file_name_is_poster_with_nothing_saved(session: AsyncSession) -> None:
+    """No environment variable: an installation that never saved one keeps poster.jpg."""
+    assert app_settings.SPECS["poster_file_name"].env is None
+    assert await app_settings.read(session, "poster_file_name") == "poster"
+    values = await app_settings.save(session, {"poster_file_name": "{filename}-poster"})
+    assert values["poster_file_name"] == "{filename}-poster"
+    with pytest.raises(app_settings.SettingError, match="extension"):
+        await app_settings.save(session, {"poster_file_name": "cover.png"})
+    assert await _rows(session) == {"poster_file_name": "{filename}-poster"}
 
 
 @pytest.mark.db

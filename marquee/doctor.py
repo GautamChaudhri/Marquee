@@ -445,6 +445,10 @@ def _run_with_timeout[T](func: Callable[[], T], timeout: float) -> T:
     return outcome["value"]  # type: ignore[return-value]
 
 
+# How many of a movie root's folders its line names.
+SHOWN_FOLDERS = 4
+
+
 def _subdirectories(path: Path) -> list[Path]:
     """Visible subdirectories; hidden ones (such as app state folders) are not titles."""
     with os.scandir(path) as entries:
@@ -506,12 +510,15 @@ def _describe_root(root: Path, role: Role = "all") -> tuple[Status, str]:
         return "FAIL", f"{root}: missing (is the share mounted?)"
     if not root.is_dir() or not os.access(root, os.R_OK | os.X_OK):
         return "FAIL", f"{root}: not a readable directory"
-    groups = _subdirectories(root)
-    if not groups:
+    # Only the top level: Radarr's root folders, or its movies, may sit at any depth below.
+    folders = _subdirectories(root)
+    if not folders:
         return "FAIL", f"{root}: empty (is the share mounted?)"
-    counts = {group.name: len(_subdirectories(group)) for group in groups}
-    summary = ", ".join(f"{name} {count}" for name, count in counts.items())
-    detail = f"{root}: {summary} ({sum(counts.values())} folders)"
+    names = ", ".join(folder.name for folder in folders[:SHOWN_FOLDERS])
+    more = ", …" if len(folders) > SHOWN_FOLDERS else ""
+    detail = (
+        f"{root}: {len(folders)} {'folder' if len(folders) == 1 else 'folders'} ({names}{more})"
+    )
     blocker = _write_blocker(root)
     if blocker is None:
         return "PASS", f"{detail}; writable" if role == "worker" else detail

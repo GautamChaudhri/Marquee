@@ -296,6 +296,7 @@ function initialState() {
 const DEFAULT_SETTINGS = {
 	deploy_policy: 'off',
 	run_new_movies: false,
+	poster_file_name: 'poster',
 	sync_interval_minutes: 360,
 	db_backup_interval_hours: 24,
 	db_backup_keep: 14,
@@ -651,6 +652,23 @@ function settingsInfo() {
 	return { values: { ...state.appSettings }, schedules };
 }
 
+/** The server's rule for a poster file name pattern (marquee/library/poster_name.py). */
+function posterNameProblem(pattern) {
+	const token = '{filename}';
+	if (typeof pattern !== 'string' || pattern === '') return 'Enter a name.';
+	if (pattern.length > 100) return 'At most 100 characters.';
+	const bad = [...new Set([...pattern].filter((c) => '/\\:*?"<>|'.includes(c)))].sort();
+	if (bad.length) return `Not allowed in a file name: ${bad.join(' ')}`;
+	if ([...pattern].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+		return 'Control characters are not allowed.';
+	if (pattern.split(token).length > 2) return `${token} may appear once.`;
+	if (/[{}]/.test(pattern.replace(token, ''))) return `Braces are allowed only as ${token}.`;
+	if (/^[. ]/.test(pattern)) return 'Must not start with a dot or a space.';
+	if (/[. ]$/.test(pattern)) return 'Must not end with a dot or a space.';
+	if (/\.(jpe?g|png|webp)$/i.test(pattern)) return 'Leave out the extension; .jpg is added.';
+	return null;
+}
+
 /** The server's rule: all or nothing, unknown keys and bad values refused. */
 function settingsRefusal(body) {
 	for (const [key, value] of Object.entries(body ?? {})) {
@@ -659,6 +677,8 @@ function settingsRefusal(body) {
 			return 'deploy_policy: one of off, missing, all';
 		if (key === 'run_new_movies' && typeof value !== 'boolean')
 			return 'run_new_movies: true or false';
+		if (key === 'poster_file_name' && posterNameProblem(value))
+			return `poster_file_name: ${posterNameProblem(value)}`;
 		const bounds = SETTING_BOUNDS[key];
 		if (bounds && !(Number.isInteger(value) && value >= bounds[0] && value <= bounds[1]))
 			return `${key}: from ${bounds[0]} to ${bounds[1]}`;
@@ -814,6 +834,11 @@ function routeSettings(req, res, path, method) {
 		});
 	}
 	if (path === '/api/settings' && method === 'GET') return send(res, 200, settingsInfo());
+	if (path === '/api/settings/poster-name' && method === 'GET')
+		return send(res, 200, {
+			example_movie_file: 'Die Hard (1988) [Bluray-1080p].mkv',
+			posters_recorded: 59
+		});
 	if (path === '/api/settings' && method === 'PUT') {
 		const refusal = settingsRefusal(req.body);
 		if (refusal) return send(res, 422, { detail: refusal });

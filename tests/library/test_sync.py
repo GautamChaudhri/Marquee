@@ -196,10 +196,13 @@ def _row(**values: Any) -> Artwork:
         # An origin the sync does not know is never changed, whatever is on disk.
         (_row(origin="deployed"), None, PosterAction.LEAVE),
         (_row(origin="deployed", size_bytes=99), _STAT, PosterAction.LEAVE),
+        # A row naming another file than the poster's name now is hashed under the new name.
+        (_row(file_name="Dune (2021).jpg"), _STAT, PosterAction.HASH),
+        (_row(file_name="Dune (2021).jpg"), None, PosterAction.DELETE),
     ],
 )
 def test_poster_action(row: Artwork | None, poster: PosterStat | None, action: str) -> None:
-    assert poster_action(row, poster) is action
+    assert poster_action(row, poster, "poster.jpg") is action
 
 
 def test_modification_times_compare_by_equality_even_in_the_future(tmp_path: Path) -> None:
@@ -210,9 +213,8 @@ def test_modification_times_compare_by_equality_even_in_the_future(tmp_path: Pat
     first = stat_poster(poster)
     assert first is not None
     assert first.modified_at == datetime(2099, 1, 1, 0, 0, 0, 123456, tzinfo=UTC)
-    assert poster_action(_row(size_bytes=1, file_modified_at=first.modified_at), first) is (
-        PosterAction.KEEP
-    )
+    row = _row(size_bytes=1, file_modified_at=first.modified_at)
+    assert poster_action(row, first, "poster.jpg") is PosterAction.KEEP
 
 
 def test_stat_poster_ignores_symbolic_links_and_missing_files(tmp_path: Path) -> None:
@@ -267,7 +269,7 @@ def test_the_path_check_needs_at_least_one_root_folder(tmp_path: Path) -> None:
 def _title_folder(root: Path, quality: str, name: str, *, poster: bytes | None = None) -> Path:
     folder = root / quality / name
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{name} {{imdbid-tt0000001}} - [Bluray-1080p].mkv").write_bytes(b"")
+    (folder / f"{name} - [Bluray-1080p].mkv").write_bytes(b"")
     if poster is not None:
         (folder / "poster.jpg").write_bytes(poster)
     return folder
@@ -540,6 +542,7 @@ async def test_a_poster_that_is_gone_loses_its_row(
 async def test_a_folder_the_scan_did_not_find_keeps_its_row(
     run: Run, factory: async_sessionmaker, library: Path
 ) -> None:
+    _title_folder(library, "4K", "Other (2000)")
     await run(FakeRadarr([_radarr_movie()]))
     (library / "4K" / "Dune (2021)").rename(library / "4K" / ".moved away")
     report = await run(FakeRadarr([_radarr_movie()]))
@@ -563,6 +566,108 @@ async def test_folders_and_movies_that_do_not_match_are_reported(run: Run, libra
     assert report.folders_without_movie == ["1080p/Not In Radarr (1999)"]
     assert report.movies_without_folder == ["Gone (2001)"]
     assert report.with_file == 2
+
+
+@pytest.mark.db
+async def test_movies_at_any_depth_in_a_root_folder_are_found(
+    factory: async_sessionmaker, tmp_path: Path
+) -> None:
+    """The folder is wherever Radarr's path says, with no quality folder and no id in a name."""
+    root = tmp_path / "flat"
+    heat = root / "Heat (1995)"
+    heat.mkdir(parents=True)
+    (heat / "Heat.1995.1080p.mkv").write_bytes(b"")
+    (heat / "poster.jpg").write_bytes(b"heat poster")
+    alien = root / "Collections" / "Alien" / "Alien (1979)"
+    alien.mkdir(parents=True)
+    (alien / "poster.jpg").write_bytes(b"alien poster")
+    (root / "Stray").mkdir()
+    (root / ".marquee").mkdir()
+    deep = f"{RADARR_ROOT}/Collections"
+    radarr = FakeRadarr(
+        [
+            _radarr_movie(id=1, title="Heat", year=1995, path=f"{RADARR_ROOT}/Heat (1995)"),
+            _radarr_movie(id=2, title="Alien", year=1979, path=f"{deep}/Alien/Alien (1979)"),
+            _radarr_movie(id=3, title="Gone", year=2001, path=f"{deep}/Gone (2001)"),
+        ],
+        roots=[RADARR_ROOT],
+    )
+    report = await sync.sync_library(
+        session_factory=factory, radarr=radarr, mapper=_mapper(root), movie_roots=[root]
+    )
+    assert (report.posters_found, report.posters_hashed) == (2, 2)
+    assert report.movies_without_folder == ["Gone (2001)"]
+    assert report.folders_without_movie == ["flat/Stray"]
+    names = {row.movie_id: row.sha256 for row in await _artwork(factory)}
+    assert sorted(names.values()) == sorted(
+        hashlib.sha256(data).hexdigest() for data in (b"heat poster", b"alien poster")
+    )
+
+
+@pytest.mark.db
+async def test_a_root_folder_showing_nothing_stops_the_sync_before_any_write(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    """Only hidden entries in a root folder Radarr has a movie with a file in: not mounted."""
+    for entry in (library / "4K" / "Dune (2021)").iterdir():
+        entry.unlink()
+    (library / "4K" / "Dune (2021)").rmdir()
+    (library / "4K" / ".marquee").mkdir()
+    with pytest.raises(SyncPathError, match=r"4K has no visible folder.*is the share mounted"):
+        await run(FakeRadarr([_radarr_movie()]))
+    assert await _movies(factory) == []
+    # A movie Radarr only wants (no file) may well have no folder yet.
+    report = await run(FakeRadarr([_radarr_movie(hasFile=False)]))
+    assert report.movies_without_folder == [] and report.created == 1
+
+
+@pytest.mark.db
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+async def test_a_folder_that_cannot_be_read_keeps_its_row(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    await run(FakeRadarr([_radarr_movie()]))
+    folder = library / "4K" / "Dune (2021)"
+    folder.chmod(0)
+    try:
+        report = await run(FakeRadarr([_radarr_movie()]))
+    finally:
+        folder.chmod(0o755)
+    assert (report.posters_unreadable, report.posters_removed) == (1, 0)
+    assert report.movies_without_folder == []
+    assert len(await _artwork(factory)) == 1
+
+
+@pytest.mark.db
+async def test_a_folder_gone_after_the_listing_keeps_its_row(
+    run: Run,
+    factory: async_sessionmaker,
+    library: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The root folder's listing still shows the folder, but by the time its poster is looked
+    for it has gone (moved, or a share answering "not found"): its row stays."""
+    await run(FakeRadarr([_radarr_movie()]))
+    folder = library / "4K" / "Dune (2021)"
+    real_stat = sync.stat_poster
+
+    def moved_away_first(path: Path) -> PosterStat | None:
+        if folder.exists():
+            folder.rename(tmp_path / "moved")
+        return real_stat(path)
+
+    monkeypatch.setattr(sync, "stat_poster", moved_away_first)
+    report = await run(FakeRadarr([_radarr_movie()]))
+
+    assert report.posters_removed == 0
+    assert report.movies_without_folder == ["Dune (2021)"]
+    assert len(await _artwork(factory)) == 1
+
+
+def test_a_root_folder_that_cannot_be_listed_is_a_path_error(tmp_path: Path) -> None:
+    with pytest.raises(SyncPathError, match="cannot be listed.*is the share mounted"):
+        sync.list_root_folders([tmp_path / "absent"])
 
 
 @pytest.mark.db
@@ -664,3 +769,73 @@ async def test_cancellation_between_phases_writes_nothing(
     with pytest.raises(JobCancelledError):
         await run(FakeRadarr([_radarr_movie()]), cancel=cancel)
     assert await _movies(factory) == []
+
+
+# ── The poster file name setting ──────────────────────────────────────────
+
+
+async def _name_posters(factory: async_sessionmaker, pattern: str) -> None:
+    from marquee.library import app_settings
+
+    async with factory() as session:
+        await app_settings.save(session, {"poster_file_name": pattern})
+
+
+@pytest.mark.db
+async def test_the_poster_is_the_file_the_setting_names(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    folder = library / "4K" / "Dune (2021)"
+    (folder / "Dune (2021) - [Bluray-1080p].jpg").write_bytes(b"named after the movie file")
+    await _name_posters(factory, "{filename}")
+    radarr = FakeRadarr(
+        [
+            _radarr_movie(
+                movieFile={"id": 11, "relativePath": "Dune (2021) - [Bluray-1080p].mkv", "size": 1}
+            )
+        ]
+    )
+
+    report = await run(radarr)
+
+    assert (report.posters_found, report.posters_hashed) == (1, 1)
+    (row,) = await _artwork(factory)
+    assert row.file_name == "Dune (2021) - [Bluray-1080p].jpg"
+    assert row.sha256 == hashlib.sha256(b"named after the movie file").hexdigest()
+
+
+@pytest.mark.db
+async def test_a_changed_name_leaves_the_old_file_alone_and_counts_it(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    poster = library / "4K" / "Dune (2021)" / "poster.jpg"
+    before = poster.read_bytes()
+    await run(FakeRadarr([_radarr_movie()]))
+    await _name_posters(factory, "{filename}-poster")
+
+    report = await run(FakeRadarr([_radarr_movie()]))
+
+    assert (report.posters_removed, report.posters_other_name, report.posters_found) == (1, 1, 0)
+    assert await _artwork(factory) == []
+    assert poster.read_bytes() == before  # nothing on disk is touched
+
+    # Once a file under the new name is there, it is the poster.
+    (poster.parent / "Dune (2021)-poster.jpg").write_bytes(b"new name")
+    report = await run(FakeRadarr([_radarr_movie()]))
+    (row,) = await _artwork(factory)
+    assert (report.posters_hashed, row.file_name) == (1, "Dune (2021)-poster.jpg")
+
+
+@pytest.mark.db
+async def test_a_poster_that_cannot_be_named_keeps_its_row(
+    run: Run, factory: async_sessionmaker, library: Path
+) -> None:
+    await run(FakeRadarr([_radarr_movie()]))
+    await _name_posters(factory, "{filename}")
+
+    # Radarr lost the movie's file: {filename} has nothing to stand for.
+    report = await run(FakeRadarr([_radarr_movie(hasFile=False)]))
+
+    assert (report.posters_unnamed, report.posters_removed) == (1, 0)
+    (row,) = await _artwork(factory)
+    assert row.file_name == "poster.jpg"
