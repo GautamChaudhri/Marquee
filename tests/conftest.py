@@ -294,7 +294,7 @@ BUILTIN_TEXT_PROFILES = (
     "('title_only', 'Title only', true, '{\"title\": \"required\"}', true), "
     "('textless', 'Textless', true, '{}', false)"
 )
-"""What migration 0016 inserts: the two built-ins, Title only active."""
+"""What migration 0017 inserts: the two built-ins, Title only active."""
 
 
 @pytest.fixture

@@ -221,7 +221,7 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 | `taste_profiles` | Every profile built or registered: its SHA-256 (unique), the exemplar revision it was built from, `seed` or `rebuild`, its positive and negative counts, the movie ids of its positives (sorted; what makes a run blind), its copy's name in `data/ml/profiles/`, the job that built it, and whether it is the active one (a partial unique index allows one) |
 | `connections` | Stored Radarr and TMDB connections (migration `0009`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
 | `app_settings` | Page-editable settings key/JSON value store (migration `0010`): automation, backup/retention, `engine_*`, and notification event switches (see [Settings the page edits](#settings-the-page-edits)) |
-| `text_profiles` | Text profiles (migration `0016`): an id, a `key` (`title_only`, `textless`, or `custom-<id>`), a name unique without regard to case, `builtin`, `rules` (each element the profile allows and its rule; one not named is not allowed), and `is_active`, true on exactly one row. The two built-ins are inserted by the migration, Title only active (see [Engine settings the page edits](#engine-settings-the-page-edits)) |
+| `text_profiles` | Text profiles (migration `0017`): an id, a `key` (`title_only`, `textless`, or `custom-<id>`), a name unique without regard to case, `builtin`, `rules` (each element the profile allows and its rule; one not named is not allowed), and `is_active`, true on exactly one row. The two built-ins are inserted by the migration, Title only active (see [Engine settings the page edits](#engine-settings-the-page-edits)) |
 | `notification_targets`, `notifications`, `notification_watch` | Webhook destination, delivery outbox, and watcher state for connection/worker alerts (migrations `0012`, `0014`; see [Notifications](#notifications)) |
 | `health_checks` | Saved browser health-check snapshots (newest 10 kept, migration `0013`; see [The health check](#the-health-check)) |
 
@@ -358,7 +358,7 @@ code's default applies, so with nothing saved a run is exactly as before. No def
 rule of the engine changed.
 
 **The text profile.** The text a poster may carry is not one of these values: it is the
-run's text profile, kept in its own table (`text_profiles`, migration `0016`) and edited in
+run's text profile, kept in its own table (`text_profiles`, migration `0017`) and edited in
 the text profile popup, which the Engine tab's "Text profile" row and the Review page open
 (see "The text gate" for the rules). A profile is a name and one rule per element (`title`,
 `tagline`, `billing`, `director`, `studio`, `rating`, `format`, `other`): `required`,
@@ -379,7 +379,7 @@ billing (9, 21, and 12 of 25 fit; studio 24 of 25), and never once found a ratin
 155 movies; format marks and other text were never measured. Textless's own proof let
 through posters whose stylised title the reader does not read as text (31 of 36 accepted
 posters looked at were textless). Every element is offered, with its figure or "Not
-measured". Migration `0016` turned a `custom` text mode the tab had saved
+measured". Migration `0017` turned a `custom` text mode the tab had saved
 (`engine_text_mode`, `engine_text_allowed`) into an active custom profile ("Title and
 studio") and deleted both rows.
 
