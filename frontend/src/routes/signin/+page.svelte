@@ -25,11 +25,10 @@
 		<h1>Marquee</h1>
 		{#if !data.configured}
 			<p class="message bad" role="alert">
-				No API key is configured on the web server. Set <code>MARQUEE_API_KEY</code> in its environment
-				and start it again.
+				No API key configured. Set <code>MARQUEE_API_KEY</code> and restart the web server.
 			</p>
 		{:else}
-			<p class="hint">Sign in with the API key this server was given.</p>
+			<p class="hint">Enter the server API key.</p>
 			<label for="key">API key</label>
 			<input id="key" name="key" type="password" autocomplete="current-password" required />
 			{#if form?.message}<p class="message bad" role="alert">{form.message}</p>{/if}

@@ -18,18 +18,16 @@
 </script>
 
 {#if rows.length === 0}
-	<p class="none" data-testid="score-breakdown-none">
-		This run kept no score breakdown, so only the score itself is known.
-	</p>
+	<p class="none" data-testid="score-breakdown-none">No score breakdown.</p>
 {:else}
-	<ul class="legend" aria-label="What the colours mean">
+	<ul class="legend" aria-label="Score categories">
 		{#each families as family (family.key)}
 			<li title={family.about}><span class="swatch {family.key}"></span>{family.label}</li>
 		{/each}
 	</ul>
 	<table class="rows" id="{uid}-rows" data-testid="score-breakdown">
 		<thead class="sr-only">
-			<tr><th>Part</th><th>Against the largest part</th><th>Added to the score</th></tr>
+			<tr><th>Part</th><th>Relative share</th><th>Contribution</th></tr>
 		</thead>
 		<tbody>
 			{#each shown as row (row.feature)}

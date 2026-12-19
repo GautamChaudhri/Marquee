@@ -141,11 +141,11 @@
 <svelte:head><title>Taste · Marquee</title></svelte:head>
 
 {#if error}
-	<Notice tone="bad" message="The taste profile could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !status}
-	<Notice tone="loading" message="Loading the taste profile…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="page">
 		<header class="status">
@@ -160,7 +160,7 @@
 					<Badge tone="info">Rebuilding</Badge>
 					<span data-testid="rebuild-job">
 						Job {rebuildJob.id}: {describeJob(rebuildJob)}
-						<a href="/activity?job={rebuildJob.id}">Activity</a>
+						<a href="/activity?job={rebuildJob.id}">View in Activity</a>
 					</span>
 				{:else if status.profile && status.rebuild_due}
 					<Badge tone="warn" testid="rebuild-due">Rebuild due</Badge>
@@ -211,18 +211,18 @@
 						</div>
 						<div class="figure" data-testid="figure-first-three">
 							<span class="value">{first3 ?? 0}%</span>
-							<span class="label">In first three</span>
+							<span class="label">First 3 designs</span>
 						</div>
 					</div>
 					<OutcomeBar tally={latest.summary.seed} />
 				{:else if !run.current}
-					<Notice message="No blind evaluation yet" />
+					<Notice message="No blind evaluations." />
 				{/if}
 				<div class="run">
 					<Button
 						busy={run.busy}
 						disabled={run.current !== null}
-						onclick={() => (run.confirming = true)}>Run a blind evaluation</Button
+						onclick={() => (run.confirming = true)}>Run blind evaluation</Button
 					>
 					{#if run.note}<span class="line" role="status">{run.note}</span>{/if}
 				</div>
@@ -232,7 +232,7 @@
 
 		<section class="card" data-testid="posters-section">
 			<div class="head">
-				<LabelTerm label="Posters it learns from" term="exemplars" as="h2" />
+				<LabelTerm label="Training posters" term="exemplars" as="h2" />
 				<button
 					class="link more"
 					type="button"
@@ -268,7 +268,7 @@
 				/>
 				{#if learning}
 					<StatCard
-						label="Learning"
+						label="Learned correction"
 						term="residual"
 						value={learning.value}
 						unit={learning.unit}
@@ -283,13 +283,13 @@
 				{/if}
 			</div>
 			{#if feed.error}
-				<Notice tone="bad" message="Your answers could not be loaded. {feed.error}">
+				<Notice tone="bad" message="Failed to load: {feed.error}">
 					{#snippet action()}<Button onclick={() => feed.reload()}>Try again</Button>{/snippet}
 				</Notice>
 			{:else if feed.items === null}
-				<Notice tone="loading" message="Loading your answers…" />
+				<Notice tone="loading" message="Loading…" />
 			{:else if feed.items.length === 0}
-				<Notice message="No answers yet" />
+				<Notice message="No answers." />
 			{:else}
 				<AnswerRows {feed} items={feed.items} onChanged={changed} />
 			{/if}
@@ -317,9 +317,9 @@
 
 	<ConfirmDialog
 		open={run.confirming}
-		title="Run a blind evaluation?"
-		message={`Movies: ${movies} · Time: ${duration(movies)} · Downloads candidates from TMDB again. ` +
-			'No poster, answer, or profile changes.'}
+		title="Run blind evaluation?"
+		message={`Movies: ${movies} · Estimated time: ${duration(movies)} · Re-downloads candidates from TMDB. ` +
+			'Posters, answers, and profile are unchanged.'}
 		confirmLabel="Run evaluation"
 		busy={run.busy}
 		onConfirm={() => run.start()}

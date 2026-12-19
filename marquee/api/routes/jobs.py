@@ -98,8 +98,14 @@ async def job_event_feed(
     session: Session,
     after: Annotated[int, Query(ge=0, description="The last event id already seen")] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    tail: Annotated[
+        bool,
+        Query(description="Skip past existing events and return only the latest cursor"),
+    ] = False,
 ) -> JobEventFeed:
     """Events of every job after a cursor, oldest first: a feed a page can poll."""
+    if tail:
+        return JobEventFeed(items=[], next_after=await queries.latest_event_id(session))
     events = await queries.events_after(session, after, limit)
     return JobEventFeed(
         items=[JobEventItem.model_validate(event) for event in events],

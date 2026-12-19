@@ -1,6 +1,6 @@
 """How often the owner kept the AI's pick, what is waiting for review, and the taste status.
 
-Agreement (decision 10 of the M5b brief) is counted over feedback that is not revoked, on
+Agreement is counted over feedback that is not revoked, on
 blind runs only (made while the movie had no positive exemplar in the run's profile), the
 first such event of each run. A review agrees when the chosen file is the run's pick; it is
 "in the top 3" when the chosen candidate's rank was 3 or better; a ``reject`` is reviewed
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import exists, func, literal, select
+from sqlalchemy import exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings
@@ -38,6 +38,7 @@ from marquee.taste import exemplars, feedback, rebuild
 
 MIN_FOR_PERCENT = 10
 TOP = 3
+TOP_DESIGNS = 6
 
 
 @dataclass
@@ -165,6 +166,9 @@ class Pending:
     """The movie's poster row now, if it has one."""
     pick_id: int | None = None
     """The run's pick, when its file was downloaded (so its image can be shown)."""
+    design_ids: tuple[int | None, ...] = ()
+    """Up to :data:`TOP_DESIGNS` top design representative candidate ids in rank order
+    (``None`` when a design's best variant was never downloaded)."""
 
 
 async def pending_reviews(
@@ -200,30 +204,40 @@ async def pending_reviews(
     posters = await posters_of(session, [movie.id for movie, _, _ in rows])
     picks: dict[int, int] = {}
     designs: dict[int, int] = {}
+    top_design_ids: dict[int, list[int | None]] = {}
     if rows:
+        run_ids = [run.id for _, run, _ in rows]
         found = await session.execute(
-            select(RunCandidate.run_id, RunCandidate.id).where(
-                RunCandidate.run_id.in_([run.id for _, run, _ in rows]),
-                RunCandidate.is_pick.is_(True),
-                RunCandidate.sha256.is_not(None),
-            )
-        )
-        picks = {row.run_id: row.id for row in found}
-        counted = await session.execute(
             select(
                 RunCandidate.run_id,
-                (
-                    func.count(func.distinct(RunCandidate.stack_rank))
-                    + func.count().filter(RunCandidate.stack_rank.is_(None))
-                ).label("designs"),
+                RunCandidate.id,
+                RunCandidate.stack_rank,
+                RunCandidate.rank,
+                RunCandidate.sha256,
+                RunCandidate.is_pick,
             )
             .where(
-                RunCandidate.run_id.in_([run.id for _, run, _ in rows]),
-                RunCandidate.rank.is_not(None),
+                RunCandidate.run_id.in_(run_ids),
+                or_(RunCandidate.rank.is_not(None), RunCandidate.is_pick.is_(True)),
             )
-            .group_by(RunCandidate.run_id)
+            .order_by(RunCandidate.run_id, RunCandidate.rank.nulls_last(), RunCandidate.id)
         )
-        designs = {row.run_id: int(row.designs) for row in counted}
+        seen_stacks: dict[int, set[int]] = {}
+        for cand in found:
+            rid = cand.run_id
+            if cand.is_pick and cand.sha256 is not None:
+                picks[rid] = cand.id
+            if cand.rank is None:
+                continue
+            if cand.stack_rank is not None:
+                stacks = seen_stacks.setdefault(rid, set())
+                if cand.stack_rank in stacks:
+                    continue
+                stacks.add(cand.stack_rank)
+            designs[rid] = designs.get(rid, 0) + 1
+            reps = top_design_ids.setdefault(rid, [])
+            if len(reps) < TOP_DESIGNS:
+                reps.append(cand.id if cand.sha256 is not None else None)
     out = []
     for movie, run, deployed in rows:
         out.append(
@@ -239,6 +253,7 @@ async def pending_reviews(
                 designs=designs.get(run.id, 0),
                 poster=posters.get(movie.id),
                 pick_id=picks.get(run.id),
+                design_ids=tuple(top_design_ids.get(run.id, ())),
             )
         )
     return out

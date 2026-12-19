@@ -215,38 +215,33 @@
 		<h1>Taste map</h1>
 		{#if answer?.state === 'ready'}
 			<p class="status" data-testid="map-status">
-				{answer.points.length} posters · built {formatDay(answer.built_at)}
+				Posters: {answer.points.length} · Built: {formatDay(answer.built_at)}
 			</p>
 			<button class="link" type="button" onclick={() => (details = true)}>Details</button>
 		{/if}
 	</header>
 
 	{#if error}
-		<Notice tone="bad" message="The taste map could not be loaded. {error}">
+		<Notice tone="bad" message="Failed to load: {error}">
 			{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 		</Notice>
 	{:else if !answer}
-		<Notice tone="loading" message="Loading the taste map…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else if answer.state === 'no_profile'}
-		<Notice
-			message="There is no taste profile yet. Seed it from your library, and the map can be drawn."
-		/>
+		<Notice message="No taste profile yet. Seed your library first." />
 	{:else if answer.state === 'too_few'}
-		<Notice message="The map needs at least 5 posters in the taste profile. It has fewer." />
+		<Notice message="Needs at least 5 posters in the taste profile." />
 	{:else if answer.state === 'none'}
 		{#if running && job}
-			<Notice
-				tone="loading"
-				message="The map is being drawn. Map job {job.id}: {describeJob(job)}."
-			/>
+			<Notice tone="loading" message="Building map… Job {job.id}: {describeJob(job)}." />
 		{:else if job?.state === 'failed'}
-			<Notice tone="bad" message="The map could not be drawn: {job.error ?? 'no reason recorded'}.">
+			<Notice tone="bad" message="Map build failed: {job.error ?? 'no reason recorded'}.">
 				{#snippet action()}<Button {busy} onclick={() => build(false)}>Try again</Button>{/snippet}
 			</Notice>
 		{:else}
-			<Notice message="The map has not been drawn yet. It takes a minute or less.">
+			<Notice message="Map not built yet (~1 min).">
 				{#snippet action()}<Button variant="primary" {busy} onclick={() => build(false)}
-						>Build the map</Button
+						>Build map</Button
 					>{/snippet}
 			</Notice>
 		{/if}
@@ -256,25 +251,22 @@
 			<div class="stale" data-testid="map-stale">
 				{#if running && job}
 					<p class="note">
-						Drawn before your latest changes; a new map is being built ({describeJob(
-							job
-						).toLowerCase()}).
+						Out of date. Rebuilding map ({describeJob(job).toLowerCase()}).
 					</p>
 				{:else if job?.state === 'failed'}
 					<p class="note warn">
-						Drawn before your latest changes. The new map could not be drawn: {job.error ??
-							'no reason recorded'}.
+						Out of date. Rebuild failed: {job.error ?? 'no reason recorded'}.
 					</p>
 					<Button {busy} onclick={() => build(false)}>Try again</Button>
 				{:else}
-					<p class="note">Drawn before your latest changes.</p>
-					<Button {busy} onclick={() => build(false)}>Draw the new map</Button>
+					<p class="note">Out of date.</p>
+					<Button {busy} onclick={() => build(false)}>Rebuild map</Button>
 				{/if}
 			</div>
 			{#if jobNote}<p class="note" role="status">{jobNote}</p>{/if}
 		{:else if job?.state === 'failed'}
 			<p class="note warn" data-testid="map-job-failed">
-				The last rebuild of the map failed: {job.error ?? 'no reason recorded'}.
+				Last rebuild failed: {job.error ?? 'no reason recorded'}.
 			</p>
 		{/if}
 		<div class="toolbar">
@@ -290,14 +282,14 @@
 					class:on={sway && !lessMotion}
 					disabled={lessMotion}
 					title={lessMotion
-						? 'Off because your system asks for reduced motion'
-						: 'Rocks the 3D view gently while the map is idle'}
+						? 'Disabled by system reduced-motion setting'
+						: 'Gently rotate 3D view while idle'}
 					onclick={toggleSway}
 					data-testid="sway-switch">Sway: {sway && !lessMotion ? 'On' : 'Off'}</button
 				>
 			{/if}
 			<label class="colour">
-				<span>Colour by</span>
+				<span>Color by</span>
 				<select
 					class="control"
 					value={setting}
@@ -316,8 +308,8 @@
 				<input
 					class="control"
 					type="search"
-					placeholder="Find a poster"
-					aria-label="Find a poster"
+					placeholder="Find poster"
+					aria-label="Find poster"
 					aria-controls="map-find-list"
 					bind:value={query}
 					oninput={() => (findOpen = true)}
@@ -380,11 +372,11 @@
 </div>
 
 {#if details && answer}
-	<Modal label="About this map" onClose={() => (details = false)} maxWidth="520px">
-		<ModalHead label="About this map" onClose={() => (details = false)} />
+	<Modal label="Map details" onClose={() => (details = false)} maxWidth="520px">
+		<ModalHead label="Map details" onClose={() => (details = false)} />
 		<dl class="facts" data-testid="map-details">
 			<div>
-				<dt><LabelTerm label="How it was laid out" term="projection" size="sm" /></dt>
+				<dt><LabelTerm label="Projection" size="sm" /></dt>
 				<dd>
 					{answer.method === 'umap' ? 'UMAP' : 'PCA'}{answer.fallback
 						? ` (UMAP failed: ${answer.fallback})`
@@ -392,11 +384,11 @@
 				</dd>
 			</div>
 			<div>
-				<dt><LabelTerm label="Taste profile" term="profile" size="sm" /></dt>
+				<dt><LabelTerm label="Taste profile" size="sm" /></dt>
 				<dd>
 					{answer.profile_id !== null
 						? `Profile ${answer.profile_id}`
-						: 'An earlier profile'}{answer.current ? '' : ' (not the one in use)'}
+						: 'Earlier profile'}{answer.current ? '' : ' (inactive)'}
 				</dd>
 			</div>
 			<div>
@@ -404,15 +396,15 @@
 				<dd>{formatWhen(answer.built_at)}</dd>
 			</div>
 			<div>
-				<dt><LabelTerm label="Left out" term="rows tied to no exemplar" size="sm" /></dt>
+				<dt><LabelTerm label="Unlinked rows" size="sm" /></dt>
 				<dd>{answer.left_out}</dd>
 			</div>
 			<div>
-				<dt><LabelTerm label="Landings from" term="blind evaluation" size="sm" /></dt>
+				<dt><LabelTerm label="Blind evaluation" size="sm" /></dt>
 				<dd>
 					{answer.evaluation
 						? `Evaluation ${answer.evaluation.id}, ${formatDay(answer.evaluation.finished_at)}`
-						: 'No blind evaluation yet'}
+						: 'None'}
 				</dd>
 			</div>
 		</dl>
@@ -425,8 +417,8 @@
 
 <ConfirmDialog
 	open={confirming}
-	title="Rebuild the map?"
-	message="The map will be drawn again from scratch, not from the one you have now, so the posters may land in new places. It takes a minute or less."
+	title="Rebuild map?"
+	message="Rebuilds the map from scratch (~1 min). Poster positions may shift."
 	confirmLabel="Rebuild map"
 	{busy}
 	onConfirm={() => build(true)}

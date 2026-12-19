@@ -56,7 +56,7 @@ describe('the residual and exemplars', () => {
 		expect(
 			exemplarCounts({ superseded: { positive: 1 }, active: { positive: 148, negative: 2 } })
 		).toBe('Active: 148 liked, 2 disliked · Superseded: 1 liked, 0 disliked');
-		expect(exemplarCounts({})).toBe('No exemplars yet.');
+		expect(exemplarCounts({})).toBe('None');
 		expect(exemplarCounts({ removed: { positive: 1 }, active: { positive: 2 } })).toBe(
 			'Active: 2 liked, 0 disliked · Removed: 1 liked, 0 disliked'
 		);
@@ -69,9 +69,7 @@ describe('the residual and exemplars', () => {
 		expect(exemplarEnding({ state: 'superseded', ended_by_event_id: 7 })).toBe(
 			'Replaced by answer 7'
 		);
-		expect(exemplarEnding({ state: 'revoked', ended_by_event_id: null })).toBe(
-			'Revoked (before that was recorded)'
-		);
+		expect(exemplarEnding({ state: 'revoked', ended_by_event_id: null })).toBe('Revoked');
 		expect(exemplarEnding({ state: 'removed', ended_by_event_id: 9 })).toBe('Removed by you');
 	});
 });
@@ -92,7 +90,7 @@ describe('a poster on the page', () => {
 				state: 'active',
 				ended_by_event_id: null
 			})
-		).toBe('Liked. From your library. Still used.');
+		).toBe('Liked. From your library. In use.');
 		expect(
 			exemplarSentence({
 				polarity: 'negative',
@@ -160,7 +158,7 @@ describe('what an answer did and changed', () => {
 		expect(answerAction({ ...item, action: 'rank', context: { order: ['a', 'b', 'c'] } })).toBe(
 			'Ranked 3 designs'
 		);
-		expect(answerAction({ ...item, action: 'rank' })).toBe('Ranked the designs');
+		expect(answerAction({ ...item, action: 'rank' })).toBe('Ranked designs');
 		expect(answerAction({ ...item, action: 'reject' })).toBe('Rejected all');
 		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe(
 			'Undo of answer 2'
@@ -169,7 +167,7 @@ describe('what an answer did and changed', () => {
 			'Stopped learning'
 		);
 		expect(answerAction({ ...item, action: 'remove', context: { polarity: 'negative' } })).toBe(
-			'Stopped learning, disliked poster'
+			'Stopped learning (disliked)'
 		);
 		expect(answerAction({ ...item, action: 'remove' })).toBe('Stopped learning');
 	});
@@ -233,7 +231,7 @@ describe('what an answer did and changed', () => {
 describe('stop learning from this', () => {
 	it('asks first in label style', () => {
 		expect(REMOVE_CONFIRMATION).toBe(
-			'The profile is rebuilt without this poster. The file in the movie’s folder is not changed. Undo: Your answers.'
+			'Rebuilds the profile without this poster. Folder poster unchanged. Can be undone in Your answers.'
 		);
 	});
 

@@ -35,10 +35,12 @@
 {#if feed.note}
 	<p class="note" role="status">
 		{feed.note.text}
-		<a href="/movies/{feed.note.movieId}">Restore from poster history</a>
+		{#if feed.note.canRestore}
+			<a href="/movies/{feed.note.movieId}">Restore from poster history</a>
+		{/if}
 	</p>
 {/if}
-{#if feed.undoError}<Notice tone="bad" message="The answer was not undone. {feed.undoError}" />{/if}
+{#if feed.undoError}<Notice tone="bad" message="Undo failed: {feed.undoError}" />{/if}
 
 <ol class="rows" data-testid={full ? 'answers-all' : 'recent-feedback'}>
 	{#each items as item (item.id)}

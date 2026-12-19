@@ -90,11 +90,11 @@
 </script>
 
 {#if error && !items}
-	<Notice tone="bad" message="The connections could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !items}
-	<Notice tone="loading" message="Loading the connections…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	{#if error}<div class="error"><Notice tone="bad" message={error} /></div>{/if}
 	<div class="cards">
@@ -144,7 +144,6 @@
 			</ConnectionCard>
 		{/each}
 	</div>
-	<p class="later">Later: more Radarr instances, Sonarr.</p>
 {/if}
 
 <style>
@@ -157,10 +156,5 @@
 	.error {
 		margin-bottom: 14px;
 		max-width: 920px;
-	}
-	.later {
-		margin: 16px 0 0;
-		font-size: 12px;
-		color: var(--faint);
 	}
 </style>

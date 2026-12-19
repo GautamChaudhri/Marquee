@@ -37,7 +37,7 @@ export const SETTINGS: readonly Setting[] = [
 		label: 'Genre',
 		term: null,
 		kind: 'category',
-		caption: 'Each movie’s first genre'
+		caption: 'Primary genre'
 	},
 	{
 		key: 'landing',
@@ -51,44 +51,44 @@ export const SETTINGS: readonly Setting[] = [
 		label: 'Decade',
 		term: null,
 		kind: 'ordered',
-		caption: 'When the movie came out'
+		caption: 'Release decade'
 	},
 	{
 		key: 'group',
 		label: 'Group',
 		term: 'cluster',
 		kind: 'category',
-		caption: 'Posters grouped by likeness, named by their genres'
+		caption: 'Posters grouped by similarity, named by genre'
 	},
 	{
 		key: 'source',
 		label: 'Where it came from',
 		term: 'source',
 		kind: 'fixed',
-		caption: 'Your own pick, a poster from your answers, or one you disliked'
+		caption: 'Library pick, answer, or disliked'
 	},
 	{
 		key: 'darkness',
 		label: 'Darkness',
-		term: 'darkness',
+		term: null,
 		kind: 'number',
-		caption: 'How dark the poster is, from light to dark',
+		caption: 'Darkness (light to dark)',
 		measure: 'darkness'
 	},
 	{
 		key: 'colourfulness',
-		label: 'Colourfulness',
-		term: 'global colorfulness',
+		label: 'Colorfulness',
+		term: null,
 		kind: 'number',
-		caption: 'How colourful the poster is, from muted to vivid',
+		caption: 'Colorfulness (muted to vivid)',
 		measure: 'global_colorfulness'
 	},
 	{
 		key: 'aesthetic',
 		label: 'Aesthetic',
-		term: 'aesthetic',
+		term: null,
 		kind: 'number',
-		caption: 'The aesthetic model’s score, from low to high',
+		caption: 'Aesthetic score (low to high)',
 		measure: 'aesthetic'
 	},
 	{
@@ -96,7 +96,7 @@ export const SETTINGS: readonly Setting[] = [
 		label: 'Faces',
 		term: 'face count',
 		kind: 'number',
-		caption: 'How many faces were found on the poster',
+		caption: 'Faces detected',
 		measure: 'face_count'
 	}
 ];
@@ -176,9 +176,9 @@ export function unavailable(
 		case 'landing':
 			return 'no blind evaluation yet';
 		case 'genre':
-			return 'no genres known';
+			return 'no genres';
 		case 'decade':
-			return 'no years known';
+			return 'no years';
 		default:
 			return 'not measured';
 	}

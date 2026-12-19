@@ -197,9 +197,12 @@ def failed_backup(last_good: datetime | None) -> Text:
     )
 
 
+STATUS_KEY_UNREADABLE = "key_unreadable"
+
 _CONNECTION_WORDS = {
     STATUS_UNREACHABLE: "Unreachable",
     STATUS_KEY_REFUSED: "Key refused",
+    STATUS_KEY_UNREADABLE: "Key unreadable",
 }
 
 
@@ -225,9 +228,10 @@ def worker_running(since: datetime) -> Text:
     return Text(TONE_RECOVERED, "Worker: Running", f"Since: {when(since)}")
 
 
-def ready_for_review(labels: Sequence[str]) -> Text:
+def ready_for_review(labels: Sequence[str], ranked: int | None = None) -> Text:
     if len(labels) == 1:
-        return Text(TONE_INFO, f"Ready for review: {labels[0]}", "Movies: 1")
+        body = f"Ranked: {ranked}" if ranked is not None else "Open Review to choose a poster."
+        return Text(TONE_INFO, f"Ready for review: {labels[0]}", body)
     return Text(
         TONE_INFO, f"Ready for review: {len(labels)} movies", f"Movies: {titles_line(labels)}"
     )
@@ -479,12 +483,16 @@ async def _job_finished(session: AsyncSession, job: Job) -> None:
                 f"failed_run:job:{job.id}",
                 failed_runs([label], reason_of(job.error)),
             )
-        elif state == "succeeded" and _ranked(job) > 0 and await _in_review(session, [movie_id]):
+        elif (
+            state == "succeeded"
+            and (ranked := _ranked(job)) > 0
+            and await _in_review(session, [movie_id])
+        ):
             await record(
                 session,
                 switches.EVENT_READY_FOR_REVIEW,
                 f"ready_for_review:job:{job.id}",
-                ready_for_review([label]),
+                ready_for_review([label], ranked=ranked),
             )
     elif kind in ("poster_deploy", "poster_restore"):
         movie_id = _movie_id(job)
@@ -519,28 +527,35 @@ async def _batch_finished(session: AsyncSession, parent_id: int) -> None:
             select(Job).where(Job.parent_id == parent_id, Job.kind == "poster_run").order_by(Job.id)
         )
     )
-    failed = [movie for job in children if job.state == "failed" if (movie := _movie_id(job))]
-    ready = [
-        movie
+    failed_jobs = [
+        (movie, job) for job in children if job.state == "failed" if (movie := _movie_id(job))
+    ]
+    ready_jobs = [
+        (movie, _ranked(job))
         for job in children
         if job.state == "succeeded" and _ranked(job) > 0
         if (movie := _movie_id(job))
     ]
-    labels = await _labels(session, [*failed, *ready])
-    if failed:
+    labels = await _labels(session, [m for m, _ in failed_jobs] + [m for m, _ in ready_jobs])
+    failed_with_labels = [(labels[m], job) for m, job in failed_jobs if m in labels]
+    if failed_with_labels:
+        reason = reason_of(failed_with_labels[0][1].error) if len(failed_with_labels) == 1 else None
         await record(
             session,
             switches.EVENT_FAILED_RUN,
             f"failed_run:batch:{parent_id}",
-            failed_runs([labels[m] for m in failed if m in labels]),
+            failed_runs([label for label, _ in failed_with_labels], reason),
         )
-    in_review = await _in_review(session, ready)
-    if in_review:
+    ready_ranked = dict(ready_jobs)
+    in_review = await _in_review(session, [m for m, _ in ready_jobs])
+    review_labels = [(m, labels[m]) for m in in_review if m in labels]
+    if review_labels:
+        ranked = ready_ranked.get(review_labels[0][0]) if len(review_labels) == 1 else None
         await record(
             session,
             switches.EVENT_READY_FOR_REVIEW,
             f"ready_for_review:batch:{parent_id}",
-            ready_for_review([labels[m] for m in in_review if m in labels]),
+            ready_for_review([label for _, label in review_labels], ranked=ranked),
         )
 
 
@@ -745,7 +760,12 @@ async def check_connections(sessions: async_sessionmaker[AsyncSession]) -> None:
                 continue
             kind = row.kind
             outcome = await connections.light_check(session, row)
-            await connection_checked(session, kind, outcome.status)
+            status = (
+                STATUS_KEY_UNREADABLE
+                if outcome.detail == connections.UNREADABLE_DETAIL
+                else outcome.status
+            )
+            await connection_checked(session, kind, status)
 
 
 async def connections_loop(

@@ -79,7 +79,7 @@
 	<header>
 		<h2>Job {job.id} · {isBatch ? batchName(job) : kindLabel(job.kind)}</h2>
 		<StateBadge state={job.state} />
-		<button class="close" onclick={onClose} aria-label="Close the job">×</button>
+		<button class="close" onclick={onClose} aria-label="Close job">×</button>
 	</header>
 	{#if headline}<p class="line" data-testid="job-headline">{headline}</p>{/if}
 	{#if job.error}<p class="error" role="alert">{job.error}</p>{/if}
@@ -175,7 +175,7 @@
 					disabled={busy !== null}
 					onclick={() => onAction('cancel')}
 				>
-					{job.state === 'running' ? 'Ask it to stop' : 'Cancel'}
+					{job.state === 'running' ? 'Stop' : 'Cancel'}
 				</Button>
 			{/if}
 			{#if canRetry(job)}
@@ -195,11 +195,11 @@
 
 	<h3>Events</h3>
 	{#if eventsError}
-		<Notice tone="bad" message="The events could not be loaded. {eventsError}" />
+		<Notice tone="bad" message="Failed to load: {eventsError}" />
 	{:else if events === null}
-		<Notice tone="loading" message="Loading the events…" />
+		<Notice tone="loading" message="Loading…" />
 	{:else if events.length === 0}
-		<Notice message="No events yet." />
+		<Notice message="No events." />
 	{:else}
 		<ol class="events" data-testid="job-events">
 			{#each events as event (event.id)}

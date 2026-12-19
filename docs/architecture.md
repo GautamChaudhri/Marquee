@@ -18,8 +18,9 @@ marquee/
   db/              the SQLAlchemy async engine, the declarative Base, the ORM models (movies,
                    artwork, jobs, poster_runs, run_candidates, deployments,
                    preference_events, exemplars, taste_profiles, residual_trainings,
-                   evaluations, evaluation_results, connections), the Alembic migrations, and
-                   migrate.py, which applies them
+                   evaluations, evaluation_results, connections, app_settings,
+                   notification_targets, notifications, notification_watch, health_checks),
+                   the Alembic migrations, and migrate.py, which applies them
   fs/              filesystem safety: confined roots, symlink rejection, download validation,
                    paths.py, the only place a path from Radarr becomes a local path, and
                    secrets.py, the key file and cipher for stored connection secrets
@@ -32,38 +33,45 @@ marquee/
                    single_run.py, which runs one subject and leaves a complete run folder
   library/         the movie library: a read-only scan of the movie folders (folders.py, used
                    by the seed), the Radarr sync (sync.py), the read queries over the
-                   library (queries.py), and the connections to Radarr and TMDB: stored
-                   details, the one resolver, and testing a connection (connections.py)
+                   library (queries.py), connections to Radarr and TMDB (connections.py),
+                   page-editable settings (app_settings.py, engine_settings.py,
+                   notification_settings.py), and notification outbox/watchers (notifications.py)
   artwork/         what Marquee chooses and writes: the run record (runs.py), poster backups
                    (backup.py), the one path that writes poster.jpg into a movie folder,
-                   for a deploy and for a restore (deploy.py), and the small copies of
-                   library posters and exemplar images the web app shows (thumbnails.py)
+                   for a deploy and for a restore (deploy.py), large copies for review
+                   (large.py), structured rejection/ranking evidence (evidence.py), and the
+                   small copies of library posters, backups, and exemplar images the web app
+                   shows (thumbnails.py)
   taste/           building the taste profile (trainer.py),
                    the first profile seeded from the library's posters and its import as
                    records (seed.py), exemplar records and their kept images (exemplars.py),
                    feedback (feedback.py), the profile registry and how a rebuild is published
                    (rebuild.py), agreement and the review list (agreement.py), the mask: a
                    profile without one movie's exemplars (blind.py), blind evaluation
-                   (evaluation.py), the residual's training and state (residuals.py), and
+                   (evaluation.py), weight estimation over archived evaluations (estimate.py),
+                   the residual's training and state (residuals.py), and
                    the taste map: its layout (map.py: UMAP, or PCA for a small profile, with
                    scikit-learn's Ward groups; no database, no settings), its file and the
                    build its own process runs (map_file.py), and what the map page reads
                    (map_view.py)
   maintenance/     keeping an installation in order: database dumps, their keep counts, and
-                   the restore (dumps.py), and retention, deleting by written rules what has
-                   gone stale (retention.py)
+                   the restore (dumps.py), retention, deleting by written rules what has
+                   gone stale (retention.py), storage measurements and thumbnail clearing
+                   (storage.py), and CUDA health checks shared by doctor and worker (health.py)
   jobs/            the job queue on PostgreSQL: kinds and class limits (registry.py), every
                    state change (queue.py), batches, schedules, the read queries, the worker,
                    the GPU child process (gpu_child.py), review.py (feedback with the deploy and
                    the rebuild it calls for, in one commit), and handlers/, adapters from a job
                    to the domain code that does the work (the sync, the run, deploy and
-                   restore, the taste rebuild, the taste map, the database dump, retention)
+                   restore, the taste rebuild, the taste map, the database dump, retention,
+                   health check)
   api/             the HTTP API: the app factory, the server, and the OpenAPI document the
                    web app's types come from (app.py), API-key auth (auth.py),
-                   routes/ (health, library, jobs, runs, deployments, taste, taste_map,
-                   system),
-                   schemas/ (response models), the system summary (system.py), file
-                   responses (files.py), and the limiter for wrong keys (rate_limit.py)
+                   routes/ (health, health_check, library, jobs, runs, deployments, taste,
+                   taste_map, connections, settings, engine, notifications, system),
+                   schemas/ (response models), the system summary (system.py), health check
+                   coordination (health_check.py), file responses (files.py), and the limiter
+                   for wrong keys (rate_limit.py)
 ```
 
 ## Layering
@@ -154,7 +162,7 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee review revoke <event>` | Takes one act of feedback back |
 | `marquee run "<title>" [--year Y] [--movie-id N] [--no-wait] [--json]` | Finds the movie in the database (exact title, case ignored), queues a `poster_run`, and follows it, printing the stages and the summary; with no worker running it queues nothing unless `--no-wait` |
 | `marquee runs list [--movie-id N] [--state S] [--masked false\|true\|any] [--json]` / `marquee runs show <id> [--json]` | The newest 50 runs (masked runs only when asked); one run, its scorer, and its candidates |
-| `marquee runs batch --scope never-run\|no-poster\|all [--limit N]` | Queues a batch of runs, one line per job |
+| `marquee runs batch --scope never-run\|no-poster\|needs-poster\|all [--limit N]` | Queues a batch of runs, one line per job |
 | `marquee deploy <run id> [--candidate N]` | Queues the owner's deploy of the run's pick, or of another candidate |
 | `marquee deployments list [--movie-id N] [--json]` | The newest 50 deployments, with what a restore of each would put back |
 | `marquee restore <deployment id>` | Queues a restore of any deployment of a movie: it puts back what was in the folder before it |
@@ -190,7 +198,11 @@ database URL passes through Alembic's configuration. There is one baseline migra
 (`0001`); every later schema change is a new numbered migration (`0002` adds the job tables,
 `0003` the run and deployment tables, `0004` the taste tables, `0005` the event that ended
 an exemplar and `updated_at` on exemplars and taste profiles, `0006` masked runs, the
-residual trainings, and blind evaluations), and a merged migration is never edited.
+residual trainings, and blind evaluations, `0007` the `maintenance` job class, `0008` the
+`removed` exemplar state and `remove` feedback action, `0009` `connections`, `0010`
+`app_settings`, `0011` `evaluations.engine`, `0012` `notification_targets`, `notifications`,
+and `notification_watch`, `0013` `health_checks`, `0014` narrowing `notification_targets` to
+`webhook`), and a merged migration is never edited.
 
 The library schema is movies only (the job tables are described under [Jobs](#jobs)):
 
@@ -201,12 +213,16 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 | `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), how many candidates and how many ranked, a one-line error, when it started and finished, and `masked`: a blind evaluation's run, never part of the product loop |
 | `run_candidates` | One row per candidate a run considered (unique per run and TMDB file name): the SHA-256 of the 500 px file it downloaded (null when it never downloaded it), the stage it reached, its gate decision and rejection reason, its rank, final score, and design stack, and whether it is the pick (a partial unique index allows one per run). Feature values stay in the archive. Rows go with their run |
 | `deployments` | Append-only (`created_at`, no `updated_at`): every write to a movie folder, a `deploy` or a `restore`, who asked (`owner` or `policy`), the run, candidate, and TMDB file it came from, the job (unique: a job writes at most one row), the file's name, the new file's SHA-256 and size (null when the write removed the poster), the previous poster's SHA-256 and origin (null when there was none), its backup's name relative to the backups directory, and for a restore the row it undoes |
-| `preference_events` | Append-only (`created_at` only; no code updates or deletes a row): one act of feedback (`approval`, `override`, `rank`, `reject`, `revoke`) on a movie's run (set null if the run is deleted). It keeps its own copy of what was shown, because candidate rows go with their run: `exposed`, one object per shown candidate (TMDB's file name as `candidate_id`, its SHA-256, `baseline_rank`, `baseline_score`, `stack`, and `normalized_features` from the archive), at most 100; `context` (`order`, `hated`, `selected_candidate`, as file names); the chosen and the picked file, the chosen file's hash, the run's profile hash and scorer, and `blind` (null: unknown). A `revoke` names the event it revokes (unique). `idempotency_key` is unique, 1 to 160 characters |
-| `exemplars` | A poster the taste profile is built from: the movie, `positive` or `negative`, a weight in (0, 1], the source (`seed`, or `feedback` with its event and TMDB file), the state (`active`, `superseded`, `revoked`, when it ended, and the act of feedback that ended it, `ended_by_event_id`: null while active, and for rows ended before `0005`), the kept image's SHA-256 and name in `data/ml/exemplars/`, the name the trainer sees (`staged_name`, positives only), and the exemplar it replaced. Partial unique indexes allow one active positive per movie and one active row per movie, polarity, and image |
+| `preference_events` | Append-only (`created_at` only; no code updates or deletes a row): one act of feedback (`approval`, `override`, `rank`, `reject`, `revoke`, `remove`) on a movie's run (set null if the run is deleted). It keeps its own copy of what was shown, because candidate rows go with their run: `exposed`, one object per shown candidate (TMDB's file name as `candidate_id`, its SHA-256, `baseline_rank`, `baseline_score`, `stack`, and `normalized_features` from the archive), at most 100; `context` (`order`, `hated`, `selected_candidate`, as file names); the chosen and the picked file, the chosen file's hash, the run's profile hash and scorer, and `blind` (null: unknown). A `revoke` names the event it revokes (unique). `idempotency_key` is unique, 1 to 160 characters |
+| `exemplars` | A poster the taste profile is built from: the movie, `positive` or `negative`, a weight in (0, 1], the source (`seed`, or `feedback` with its event and TMDB file), the state (`active`, `superseded`, `revoked`, `removed`, when it ended, and the act of feedback that ended it, `ended_by_event_id`: null while active, and for rows ended before `0005`), the kept image's SHA-256 and name in `data/ml/exemplars/`, the name the trainer sees (`staged_name`, positives only), and the exemplar it replaced. Partial unique indexes allow one active positive per movie and one active row per movie, polarity, and image |
 | `residual_trainings` | Every training of the residual, whatever came of it: the rebuild job (or null from the command), the profile it was trained for (id and SHA-256), the engine's outcome (`activate`, `no_change`) or `failed`, the reason, movies, pairs, events, the evidence digest, and the engine's report (JSONB). A row that activated keeps its artifact's SHA-256 and name (`<sha256>.npz` in `data/ml/residuals/`); a partial unique index allows one active row, and `deactivated_at` says when it stopped |
-| `evaluations` | One blind evaluation: its batch's parent job (unique), the active profile and residual artifact when it was queued, the scorer the runs were expected to use, and how many movies it asked for and queued. Its state is its batch's |
+| `evaluations` | One blind evaluation: its batch's parent job (unique), the active profile and residual artifact when it was queued, the scorer the runs were expected to use, the engine settings snapshot (`engine`, migration `0011`), and how many movies it asked for and queued. Its state is its batch's |
 | `evaluation_results` | One row per evaluation and movie (unique): the exemplar and its source (`seed` or `feedback`), the masked run (set null when a newer one replaces it; the numbers stay), the outcome (`ranked`, `gated`, `not_offered`, `failed`), how the match was found (`file` or `cosine`), its file, hash, and cosine, the closest candidate and its cosine, how many candidates had no cached embedding, rank of ranked count, card of cards, the pick's file, whether the pick is the match and whether it is the same design, and a gate's stage and reason |
 | `taste_profiles` | Every profile built or registered: its SHA-256 (unique), the exemplar revision it was built from, `seed` or `rebuild`, its positive and negative counts, the movie ids of its positives (sorted; what makes a run blind), its copy's name in `data/ml/profiles/`, the job that built it, and whether it is the active one (a partial unique index allows one) |
+| `connections` | Stored Radarr and TMDB connections (migration `0009`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
+| `app_settings` | Page-editable settings key/JSON value store (migration `0010`): automation, backup/retention, `engine_*`, and notification event switches (see [Settings the page edits](#settings-the-page-edits)) |
+| `notification_targets`, `notifications`, `notification_watch` | Webhook destination, delivery outbox, and watcher state for connection/worker alerts (migrations `0012`, `0014`; see [Notifications](#notifications)) |
+| `health_checks` | Saved browser health-check snapshots (newest 10 kept, migration `0013`; see [The health check](#the-health-check)) |
 
 **The database never stores a local path.** The host and the container see the library at
 different paths and share one database, so a movie row holds its folder as Radarr reports
@@ -296,8 +312,8 @@ connections nothing is imported: the table holds only what the page saved.
   (`schedules.run_now`) queues the schedule's job under its dedupe key at once, whether or not
   the schedule is on, and does not move its due time.
 - **Not editable.** GPU idle time and memory limit, the engine settings that are not on the
-  Engine tab (next section), `RADARR_MOVIE_ROOTS`, the other retention rules (constants), restoring a dump (a command
-  only), and notifications.
+  Engine tab (next section), `RADARR_MOVIE_ROOTS`, the other retention rules (constants), and
+  restoring a dump (a command only).
 
 ## Engine settings the page edits
 
@@ -532,6 +548,7 @@ kind's timeout.
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
 | `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
 | `taste_map` | maintenance | 2 | 10 min | Lays out the active profile's posters (`{"profile_sha256", "fresh"}`); see [The taste map](#the-taste-map). One active build per profile (`taste_map:{profile_sha256}`) |
+| `health_check` | gpu | 1 | 2 min | Runs the four CUDA checks (`ONNX Runtime`, `GPU`, `OCR`, `CUDA kernel cache`) in the worker's GPU child for the System tab health check (see [The health check](#the-health-check)). One active job (`health_check`) |
 
 A dedupe key may name payload fields in braces (`poster_run:{movie_id}`), so a kind can allow
 one active job per movie. A batch's children keep their kind's key: a child whose key an active
@@ -683,7 +700,8 @@ how designs are shown, not what is deployed. A run of a movie whose own poster s
 profile picks that poster, because the poster's exemplar is its candidate's nearest neighbour.
 
 **Batches.** `enqueue_scope` builds a list of eligible movies and queues one batch of runs:
-`never-run` (no run record of the product loop), `no-poster` (no `artwork` row), or `all`. A movie whose run is
+`never-run` (no run record of the product loop), `no-poster` (no `artwork` row), `needs-poster`
+(no `artwork` row, not awaiting review, and no active run), or `all`. A movie whose run is
 already queued or running is left out by its dedupe key.
 
 **The embedding cache** (`data/cache/embeddings/<model>/<sha256>.npz`) is keyed by the model
@@ -1005,8 +1023,9 @@ evaluation stays a clean measurement of it. Its life:
    registers another profile makes the active row inactive, and the engine would treat it as
    dormant anyway. Training straight after each rebuild is what keeps one active.
 5. **Use.** Runs pass the active artifact to the engine (see [Runs](#runs)); a masked run
-   passes the same artifact with the active profile's identity. `SCORER=weighted` is the off
-   switch; no button or route trains, activates, or switches it off.
+   passes the same artifact with the active profile's identity. The Settings page's Engine tab
+   switches Learned correction between `Auto` and `Off` (`SCORER=weighted` is the environment
+   default); no button or route trains or activates it directly.
 
 **How the engine trains it** (`ml/residual.py::train_residual`). Scoring
 (`score_residual_candidate`, at run time and in the held-out check) is the reference: a
@@ -1194,6 +1213,7 @@ checking each item again just before it goes.
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
 | leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, a `.part` file in `ml/profiles/` or `ml/residuals/`, and `text_profiles.json.tmp`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
 | profiles, residuals | A copy in `ml/profiles/` or `ml/residuals/` that is not the active one, not among the newest 20 rows, and (profiles) not the seed's, or (residuals) not named by a pending record. Rows stay |
+| notifications | Notification outbox rows finished (sent, failed, or dropped) more than 30 days ago |
 
 A pass runs `runs` before `run_copies` and `run_slim`, so a run that goes whole is listed once.
 Each `run_copies` and `run_slim` item is a path relative to the data folder
@@ -1221,12 +1241,12 @@ of it. `marquee api` serves it under uvicorn.
 |---|---|---|
 | `GET /health/live` | no | the process is up |
 | `GET /health/ready` | no | the database answers and its schema is the newest migration; 503 otherwise |
-| `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `sort` (`title`, `year`, `added`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash |
+| `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `awaiting_review` (in the review queue), `sort` (`title`, `year`, `added`), `order` (`asc` or `desc`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash |
 | `GET /api/movies/{id}` | yes | one movie; 404 when absent or retired |
 | `GET /api/movies/{id}/poster` | yes | the poster file, with its SHA-256 as the ETag; 404 when there is no poster row or the file is gone or changed. With `width` (160, 320, or 640; 422 otherwise) a JPEG thumbnail, never enlarged, ETag `"<sha256>-<width>"`, made once from the library file (whose bytes must hash to the row's) and kept in `data/cache/thumbs/`; 409 when the poster does not decode. With `v` equal to the poster's current `version`, the answer is `private, max-age=31536000, immutable`; otherwise `private, no-cache` |
 | `GET /api/jobs` | yes | one page of jobs, newest first unless `order` says otherwise, with `state` and `kind` filters (each may be given more than once: any of them), `parent_id`, `top_level` (leave out every job with a parent), `q` (jobs about a movie whose title contains it, case ignored), `order` (`newest`, by job id descending, the default; or `oldest`, ascending; anything else is a 422), and paging as for movies. Every job answer, here and wherever a route returns a job, carries `subject`: the movie its payload names (id, title, year), or null; `children`: a batch parent's children by state and in all (null for any other job); `dismissed_at`; and `counts_as_issue`. A page's movies, children counts, and issue flags are one query each |
 | `GET /api/jobs/summary` | yes | the Activity page's counts, in the IANA time zone `tz` (unknown or missing: UTC): top-level jobs in all, queued or running, and failed; jobs and failed jobs created in the last 24 hours; for each kind with at least five succeeded jobs, the median duration of its newest twenty; and jobs and failed jobs per local day over the last fourteen days, oldest first. Batch parents are left out of all but the first three counts |
-| `GET /api/jobs/events` | yes | events of every job after the event id `after`, oldest first (`limit` 1 to 500), and the cursor for the next poll |
+| `GET /api/jobs/events` | yes | events of every job after the event id `after`, oldest first (`limit` 1 to 500), and the cursor for the next poll; `tail=true` returns an empty `items` list with `next_after` set to the latest event id |
 | `GET /api/jobs/{id}` | yes | one job; 404 when absent |
 | `GET /api/jobs/{id}/events` | yes | one job's events, oldest first |
 | `POST /api/jobs/{id}/cancel` | yes | cancels a queued job, or asks a running one to stop; 409 for a finished job |
@@ -1235,15 +1255,18 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/sync` | yes | queues a library sync: 202 with the new job, or 200 with the one already queued or running |
 | `GET /api/worker` | yes | whether a worker is running, and how many jobs are queued, running, and failed; its `state` (`running`, `standby`, `offline`); its GPU (`loaded` or `asleep`, null while offline) and since when; the running jobs, batch parents left out; and the open issues (see [Jobs](#jobs)), at most twenty, with the total |
 | `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run |
-| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
+| `GET /api/runs/batch/preview` | yes | `scope` (`never-run`, `no-poster`, `needs-poster`, `all`): count of eligible movies without queueing |
+| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
 | `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image` | yes | the 500 px file the run downloaded, confined to the runs directory and checked against its recorded hash (the ETag) |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image/large` | yes | the large copy the run kept of a ranked candidate (a JPEG up to 1500 px wide), confined to the run folder's `large` folder; 404 when the run kept none |
+| `GET /api/runs/{id}/candidates/{candidate_id}/evidence` | yes | structured gate/OCR evidence for one candidate (reason, key-value lines, detected text regions and polygons, title area, missing fields), read from the run archive |
 | `POST /api/runs/{id}/deploy` | yes | `{"candidate_id": N}` optional (the pick by default): queues the owner's deploy, 202; 200 with the job when the same request is the movie's newest write and still queued; 409 when the candidate cannot be deployed |
-| `GET /api/deployments` | yes | one page of deployments, newest first, with a `movie_id` filter |
+| `GET /api/deployments` | yes | one page of deployments, newest first, with a `movie_id` filter; each row includes `backup_image_url` when a backup exists |
+| `GET /api/deployments/{id}/backup` | yes | the backed-up previous poster image for a deployment, SHA-256 verified against `previous_sha256`, with optional `width` (160, 320, 640) thumbnail caching and ETag / 304; 404 when no backup exists |
 | `POST /api/deployments/{id}/restore` | yes | queues a restore of any deployment, 202; 200 with the job when the same request is the movie's newest write and still queued |
-| `GET /api/review` | yes | movies whose latest completed run has no feedback that stands, policy deploys first, each with `ranked` and `designs` (how many posters the run ranked and how many designs they make), the movie's `poster` (as a movie item has it) and `pick_image_url`, the pick's 500 px file when it was downloaded |
+| `GET /api/review` | yes | movies whose latest completed run has no feedback that stands, policy deploys first, each with `ranked`, `designs`, the movie's `poster`, `pick_image_url`, and `design_image_urls` (up to 6 top design representative URLs in rank order), plus `being_run` |
 | `POST /api/runs/{id}/feedback` | yes | `{"action", "candidate_id", "order", "hated", "shown", "deploy" (default true), "idempotency_key" (required)}`: 201 with the event, the exemplar changes, and the job ids; 200 with the same body when the key was used before; 404 for an unknown run or candidate; 409 with the reason when refused; 422 for a malformed body |
 | `GET /api/runs/{id}/feedback` | yes | the run's events and the revokes of them |
 | `GET /api/feedback` | yes | every act of feedback, revokes included, newest first and paged, with an optional `movie_id`; each with its movie's title and year, how many candidates were shown (not the copy itself), and `revoked_by` |
@@ -1254,7 +1277,8 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/taste/evaluations/{id}` | yes | one evaluation and its summary |
 | `GET /api/taste/evaluations/{id}/results` | yes | one page of its results by title, with `outcome` and `source` filters; each with the movie's title and year, the exemplar's image URL, and the match's and the pick's image URLs while their run exists |
 | `POST /api/taste/rebuild` | yes | `{"force": bool}` optional: queues a rebuild, 202; 200 with the one already queued |
-| `GET /api/taste/exemplars` | yes | one page of exemplars, newest first, with `movie_id`, `state`, `polarity`, and `source` (`seed` or `feedback`) filters and `q`, a case-insensitive search in the movie's title (at most 100 characters, `%`, `_`, and `\` matched literally; `total` counts the filtered rows); each with its movie's title and year, `updated_at`, and `ended_by_event_id` |
+| `GET /api/taste/exemplars` | yes | one page of exemplars, newest first, with `movie_id`, repeatable `movie_ids`, `state`, `polarity`, and `source` (`seed` or `feedback`) filters and `q`, a case-insensitive search in the movie's title (at most 100 characters, `%`, `_`, and `\` matched literally; `total` counts the filtered rows); each with its movie's title and year, `updated_at`, and `ended_by_event_id` |
+| `POST /api/taste/exemplars/{id}/remove` | yes | stops learning from an active exemplar (records a `remove` event, marks the exemplar `removed`, queues a `taste_rebuild`), idempotent by `idempotency_key`; 409 if inactive or removing would drop below `TASTE_SEEDING_MIN_POSTERS` |
 | `GET /api/taste/exemplars/{id}/image` | yes | the kept image, checked against its hash (the ETag). With `width` (160, 320, or 640; 422 otherwise) a JPEG thumbnail, never enlarged, ETag `"<sha256>-<width>"`, made once from the kept image (read through the store's confined path, its bytes hashing to the row's) and kept in `data/cache/thumbs/`, as the poster route does; 409 when the kept image does not decode |
 | `GET /api/taste/map` | yes | the taste map (see [The taste map](#the-taste-map)): `state` (`ready`, `none`, `too_few`, `no_profile`), `current`, the newest map job while it is queued or running or when it failed after the map shown, the method, when it was built, the profile, the rows tied to no exemplar, every point (exemplar, movie, title, year, genres, liked or disliked, source, image URL, 2D and 3D positions, group, four measured values, the eight nearest by exemplar id, where the movie's hand pick landed), the groups with names, and the evaluation the landings come from. It only reads. An `ETag` over the whole answer, 304 to a match, `Cache-Control: private, no-cache` |
 | `POST /api/taste/map` | yes | `{"fresh": bool}` optional: queues a build of the active profile's map, 202 with the job; 200 with the one already queued or running; 409 with no active profile or fewer than 5 posters |
@@ -1323,7 +1347,7 @@ the browser never holds the API key.
 `src/routes/api/[...path]/+server.ts` forwards each request to `MARQUEE_API_URL` with
 `X-Api-Key: MARQUEE_API_KEY` attached (`src/lib/server/proxy.ts`): it drops hop-by-hop headers,
 the browser's cookies, and any credential the browser sent; refuses a body over 1 MB (413); gives
-up after 20 s (504) and says so when the API is down (502); and streams the answer back with its
+up after 45 s (504) and says so when the API is down (502); and streams the answer back with its
 status, `ETag`, and `Cache-Control`, so a 304 stays a 304. It uses the plain `fetch`, not
 SvelteKit's, which would add the browser's cookies to a request for the same host name. Both
 settings are declared in `src/env.ts` as private and not static, and read through
@@ -1390,18 +1414,18 @@ it sends one.
 
 | Page | Shows | Can do |
 |---|---|---|
-| `/` Library | the grid of movies with a file, width-320 thumbnails with their `version`, title and year, a mark for no poster and for Marquee's poster; search, filters (poster, whose, runs), and sort, kept in the address; more load as the owner scrolls | Sync now (`POST /api/sync`), then follows the job |
-| `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first | Run (`POST /api/movies/{id}/run`, then follows the job and shows the new run); put back what was there before a deployment, behind a confirmation |
-| `/review` | the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (each design's best-ranked variant, as the review page groups them, read from `GET /api/runs/{id}`; the pick alone until that answers): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title a quiet line in two tints, `6 groups · 9 posters`: the designs the run's ranked posters make (`designs`) and the posters it ranked | opens a run's review from its title, any poster, the Review button, or a gallery tile |
-| `/review/[runId]` | the movie, its poster now and whose it is, the run's line, the run's earlier answers (newest first), and the rank panel | the four answers, Undo, Next (below) |
-| `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Details opens the profile's number, hash, source, counts by state, and revision). Four headline cards, each a button: the latest succeeded evaluation's "top pick is your design" and "in the first three" as percentages of the hand-picked posters (with the one before, when there is one), the posters it learns from (liked and disliked), and the residual (movies against its minimum, On with held-out accuracy, or Off). Where the hand-picked posters landed as one stacked bar with a legend that says every count, with a running evaluation's progress and a line on agreement over blind reviews; beside it the taste map's card, a link to `/taste/map` with a small still picture of the real 2D layout (a placeholder and "Not built yet" before the first map). One row of the posters it learns from (width-160 thumbnails, a marker only for one from an answer or disliked, dimmed when no longer used). The five newest answers, each saying in plain words what it did and what it changed in the profile (read from the movie's exemplars). Every label is plain words first with the engine's term beneath it. The popups: *Evaluation* (the headline sentence, a trend line of every succeeded evaluation, the breakdown, why gates removed posters, how it is measured, the earlier evaluations); *Posters* (title search, one filter chip at a time with its count, a grid that loads more as it scrolls, a selected poster's panel with where it came from, the movie, and the answer it came from); *Learning* (the residual's state, progress towards its minimums, the last training, held-out accuracy, and behind Details what it leans on in plain names); *Reviews* (agreement, by month, and by profile behind Details); *Answers* (every answer, loading more as it scrolls) | Rebuild (primary only while one is due; followed to its end); Run a blind evaluation, behind a confirmation that says how long it takes and that it changes nothing in the library (followed to its end); Undo on an answer, on the page or in the Answers popup (then the status, the posters, the answers, and the Review count are read again) |
-| `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details (method, profile, when built, rows left out, the evaluation the landings come from), the toolbar (2D or 3D, Colour by, Find a poster, Reset view), the map on a canvas beside a detail panel (the poster, what it is, where it landed, its group and measured values, its eight nearest posters, Open the movie), and the legend under the map; at 900 px and below the panel goes under the legend. The view and the colour setting are kept in the browser (`marquee:taste-map`, checked when read) | Build the map (when there is none), Try again (after a failed build), Rebuild map in Details (drawn again from scratch, behind a confirmation); a running build is followed and the map loads when it ends |
-| `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie: the owner's poster, the blind pick, the outcome in words ("Your design was 4th of 16", "Removed by the text gate: text_heavy", "Not among TMDB's candidates"), how the poster was found, filtered by outcome and by seed or feedback, paged | opens a result's masked run on its review page, read-only |
-| `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events and error | Cancel and Retry where the API allows |
-| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`; anything else opens Connections). **Automation**: "After a run" (Deploy policy: Off, Missing, All, with one line explaining the one chosen, in the bad colour for All; Run new movies, a switch) and "Schedules" (Library sync, Database backup, Retention: "Next: …" or "Next: Off", "Last:" the newest job's state and time, an interval select of presets with a stored value that is not a preset kept as one more choice, and Run now). **Backups and storage**: "Database backups" (Back up now, Scheduled dumps kept, the newest five dumps with kind, size, and time and "Show all", "Manual dumps: never deleted", "Restore: Command line only" with `marquee db restore`), "Retention" (Jobs and masked runs, in days; Never deleted; Preview next pass with its totals and per-rule counts), and "Storage" (Runs, Models, Taste data, Poster backups, Database dumps, Thumbnails with Clear, Measured). **Engine**: "Posters" (Accepted text: Title only or Custom, a line saying what the one chosen rejects or accepts, and for Custom one chip, Studio; Learned correction: Auto or Off, with "Movies answered: N of M needed" or "In use"), and behind an "Advanced" switch, closed by default and kept in the browser (`marquee:settings-engine-advanced`): "Ranking weights" (Top pick, First 3 designs, First 5 designs from the estimate, "Default: N of M" once a weight differs, and one line: "Measured: blind evaluation N" (at the defaults when that evaluation measured them, or at the saved weights when it measured the saved values, with its own figures), "Estimate", "Estimate: no clear change" for a top-pick difference of 4 or less, else "better" or "worse"; one slider per weight under the Review page's family and label, a mark at the default, the number in gold when it differs; Reset to defaults, the form only; a line when Taste match is below its default that the estimate undervalues it; "Estimate: unavailable" with the reason when no evaluation can be used), "Filters" (Minimum width, Minimum aesthetic score, Minimum with a strong taste match, Design grouping: preset selects, a stored value that is not a preset kept), and "Text reader" (the three rules as switches). When the saved values are not measured and nothing is unsaved: "Not measured since the last change" with Run blind evaluation, which asks first and follows the evaluation to its end; an evaluation already running (from here or the Taste page) is found on opening and followed. Its footer adds "Applies to: runs started after saving". **Notifications**: one card, Webhook ("Status: Untested with a real receiver. Deferred."; its state: Not set, On, or Address unreadable; "Last message: time · outcome"; Send test; Edit or Set up in place with a write-only address field whose placeholder names the stored one's last four characters; Remove, which asks first; Save only after a delivered test of exactly the typed address), "Problems" and "Activity" (the seven event switches, each name selecting the preview), and "Preview" (the API's sample message of the event last touched, its edge coloured by tone). The switches save with the shared footer. **System** also gains "Health" above its tables: "Last check: time" or "Checking", Run health check, problem rows with their line, "Passed: N of M", and Show all. The four tabs with a form end in "No changes" or "Unsaved changes" with Revert and Save, disabled until something differs; one `PUT` per Save with only what changed; saving the policy All asks first. **Connections**: one card per kind. Radarr's at rest: its name and status (Connected, Unreachable, Key refused, Error, Key unreadable, Not set, Checking while the check on opening runs), the failed check's reason, Address, Version, Movies, Last sync (its date and time), Checked, and Folders (each of Radarr's root folders: Readable, Not readable, Not mapped); a note when `.env` still holds lines no longer read. TMDB's: status and Checked. No key line at rest: the edit form's key field tells which key is stored ("Unchanged, ends in 4f2a"). A kind with nothing stored opens in its form. A muted line: "Later: more Radarr instances, Sonarr." **System**: the old System page's tables, each fact shown once (the last sync and the movie counts are on Radarr's card; the policy, intervals, kept count, retention days, the last backup and retention jobs, and storage on the two tabs above), problems first, Credits at the foot. The side menu's Settings entry carries a small red dot while a stored connection's last check failed. `/system` redirects to `/settings?tab=system` | opening Connections checks each stored connection; Test (check again); Edit, in place: Name, Address, and the key (a password field, always empty, "Unchanged, ends in …" when one is stored; required again, with a line saying why, when the address moves to another scheme, host, or port), Test, Save (enabled only by a passed test of exactly the values in the form; any edit clears it), Cancel; Sync now on Radarr's card (only while connected; shared with the Library page). Run now and Back up now follow their job to its end (shared with Sync now, `lib/features/jobs/jobAction.svelte.ts`), and Run now on Retention asks first; Clear needs no confirmation, its toast gives the count and bytes. A tab change or leaving the page with edits not saved asks first. The key never enters a store, the address, or a toast, and the field is cleared after a save or a cancel |
+| `/` Library | the grid of movies with a file (`Unavailable` toggle adds movies without a file), width-320 thumbnails with their `version`, title and year, badges for no poster, Marquee's poster, and unavailable; search, filters (poster, source, runs, awaiting review), sort and sort direction (`↑`/`↓`), kept in the address; more load as you scroll | Sync now (`POST /api/sync`, refreshes the list on completion), Run missing (`POST /api/runs/batch` with `needs-poster`, behind a confirmation showing count and estimated time), and multi-select mode to queue a batch (`Run selected`) |
+| `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first, with thumbnails of backed-up previous posters | Run (`POST /api/movies/{id}/run`, follows the job, shows the new run, and refreshes the Review badge); put back what was there before a deployment, behind a confirmation |
+| `/review` | the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (from `GET /api/review`'s `design_image_urls`): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title `6 designs · 9 posters` | opens a run's review from its title, any poster, the Review button, or a gallery tile; Rerun all (behind a confirmation showing count and estimated time) |
+| `/review/[runId]` | the movie, its current poster and source (`PreviewCard`), the run's line, earlier answers (newest first), the rank panel (`Ranked` tab), and rejected candidates grouped by reason (`Rejected` tab with OCR/gate evidence dialog) | the four answers, Undo, Next, Rerun, keyboard shortcuts (`←`/`→`, `Space`, `Enter`, `n`/`p`, `?`) |
+| `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Profile opens the profile's number, hash, source, counts by state, and revision). Headline cards for the latest succeeded evaluation's Top pick match and First 3 designs, Training posters (exemplars), and Learned correction (residual). Where your posters landed stacked bar beside the Taste map card; Training posters row; five newest answers with batched exemplar lookup. Each popup (*Evaluation*, *Posters* with Stop learning, *Learning*, *Reviews*, *Answers*) shows details without leaving the page | Rebuild; Run blind evaluation (behind a confirmation); Stop learning from an active exemplar; Undo an answer |
+| `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details, toolbar (2D or 3D, Color by, Find poster, Reset view), canvas beside a detail panel (poster, source, landing, group, measured values, eight nearest neighbors, Stop learning, Open movie), and legend (shape legend shown only when 2+ shapes are present) | Build map, Try again, Rebuild map in Details |
+| `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie (linked to `/movies/[id]`): your poster, the blind pick, the outcome badge, how the poster was matched, filtered by outcome and source, paged | opens a movie page or a result's masked run on its review page, read-only |
+| `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events, error, linked parent batch, and child jobs list for batch jobs | Cancel, Stop, and Retry where the API allows |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`). **Connections**: Radarr and TMDB cards with live checks on open, Edit/Test/Save, and Sync now on Radarr. **Automation**: After a run (Deploy policy: Off, Missing, All; Run new movies) and Schedules (Library sync, Database backup, Retention intervals + Next/Last, with Run now on Retention). **Engine**: Accepted text (Title only or Custom), Learned correction (Auto/Off), and behind Advanced: Ranking weights with live estimate, Filters, Text reader rules, plus Run blind evaluation when unmeasured. **Notifications**: Webhook destination (untested with a real receiver, deferred), Problems and Activity event switches with keyboard-accessible live Preview. **Backups and storage**: Database backups with Back up now, Retention days and Preview next pass, and Storage breakdown (including Thumbnails with Clear and Other caches). **System**: live Needs attention with direct links to Activity/Backups, Health check (`marquee doctor`) with links to Connections/Activity, Installation/Folders/Library tables, Model files, and Credits. `/system` redirects to `/settings?tab=system` | edit and save connections, automation, engine, notification, and backup/retention settings; Sync now, Back up now, Run retention now, Preview next pass, Clear thumbnails, Run health check, Run blind evaluation |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
-the shell loads and after each answer), Taste, Activity, and System; on a narrow screen it
+the shell loads and after each answer), Taste, Activity, and Settings; on a narrow screen it
 shows icons, with the labels kept for screen readers. The Library pages have no deploy, pick,
 approve, reject, or revoke button: choosing a poster is feedback, and belongs to the review
 page. A movie's page links its latest run to its review when that run completed.
@@ -1460,18 +1484,19 @@ The four answers, each `POST /api/runs/{id}/feedback`:
 | None of these | `reject` | `shown` (the API hates every shown one and keeps the best-ranked 8) |
 
 `shown` is every card's shown candidate in the order the page first showed the cards (rank
-order), at most 100. `deploy` comes from a checkbox, "Write the chosen poster to the movie's
-folder", on by default. Saving a ranking and refusing all ask first, saying which poster is
-written (or that none is) and that the hated designs become examples of what the owner does
-not want; keeping the top pick and using another ask only when the deploy is on and the folder
-holds the owner's own poster. Each answer gets its own idempotency key when the button is
+order), at most 100. Choosing a poster (`approval`, `override`, `rank`) always sends
+`deploy: true` in the browser (`marquee review ... --no-deploy` stays available on the CLI).
+Saving a ranking and rejecting all ask first, saying which poster is written (or that the
+folder is unchanged) and that hated designs become negative examples; keeping the top pick and
+using another ask only when the folder holds your own poster. Each answer gets its own idempotency key when the button is
 pressed, kept while that request is retried after a network failure (no answer, 502, 503,
 504) and replaced for the next answer; a 200 instead of a 201 means the key was used before,
 and the page shows the event it returned. After an answer the page says what happened until
 the owner moves on: the event the API recorded (an override that names the pick is recorded,
 and shown, as keeping it), the exemplars made, ended, and brought back, the deploy and rebuild
 jobs followed to their end, and why a deploy was refused. Undo revokes the answer and says, in
-one sentence with a link to the movie's poster history, that the poster was not put back;
+one sentence (with a link to the movie's Poster history for answers that could have written a
+poster), that the folder poster was not changed;
 Next opens the next run waiting. A run already answered can be answered again: its earlier
 answers are listed above the panel, each with Undo unless it was undone or is an undo. The
 review page of a masked run, a run that is not the movie's latest completed one, one that is
@@ -1487,8 +1512,8 @@ job's result line, its duration, and a mark for one far past its kind's typical 
 from its own row; the detail panel adds the wait, a run's stages, and links to the review and
 an evaluation's results. Activity polls `GET /api/jobs/events` every 2 s and reads again the
 jobs it mentions and every running batch shown, and reads the whole list again every 15 s
-whatever the feed says, because the feed can skip an event; on opening it pages through the
-feed once to find where it ends.
+whatever the feed says, because the feed can skip an event; on opening it asks
+`GET /api/jobs/events?tail=true` once for the latest cursor.
 
 **Tests.** Unit tests (Vitest) cover the server code and the logic in `src/lib/`. End-to-end
 tests (Playwright, Chromium) run the built app against a small fake API in `frontend/e2e/`
@@ -1699,3 +1724,18 @@ containers sit behind the `tools` profile, which `docker compose run` turns on b
    leave no rows behind.
 5. No `utils`, `helpers`, `common`, `misc`, or `core` modules, and no empty placeholder
    packages: a package appears with its first real module.
+
+## Deferred
+
+Items intentionally deferred outside the current scope:
+
+- **Webhook live testing and additional notification destinations.** Webhook delivery has been
+  verified only against a local development receiver, not against a real service (such as Home
+  Assistant). Live verification and any additional destinations remain deferred.
+- **Generalizing movie folder layout.** `marquee/library/folders.py` currently assumes a
+  two-level root layout (`<root>/<Title (Year) {imdb-tt...}>`) and `marquee taste import-seed`
+  matches staged posters to Radarr movies by IMDb ID. Supporting flat Radarr roots and a
+  path-based import fallback is deferred.
+- **Guided first-run setup in the browser.** Onboarding a fresh installation with zero
+  exemplars (guiding through connection setup, initial sync, and taste profile seeding in the
+  web UI) is deferred.

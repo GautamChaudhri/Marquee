@@ -51,6 +51,7 @@
 	let advanced = $state(false);
 	let estimate = $state<EngineEstimate | null>(null);
 	let estimateError = $state<string | null>(null);
+	let positiveExemplars = $state<number>(0);
 
 	const stored = $derived(info?.values ?? null);
 	const defaults = $derived(info?.defaults ?? null);
@@ -79,7 +80,10 @@
 	 *  Taste page does, so the tab says so and offers no second one. */
 	async function followRunning() {
 		const status = await call(api.GET('/api/taste'));
-		if (status.ok) run.sync(status.data.evaluation.running);
+		if (status.ok) {
+			run.sync(status.data.evaluation.running);
+			positiveExemplars = status.data.exemplars['active']?.['positive'] ?? 0;
+		}
 	}
 
 	/** After an evaluation ends: whether the values are measured now, edits kept. */
@@ -221,7 +225,7 @@
 		{
 			key: 'title_piece_rule',
 			label: 'Title-piece rule',
-			note: 'Counts misread fragments as the title. Accuracy: 80%.'
+			note: 'Counts partial matches as the title.'
 		}
 	];
 
@@ -232,19 +236,19 @@
 				: `Movies answered: ${info.learned_correction.answered} of ${info.learned_correction.needed} needed`
 			: ''
 	);
-	const evaluationMovies = $derived(info?.evaluation?.figures.total ?? 0);
+	const evaluationMovies = $derived(positiveExemplars || (info?.evaluation?.figures.total ?? 0));
 </script>
 
 {#if error}
-	<Notice tone="bad" message="The engine settings could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !form || !info || !stored || !defaults}
-	<Notice tone="loading" message="Loading the engine settings…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
 		<section class="st-card" aria-labelledby="posters">
-			<div class="st-head"><h3 id="posters">Posters</h3></div>
+			<div class="st-head"><h2 id="posters">Posters</h2></div>
 			<div class="st-row">
 				<span class="st-label" id="text-mode-label">Accepted text</span>
 				<div class="st-value">
@@ -265,7 +269,7 @@
 					</div>
 					<p class="st-note line" data-testid="text-mode-line">{TEXT_MODE_LINES[form.text_mode]}</p>
 					{#if form.text_mode === 'custom'}
-						<div class="chips" role="group" aria-label="Accepted besides the title">
+						<div class="chips" role="group" aria-label="Allowed extra text">
 							{#each CATEGORIES as category (category)}
 								<button
 									type="button"
@@ -311,7 +315,7 @@
 			<div id="engine-advanced" class="st-cards">
 				<section class="st-card" aria-labelledby="weights">
 					<div class="st-head weights-head">
-						<h3 id="weights">Ranking weights</h3>
+						<h2 id="weights">Ranking weights</h2>
 						<Button disabled={atDefaults} onclick={resetWeights} data-testid="reset-weights"
 							>Reset to defaults</Button
 						>
@@ -378,13 +382,13 @@
 					{/each}
 					{#if tasteBelowDefault(form.weights, defaults.weights)}
 						<p class="st-note taste-line" data-testid="taste-line">
-							Taste match carries the answers from the Review page. The estimate undervalues it.
+							Estimate undervalues Taste match because blind runs exclude each movie's own poster.
 						</p>
 					{/if}
 				</section>
 
 				<section class="st-card" aria-labelledby="filters">
-					<div class="st-head"><h3 id="filters">Filters</h3></div>
+					<div class="st-head"><h2 id="filters">Filters</h2></div>
 					{#each FILTERS as filter (filter.key)}
 						<div class="st-row">
 							<span class="st-label" id="filter-{filter.key}-label">{filter.label}</span>
@@ -405,13 +409,13 @@
 					{/each}
 					{#if form.min_aesthetic_rescued > form.min_aesthetic}
 						<p class="st-note bad" data-testid="filter-error">
-							The minimum with a strong taste match cannot be above the minimum aesthetic score.
+							Strong-match minimum cannot exceed minimum aesthetic score.
 						</p>
 					{/if}
 				</section>
 
 				<section class="st-card" aria-labelledby="reader">
-					<div class="st-head"><h3 id="reader">Text reader</h3></div>
+					<div class="st-head"><h2 id="reader">Text reader</h2></div>
 					{#each RULES as rule (rule.key)}
 						<div class="st-row">
 							<span class="st-label">{rule.label}</span>
@@ -432,14 +436,14 @@
 		{#if !dirty && !info.measured}
 			<section class="st-card measure" data-testid="not-measured">
 				<div class="st-row">
-					<span class="st-label">Not measured since the last change</span>
+					<span class="st-label">Not measured since last change</span>
 					<span class="st-note">
 						{#if run.current}
 							Blind evaluation {run.current.id}: running
 						{:else if run.note}
 							{run.note}
-						{:else}
-							Blind evaluation time: {duration(evaluationMovies || 148)}
+						{:else if evaluationMovies > 0}
+							Estimated time: {duration(evaluationMovies)}
 						{/if}
 					</span>
 					<span class="st-end">
@@ -460,15 +464,16 @@
 		{saving}
 		onSave={save}
 		onRevert={revert}
-		note="Applies to: runs started after saving"
+		note="Applies to: New runs after saving"
 	/>
 {/if}
 
 <ConfirmDialog
 	open={run.confirming}
-	title="Run a blind evaluation?"
-	message={`Time: ${duration(evaluationMovies || 148)} · Downloads candidates from TMDB again. ` +
-		'No poster, answer, or profile changes.'}
+	title="Run blind evaluation?"
+	message={evaluationMovies > 0
+		? `Movies: ${evaluationMovies} · Estimated time: ${duration(evaluationMovies)} · Re-downloads candidates from TMDB. Posters, answers, and profile are unchanged.`
+		: 'Re-downloads candidates from TMDB. Posters, answers, and profile are unchanged.'}
 	confirmLabel="Run evaluation"
 	busy={run.busy}
 	onConfirm={() => run.start()}

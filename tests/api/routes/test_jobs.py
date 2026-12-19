@@ -266,6 +266,22 @@ async def test_a_job_names_the_movie_it_is_about(
     assert (await client.get(f"/api/jobs/{other}", headers=headers)).json()["subject"] is None
 
 
+@pytest.mark.db
+async def test_event_feed_tail_returns_latest_cursor_without_replaying(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    empty = (await client.get("/api/jobs/events", params={"tail": "true"}, headers=headers)).json()
+    assert empty == {"items": [], "next_after": 0}
+
+    await _enqueue(db_engine)
+    await _enqueue(db_engine, OTHER)
+    all_events = (await client.get("/api/jobs/events", headers=headers)).json()
+    assert len(all_events["items"]) >= 2
+
+    tailed = (await client.get("/api/jobs/events", params={"tail": "true"}, headers=headers)).json()
+    assert tailed == {"items": [], "next_after": all_events["next_after"]}
+
+
 # ── The Activity page ─────────────────────────────────────────────────────
 
 SYNC = JobKind("library_sync", "network", handler=_noop)

@@ -60,38 +60,46 @@
 
 	const lines = $derived(recordedLine(result.event, status, asked));
 	const folder = $derived(folderLine(result.event.action, result.jobs.deploy, result.deploy_note));
+	const couldDeploy = $derived(
+		result.event.action !== 'reject' && result.event.action !== 'remove'
+	);
 </script>
 
 <section class="result" aria-label="What your answer did" data-testid="answer-result">
 	{#each lines as line (line)}<p class="lead">{line}</p>{/each}
-	<p data-testid="answer-folder">{folder}</p>
+	{#if !result.jobs.deploy}
+		<p data-testid="answer-folder">{folder}</p>
+	{/if}
 	{#if result.jobs.deploy}
 		<p class="job" data-testid="deploy-job">
-			Deploy job {result.jobs.deploy}: {deployJob ? describeJob(deployJob) : 'reading…'}
-			<a href="/activity?job={result.jobs.deploy}">Activity</a>
+			Deploy job {result.jobs.deploy}: {deployJob ? describeJob(deployJob) : 'Loading…'}
+			<a href="/activity?job={result.jobs.deploy}">View in Activity</a>
 		</p>
 	{/if}
 	{#if result.jobs.rebuild}
 		<p class="job" data-testid="rebuild-job">
-			Taste rebuild job {result.jobs.rebuild}: {rebuildJob ? describeJob(rebuildJob) : 'reading…'}
-			<a href="/activity?job={result.jobs.rebuild}">Activity</a>
+			Taste rebuild job {result.jobs.rebuild}: {rebuildJob ? describeJob(rebuildJob) : 'Loading…'}
+			<a href="/activity?job={result.jobs.rebuild}">View in Activity</a>
 		</p>
 	{:else}
-		<p class="job">Rebuild: not needed.</p>
+		<p class="job">Taste rebuild: Not needed</p>
 	{/if}
 	<ExemplarChanges changes={result.exemplars} />
 
 	{#if undone}
 		<div class="undone" data-testid="undo-result">
 			<p class="lead">
-				Answer {undone.event.id} undone; the folder’s poster was not restored.
-				<a href="/movies/{movieId}">Restore from poster history</a>
+				Answer {result.event.id} undone. Folder poster unchanged.
+				{#if couldDeploy}
+					<a href="/movies/{movieId}">Restore from poster history</a>
+				{/if}
 			</p>
 			{#if undone.jobs.rebuild}
 				<p class="job">
 					Taste rebuild job {undone.jobs.rebuild}: {undoRebuild
 						? describeJob(undoRebuild)
-						: 'reading…'}
+						: 'Loading…'}
+					<a href="/activity?job={undone.jobs.rebuild}">View in Activity</a>
 				</p>
 			{/if}
 			<ExemplarChanges changes={undone.exemplars} />

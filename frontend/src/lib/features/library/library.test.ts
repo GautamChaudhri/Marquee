@@ -11,15 +11,22 @@ import { originLabel, thumbnailUrl } from './poster';
 
 describe('library filters', () => {
 	it('read the address, ignoring what is not allowed', () => {
-		const params = new URLSearchParams('q=alien&poster=no&origin=marquee&run=yes&sort=year');
+		const params = new URLSearchParams(
+			'q=alien&poster=no&origin=marquee&run=yes&review=yes&unavailable=1&sort=year&order=asc'
+		);
 		expect(filtersFromParams(params)).toEqual({
 			q: 'alien',
 			poster: 'no',
 			origin: 'marquee',
 			run: 'yes',
-			sort: 'year'
+			review: 'yes',
+			unavailable: true,
+			sort: 'year',
+			order: 'asc'
 		});
-		const odd = new URLSearchParams('poster=maybe&origin=tmdb&run=1&sort=rating');
+		const odd = new URLSearchParams(
+			'poster=maybe&origin=tmdb&run=1&review=maybe&sort=rating&order=side'
+		);
 		expect(filtersFromParams(odd)).toEqual(DEFAULT_FILTERS);
 		expect(filtersFromParams(new URLSearchParams(`q=${'x'.repeat(300)}`)).q).toHaveLength(200);
 	});
@@ -30,16 +37,23 @@ describe('library filters', () => {
 			...DEFAULT_FILTERS,
 			q: '  heat ',
 			origin: 'library' as const,
-			sort: 'added' as const
+			review: 'yes' as const,
+			unavailable: true,
+			sort: 'added' as const,
+			order: 'asc' as const
 		};
-		expect(paramsFromFilters(changed).toString()).toBe('q=heat&origin=library&sort=added');
+		expect(paramsFromFilters(changed).toString()).toBe(
+			'q=heat&origin=library&review=yes&sort=added&unavailable=1&order=asc'
+		);
 		expect(filtersFromParams(paramsFromFilters(changed))).toEqual({ ...changed, q: 'heat' });
 	});
 
 	it('say whether anything narrows the list (the sort does not)', () => {
 		expect(isFiltered(DEFAULT_FILTERS)).toBe(false);
-		expect(isFiltered({ ...DEFAULT_FILTERS, sort: 'year' })).toBe(false);
+		expect(isFiltered({ ...DEFAULT_FILTERS, sort: 'year', order: 'asc' })).toBe(false);
 		expect(isFiltered({ ...DEFAULT_FILTERS, run: 'no' })).toBe(true);
+		expect(isFiltered({ ...DEFAULT_FILTERS, review: 'yes' })).toBe(true);
+		expect(isFiltered({ ...DEFAULT_FILTERS, unavailable: true })).toBe(true);
 		expect(isFiltered({ ...DEFAULT_FILTERS, q: '   ' })).toBe(false);
 	});
 
@@ -50,15 +64,31 @@ describe('library filters', () => {
 			sort: 'title'
 		});
 		expect(
-			movieQuery({ q: 'up', poster: 'yes', origin: 'marquee', run: 'no', sort: 'year' }, 3, 10)
+			movieQuery(
+				{
+					q: 'up',
+					poster: 'yes',
+					origin: 'marquee',
+					run: 'no',
+					review: 'yes',
+					unavailable: true,
+					sort: 'year',
+					order: 'asc'
+				},
+				3,
+				10
+			)
 		).toEqual({
 			page: 3,
 			page_size: 10,
 			sort: 'year',
+			order: 'asc',
 			q: 'up',
 			has_poster: true,
 			origin: 'marquee',
-			has_run: false
+			has_run: false,
+			awaiting_review: true,
+			include_unavailable: true
 		});
 	});
 });
@@ -71,12 +101,12 @@ describe('poster addresses', () => {
 	});
 
 	it('say whose poster it is', () => {
-		expect(originLabel('library')).toBe('Source: Owner');
+		expect(originLabel('library')).toBe('Source: Yours');
 		expect(originLabel('marquee', 'policy')).toBe('Source: Marquee · Deploy policy');
-		expect(originLabel('marquee', 'owner')).toBe('Source: Marquee · Chosen by owner');
+		expect(originLabel('marquee', 'owner')).toBe('Source: Marquee · Chosen by you');
 		expect(originLabel('marquee')).toBe('Source: Marquee');
 		expect(originLabel('marquee', null)).toBe('Source: Marquee');
-		expect(originLabel('library', 'owner')).toBe('Source: Owner');
+		expect(originLabel('library', 'owner')).toBe('Source: Yours');
 		// No poster, no caption: the empty frame says it.
 		expect(originLabel(null)).toBeNull();
 	});

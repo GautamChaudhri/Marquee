@@ -113,7 +113,7 @@ test('Retry from an issue queues the job again', async ({ page }) => {
 	await page.goto('/activity');
 	const issue = page.getByTestId('issue').filter({ hasText: 'Library sync: Failed' });
 	await issue.getByRole('button', { name: 'Retry' }).click();
-	await expect(page.getByText('Job 31 is queued again.')).toBeVisible();
+	await expect(page.getByText('Job 31: Queued')).toBeVisible();
 	await expect(page.getByTestId('worker-state')).toHaveText(/Running|Standby/, { timeout: 10_000 });
 	await expect(page.getByTestId('issue')).toHaveCount(0, { timeout: 10_000 });
 });
@@ -284,7 +284,7 @@ test('a running batch is cancelled after a confirmation that counts what stops',
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Jobs stopped: 48');
 	await dialog.getByRole('button', { name: 'Cancel batch' }).click();
-	await expect(detail).toContainText(/cancelled/i);
+	await expect(detail).toContainText('Canceled');
 	await releaseJobs();
 });
 
@@ -319,7 +319,7 @@ test('a queued job is cancelled from its detail', async ({ page }) => {
 	await expect(detail.getByTestId('job-events')).toContainText('queued');
 	await expect(detail.getByTestId('job-movie')).toHaveAttribute('href', '/movies/3');
 	await detail.getByRole('button', { name: 'Cancel' }).click();
-	await expect(detail).toContainText(/cancelled/i);
+	await expect(detail).toContainText('Canceled');
 	await expect(detail.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
 });
 
@@ -391,7 +391,7 @@ test('a running batch’s parts add up to its movies', async ({ page }) => {
 		.click();
 	await page.getByTestId('job-detail').getByRole('button', { name: 'Cancel' }).click();
 	// The cancelled movie is counted once, as cancelled: 12 + 1 + 46 + 1 = 60.
-	await expect(batch).toContainText('12 done · 1 running · 46 queued · 1 cancelled', {
+	await expect(batch).toContainText('12 done · 1 running · 46 queued · 1 canceled', {
 		timeout: 10_000
 	});
 	await releaseJobs();

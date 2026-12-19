@@ -7,7 +7,7 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { HealthCheck, SystemInfo, WorkerInfo } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import { countLine, coveredByLive, headLine, shownRows, STATE_WORDS } from './health.ts';
+	import { countLine, coveredByLive, headLine, rowLink, shownRows, STATE_WORDS } from './health.ts';
 
 	let { system, worker }: { system: SystemInfo; worker: WorkerInfo | null } = $props();
 
@@ -74,10 +74,17 @@
 		{#if rows.length > 0}
 			<ul class="rows" data-testid="health-rows">
 				{#each rows as row (row.check)}
+					{@const link = rowLink(row)}
 					<li class="row" data-testid="health-row">
 						<div class="what">
 							<span class="name">{row.name}</span>
-							{#if row.line}<span class="line">{row.line}</span>{/if}
+							{#if row.line || link}
+								<span class="line">
+									{row.line && link ? `${row.line} ` : (row.line ?? '')}{#if link}
+										<a href={link.href}>{link.label}</a>
+									{/if}
+								</span>
+							{/if}
 						</div>
 						<span class="state {row.state}">{STATE_WORDS[row.state]}</span>
 					</li>
@@ -91,9 +98,7 @@
 			>
 		</div>
 	{:else if loaded && !error}
-		<p class="line" data-testid="health-none">
-			No health check yet. It runs every check of marquee doctor, about 20 s.
-		</p>
+		<p class="line" data-testid="health-none">Runs all marquee doctor checks (~20 s).</p>
 	{/if}
 </section>
 
@@ -145,6 +150,9 @@
 	.line {
 		font-size: 12.5px;
 		color: var(--faint);
+	}
+	.line a {
+		color: var(--gold-copy);
 	}
 	.state {
 		flex: none;

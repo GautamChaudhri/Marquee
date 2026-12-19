@@ -61,7 +61,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if item}
-	<Modal label="{title}, a closer look" {onClose} bare testid="lightbox">
+	<Modal label={title} {onClose} bare testid="lightbox">
 		<div class="stage">
 			<button class="close" onclick={onClose} aria-label="Close"><Icon name="x" size={20} /></button
 			>
@@ -95,8 +95,8 @@
 				</button>
 			{/if}
 			<p class="caption" role="status" data-testid="lightbox-caption">
-				<b>{title}{many ? ` · variant ${item.place} of ${item.of}` : ''}</b>
-				· score {formatScore(item.score)}{resolution ? ` · ${resolution}` : ''}
+				<b>{title}{many ? ` · Variant ${item.place} of ${item.of}` : ''}</b>
+				· Score: {formatScore(item.score)}{resolution ? ` · ${resolution}` : ''}
 			</p>
 		</div>
 	</Modal>

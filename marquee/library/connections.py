@@ -111,24 +111,24 @@ def normalize_address(text: str) -> str:
     """
     value = text.strip()
     if not value:
-        raise AddressError("Enter an address")
+        raise AddressError("Enter an address.")
     if len(value) > ADDRESS_MAX:
-        raise AddressError("The address is too long")
+        raise AddressError("Address is too long.")
     if any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise AddressError("The address has spaces or control characters in it")
+        raise AddressError("Address contains spaces or control characters.")
     try:
         parts = urlsplit(value)
         port = parts.port
     except ValueError as exc:
-        raise AddressError("The address is not a web address") from exc
+        raise AddressError("Invalid URL.") from exc
     if parts.scheme not in {"http", "https"}:
-        raise AddressError("The address must start with http:// or https://")
+        raise AddressError("Address must start with http:// or https://.")
     if not parts.hostname:
-        raise AddressError("The address has no host")
+        raise AddressError("Address has no host.")
     if parts.username is not None or parts.password is not None:
-        raise AddressError("The address must not hold a user name or password")
+        raise AddressError("Address cannot contain credentials.")
     if parts.query or parts.fragment:
-        raise AddressError("The address must not hold a query or a fragment")
+        raise AddressError("Address cannot contain a query or fragment.")
     netloc = parts.hostname if port is None else f"{parts.hostname}:{port}"
     if ":" in parts.hostname:  # an IPv6 literal keeps its brackets
         netloc = f"[{parts.hostname}]" + ("" if port is None else f":{port}")
@@ -153,7 +153,7 @@ def same_origin(first: str, second: str) -> bool:
         return False
 
 
-ADDRESS_CHANGED = "Enter the API key again: the address changed"
+ADDRESS_CHANGED = "Address changed. Enter the API key again."
 
 
 def check_reuse(stored: str | None, typed: str | None) -> None:
@@ -168,16 +168,16 @@ def check_reuse(stored: str | None, typed: str | None) -> None:
 def check_name(kind: str, text: str | None) -> str:
     name = (text or "").strip() or DEFAULT_NAMES[kind]
     if len(name) > NAME_MAX:
-        raise ConnectionDetailsError(f"The name is longer than {NAME_MAX} characters")
+        raise ConnectionDetailsError(f"Name exceeds {NAME_MAX} characters.")
     return name
 
 
 def check_secret(text: str) -> str:
     value = text.strip()
     if not value:
-        raise ConnectionDetailsError("Enter the key")
+        raise ConnectionDetailsError("Enter the key.")
     if len(value) > SECRET_MAX or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ConnectionDetailsError("The key is not a key")
+        raise ConnectionDetailsError("Invalid key.")
     remember_secret(value)
     return value
 
@@ -263,8 +263,7 @@ def radarr_failure(exc: BaseException) -> Outcome:
         if code is not None and 300 <= code < 400:
             return Outcome(
                 STATUS_ERROR,
-                f"The address answered with a redirect (HTTP {code}); enter the address "
-                "Radarr itself answers at",
+                f"Redirect (HTTP {code}). Enter Radarr's direct URL.",
             )
         return Outcome(STATUS_ERROR, f"Radarr answered HTTP {code}")
     if isinstance(exc, ArrNotFoundError):
@@ -277,22 +276,30 @@ def radarr_failure(exc: BaseException) -> Outcome:
     if isinstance(exc, httpx.HTTPError):
         return Outcome(STATUS_UNREACHABLE, f"No answer at this address ({type(exc).__name__})")
     if isinstance(exc, ValueError):
-        return Outcome(STATUS_ERROR, "The answer is not Radarr's")
+        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr).")
     return Outcome(STATUS_ERROR, _scrub(f"{type(exc).__name__}: {exc}"))
+
+
+def _check_radarr_status(status: Any) -> Outcome | str | None:
+    """Validate Radarr's system status payload: returns its version string (or None) when
+    valid, or a failure :class:`Outcome`."""
+    if not isinstance(status, dict):
+        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr).")
+    app = status.get("appName")
+    if isinstance(app, str) and app and app.lower() != "radarr":
+        return Outcome(STATUS_ERROR, _scrub(f"Unexpected service: {app[:40]} (not Radarr)."))
+    version = status.get("version")
+    return version[:40] if isinstance(version, str) else None
 
 
 async def probe_radarr(client: RadarrClient, mapper: PathMapper | None) -> Outcome:
     """Radarr's status, then its root folders and their state here, through a connected
     client. Failures become an outcome; nothing is raised."""
     try:
-        status = await client.get_system_status()
-        if not isinstance(status, dict):
-            return Outcome(STATUS_ERROR, "The answer is not Radarr's")
-        app = status.get("appName")
-        if isinstance(app, str) and app and app.lower() != "radarr":
-            return Outcome(STATUS_ERROR, _scrub(f"This address is {app[:40]}, not Radarr"))
-        version = status.get("version")
-        version = version[:40] if isinstance(version, str) else None
+        checked = _check_radarr_status(await client.get_system_status())
+        if isinstance(checked, Outcome):
+            return checked
+        version = checked
     except Exception as exc:  # noqa: BLE001 - every failure is an outcome
         return radarr_failure(exc)
     # Radarr answered and took the key: it is connected whatever its root folders say. The
@@ -301,9 +308,7 @@ async def probe_radarr(client: RadarrClient, mapper: PathMapper | None) -> Outco
         root_folders = await client.get_root_folders(timeout=ROOT_FOLDERS_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - every failure is an outcome
         reason = radarr_failure(exc).detail or "no answer"
-        return Outcome(
-            STATUS_CONNECTED, f"Its root folders could not be read: {reason}", version, None
-        )
+        return Outcome(STATUS_CONNECTED, f"Root folders unreadable: {reason}", version, None)
     folders = await _checked_folders(root_folders, mapper)
     return Outcome(STATUS_CONNECTED, None, version, folders)
 
@@ -563,10 +568,11 @@ async def light_check(session: AsyncSession, row: Connection) -> Outcome:
             client = RadarrClient(row.address, secret, timeout=httpx.Timeout(TEST_TIMEOUT_S))
             await client.connect()
             try:
-                status = await client.get_system_status()
-                version = status.get("version") if isinstance(status, dict) else None
-                outcome = Outcome(
-                    STATUS_CONNECTED, None, version[:40] if isinstance(version, str) else None
+                checked = _check_radarr_status(await client.get_system_status())
+                outcome = (
+                    checked
+                    if isinstance(checked, Outcome)
+                    else Outcome(STATUS_CONNECTED, None, checked)
                 )
             except Exception as exc:  # noqa: BLE001 - every failure is an outcome
                 outcome = radarr_failure(exc)

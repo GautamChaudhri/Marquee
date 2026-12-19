@@ -159,6 +159,11 @@ async def events_after(session: AsyncSession, after: int, limit: int) -> list[Jo
     return list(rows)
 
 
+async def latest_event_id(session: AsyncSession) -> int:
+    """The newest job event id, or 0 when there are none."""
+    return int(await session.scalar(select(func.max(JobEvent.id))) or 0)
+
+
 async def worker_status(session: AsyncSession) -> WorkerStatus:
     since = await session.scalar(_LOCK_HOLDER, {"key": WORKER_LOCK_KEY})
     counts = dict(

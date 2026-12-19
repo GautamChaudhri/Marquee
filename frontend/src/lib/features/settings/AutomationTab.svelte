@@ -45,18 +45,11 @@
 		dirty = Object.keys(update).length > 0;
 	});
 
-	function runAction(name: ScheduleName): JobAction {
-		return new JobAction(
-			() => call(api.POST('/api/schedules/{name}/run', { params: { path: { name } } })),
-			SCHEDULE_LABELS[name],
-			() => void refreshSchedules()
-		);
-	}
-	const actions: Record<ScheduleName, JobAction> = {
-		library_sync: runAction('library_sync'),
-		db_backup: runAction('db_backup'),
-		retention: runAction('retention')
-	};
+	const retention = new JobAction(
+		() => call(api.POST('/api/schedules/{name}/run', { params: { path: { name: 'retention' } } })),
+		SCHEDULE_LABELS.retention,
+		() => void refreshSchedules()
+	);
 
 	function apply(info: AppSettingsInfo) {
 		stored = info.values;
@@ -100,17 +93,10 @@
 		if (stored) form = { ...stored };
 	}
 
-	function runNow(name: ScheduleName) {
-		if (name === 'retention') confirmRetention = true;
-		else void actions[name].start();
-	}
-
 	onMount(() => {
 		void load();
 	});
-	onDestroy(() => {
-		for (const action of Object.values(actions)) action.stop();
-	});
+	onDestroy(() => retention.stop());
 
 	function intervalKey(name: ScheduleName) {
 		return name === 'library_sync'
@@ -122,15 +108,15 @@
 </script>
 
 {#if error}
-	<Notice tone="bad" message="The settings could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !form || !stored}
-	<Notice tone="loading" message="Loading the settings…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
 		<section class="st-card" aria-labelledby="after-run">
-			<div class="st-head"><h3 id="after-run">After a run</h3></div>
+			<div class="st-head"><h2 id="after-run">After a run</h2></div>
 			<div class="st-row">
 				<span class="st-label" id="policy-label">Deploy policy</span>
 				<div class="st-value">
@@ -172,10 +158,9 @@
 		</section>
 
 		<section class="st-card" aria-labelledby="schedules">
-			<div class="st-head"><h3 id="schedules">Schedules</h3></div>
+			<div class="st-head"><h2 id="schedules">Schedules</h2></div>
 			{#each schedules as schedule (schedule.name)}
 				{@const key = intervalKey(schedule.name)}
-				{@const action = actions[schedule.name]}
 				<div class="st-row" data-testid="schedule-{schedule.name}">
 					<span class="st-label" id="schedule-{schedule.name}-label"
 						>{SCHEDULE_LABELS[schedule.name]}</span
@@ -189,8 +174,8 @@
 								: 'Off'}
 						</span>
 						<span class="st-note last" data-testid="schedule-{schedule.name}-last">
-							{#if action.job && !['succeeded', 'failed', 'cancelled'].includes(action.job.state)}
-								Last: <StateBadge state={action.job.state} />
+							{#if schedule.name === 'retention' && retention.job && !['succeeded', 'failed', 'cancelled'].includes(retention.job.state)}
+								Last: <StateBadge state={retention.job.state} />
 							{:else if schedule.last_job}
 								Last: <StateBadge state={schedule.last_job.state} />
 								{formatWhen(schedule.last_job.finished_at ?? schedule.last_job.created_at)}
@@ -210,11 +195,13 @@
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
-						<Button
-							busy={action.active}
-							onclick={() => runNow(schedule.name)}
-							data-testid="schedule-{schedule.name}-run">Run now</Button
-						>
+						{#if schedule.name === 'retention'}
+							<Button
+								busy={retention.active}
+								onclick={() => (confirmRetention = true)}
+								data-testid="schedule-{schedule.name}-run">Run now</Button
+							>
+						{/if}
 					</span>
 				</div>
 			{/each}
@@ -226,7 +213,7 @@
 <ConfirmDialog
 	open={confirmAll}
 	title="Deploy policy: All?"
-	message="Every later run writes its top pick into the movie's folder, replacing posters chosen by the owner."
+	message="Future runs write the top pick to each movie folder, replacing your posters."
 	confirmLabel="Save"
 	tone="bad"
 	onConfirm={send}
@@ -236,12 +223,12 @@
 <ConfirmDialog
 	open={confirmRetention}
 	title="Run retention now?"
-	message="Retention deletes what its rules name now: old jobs, runs, copies, and cache files."
+	message="Deletes old jobs, runs, copies, and cache files now."
 	confirmLabel="Run now"
 	tone="bad"
 	onConfirm={() => {
 		confirmRetention = false;
-		void actions.retention.start();
+		void retention.start();
 	}}
 	onCancel={() => (confirmRetention = false)}
 />

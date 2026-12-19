@@ -834,3 +834,42 @@ def test_the_doctor_still_runs_the_checks_that_moved_in_its_order() -> None:
 def test_without_the_engine_no_cuda_check_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "CHECKS", (doctor.check_python, doctor.check_gpu))
     assert [r.name for r in doctor.run_checks("all", engine=False)] == ["Python"]
+
+
+def test_dinov2_mismatch_advises_rebuild_when_profile_registered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from marquee.config import pipeline_settings
+
+    _point_models_at(monkeypatch, tmp_path)
+    profile = Path(pipeline_settings.TASTE_PROFILE_PATH)
+    _profile(profile, dino="dinov2-vitb14")
+
+    monkeypatch.setattr(doctor, "_registered_profile", lambda: None)
+    unregistered = doctor.check_taste_profile()
+    assert unregistered.status == "FAIL"
+    assert "marquee taste seed --reuse" in unregistered.detail
+
+    monkeypatch.setattr(doctor, "_registered_profile", lambda: (1, "a" * 64))
+    registered = doctor.check_taste_profile()
+    assert registered.status == "FAIL"
+    assert "marquee taste rebuild --force" in registered.detail
+
+
+def test_run_checks_caches_connections_within_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def fake_connections() -> tuple[None, None]:
+        nonlocal calls
+        calls += 1
+        return None, None
+
+    monkeypatch.setattr(doctor, "_stored_connections", fake_connections)
+    monkeypatch.setattr(
+        doctor,
+        "CHECKS",
+        (doctor.check_tmdb, doctor.check_radarr, doctor.check_path_mapping),
+    )
+    results = doctor.run_checks("all")
+    assert len(results) == 3
+    assert calls == 1

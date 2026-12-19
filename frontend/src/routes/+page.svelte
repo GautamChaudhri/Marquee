@@ -7,6 +7,7 @@
 	import { followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		DEFAULT_FILTERS,
+		effectiveOrder,
 		filtersFromParams,
 		isFiltered,
 		movieQuery,
@@ -22,13 +23,16 @@
 		runsQueuedMessage,
 		syncLine
 	} from '#lib/features/library/runMissing.ts';
+	import { rerunEstimate } from '#lib/features/review/review.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import CountDot from '#lib/ui/CountDot.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 
 	const filters = $derived(filtersFromParams(page.url.searchParams));
+	const currentOrder = $derived(effectiveOrder(filters));
 
 	let movies = $state<Movie[]>([]);
 	let total = $state<number | null>(null);
@@ -38,7 +42,13 @@
 	let search = $state(page.url.searchParams.get('q') ?? '');
 	let generation = 0;
 
+	// Multi-select mode for queuing runs on a specific subset of movies.
+	let selecting = $state(false);
+	let selectedIds = $state<number[]>([]);
+	let confirmSelected = $state(false);
+
 	const hasMore = $derived(total !== null && movies.length < total);
+	const selectedSet = $derived(new Set(selectedIds));
 
 	async function load(next: number, current: LibraryFilters, token: number) {
 		loading = true;
@@ -82,6 +92,10 @@
 		void goto(query, { replace: true, reset: false });
 	}
 
+	function toggleOrder() {
+		apply({ order: currentOrder === 'asc' ? 'desc' : 'asc' });
+	}
+
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	function onSearch(value: string) {
 		search = value;
@@ -91,7 +105,18 @@
 
 	function clearFilters() {
 		search = '';
-		apply({ ...DEFAULT_FILTERS, sort: filters.sort });
+		apply({ ...DEFAULT_FILTERS, sort: filters.sort, order: filters.order });
+	}
+
+	function toggleSelecting() {
+		selecting = !selecting;
+		if (!selecting) selectedIds = [];
+	}
+
+	function toggleMovie(id: number) {
+		selectedIds = selectedSet.has(id)
+			? selectedIds.filter((item) => item !== id)
+			: [...selectedIds, id];
 	}
 
 	// Loading more as the owner scrolls: a marker under the grid that starts the next page
@@ -113,7 +138,7 @@
 	function syncNow() {
 		void sync.start((job) => {
 			if (job.state === 'succeeded') {
-				apply({});
+				reload();
 				void readMissing();
 			}
 		});
@@ -121,6 +146,7 @@
 
 	// "Run missing": runs for every movie with no poster and nothing to review.
 	let missing = $state<number | null>(null);
+	let confirmMissing = $state(false);
 	let runsJob = $state<Job | null>(null);
 	let runsFailure = $state<string | null>(null);
 	let runsBusy = $state(false);
@@ -133,15 +159,15 @@
 		if (result.ok) missing = result.data.movies;
 	}
 
-	async function runMissing() {
+	async function startBatch(body: { scope: typeof RUN_MISSING_SCOPE } | { movie_ids: number[] }) {
 		runsBusy = true;
 		runsFailure = null;
-		const result = await call(api.POST('/api/runs/batch', { body: { scope: RUN_MISSING_SCOPE } }));
+		const result = await call(api.POST('/api/runs/batch', { body }));
 		runsBusy = false;
 		if (!result.ok) {
 			runsFailure = result.message;
 			toast(result.message, 'bad');
-			return;
+			return false;
 		}
 		toast(runsQueuedMessage(result.data.queued), 'good');
 		runsJob = result.data.batch;
@@ -155,6 +181,23 @@
 				void refreshPendingReviews();
 			}
 		});
+		return true;
+	}
+
+	async function runMissing() {
+		confirmMissing = false;
+		await startBatch({ scope: RUN_MISSING_SCOPE });
+	}
+
+	async function runSelected() {
+		confirmSelected = false;
+		const ids = [...selectedIds];
+		if (!ids.length) return;
+		const ok = await startBatch({ movie_ids: ids });
+		if (ok) {
+			selecting = false;
+			selectedIds = [];
+		}
 	}
 
 	void readMissing();
@@ -202,7 +245,7 @@
 				onchange={(e) => apply({ origin: e.currentTarget.value as LibraryFilters['origin'] })}
 			>
 				<option value="any">Any</option>
-				<option value="library">Owner</option>
+				<option value="library">Yours</option>
 				<option value="marquee">Marquee</option>
 			</select>
 		</label>
@@ -219,24 +262,63 @@
 			</select>
 		</label>
 		<label class="field">
-			Sort
+			Review
 			<select
 				class="control"
-				value={filters.sort}
-				onchange={(e) => apply({ sort: e.currentTarget.value as LibraryFilters['sort'] })}
+				value={filters.review}
+				onchange={(e) => apply({ review: e.currentTarget.value as LibraryFilters['review'] })}
 			>
-				<option value="title">Title</option>
-				<option value="year">Year</option>
-				<option value="added">Added</option>
+				<option value="any">Any</option>
+				<option value="yes">Awaiting</option>
+				<option value="no">Not awaiting</option>
 			</select>
+		</label>
+		<div class="sort-group">
+			<label class="field">
+				Sort
+				<select
+					class="control"
+					value={filters.sort}
+					onchange={(e) =>
+						apply({ sort: e.currentTarget.value as LibraryFilters['sort'], order: null })}
+				>
+					<option value="title">Title</option>
+					<option value="year">Year</option>
+					<option value="added">Added</option>
+				</select>
+			</label>
+			<button
+				type="button"
+				class="control order-btn"
+				onclick={toggleOrder}
+				aria-label="Sort direction: {currentOrder === 'asc' ? 'ascending' : 'descending'}"
+				title={currentOrder === 'asc'
+					? 'Ascending (click to reverse)'
+					: 'Descending (click to reverse)'}
+				data-testid="sort-order"
+			>
+				{currentOrder === 'asc' ? '↑' : '↓'}
+			</button>
+		</div>
+		<label class="check-field">
+			<input
+				type="checkbox"
+				checked={filters.unavailable}
+				onchange={(e) => apply({ unavailable: e.currentTarget.checked })}
+				data-testid="show-unavailable"
+			/>
+			Unavailable
 		</label>
 	</div>
 	<div class="actions">
+		<Button onclick={toggleSelecting} data-testid="toggle-select">
+			{selecting ? 'Done selecting' : 'Select'}
+		</Button>
 		<Button
 			busy={runsBusy}
 			disabled={!missing}
 			title={RUN_MISSING_TIP}
-			onclick={runMissing}
+			onclick={() => (confirmMissing = true)}
 			data-testid="run-missing"
 		>
 			Run missing
@@ -247,6 +329,27 @@
 		>
 	</div>
 </div>
+
+{#if selecting}
+	<div class="select-bar" role="region" aria-label="Selection actions" data-testid="select-bar">
+		<span class="select-count">Selected: {selectedIds.length}</span>
+		<div class="select-actions">
+			<Button
+				variant="primary"
+				busy={runsBusy}
+				disabled={selectedIds.length === 0}
+				onclick={() => (confirmSelected = true)}
+				data-testid="run-selected"
+			>
+				Run selected
+			</Button>
+			{#if selectedIds.length > 0}
+				<Button onclick={() => (selectedIds = [])}>Clear</Button>
+			{/if}
+			<Button onclick={toggleSelecting}>Cancel</Button>
+		</div>
+	</div>
+{/if}
 
 {#if sync.job || sync.note}
 	<p class="sync-note" role="status" data-testid="sync-note">
@@ -289,7 +392,12 @@
 {:else}
 	<div class="grid" data-testid="library-grid">
 		{#each movies as movie (movie.id)}
-			<MovieTile {movie} />
+			<MovieTile
+				{movie}
+				selectable={selecting}
+				selected={selectedSet.has(movie.id)}
+				onToggle={toggleMovie}
+			/>
 		{/each}
 		{#if loading}
 			{#each Array.from({ length: movies.length ? 6 : 12 }, (_, i) => i) as i (i)}
@@ -311,6 +419,30 @@
 	{/if}
 {/if}
 
+<ConfirmDialog
+	open={confirmMissing && (missing ?? 0) > 0}
+	title={missing === 1 ? 'Run 1 missing poster?' : `Run ${missing ?? 0} missing posters?`}
+	message="Estimated time: {rerunEstimate(
+		missing ?? 0
+	)}. Movies appear in Review as their runs finish."
+	confirmLabel="Run"
+	onConfirm={runMissing}
+	onCancel={() => (confirmMissing = false)}
+/>
+
+<ConfirmDialog
+	open={confirmSelected && selectedIds.length > 0}
+	title={selectedIds.length === 1
+		? 'Run 1 selected movie?'
+		: `Run ${selectedIds.length} selected movies?`}
+	message="Estimated time: {rerunEstimate(
+		selectedIds.length
+	)}. Movies appear in Review as their runs finish."
+	confirmLabel="Run"
+	onConfirm={runSelected}
+	onCancel={() => (confirmSelected = false)}
+/>
+
 <style>
 	.toolbar {
 		display: flex;
@@ -326,13 +458,58 @@
 	.filters {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: flex-end;
 		gap: 8px;
+	}
+	.sort-group {
+		display: flex;
+		align-items: flex-end;
+		gap: 4px;
+	}
+	.order-btn {
+		min-width: 34px;
+		padding-inline: 8px;
+		text-align: center;
+		cursor: pointer;
+	}
+	.check-field {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 34px;
+		font-size: 12.5px;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.check-field input {
+		accent-color: var(--gold);
 	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 8px;
 		margin-left: auto;
+	}
+	.select-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 12px;
+		margin: 0 0 10px;
+		padding: 8px 12px;
+		border: 1px solid var(--line2);
+		border-radius: var(--radius-sm);
+		background: var(--panel);
+	}
+	.select-count {
+		font-size: 13px;
+		font-weight: 550;
+	}
+	.select-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.sync-note {
 		display: flex;

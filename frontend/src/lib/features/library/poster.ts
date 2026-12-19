@@ -22,10 +22,10 @@ export function originLabel(
 	chosenBy?: Deployment['initiated_by'] | null
 ): string | null {
 	if (origin === 'marquee') {
-		if (chosenBy === 'owner') return 'Source: Marquee · Chosen by owner';
+		if (chosenBy === 'owner') return 'Source: Marquee · Chosen by you';
 		if (chosenBy === 'policy') return 'Source: Marquee · Deploy policy';
 		return 'Source: Marquee';
 	}
-	if (origin === 'library') return 'Source: Owner';
+	if (origin === 'library') return 'Source: Yours';
 	return null;
 }

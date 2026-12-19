@@ -9,8 +9,8 @@ Each exemplar is staged as a lossless PNG 500 px wide (``standardize_width``), n
 its folder (``Die Hard (1988).png``), because the trainer measures exemplars the way the
 pipeline measures candidates: at the TMDB ``w500`` working size, with the title read from the
 file name. The staged set and ``movies.json`` (what was seeded, from where, with which
-checksum) stay in ``TASTE_SEEDING_DIR`` as the lasting record of the owner's picks: from M5
-on, deploys replace library posters, so the library itself stops being that record. That is
+checksum) stay in ``TASTE_SEEDING_DIR`` as the lasting record of the owner's picks: once
+deploys replace library posters, the library itself stops being that record. That is
 why the command refuses to scan again unless told to.
 """
 

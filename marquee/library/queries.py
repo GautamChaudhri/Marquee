@@ -20,6 +20,7 @@ from marquee.db.models.run import RUN_COMPLETED, in_product_loop
 from marquee.db.models.taste import ACTION_REVOKE
 
 MovieSort = Literal["title", "year", "added"]
+SortOrder = Literal["asc", "desc"]
 PosterOrigin = Literal["library", "marquee"]
 
 
@@ -107,11 +108,21 @@ def awaiting_review(leave_out: Collection[int] = ()) -> ColumnElement[bool]:
     return condition
 
 
-def _order(sort: MovieSort) -> tuple[ColumnElement, ...]:
+def _order(sort: MovieSort, order: SortOrder | None = None) -> tuple[ColumnElement, ...]:
     if sort == "year":
-        return (Movie.year.desc().nulls_last(), Movie.sort_title, Movie.id)
+        primary = (
+            Movie.year.asc().nulls_last() if order == "asc" else Movie.year.desc().nulls_last()
+        )
+        return (primary, Movie.sort_title, Movie.id)
     if sort == "added":
-        return (Movie.radarr_added_at.desc().nulls_last(), Movie.sort_title, Movie.id)
+        primary = (
+            Movie.radarr_added_at.asc().nulls_last()
+            if order == "asc"
+            else Movie.radarr_added_at.desc().nulls_last()
+        )
+        return (primary, Movie.sort_title, Movie.id)
+    if order == "desc":
+        return (Movie.sort_title.desc(), Movie.id.desc())
     return (Movie.sort_title, Movie.id)
 
 
@@ -140,13 +151,16 @@ async def list_movies(
     has_poster: bool | None = None,
     origin: PosterOrigin | None = None,
     has_run: bool | None = None,
+    needs_review: bool | None = None,
     include_unavailable: bool = False,
     sort: MovieSort = "title",
+    order: SortOrder | None = None,
     being_run: Collection[int] = (),
 ) -> MoviePage:
     """One page of movies, with the total that match. ``origin`` keeps movies whose poster
-    has that origin; ``has_run`` those with (or without) any run record. ``being_run``
-    names the movies with a run queued or running, which are not awaiting review."""
+    has that origin; ``has_run`` those with (or without) any run record; ``needs_review``
+    those with (or without) a run awaiting review. ``being_run`` names the movies with a run
+    queued or running, which are not awaiting review."""
     conditions: list[ColumnElement[bool]] = [Movie.is_present.is_(True)]
     if not include_unavailable:
         conditions.append(Movie.has_file.is_(True))
@@ -158,12 +172,15 @@ async def list_movies(
         conditions.append(_has_poster(origin))
     if has_run is not None:
         conditions.append(_has_run() if has_run else ~_has_run())
+    if needs_review is not None:
+        cond = awaiting_review(being_run)
+        conditions.append(cond if needs_review else ~cond)
 
     total = await session.scalar(select(func.count()).select_from(Movie).where(*conditions))
     rows = await session.execute(
         _with_poster(being_run)
         .where(*conditions)
-        .order_by(*_order(sort))
+        .order_by(*_order(sort, order))
         .limit(page_size)
         .offset((page - 1) * page_size)
     )

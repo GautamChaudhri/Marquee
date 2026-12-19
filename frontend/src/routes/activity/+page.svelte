@@ -278,16 +278,8 @@
 	// ── The feed ─────────────────────────────────────────────────────────
 
 	async function feedEnd(): Promise<number | null> {
-		let after = 0;
-		for (let step = 0; step < 50; step += 1) {
-			const result = await call(
-				api.GET('/api/jobs/events', { params: { query: { after, limit: FEED_LIMIT } } })
-			);
-			if (!result.ok) return null;
-			after = result.data.next_after;
-			if (result.data.items.length < FEED_LIMIT) return after;
-		}
-		return after;
+		const result = await call(api.GET('/api/jobs/events', { params: { query: { tail: true } } }));
+		return result.ok ? result.data.next_after : null;
 	}
 
 	function shownIds(): number[] {
@@ -367,7 +359,7 @@
 			toast(result.message, 'bad');
 			return null;
 		}
-		toast(`Job ${result.data.id} is queued again.`, 'good');
+		toast(`Job ${result.data.id}: Queued`, 'good');
 		await afterChange(result.data);
 		return result.data;
 	}
@@ -561,15 +553,15 @@
 <div class="layout" class:with-detail={view.job !== null}>
 	<div class="list">
 		{#if listError && jobs.length === 0}
-			<Notice tone="bad" message="The jobs could not be loaded. {listError}">
+			<Notice tone="bad" message="Failed to load: {listError}">
 				{#snippet action()}<Button onclick={() => readList()}>Try again</Button>{/snippet}
 			</Notice>
 		{:else if total === null}
-			<Notice tone="loading" message="Loading the jobs…" />
+			<Notice tone="loading" message="Loading…" />
 		{:else if total === 0}
-			<Notice message={filtered ? 'No job matches.' : 'No job has run yet.'} />
+			<Notice message={filtered ? 'No matches.' : 'No jobs.'} />
 		{:else}
-			{#if listError}<Notice tone="bad" message="The list may be out of date. {listError}" />{/if}
+			{#if listError}<Notice tone="bad" message="Refresh failed: {listError}" />{/if}
 			<JobTable
 				{groups}
 				{open}
@@ -616,11 +608,11 @@
 					onClose={() => go({ job: null })}
 				/>
 			{:else if detailError}
-				<Notice tone="bad" message="Job {view.job} could not be loaded. {detailError}">
+				<Notice tone="bad" message="Failed to load job {view.job}: {detailError}">
 					{#snippet action()}<Button onclick={() => go({ job: null })}>Close</Button>{/snippet}
 				</Notice>
 			{:else}
-				<Notice tone="loading" message="Loading job {view.job}…" />
+				<Notice tone="loading" message="Loading…" />
 			{/if}
 		</div>
 	{/if}

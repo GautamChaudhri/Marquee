@@ -271,12 +271,12 @@ export function rankProblem(cards: Card[], shown: Shown, ranking: Ranking): stri
 	const first = lookup.get(ranking.order[0] ?? '');
 	if (!first) return 'Keep at least one design out of the hate pile.';
 	if (!answerable(shownVariant(first, shown))) {
-		return 'The design at the top was never downloaded, so it cannot be chosen. Move another one up.';
+		return 'Top design was not downloaded. Move another design to #1.';
 	}
 	for (const key of ranking.hated) {
 		const card = lookup.get(key);
 		if (card && !answerable(shownVariant(card, shown))) {
-			return 'A design in the hate pile was never downloaded, so it cannot be hated.';
+			return 'A hated design was not downloaded and cannot be hated.';
 		}
 	}
 	return null;

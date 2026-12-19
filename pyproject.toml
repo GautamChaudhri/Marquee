@@ -165,8 +165,7 @@ markers = [
     "pg_client: needs pg_dump, pg_restore, and psql of the database server's major version",
 ]
 
-# Layering (see docs/architecture.md). Imports only point downward. Packages that do not
-# exist yet (artwork) join their layer when they arrive.
+# Layering (see docs/architecture.md). Imports only point downward.
 [tool.importlinter]
 root_package = "marquee"
 include_external_packages = true

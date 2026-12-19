@@ -80,11 +80,7 @@
 	</header>
 
 	<div class="body">
-		<section
-			class="detail"
-			aria-label="The selected poster and its score"
-			data-testid="design-detail"
-		>
+		<section class="detail" aria-label="Selected poster and score" data-testid="design-detail">
 			<div class="hero">
 				<div class="frame">
 					{#if picture}
@@ -107,8 +103,8 @@
 						class="zoom"
 						onclick={() => onZoom(selected.id)}
 						disabled={!picture}
-						aria-label="Look closer at the selected poster"
-						title="Look closer"
+						aria-label="Zoom selected poster"
+						title="Zoom"
 						data-testid="zoom"
 					>
 						<Icon name="zoom-in" size={16} />
@@ -159,14 +155,14 @@
 								class="zoom"
 								onclick={() => onZoom(variant.id)}
 								disabled={!variant.image_url}
-								aria-label="Look closer at variant {i + 1}"
-								title="Look closer"
+								aria-label="Zoom variant {i + 1}"
+								title="Zoom"
 							>
 								<Icon name="zoom-in" size={15} />
 							</button>
 						</div>
 						<div class="facts">
-							<span class="rank" title="Its place among this design’s variants">#{i + 1}</span>
+							<span class="rank" title="Variant rank">#{i + 1}</span>
 							<span class="score">Score: {formatScore(variant.final_score)}</span>
 						</div>
 						<ScoreBar parts={variant.score_parts} />
@@ -183,7 +179,7 @@
 			{:else if many}
 				Variant {place} of {card.variants.length} selected
 			{:else}
-				The only poster of this design
+				Single poster in this design
 			{/if}
 		</p>
 		{#if hated}

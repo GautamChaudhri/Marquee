@@ -191,13 +191,13 @@ export function batchResult(job: Pick<Job, 'state' | 'children'>): {
 			c.running ? `${c.running} running` : '',
 			c.queued ? `${c.queued} queued` : '',
 			c.failed ? `${c.failed} failed` : '',
-			c.cancelled ? `${c.cancelled} cancelled` : ''
+			c.cancelled ? `${c.cancelled} canceled` : ''
 		].filter(Boolean);
 		return { text: parts.join(' · '), tone: null };
 	}
 	const parts = [`${c.succeeded} of ${c.total} succeeded`];
 	if (c.failed) parts.push(`Failed: ${c.failed}`);
-	if (c.cancelled) parts.push(`Cancelled: ${c.cancelled}`);
+	if (c.cancelled) parts.push(`Canceled: ${c.cancelled}`);
 	return { text: parts.join(' · '), tone: c.failed ? 'bad' : null };
 }
 

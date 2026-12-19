@@ -53,6 +53,8 @@
 
 <svelte:head><title>Settings · Marquee</title></svelte:head>
 
+<h1 class="sr-only">Settings</h1>
+
 <div class="tabs">
 	<Tabs
 		tabs={TABS.map((tab) => ({ key: tab.key, label: tab.label }))}
@@ -87,7 +89,7 @@
 <ConfirmDialog
 	open={pending !== null}
 	title="Discard changes?"
-	message="The changes on this tab are not saved."
+	message="Unsaved changes will be lost."
 	confirmLabel="Discard"
 	cancelLabel="Keep editing"
 	tone="bad"

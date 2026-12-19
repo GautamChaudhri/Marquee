@@ -551,3 +551,41 @@ async def test_a_policy_write_never_waits_for_a_message_being_sent(
         f"policy_write:batch:7:job:{second}",
     ]
     assert rows[0].data["labels"] == ["Heat (1995)"]
+
+
+async def test_single_failed_batch_run_includes_reason_and_single_review_includes_ranked(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _target(session)
+    await switches.save(session, {"ready_for_review": True})
+    m1 = await _movie(session, 1, "Dune")
+    m2 = await _movie(session, 2, "Heat")
+    from marquee.jobs.handlers.poster_run import POSTER_RUN
+
+    _, children = await batch.enqueue_batch(
+        session, [(POSTER_RUN, {"movie_id": m1}), (POSTER_RUN, {"movie_id": m2})], payload={}
+    )
+    monkeypatch.setattr(notifications, "_in_review", _all_in_review)
+    for child in children:
+        await session.execute(update(Job).where(Job.id == child.id).values(state="running"))
+    await session.commit()
+    await queue.fail(session, children[0].id, "TMDB timed out", permanent=True)
+    await queue.succeed(session, children[1].id, {"ranked_total": 7})
+
+    failed, ready = await _messages(session)
+    assert failed.title == "Run failed: Dune (1995)"
+    assert failed.body == "Reason: It took too long"
+    assert ready.title == "Ready for review: Heat (1995)"
+    assert ready.body == "Ranked: 7"
+
+
+async def test_key_unreadable_connection_notification_uses_specific_label(
+    session: AsyncSession,
+) -> None:
+    await _target(session)
+    for minutes in (0, 15):
+        await notifications.connection_checked(
+            session, "radarr", notifications.STATUS_KEY_UNREADABLE, NOW + timedelta(minutes=minutes)
+        )
+    (problem,) = await _messages(session)
+    assert problem.title == "Radarr: Key unreadable"

@@ -13,7 +13,7 @@ export class AnswerFeed {
 	error = $state<string | null>(null);
 	loading = $state(false);
 	busy = $state<number | null>(null);
-	note = $state<{ text: string; movieId: number } | null>(null);
+	note = $state<{ text: string; movieId: number; canRestore: boolean } | null>(null);
 	undoError = $state<string | null>(null);
 	exemplars = $state<Record<number, Exemplar[]>>({});
 	#pageSize: number;
@@ -65,20 +65,23 @@ export class AnswerFeed {
 		const wanted = movieIds.filter(
 			(id, i) => movieIds.indexOf(id) === i && !(id in this.exemplars)
 		);
-		await Promise.all(
-			wanted.map(async (movieId) => {
-				const result = await call(
-					api.GET('/api/taste/exemplars', {
-						params: { query: { movie_id: movieId, page_size: 200 } }
-					})
-				);
-				if (result.ok) this.exemplars = { ...this.exemplars, [movieId]: result.data.items };
+		if (wanted.length === 0) return;
+		const result = await call(
+			api.GET('/api/taste/exemplars', {
+				params: { query: { movie_ids: wanted, page_size: 200 } }
 			})
 		);
+		if (!result.ok) return;
+		const grouped: Record<number, Exemplar[]> = Object.fromEntries(wanted.map((id) => [id, []]));
+		for (const item of result.data.items) {
+			if (item.movie_id in grouped) grouped[item.movie_id]!.push(item);
+		}
+		this.exemplars = { ...this.exemplars, ...grouped };
 	}
 
 	/** Undo an answer. The library is left alone, and the note says how to put the poster
-	 *  back. `onChanged` runs once the list has been read again. */
+	 *  back when the undone action could have deployed one. `onChanged` runs once the list
+	 *  has been read again. */
 	async undo(item: FeedbackListItem, onChanged: () => void) {
 		this.busy = item.id;
 		this.note = null;
@@ -92,8 +95,9 @@ export class AnswerFeed {
 			return;
 		}
 		this.note = {
-			text: `Answer ${item.id} on ${movieLabel(item)} undone. The poster in the folder is unchanged.`,
-			movieId: item.movie_id
+			text: `Answer ${item.id} on ${movieLabel(item)} undone. Folder poster unchanged.`,
+			movieId: item.movie_id,
+			canRestore: item.action !== 'reject' && item.action !== 'remove'
 		};
 		this.forget(item.movie_id);
 		await this.reload();

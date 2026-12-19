@@ -29,7 +29,7 @@
 					<button
 						type="button"
 						class="select"
-						aria-label="Preview the candidate ranked {candidate.rank}"
+						aria-label="Preview rank {candidate.rank}"
 						onclick={() => onSelect(candidate.id)}
 					>
 						{#if candidate.image_url}

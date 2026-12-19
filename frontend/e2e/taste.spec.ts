@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 
 /** Say yes when using a poster asks before replacing the owner's own, then see the answer. */
 async function answered(page: Page) {
-	const ask = page.getByRole('dialog', { name: 'Replace your own poster?' });
+	const ask = page.getByRole('dialog', { name: 'Replace your poster?' });
 	const result = page.getByTestId('answer-result');
 	await expect(result.or(ask)).toBeVisible();
 	if (await ask.isVisible()) await ask.getByRole('button', { name: 'Use this poster' }).click();
@@ -78,7 +78,7 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 
 	// No evaluation yet: the panel says so and offers to run one; nothing opens the popup.
 	const outcome = page.getByTestId('evaluation-card');
-	await expect(outcome).toContainText('No blind evaluation yet');
+	await expect(outcome).toContainText('No blind evaluations.');
 	await expect(outcome.getByTestId('figure-top-pick')).toHaveCount(0);
 	await expect(outcome.getByRole('button', { name: 'Details' })).toHaveCount(0);
 	await expect(outcome).not.toContainText('Your reviews');
@@ -91,7 +91,7 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 	await expect(reviews).toContainText('–');
 	await expect(reviews).toContainText('No blind reviews');
 	const learning = page.getByTestId('card-learning');
-	await expect(learning).toContainText('Learning');
+	await expect(learning).toContainText('Learned correction');
 	await expect(learning).toContainText('0');
 	await expect(learning).toContainText('of 25 movies');
 	await expect(learning).toContainText('Not in use');
@@ -128,7 +128,7 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 	expect(names.filter((name) => /, (replaced|revoked)$/.test(name ?? ''))).toEqual([]);
 	expect(await page.getByTestId('poster-row').locator('button.ended').count()).toBe(0);
 
-	await expect(page.getByTestId('answers-section').getByText('No answers yet')).toBeVisible();
+	await expect(page.getByTestId('answers-section').getByText('No answers.')).toBeVisible();
 	await expect(
 		page.getByTestId('answers-section').getByRole('button', { name: /^All/ })
 	).toHaveCount(0);
@@ -152,7 +152,7 @@ test('each popup has one way in, and Escape gives focus back', async ({ page }) 
 		}
 	);
 	await opens(page, allPosters(page), 'posters-dialog', async (d) => {
-		await expect(d.getByRole('heading', { level: 2 })).toContainText('Posters it learns from');
+		await expect(d.getByRole('heading', { level: 2 })).toContainText('Training posters');
 		await expect(d.getByTestId('exemplar')).toHaveCount(48);
 		await expect(d).not.toContainText('in use');
 		await expect(d.getByTestId('chip-active')).toHaveText('In use59');
@@ -188,7 +188,7 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	await allPosters(page).click();
 	const dialog = page.getByTestId('posters-dialog');
 	const tiles = dialog.getByTestId('exemplar');
-	await expect(dialog).toContainText('Posters it learns from');
+	await expect(dialog).toContainText('Training posters');
 	await expect(dialog).toContainText('exemplars');
 	await expect(dialog.getByTestId('poster-search')).toHaveAttribute(
 		'placeholder',
@@ -226,11 +226,11 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	await expect(detail.getByTestId('poster-source')).toHaveText('Library');
 	await expect(detail.getByTestId('poster-status')).toHaveText('Replaced');
 	await expect(detail).not.toContainText('Disliked');
-	await expect(detail.getByRole('link', { name: 'Open the movie' })).toHaveAttribute(
+	await expect(detail.getByRole('link', { name: 'Open movie' })).toHaveAttribute(
 		'href',
 		'/movies/2'
 	);
-	await expect(detail.getByRole('link', { name: 'See the answer' })).toHaveCount(0);
+	await expect(detail.getByRole('link', { name: 'View answer' })).toHaveCount(0);
 	await expect(detail.getByRole('button', { name: /Stop learning/ })).toHaveCount(0);
 	await detail.getByText('Details').click();
 	await expect(detail).toContainText(/Weight\s*1\.00/);
@@ -243,9 +243,9 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	await expect(tiles).toHaveCount(10);
 	await expect(tiles.first()).toContainText('Film 10');
 	await dialog.getByTestId('poster-search').fill('nothing like it');
-	await expect(dialog.getByText('No poster matches')).toBeVisible();
+	await expect(dialog.getByText('No matches.')).toBeVisible();
 	await dialog.getByTestId('chip-replaced').click();
-	await expect(dialog.getByText('No poster matches')).toBeVisible();
+	await expect(dialog.getByText('No matches.')).toBeVisible();
 	await dialog.getByTestId('chip-active').click();
 	await dialog.getByTestId('poster-search').fill('');
 	await expect(tiles).toHaveCount(48);
@@ -287,7 +287,7 @@ test('agreement counts blind reviews and keeps the others apart', async ({ page 
 	const agreement = page.getByTestId('agreement');
 	await expect(agreement.getByTestId('agreement-kept')).toContainText('Top pick kept');
 	await expect(agreement.getByTestId('agreement-kept')).toContainText('1 of 1');
-	await expect(agreement.getByTestId('agreement-top3')).toContainText('Choice in top three');
+	await expect(agreement.getByTestId('agreement-top3')).toContainText('In first 3 designs');
 	await expect(agreement.getByTestId('agreement-top3')).toContainText('1 of 1');
 	await expect(agreement.getByTestId('agreement-apart')).toHaveText(
 		'Not blind: 1 review, top pick kept in 1'
@@ -325,7 +325,7 @@ test('the answers say what each changed, and Undo from the popup reads everythin
 	await posters.getByTestId('exemplar').first().click();
 	await expect(posters.getByTestId('poster-source')).toHaveText('Answer 1');
 	await expect(posters.getByTestId('poster-status')).toHaveText('In use');
-	await expect(posters.getByRole('link', { name: 'See the answer' })).toHaveAttribute(
+	await expect(posters.getByRole('link', { name: 'View answer' })).toHaveAttribute(
 		'href',
 		'/review/12'
 	);
@@ -343,7 +343,7 @@ test('the answers say what each changed, and Undo from the popup reads everythin
 	);
 	await all.first().getByRole('button', { name: 'Undo' }).click();
 	await expect(answers.getByText('Answer 1 on Film 05 (1955) undone.')).toBeVisible();
-	await expect(answers.getByText('The poster in the folder is unchanged.')).toBeVisible();
+	await expect(answers.getByText('Folder poster unchanged.')).toBeVisible();
 	await expect(answers.getByRole('link', { name: 'Restore from poster history' })).toHaveAttribute(
 		'href',
 		'/movies/5'
@@ -382,7 +382,7 @@ test('Rebuild follows its job to the end', async ({ page }) => {
 	await expect(page.getByTestId('taste-status')).toContainText('Rebuilding');
 	await expect(page.getByTestId('rebuild-job')).toContainText(/^Job \d+: /);
 	await expect(
-		page.getByTestId('rebuild-job').getByRole('link', { name: 'Activity' })
+		page.getByTestId('rebuild-job').getByRole('link', { name: 'View in Activity' })
 	).toBeVisible();
 	await releaseJobs();
 	await expect(page.getByText(/^Rebuild job \d+: Done$/)).toBeVisible({ timeout: 10_000 });
@@ -403,9 +403,9 @@ async function removeHeat(page: Page): Promise<Locator> {
 	const detail = dialog.getByTestId('poster-detail');
 	await expect(detail).toContainText('Heat');
 	await detail.getByTestId('stop-learning').click();
-	const confirm = page.getByRole('dialog', { name: 'Stop learning from Heat’s poster?' });
+	const confirm = page.getByRole('dialog', { name: "Stop learning from Heat's poster?" });
 	await expect(confirm).toContainText(
-		'The profile is rebuilt without this poster. The file in the movie’s folder is not changed. Undo: Your answers.'
+		'Rebuilds the profile without this poster. Folder poster unchanged. Can be undone in Your answers.'
 	);
 	await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
 	await expect(confirm).toHaveCount(0);
@@ -439,6 +439,10 @@ test('Stop learning from this: asks first, records it, and Undo brings the poste
 	await expect(rows.first().getByTestId('answer-changes')).toHaveText('Removed');
 	await rows.first().getByRole('button', { name: 'Undo' }).click();
 	await expect(rows).toHaveCount(2);
+	// Undoing a `remove` answer never changed the movie folder, so no restore link is shown.
+	await expect(
+		page.getByTestId('answers-section').getByRole('link', { name: 'Restore from poster history' })
+	).toHaveCount(0);
 	await expect(rows.first()).toContainText('Undo of answer 1');
 	await expect(rows.first().getByTestId('answer-changes')).toHaveText('1 restored');
 	await expect(rows.nth(1)).toContainText('Undone by answer 2');
@@ -461,13 +465,13 @@ test('Stop learning from this says why when it is refused, and nothing changes',
 	const dialog = page.getByTestId('posters-dialog');
 	await dialog.getByTestId('exemplar').first().click();
 	await dialog.getByTestId('stop-learning').click();
-	const confirm = page.getByRole('dialog', { name: 'Stop learning from Heat’s poster?' });
+	const confirm = page.getByRole('dialog', { name: "Stop learning from Heat's poster?" });
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	await expect(confirm).toHaveCount(0);
 	await dialog.getByTestId('stop-learning').click();
 	await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
 	await expect(dialog.getByTestId('poster-detail')).toContainText(
-		'Not recorded. Marquee learns from 59 liked posters and needs at least 59 to rebuild its taste profile'
+		'Failed: Marquee learns from 59 liked posters and needs at least 59 to rebuild its taste profile'
 	);
 	await expect(dialog.getByTestId('poster-status')).toHaveText('In use');
 	await expect(dialog.getByTestId('chip-active')).toHaveText('In use59');

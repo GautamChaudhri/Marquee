@@ -9,6 +9,7 @@
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
+	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -108,6 +109,7 @@
 				runBusy = false;
 				toast(`Run: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				void loadMovie(movieId);
+				void refreshPendingReviews();
 			},
 			(message) => (runNote = message)
 		);
@@ -268,6 +270,7 @@
 			{#if restoreJob}
 				<p class="note" role="status" data-testid="restore-job">
 					Restore: job {restoreJob.id} · {describeJob(restoreJob)}
+					<a href="/activity?job={restoreJob.id}">View in Activity</a>
 				</p>
 			{/if}
 			{#if restoreNote}<p class="note bad" role="alert">{restoreNote}</p>{/if}
@@ -371,7 +374,8 @@
 		font-size: 13px;
 		color: var(--muted);
 	}
-	.job a {
+	.job a,
+	.note a {
 		color: var(--gold-copy);
 		margin-left: 6px;
 	}

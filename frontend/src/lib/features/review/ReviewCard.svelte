@@ -90,15 +90,14 @@
 			tabindex="0"
 			use:dragHandle
 			aria-label="Drag {name}"
-			title="Drag to reorder, or to the other list">⠿</span
+			title="Drag to reorder or move to Hate pile">⠿</span
 		>
 	</div>
 	<div class="facts">
 		{#if hated}
 			<span class="rank faded">Hated</span>
 		{:else}
-			<span class="rank" title="Its place in your order" data-testid="design-rank">#{position}</span
-			>
+			<span class="rank" title="Position in your order" data-testid="design-rank">#{position}</span>
 		{/if}
 		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>

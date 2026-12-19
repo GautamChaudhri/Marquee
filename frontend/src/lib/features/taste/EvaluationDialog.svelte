@@ -23,8 +23,8 @@
 	}: { evaluation: TasteStatus['evaluation']; run: EvaluationRun; onClose: () => void } = $props();
 
 	const HOW =
-		'Each movie is run again without its own poster in the profile. The result is where your ' +
-		'poster ranked. Nothing in the library changes.';
+		'Re-runs each movie without its own poster in the profile and checks where your poster ' +
+		'ranked. Library files are unchanged.';
 	const COMPARABLE =
 		'Evaluations made with different profiles or settings are not strictly comparable.';
 
@@ -82,7 +82,7 @@
 				{/if}
 				{#if latest.summary.feedback.evaluated > 0}
 					<p class="muted" data-testid="evaluation-feedback">
-						Chosen in a review: {chosenLine(latest.summary.feedback)}
+						From reviews: {chosenLine(latest.summary.feedback)}
 					</p>
 				{/if}
 			</section>
@@ -93,11 +93,11 @@
 					<InfoTip label="About comparing evaluations" text={COMPARABLE} span />
 				</div>
 				{#if error}
-					<Notice tone="bad" message="The earlier evaluations could not be loaded. {error}">
+					<Notice tone="bad" message="Failed to load: {error}">
 						{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 					</Notice>
 				{:else if all === null}
-					<Notice tone="loading" message="Loading the earlier evaluations…" />
+					<Notice tone="loading" message="Loading…" />
 				{:else}
 					<TrendChart {points} />
 					{#if skipped.length > 0}
@@ -115,7 +115,7 @@
 				>All {latest.summary.all.evaluated} results</a
 			>
 		{:else if !run.current}
-			<Notice message="No blind evaluation yet" />
+			<Notice message="No blind evaluations." />
 		{/if}
 	</div>
 </Modal>

@@ -11,38 +11,46 @@
 
 	const href = $derived(`/review/${item.run_id}`);
 
-	// The queue's item names only the pick; the run's other best designs come from the run
-	// itself. Until it answers, or if it cannot, the card shows the pick alone.
-	let designs = $state<RankedCandidate[] | null>(null);
+	// The queue item carries up to 6 top design thumbnails directly. Only fall back to
+	// fetching the full run when the server omitted design_image_urls.
+	let fetchedDesigns = $state<RankedCandidate[] | null>(null);
+
+	const nothing = $derived((item.ranked ?? 0) === 0);
+	const serverUrls = $derived(item.design_image_urls ?? []);
 
 	onMount(() => {
+		if (nothing || serverUrls.length > 0 || item.designs === 0) return;
 		void (async () => {
 			const result = await call(
 				api.GET('/api/runs/{run_id}', { params: { path: { run_id: item.run_id } } })
 			);
-			if (result.ok) designs = topDesigns(result.data.candidates);
+			if (result.ok) fetchedDesigns = topDesigns(result.data.candidates);
 		})();
 	});
 
 	/** Between the facts; the spaces are where a narrow card may break the line. */
 	const SEP = ' · ';
 
-	/** The run ranked nothing: no top pick to show, and its row says so instead. */
-	const nothing = $derived((item.ranked ?? 0) === 0);
-
 	type Shown = { key: string; url: string | null; label: string; extra: boolean };
 	const shown = $derived<Shown[]>(
 		nothing
 			? []
-			: designs?.length
-				? designs.map((design, i) => ({
-						key: `c${design.id}`,
-						url: design.image_url ?? null,
+			: serverUrls.length > 0
+				? serverUrls.map((url, i) => ({
+						key: `d${i}`,
+						url: url ?? null,
 						label: i === 0 ? 'Top pick' : `#${i + 1}`,
 						// The sixth design shows only on a card wide enough for seven posters.
 						extra: i >= 5
 					}))
-				: [{ key: 'pick', url: item.pick_image_url ?? null, label: 'Top pick', extra: false }]
+				: fetchedDesigns?.length
+					? fetchedDesigns.map((design, i) => ({
+							key: `c${design.id}`,
+							url: design.image_url ?? null,
+							label: i === 0 ? 'Top pick' : `#${i + 1}`,
+							extra: i >= 5
+						}))
+					: [{ key: 'pick', url: item.pick_image_url ?? null, label: 'Top pick', extra: false }]
 	);
 </script>
 
@@ -94,7 +102,7 @@
 				{:else}
 					<div class="none">None</div>
 				{/if}
-				<figcaption class="current">Deployed</figcaption>
+				<figcaption class="current">Current</figcaption>
 			</figure>
 			<span class="rule" aria-hidden="true"></span>
 			{#each shown as design (design.key)}

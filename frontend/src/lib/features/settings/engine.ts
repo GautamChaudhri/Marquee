@@ -54,8 +54,8 @@ export const TEXT_MODE_LABELS: Record<TextMode, string> = {
 };
 
 export const TEXT_MODE_LINES: Record<TextMode, string> = {
-	title_only: 'Rejects a poster with any text besides the title.',
-	custom: 'Accepts the title and the selected text.'
+	title_only: 'Rejects posters with text besides the title.',
+	custom: 'Allows the title and selected text.'
 };
 
 export const CATEGORIES: readonly TextCategory[] = ['studio'];

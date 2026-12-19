@@ -46,6 +46,14 @@
 	const picture = $derived(candidate ? (candidate.large_image_url ?? candidate.image_url) : null);
 	const caption = $derived(candidate ? previewCaption(candidate) : '');
 	const ranked = $derived(candidate?.group === 'ranked');
+	const currentCaption = $derived(
+		deployed?.origin === 'library'
+			? 'Current · Yours'
+			: deployed?.origin === 'marquee'
+				? 'Current · Marquee'
+				: 'Current'
+	);
+
 	const shownFrame = $derived(candidate && shown?.id === candidate.id ? shown.frame : null);
 
 	async function load(id: number) {
@@ -85,13 +93,13 @@
 						src={thumbnailUrl(deployed, 640)}
 						width="640"
 						height="960"
-						alt="The poster in the movie’s folder"
+						alt="Current poster"
 						onerror={() => (deployedBroken = true)}
 					/>
 				{:else}
 					<div class="none">Poster unavailable</div>
 				{/if}
-				<figcaption>Deployed</figcaption>
+				<figcaption>{currentCaption}</figcaption>
 			</figure>
 			<div class="rule" aria-hidden="true"></div>
 		{/if}
@@ -101,7 +109,7 @@
 					{#key candidate.id}
 						<img
 							src={picture}
-							alt="The previewed poster"
+							alt="Previewed poster"
 							width="500"
 							height="750"
 							data-candidate={candidate.id}
@@ -117,8 +125,8 @@
 							class="zoom"
 							type="button"
 							onclick={() => onZoom(id)}
-							aria-label="Look closer at the previewed poster"
-							title="Look closer"
+							aria-label="Zoom previewed poster"
+							title="Zoom"
 							data-testid="preview-zoom"
 						>
 							<Icon name="zoom-in" size={16} />

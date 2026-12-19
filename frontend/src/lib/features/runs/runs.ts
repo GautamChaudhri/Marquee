@@ -19,7 +19,7 @@ export function runSummary(
 ): string {
 	if (run.state === 'running') return 'Running';
 	if (run.state === 'failed') return run.error ? `Failed · ${run.error}` : 'Failed';
-	if (run.state === 'cancelled') return 'Cancelled';
+	if (run.state === 'cancelled') return 'Canceled';
 	const ranked = run.ranked_count ?? 0;
 	const considered = run.candidate_count ?? 0;
 	if (run.engine_status === 'flagged_manual') return `Ranked: 0 of ${considered}`;
@@ -42,9 +42,9 @@ export function deploymentSummary(
 	const wrote =
 		d.action === 'restore'
 			? d.new_sha256
-				? `Restored: poster from before deployment ${d.restores_deployment_id}`
-				: `Removed: poster, as before deployment ${d.restores_deployment_id}`
-			: `Deployed: ${d.source_file ?? 'a candidate'}`;
+				? `Restored: before deployment ${d.restores_deployment_id}`
+				: `Removed: before deployment ${d.restores_deployment_id}`
+			: 'Deployed: Marquee pick';
 	const by = d.initiated_by === 'policy' ? ' · Deploy policy' : '';
 	return `${wrote}${by}`;
 }
@@ -52,14 +52,17 @@ export function deploymentSummary(
 /** What a restore of this deployment would put back. */
 export function restoreTarget(d: Pick<Deployment, 'previous_sha256' | 'previous_origin'>): string {
 	if (!d.previous_sha256) return 'None';
-	return d.previous_origin === 'marquee' ? 'Marquee’s poster' : 'Owner’s poster';
+	return d.previous_origin === 'marquee' ? "Marquee's poster" : 'Your poster';
 }
 
 /** The restore confirmation's text: what comes back, and that the current poster is kept. */
 export function restoreMessage(
 	d: Pick<Deployment, 'id' | 'previous_sha256' | 'previous_origin'>
 ): string {
-	const backup = 'Current poster: backed up first.';
-	if (!d.previous_sha256) return `Removes the poster (as before deployment ${d.id}). ${backup}`;
-	return `Restores: ${restoreTarget(d)} (before deployment ${d.id}). ${backup}`;
+	const backup = 'Current poster is backed up first.';
+	if (!d.previous_sha256) {
+		return `Removes the current poster (state before deployment ${d.id}). ${backup}`;
+	}
+	const target = d.previous_origin === 'marquee' ? "Marquee's poster" : 'your poster';
+	return `Restores ${target} (from before deployment ${d.id}). ${backup}`;
 }

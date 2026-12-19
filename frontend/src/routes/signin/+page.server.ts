@@ -22,17 +22,17 @@ export const load: PageServerLoad = ({ cookies, url }) => {
 export const actions: Actions = {
 	default: async ({ request, cookies, url, getClientAddress }) => {
 		const key = apiKey();
-		if (!key) return fail(503, { message: 'No API key is configured on the web server.' });
+		if (!key) return fail(503, { message: 'No API key configured.' });
 		const client = getClientAddress();
 		const waitMs = signInFailures.retryAfterMs(client, Date.now());
 		if (waitMs > 0) {
 			const seconds = Math.ceil(waitMs / 1000);
-			return fail(429, { message: `Too many wrong keys. Try again in ${seconds} s.` });
+			return fail(429, { message: `Too many attempts. Try again in ${seconds} s.` });
 		}
 		const given = (await request.formData()).get('key');
 		if (typeof given !== 'string' || !given || !keyMatches(given, key)) {
 			signInFailures.fail(client, Date.now());
-			return fail(401, { message: 'That is not the API key.' });
+			return fail(401, { message: 'Invalid API key.' });
 		}
 		cookies.set(SESSION_COOKIE, createSession(key, Date.now()), {
 			path: '/',

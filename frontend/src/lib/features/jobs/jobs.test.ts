@@ -50,12 +50,25 @@ describe('jobs', () => {
 		expect(describeJob({ ...base, state: 'failed', error: 'timed out after 600 s' })).toBe(
 			'Failed · timed out after 600 s'
 		);
-		expect(describeJob({ ...base, state: 'cancelled' })).toBe('Cancelled');
+		expect(describeJob({ ...base, state: 'cancelled' })).toBe('Canceled');
 	});
 
-	it('leave the error out of the detail headline, which shows it below', () => {
-		expect(detailHeadline({ ...base, state: 'failed', error: 'timed out' })).toBe('Failed');
-		expect(detailHeadline({ ...base, state: 'queued' })).toBe('Queued');
+	it('only returns a detail headline when it adds info beyond the state badge', () => {
+		expect(detailHeadline({ ...base, state: 'failed', error: 'timed out' })).toBeNull();
+		expect(detailHeadline({ ...base, state: 'queued' })).toBeNull();
+		expect(detailHeadline({ ...base, state: 'succeeded' })).toBeNull();
+		expect(detailHeadline({ ...base, state: 'cancelled' })).toBeNull();
+		expect(detailHeadline({ ...base, state: 'running', cancel_requested: true })).toBe('Stopping…');
+		expect(
+			detailHeadline({
+				...base,
+				state: 'running',
+				progress: { current: 3, total: 10, message: 'ocr gate' }
+			})
+		).toBe('3/10 · ocr gate');
+		expect(
+			detailHeadline({ ...base, state: 'succeeded', result: { skipped: 'superseded by job 9' } })
+		).toBe('Skipped: superseded by job 9');
 	});
 
 	it('name the kinds', () => {

@@ -15,8 +15,8 @@ export const FAMILIES: readonly { key: Family; label: string; about: string }[] 
 	{ key: 'look', label: 'Look', about: 'How the image itself looks' },
 	{ key: 'content', label: 'Content', about: 'What is on it: faces, and little extra text' },
 	{ key: 'source', label: 'Source', about: 'Where it comes from' },
-	{ key: 'residual', label: 'Learned', about: 'What your rankings taught on top of the rest' },
-	{ key: 'other', label: 'Other', about: 'Parts this page has no name for' }
+	{ key: 'residual', label: 'Learned correction', about: 'Adjustment learned from your answers' },
+	{ key: 'other', label: 'Other', about: 'Other features' }
 ];
 
 const FEATURES: Record<string, { label: string; family: Family }> = {
@@ -24,7 +24,7 @@ const FEATURES: Record<string, { label: string; family: Family }> = {
 	dino_knn: { label: 'Style match', family: 'taste' },
 	taste_typicality: { label: 'Typicality', family: 'taste' },
 	aesthetic: { label: 'Aesthetic', family: 'look' },
-	title_colorfulness: { label: 'Title colour', family: 'look' },
+	title_colorfulness: { label: 'Title color', family: 'look' },
 	sharpness: { label: 'Sharpness', family: 'look' },
 	quality_artifacts: { label: 'File quality', family: 'look' },
 	resolution: { label: 'Resolution', family: 'look' },
@@ -33,7 +33,7 @@ const FEATURES: Record<string, { label: string; family: Family }> = {
 	provenance: { label: 'TMDB rating', family: 'source' },
 	official_family: { label: 'Official artwork', family: 'source' },
 	lang_match: { label: 'Language', family: 'source' },
-	residual: { label: 'Learned from your rankings', family: 'residual' }
+	residual: { label: 'Learned correction', family: 'residual' }
 };
 
 export function familyOf(feature: string): Family {

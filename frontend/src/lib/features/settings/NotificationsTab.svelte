@@ -73,7 +73,7 @@
 {#snippet eventRows(rows: readonly EventRow[])}
 	{#each rows as row (row.key)}
 		{#if form}
-			<div class="st-row st-compact event-row">
+			<div class="st-row st-compact event-row" onfocusin={() => (previewed = row.key)}>
 				<button
 					type="button"
 					class="event"
@@ -98,11 +98,11 @@
 {/snippet}
 
 {#if error}
-	<Notice tone="bad" message="The notification settings could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !info || !form}
-	<Notice tone="loading" message="Loading the notification settings…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
 		{#each info.targets as target (target.kind)}
@@ -114,21 +114,19 @@
 		{/each}
 
 		<section class="st-card" aria-labelledby="problems">
-			<div class="st-head"><h3 id="problems">Problems</h3></div>
+			<div class="st-head"><h2 id="problems">Problems</h2></div>
 			{@render eventRows(PROBLEM_ROWS)}
-			<p class="st-note foot-note">
-				A second message reports recovery for connections and the worker.
-			</p>
+			<p class="st-note foot-note">Recovery messages are sent for connections and the worker.</p>
 		</section>
 
 		<section class="st-card" aria-labelledby="activity">
-			<div class="st-head"><h3 id="activity">Activity</h3></div>
+			<div class="st-head"><h2 id="activity">Activity</h2></div>
 			{@render eventRows(ACTIVITY_ROWS)}
 		</section>
 
 		<section class="st-card" aria-labelledby="preview">
 			<div class="st-head">
-				<h3 id="preview">Preview</h3>
+				<h2 id="preview">Preview</h2>
 				<span class="st-note preview-name" data-testid="preview-event">{eventLabel(previewed)}</span
 				>
 			</div>

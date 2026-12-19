@@ -107,12 +107,12 @@ test.describe('the taste map', () => {
 	test('loads and draws, with a status line, a legend, and nothing selected', async ({ page }) => {
 		await open(page);
 		await expect(page.getByRole('heading', { name: 'Taste map' })).toBeVisible();
-		await expect(page.getByTestId('map-status')).toHaveText(/^60 posters · built /);
+		await expect(page.getByTestId('map-status')).toHaveText(/^Posters: 60 · Built: /);
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
 		await expect(canvasOf(page)).toHaveAttribute('data-selected', '');
 		expect(await settled(page)).toEqual(startCamera('2d'));
 		await expect(page.getByTestId('map-detail')).toContainText('Select a poster');
-		await expect(page.getByTestId('map-legend')).toContainText('Each movie’s first genre');
+		await expect(page.getByTestId('map-legend')).toContainText('Primary genre');
 		expect(await legendTotal(page)).toBe(60);
 		await expect(page.getByTestId('map-legend')).toContainText('Disliked poster');
 		await expect(page.getByTestId('legend-label').filter({ hasText: /^Other genres/ })).toHaveCount(
@@ -210,7 +210,10 @@ test.describe('the taste map', () => {
 		await page.mouse.move(at.x + 3, at.y + 3);
 		await page.setViewportSize({ width: 1100, height: 760 });
 		await page.getByRole('button', { name: 'Toggle theme' }).click();
-		await page.mouse.click(box.x + 4, box.y + 4); // empty space: clears the selection
+		// The narrower window can wrap the toolbar and move the canvas down (it does with
+		// Ubuntu's default font), so the corner is measured again, not taken from before.
+		const resized = (await canvas.boundingBox())!;
+		await page.mouse.click(resized.x + 4, resized.y + 4); // empty space: clears the selection
 		await expect(canvasOf(page)).toHaveAttribute('data-selected', '');
 		expect(await settled(page)).toEqual(before);
 	});
@@ -324,10 +327,10 @@ test.describe('the taste map', () => {
 		await open(page);
 		const landed = page.getByTestId('detail-landing');
 		for (const [title, words] of [
-			['Poster 0001', 'Rank 2'],
-			['Poster 0002', 'Rank 4'],
+			['Poster 0001', 'Design 2'],
+			['Poster 0002', 'Design 4'],
 			['Poster 0006', 'Top pick'],
-			['Poster 0004', 'Removed by a gate'],
+			['Poster 0004', 'Gated'],
 			['Poster 0003', 'Not evaluated']
 		]) {
 			await page.getByTestId('find-poster').fill(title);
@@ -337,7 +340,7 @@ test.describe('the taste map', () => {
 		}
 		// The legend keeps its ranges.
 		await page.getByTestId('colour-by').selectOption('landing');
-		await expect(page.getByTestId('map-legend')).toContainText('Cards 2–3');
+		await expect(page.getByTestId('map-legend')).toContainText('Designs 2–3');
 	});
 
 	test('a nearest poster in the panel is selected and centred', async ({ page }) => {
@@ -355,7 +358,7 @@ test.describe('the taste map', () => {
 		const cam = await settled(page);
 		expect([cam.cx, cam.cy]).toEqual(next.pos2);
 		await expect(page.getByTestId('detail-title')).toHaveText(next.title);
-		await expect(page.getByRole('link', { name: 'Open the movie' })).toHaveAttribute(
+		await expect(page.getByRole('link', { name: 'Open movie' })).toHaveAttribute(
 			'href',
 			/^\/movies\/\d+$/
 		);
@@ -447,9 +450,9 @@ test.describe('the taste map', () => {
 		await expect(page.getByTestId('detail-title')).toHaveText('Poster 0012');
 		await detail.getByTestId('stop-learning').click();
 		const confirm = page.getByRole('dialog', {
-			name: 'Stop learning from Poster 0012’s poster?'
+			name: "Stop learning from Poster 0012's poster?"
 		});
-		await expect(confirm).toContainText('The profile is rebuilt without this poster.');
+		await expect(confirm).toContainText('Rebuilds the profile without this poster.');
 		await confirm.getByRole('button', { name: 'Stop learning from this' }).click();
 		await expect(detail.getByTestId('removed-result')).toContainText(/^Answer \d+ recorded/);
 		await expect(detail.getByTestId('stop-learning')).toHaveCount(0);
@@ -492,9 +495,9 @@ test.describe('the taste map’s states', () => {
 		await resetBackend({ map: 'none' });
 		await signIn(page);
 		await page.goto('/taste/map');
-		await expect(page.getByText('The map has not been drawn yet.')).toBeVisible();
-		await page.getByRole('button', { name: 'Build the map' }).click();
-		await expect(page.getByText(/The map is being drawn\. Map job \d+/)).toBeVisible();
+		await expect(page.getByText('Map not built yet (~1 min).')).toBeVisible();
+		await page.getByRole('button', { name: 'Build map' }).click();
+		await expect(page.getByText(/Building map… Job \d+/)).toBeVisible();
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60', { timeout: 10_000 });
 		await page.goto('/taste');
 		// Drawn: the picture shows every poster, and no line repeats the count.
@@ -518,8 +521,8 @@ test.describe('the taste map’s states', () => {
 		await resetBackend({ map: 'running' });
 		await signIn(page);
 		await page.goto('/taste/map');
-		await expect(page.getByText(/The map is being drawn\. Map job \d+: Running/)).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Build the map' })).toHaveCount(0);
+		await expect(page.getByText(/Building map… Job \d+: Running/)).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Build map' })).toHaveCount(0);
 	});
 
 	test('a failed build says why and tries again', async ({ page }) => {
@@ -527,9 +530,7 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste/map');
 		await expect(
-			page.getByText(
-				'The map could not be drawn: the taste map’s process died (signal 9, SIGKILL).'
-			)
+			page.getByText('Map build failed: the taste map’s process died (signal 9, SIGKILL).')
 		).toBeVisible();
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60', { timeout: 10_000 });
@@ -539,12 +540,10 @@ test.describe('the taste map’s states', () => {
 		await resetBackend({ map: 'too_few' });
 		await signIn(page);
 		await page.goto('/taste/map');
-		await expect(
-			page.getByText('The map needs at least 5 posters in the taste profile.')
-		).toBeVisible();
+		await expect(page.getByText('Needs at least 5 posters in the taste profile.')).toBeVisible();
 		await resetBackend({ map: 'no_profile' });
 		await page.reload();
-		await expect(page.getByText('There is no taste profile yet.')).toBeVisible();
+		await expect(page.getByText('No taste profile yet. Seed your library first.')).toBeVisible();
 	});
 
 	test('an older map stays usable while a new one is built, then the new one loads', async ({
@@ -554,7 +553,7 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste/map');
 		await expect(page.getByTestId('map-stale')).toContainText(
-			'Drawn before your latest changes; a new map is being built (running).'
+			'Out of date. Rebuilding map (running).'
 		);
 		await expect(page.getByTestId('map-stale').getByRole('button')).toHaveCount(0);
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
@@ -572,12 +571,12 @@ test.describe('the taste map’s states', () => {
 		await page.goto('/taste/map');
 		const note = page.getByTestId('map-stale');
 		await expect(note).toContainText(
-			'Drawn before your latest changes. The new map could not be drawn: the taste map’s process died (signal 9, SIGKILL).'
+			'Out of date. Rebuild failed: the taste map’s process died (signal 9, SIGKILL).'
 		);
-		await expect(note).not.toContainText('is being built');
+		await expect(note).not.toContainText('Rebuilding map');
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');
 		await note.getByRole('button', { name: 'Try again' }).click();
-		await expect(note).toContainText('a new map is being built');
+		await expect(note).toContainText('Rebuilding map');
 		await expect(note).toHaveCount(0, { timeout: 10_000 });
 	});
 
@@ -586,8 +585,8 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste/map');
 		const note = page.getByTestId('map-stale');
-		await expect(note).toHaveText(/^\s*Drawn before your latest changes\.\s*Draw the new map\s*$/);
-		await note.getByRole('button', { name: 'Draw the new map' }).click();
+		await expect(note).toHaveText(/^\s*Out of date\.\s*Rebuild map\s*$/);
+		await note.getByRole('button', { name: 'Rebuild map' }).click();
 		await expect
 			.poll(async () => (await fetch(`${FAKE_URL}/__fake/received?path=/api/taste/map`)).json())
 			.toEqual([{ fresh: false }]);
@@ -602,9 +601,9 @@ test.describe('the taste map’s states', () => {
 		const details = page.getByTestId('map-details');
 		await expect(details).toContainText('UMAP');
 		await expect(details).toContainText('Profile 4');
-		await expect(details).toContainText('Left out');
+		await expect(details).toContainText('Unlinked rows');
 		await page.getByRole('button', { name: 'Rebuild map' }).click();
-		await expect(page.getByText('drawn again from scratch')).toBeVisible();
+		await expect(page.getByText('Rebuilds the map from scratch')).toBeVisible();
 		await page.getByRole('dialog').getByRole('button', { name: 'Rebuild map' }).last().click();
 		await expect
 			.poll(async () => (await fetch(`${FAKE_URL}/__fake/received?path=/api/taste/map`)).json())

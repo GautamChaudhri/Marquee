@@ -22,6 +22,8 @@
 	} = $props();
 
 	const order = $derived(rejectedInOrder(sections).map((c) => c.id));
+	const firstId = $derived(order[0] ?? null);
+	const hasSelected = $derived(selected !== null && order.includes(selected));
 	let root = $state<HTMLDivElement | null>(null);
 
 	function keydown(event: KeyboardEvent, candidateId: number) {
@@ -52,7 +54,7 @@
 							aria-pressed={on}
 							aria-label={posterName(section, i, candidate.reason)}
 							data-candidate={candidate.id}
-							tabindex={on || (selected === null && i === 0) ? 0 : -1}
+							tabindex={on || (!hasSelected && candidate.id === firstId) ? 0 : -1}
 							onclick={() => onSelect(candidate.id, true)}
 							onkeydown={(e) => keydown(e, candidate.id)}
 						>

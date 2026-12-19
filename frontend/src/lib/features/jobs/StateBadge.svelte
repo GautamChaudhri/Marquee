@@ -4,7 +4,7 @@
 	let { state }: { state: JobState } = $props();
 </script>
 
-<span class="badge {state}">{state}</span>
+<span class="badge {state}">{state === 'cancelled' ? 'Canceled' : state}</span>
 
 <style>
 	.badge {

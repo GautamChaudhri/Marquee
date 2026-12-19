@@ -334,12 +334,19 @@ class DeploymentItem(BaseModel):
     previous_sha256: str | None = Field(description="Null when there was no poster")
     previous_origin: Literal["library", "marquee"] | None
     backup_file: str | None = Field(description="Relative to the backups directory")
+    backup_image_url: str | None = Field(
+        default=None,
+        description="The backed-up previous poster (null when none was backed up)",
+    )
     restores_deployment_id: int | None
     created_at: datetime
 
     @classmethod
     def build(cls, row: Deployment) -> Self:
-        return cls.model_validate(row)
+        item = cls.model_validate(row)
+        if row.backup_file and row.previous_sha256:
+            item.backup_image_url = f"/api/deployments/{row.id}/backup"
+        return item
 
 
 class DeploymentList(BaseModel):

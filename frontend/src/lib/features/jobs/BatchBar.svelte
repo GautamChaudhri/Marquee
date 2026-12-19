@@ -12,7 +12,7 @@
 		running: 'Running',
 		queued: 'Queued',
 		failed: 'Failed',
-		cancelled: 'Cancelled'
+		cancelled: 'Canceled'
 	} as const;
 
 	const segments = $derived(batchSegments(children));

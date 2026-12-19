@@ -26,7 +26,7 @@ export const PROBLEM_ROWS: readonly EventRow[] = [
 
 export const ACTIVITY_ROWS: readonly EventRow[] = [
 	{ key: 'ready_for_review', label: 'Ready for review', note: 'One message per batch' },
-	{ key: 'policy_write', label: 'Poster written by the deploy policy' }
+	{ key: 'policy_write', label: 'Poster deployed by policy' }
 ];
 
 export const EVENT_KEYS: readonly NotificationEvent[] = [...PROBLEM_ROWS, ...ACTIVITY_ROWS].map(
@@ -42,7 +42,7 @@ export const KIND_LABELS: Record<NotificationTargetKind, string> = {
 };
 
 export const KIND_NOTES: Record<NotificationTargetKind, string> = {
-	webhook: 'Sends each message as JSON to any address, such as Home Assistant.'
+	webhook: 'Posts JSON payloads to a webhook URL (e.g., Home Assistant).'
 };
 
 /** Shown on each card: the webhook has been proven only against a receiver on the

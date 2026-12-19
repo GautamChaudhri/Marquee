@@ -6,21 +6,22 @@
 
 	const groups = $derived(
 		[
-			{ label: 'Made', items: changes.created },
-			{ label: 'Ended', items: changes.ended },
-			{ label: 'Brought back', items: changes.reactivated }
+			{ label: 'Added', items: changes.created },
+			{ label: 'Removed', items: changes.ended },
+			{ label: 'Restored', items: changes.reactivated }
 		].filter((group) => group.items.length > 0)
 	);
 
 	function describe(exemplar: Exemplar): string {
-		const what = exemplar.polarity === 'positive' ? 'liked' : 'disliked';
-		const file = exemplar.source_file ?? 'the seed poster';
-		return `${file}, ${what}, weight ${exemplar.weight.toFixed(2)}`;
+		const what = exemplar.polarity === 'positive' ? 'Liked' : 'Disliked';
+		const source =
+			exemplar.source === 'seed' || !exemplar.source_file ? 'Library poster' : 'Chosen poster';
+		return `${source} · ${what} · Weight: ${exemplar.weight.toFixed(2)}`;
 	}
 </script>
 
 {#if groups.length === 0}
-	<p class="none">No exemplar changed.</p>
+	<p class="none">No profile changes.</p>
 {:else}
 	<dl class="changes" data-testid="exemplar-changes">
 		{#each groups as group (group.label)}
@@ -30,7 +31,7 @@
 					{#each group.items as exemplar (exemplar.id)}
 						<li>
 							<img src={exemplar.image_url} alt="" width="500" height="750" loading="lazy" />
-							<span>{describe(exemplar)}</span>
+							<span title={exemplar.source_file ?? undefined}>{describe(exemplar)}</span>
 						</li>
 					{/each}
 				</ul>

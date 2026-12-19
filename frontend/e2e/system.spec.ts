@@ -7,18 +7,18 @@ test('The System tab shows the installation in plain tables, and nothing is wron
 	await resetBackend();
 	await signIn(page);
 	await page.goto('/settings?tab=system');
-	await expect(page.getByTestId('no-problems')).toHaveText('Nothing needs attention.');
-	await expect(page.getByTestId('schema')).toContainText('0005 (the newest)');
-	await expect(page.getByTestId('worker')).toContainText('Running since');
+	await expect(page.getByTestId('no-problems')).toHaveText('No issues.');
+	await expect(page.getByTestId('schema')).toContainText('0005 (latest)');
+	await expect(page.getByTestId('worker')).toContainText('Running · Since:');
 	const settings = page.getByTestId('settings');
 	await expect(settings).toContainText('/srv/media/movies/4K');
 	await expect(settings).toContainText('/srv/marquee/data');
 	// On the host the paths are this machine's: no note about containers.
 	await expect(page.getByTestId('paths-note')).toHaveCount(0);
-	await expect(settings).not.toContainText('in the containers');
-	await expect(page.getByTestId('library')).toContainText('library 58, marquee 1');
+	await expect(settings).not.toContainText('(container)');
+	await expect(page.getByTestId('library')).toContainText('Yours: 58 · Marquee: 1');
 	// A blind evaluation's runs are counted on their own line, never among the runs.
-	await expect(page.getByTestId('masked-runs')).toHaveText('completed 147, failed 1');
+	await expect(page.getByTestId('masked-runs')).toHaveText('Completed: 147 · Failed: 1');
 	await expect(page.getByTestId('models').locator('tbody tr')).toHaveCount(3);
 	// No raw JSON anywhere, and nothing on the tab changes a setting.
 	const panel = page.getByTestId('settings-system');
@@ -45,22 +45,32 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 	const problems = page.getByTestId('problems').locator('li');
 	await expect(problems).toHaveCount(6);
 	await expect(problems.nth(0)).toHaveText(
-		'The database schema is at 0004, and this code needs 0005. Run “marquee db upgrade”.'
+		'Database schema at 0004 (needs 0005). Run marquee db upgrade.'
 	);
-	await expect(problems.nth(1)).toContainText('models/dinov2-vits14.onnx is missing');
-	await expect(problems.nth(2)).toContainText('No worker is running');
-	await expect(problems.nth(3)).toContainText(
-		'older than two intervals (48 h). Is the backup job failing?'
+	await expect(problems.nth(1)).toContainText('Model file missing: models/dinov2-vits14.onnx.');
+	await expect(problems.nth(2)).toContainText('Worker stopped; queued jobs will not run.');
+	await expect(problems.nth(2).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+		'href',
+		'/activity'
 	);
-	await expect(problems.nth(4)).toHaveText(
-		'The last database backup (job 42) failed. Its error is on the Activity page.'
+	await expect(problems.nth(3)).toContainText('Database dump overdue');
+	await expect(problems.nth(3).getByRole('link', { name: 'Backups and storage' })).toHaveAttribute(
+		'href',
+		'/settings?tab=backups'
 	);
-	await expect(problems.nth(5)).toHaveText(
-		'The last retention pass (job 43) failed. Its error is on the Activity page.'
+	await expect(problems.nth(4)).toContainText('Last database backup failed (job 42).');
+	await expect(problems.nth(4).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+		'href',
+		'/activity?job=42'
 	);
-	await expect(page.getByTestId('schema')).toContainText('behind: this code needs 0005');
+	await expect(problems.nth(5)).toContainText('Last retention pass failed (job 43).');
+	await expect(problems.nth(5).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+		'href',
+		'/activity?job=43'
+	);
+	await expect(page.getByTestId('schema')).toContainText('behind; needs 0005');
 	await expect(page.getByTestId('models')).toContainText('Missing');
-	await expect(page.getByTestId('worker')).toContainText('Not running');
+	await expect(page.getByTestId('worker')).toContainText('Stopped');
 });
 
 test('The System tab says the paths are the containers’ in the Compose stack', async ({ page }) => {
@@ -68,11 +78,11 @@ test('The System tab says the paths are the containers’ in the Compose stack',
 	await signIn(page);
 	await page.goto('/settings?tab=system');
 	const settings = page.getByTestId('settings');
-	await expect(settings).toContainText('Movie folders (in the containers)');
-	await expect(settings).toContainText('Data directory (in the containers)');
+	await expect(settings).toContainText('Movie folders (container)');
+	await expect(settings).toContainText('Data directory (container)');
 	await expect(settings).toContainText('/media/movies/4K');
 	await expect(page.getByTestId('paths-note')).toHaveText(
-		'Paths inside Marquee’s containers. On the host they are the folders named in the settings file (.env): MOVIE_LIBRARY_HOST_PATH for the movies, MARQUEE_DATA_HOST_PATH for the data.'
+		'Container paths. Mapped from .env on the host: MOVIE_LIBRARY_HOST_PATH, MARQUEE_DATA_HOST_PATH.'
 	);
 });
 

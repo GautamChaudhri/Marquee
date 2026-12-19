@@ -46,7 +46,7 @@
 	}
 
 	function tip(p: TrendPoint): string {
-		return `Evaluation ${p.id}: top pick match ${p.top}%, in first three ${p.top3}%`;
+		return `Evaluation ${p.id}: top pick match ${p.top}%, first 3 designs ${p.top3}%`;
 	}
 
 	const label = $derived(points.map(tip).join('; '));
@@ -80,7 +80,7 @@
 	</svg>
 	<figcaption>
 		<span><span class="key top" aria-hidden="true"></span>Top pick match</span>
-		<span><span class="key top3" aria-hidden="true"></span>In first three</span>
+		<span><span class="key top3" aria-hidden="true"></span>First 3 designs</span>
 	</figcaption>
 </figure>
 

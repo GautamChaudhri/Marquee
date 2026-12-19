@@ -144,7 +144,7 @@
 
 <section class="st-card" aria-labelledby="{prefix}-name" data-testid={prefix}>
 	<div class="st-head">
-		<h3 id="{prefix}-name">{label}</h3>
+		<h2 id="{prefix}-name">{label}</h2>
 		<span class="state" data-testid="{prefix}-state">
 			<StatusDot label={status.label} tone={status.tone} inline quiet />{status.label}
 		</span>
@@ -180,9 +180,7 @@
 	{#if editing}
 		<div class="form">
 			{#if target.set && !target.readable}
-				<p class="st-note bad" data-testid="{prefix}-unreadable">
-					Address unreadable: enter it again.
-				</p>
+				<p class="st-note bad" data-testid="{prefix}-unreadable">Enter the address again.</p>
 			{/if}
 			<label for="{prefix}-address">Address</label>
 			<input
@@ -208,7 +206,7 @@
 					{:else if result}
 						Test: {result.outcome}
 					{:else}
-						Save: after a delivered test
+						Send a test to enable Save.
 					{/if}
 				</span>
 				{#if target.set}
@@ -238,7 +236,7 @@
 <ConfirmDialog
 	open={confirmRemove}
 	title="Remove {label}?"
-	message="The address is forgotten, and messages not yet sent to it are dropped."
+	message="Removes the saved address and drops unsent messages."
 	confirmLabel="Remove"
 	tone="bad"
 	onConfirm={remove}

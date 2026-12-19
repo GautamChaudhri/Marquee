@@ -24,12 +24,12 @@
 	const MEASURES: {
 		key: keyof MapPoint['measures'];
 		label: string;
-		term: string;
+		term: string | null;
 		digits: number;
 	}[] = [
-		{ key: 'darkness', label: 'Darkness', term: 'darkness', digits: 2 },
-		{ key: 'global_colorfulness', label: 'Colourfulness', term: 'global colorfulness', digits: 0 },
-		{ key: 'aesthetic', label: 'Aesthetic', term: 'aesthetic', digits: 2 },
+		{ key: 'darkness', label: 'Darkness', term: null, digits: 2 },
+		{ key: 'global_colorfulness', label: 'Colorfulness', term: null, digits: 0 },
+		{ key: 'aesthetic', label: 'Aesthetic', term: null, digits: 2 },
 		{ key: 'face_count', label: 'Faces', term: 'face count', digits: 0 }
 	];
 
@@ -47,7 +47,7 @@
 
 <aside class="detail" data-testid="map-detail" aria-live="polite">
 	{#if !point}
-		<p class="empty">Select a poster to see what it is and which posters sit nearest to it.</p>
+		<p class="empty">Select a poster to view details and nearest neighbors.</p>
 	{:else}
 		<div class="top">
 			<img
@@ -88,7 +88,7 @@
 			{#each MEASURES as m (m.key)}
 				{@const value = point.measures[m.key]}
 				<div>
-					<dt><LabelTerm label={m.label} term={m.term} size="sm" /></dt>
+					<dt><LabelTerm label={m.label} term={m.term ?? undefined} size="sm" /></dt>
 					<dd>
 						{value === null || value === undefined ? 'Not measured' : value.toFixed(m.digits)}
 					</dd>
@@ -114,7 +114,7 @@
 				{/each}
 			</ul>
 		</section>
-		<a class="open" href="/movies/{point.movie_id}">Open the movie</a>
+		<a class="open" href="/movies/{point.movie_id}">Open movie</a>
 	{/if}
 </aside>
 

@@ -181,11 +181,11 @@ describe('batches', () => {
 		// Each child once: the parts add up to the total, a part at zero left out.
 		const mixed = { queued: 0, running: 1, succeeded: 1, failed: 0, cancelled: 1, total: 3 };
 		expect(batchResult(job({ state: 'running', children: mixed })).text).toBe(
-			'1 done · 1 running · 1 cancelled'
+			'1 done · 1 running · 1 canceled'
 		);
 		const some = { queued: 2, running: 1, succeeded: 3, failed: 1, cancelled: 1, total: 8 };
 		expect(batchResult(job({ state: 'running', children: some })).text).toBe(
-			'3 done · 1 running · 2 queued · 1 failed · 1 cancelled'
+			'3 done · 1 running · 2 queued · 1 failed · 1 canceled'
 		);
 		const started = { ...some, succeeded: 0, failed: 0, cancelled: 0, total: 3 };
 		expect(batchResult(job({ state: 'running', children: started })).text).toBe(

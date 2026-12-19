@@ -1,6 +1,6 @@
 """The seven notification events, each a switch: store and resolver.
 
-Kept in the ``app_settings`` table under keys of their own, in phase 2's pattern: a saved
+Kept in the ``app_settings`` table under keys of their own: a saved
 value wins, else the default here (no environment setting). The five problems default to
 on, the two activities to off. A save is all or nothing, under the same save lock.
 """

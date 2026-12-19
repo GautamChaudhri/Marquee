@@ -44,7 +44,7 @@
 		<div class="detected">
 			<p class="subhead">Detected text</p>
 			{#if kinds.length > 1}
-				<ul class="legend" aria-label="What the swatches mean" data-testid="evidence-legend">
+				<ul class="legend" aria-label="Text box legend" data-testid="evidence-legend">
 					{#each kinds as kind (kind)}
 						<li class={kind}><span class="swatch" aria-hidden="true"></span>{KIND_LABELS[kind]}</li>
 					{/each}
@@ -60,9 +60,7 @@
 							<span class="meta" data-testid="region-meta">
 								<span class="kind">{region.kind}</span>
 								{#if region.confidence !== null}
-									<span class="conf" title="How sure the reader was"
-										>{percent(region.confidence)}</span
-									>
+									<span class="conf" title="Reader confidence">{percent(region.confidence)}</span>
 								{/if}
 							</span>
 							{#if region.note}<span class="note">{region.note}</span>{/if}
@@ -97,7 +95,7 @@
 		{@render lines()}
 		{#if evidence.same_as !== null && onShow}
 			{@const same = evidence.same_as}
-			<button class="link" type="button" onclick={() => onShow(same)}>Show the poster kept</button>
+			<button class="link" type="button" onclick={() => onShow(same)}>Show kept poster</button>
 		{/if}
 		{@render regions()}
 	{/if}
@@ -107,7 +105,7 @@
 	{/if}
 	{#if evidence.missing.length > 0}
 		<div class="missing" data-testid="evidence-missing">
-			<p class="subhead">Not in the run’s record</p>
+			<p class="subhead">Not recorded</p>
 			<ul>
 				{#each evidence.missing as item, i (i)}<li>{item}</li>{/each}
 			</ul>

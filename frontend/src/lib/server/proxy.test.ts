@@ -119,7 +119,7 @@ describe('the proxy', () => {
 			target(timeout)
 		);
 		expect(slow.status).toBe(504);
-		expect(await slow.json()).toEqual({ detail: 'The API did not answer within 20 seconds.' });
+		expect(await slow.json()).toEqual({ detail: 'API timed out.' });
 
 		const refused = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
 		const down = await forward(
@@ -129,7 +129,7 @@ describe('the proxy', () => {
 			target(refused)
 		);
 		expect(down.status).toBe(502);
-		expect(await down.json()).toEqual({ detail: 'The API is not reachable.' });
+		expect(await down.json()).toEqual({ detail: 'API unreachable.' });
 	});
 
 	it('refuses a malformed Content-Length', async () => {

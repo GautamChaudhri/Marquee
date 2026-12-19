@@ -142,16 +142,16 @@
 </script>
 
 {#if error && !form}
-	<Notice tone="bad" message="The backups and storage could not be loaded. {error}">
+	<Notice tone="bad" message="Failed to load: {error}">
 		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
 	</Notice>
 {:else if !form || !stored}
-	<Notice tone="loading" message="Loading the backups and storage…" />
+	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
 		<section class="st-card" aria-labelledby="backups-head">
 			<div class="st-head">
-				<h3 id="backups-head">Database backups</h3>
+				<h2 id="backups-head">Database backups</h2>
 				<span class="st-end">
 					<Button busy={backup.active} onclick={() => backup.start()} data-testid="back-up-now"
 						>Back up now</Button
@@ -216,7 +216,7 @@
 
 		<section class="st-card" aria-labelledby="retention-head">
 			<div class="st-head">
-				<h3 id="retention-head">Retention</h3>
+				<h2 id="retention-head">Retention</h2>
 				<span class="st-end">
 					<Button busy={previewing} onclick={runPreview} data-testid="retention-preview"
 						>Preview next pass</Button
@@ -224,7 +224,7 @@
 				</span>
 			</div>
 			<div class="st-row">
-				<label class="st-label" for="retention-days">Jobs and masked runs</label>
+				<label class="st-label" for="retention-days">Keep jobs, blind runs, and caches</label>
 				<span class="st-value days">
 					<input
 						id="retention-days"
@@ -265,7 +265,7 @@
 							<span class="st-note rules">{summary.rules.join(', ')}</span>
 						{/if}
 						{#if dirty}
-							<span class="st-note">Measured with the saved number of days.</span>
+							<span class="st-note">Based on saved value.</span>
 						{/if}
 					</span>
 					<span></span>
@@ -274,7 +274,7 @@
 		</section>
 
 		<section class="st-card" aria-labelledby="storage-head">
-			<div class="st-head"><h3 id="storage-head">Storage</h3></div>
+			<div class="st-head"><h2 id="storage-head">Storage</h2></div>
 			{#if !storage}
 				<div class="st-row"><span class="st-note">Loading…</span></div>
 			{:else}
@@ -295,6 +295,13 @@
 							>Clear</Button
 						>
 					</span>
+				</div>
+				<div class="st-row st-compact">
+					<span class="st-label">Other caches</span>
+					<span class="st-value" data-testid="storage-other-caches"
+						>{formatBytes(Math.max(0, storage.cache - storage.thumbnails))}</span
+					>
+					<span></span>
 				</div>
 				<div class="st-row st-compact">
 					<span class="st-label">Measured</span>
