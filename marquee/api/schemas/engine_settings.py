@@ -10,10 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 
 from marquee.library.engine_settings import SPECS, WEIGHT_HIGH, WEIGHT_LOW
 
-TextMode = Literal["title_only", "custom"]
-"""The offered text modes (``engine_settings.OFFERED_TEXT_MODES``)."""
-TextCategory = Literal["studio"]
-"""The offered categories (``engine_settings.OFFERED_TEXT_CATEGORIES``)."""
 LearnedCorrection = Literal["auto", "off"]
 
 Weight = Annotated[StrictFloat | StrictInt, Field(ge=WEIGHT_LOW, le=WEIGHT_HIGH)]
@@ -61,8 +57,6 @@ class EngineValues(BaseModel):
     """The engine values: in effect (saved, else the environment's or the code's default),
     or the code's defaults."""
 
-    text_mode: TextMode = Field(description="Text a poster may carry")
-    text_allowed: list[TextCategory] = Field(description="Allowed besides the title (custom)")
     learned_correction: LearnedCorrection = Field(description="auto: SCORER auto; off: weighted")
     weights: EngineWeights
     min_width: int = Field(description="GATE_MIN_WIDTH, in pixels")
@@ -80,8 +74,6 @@ class EngineSettingsUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    text_mode: TextMode | None = None
-    text_allowed: list[TextCategory] | None = None
     learned_correction: LearnedCorrection | None = None
     weights: EngineWeightsInput | None = None
     min_width: Annotated[StrictInt, Field(**_bounds("engine_min_width"))] | None = None
@@ -122,7 +114,6 @@ class LearnedCorrectionProgress(BaseModel):
 class EngineSettingsInfo(BaseModel):
     values: EngineValues
     defaults: EngineValues = Field(description="The code's defaults: what Reset puts back")
-    text_modes: list[TextMode] = Field(description="The text modes offered")
     measured: bool = Field(
         description="The newest succeeded blind evaluation ran with the values in effect"
     )

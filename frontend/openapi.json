@@ -3767,6 +3767,238 @@
         ]
       }
     },
+    "/api/text-profiles": {
+      "get": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Get Text Profiles",
+        "description": "Every profile with its full rules and which one is active, and every element with\nthe rules it takes and its measured reliability.",
+        "operationId": "get_text_profiles_api_text_profiles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextProfileList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Post Text Profile",
+        "description": "A new custom profile, not active. 422 for a bad name or rule; 409 for a name in\nuse (case ignored).",
+        "operationId": "post_text_profile_api_text_profiles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextProfileEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/text-profiles/{profile_id}": {
+      "put": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Put Text Profile",
+        "description": "Rename a custom profile, change its rules, or both. 404 for an unknown id; 409 for a\nbuilt-in or a name in use; 422 for a bad name or rule.",
+        "operationId": "put_text_profile_api_text_profiles__profile_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Profile Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextProfileUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextProfileEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Delete Text Profile",
+        "description": "Delete a custom profile. 404 for an unknown id; 409 for a built-in or the active\nprofile.",
+        "operationId": "delete_text_profile_api_text_profiles__profile_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Profile Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/text-profiles/{profile_id}/activate": {
+      "post": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Post Text Profile Activate",
+        "description": "Make a profile the active one, for runs started after. Answers what ``GET`` answers.\n404 for an unknown id.",
+        "operationId": "post_text_profile_activate_api_text_profiles__profile_id__activate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "profile_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Profile Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextProfileList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -5565,18 +5797,6 @@
             "$ref": "#/components/schemas/EngineValues",
             "description": "The code's defaults: what Reset puts back"
           },
-          "text_modes": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "title_only",
-                "custom"
-              ]
-            },
-            "type": "array",
-            "title": "Text Modes",
-            "description": "The text modes offered"
-          },
           "measured": {
             "type": "boolean",
             "title": "Measured",
@@ -5601,7 +5821,6 @@
         "required": [
           "values",
           "defaults",
-          "text_modes",
           "measured",
           "evaluation",
           "learned_correction"
@@ -5610,36 +5829,6 @@
       },
       "EngineSettingsUpdate": {
         "properties": {
-          "text_mode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "title_only",
-                  "custom"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Mode"
-          },
-          "text_allowed": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string",
-                  "const": "studio"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text Allowed"
-          },
           "learned_correction": {
             "anyOf": [
               {
@@ -5779,24 +5968,6 @@
       },
       "EngineValues": {
         "properties": {
-          "text_mode": {
-            "type": "string",
-            "enum": [
-              "title_only",
-              "custom"
-            ],
-            "title": "Text Mode",
-            "description": "Text a poster may carry"
-          },
-          "text_allowed": {
-            "items": {
-              "type": "string",
-              "const": "studio"
-            },
-            "type": "array",
-            "title": "Text Allowed",
-            "description": "Allowed besides the title (custom)"
-          },
           "learned_correction": {
             "type": "string",
             "enum": [
@@ -5847,8 +6018,6 @@
         },
         "type": "object",
         "required": [
-          "text_mode",
-          "text_allowed",
           "learned_correction",
           "weights",
           "min_width",
@@ -9834,6 +10003,25 @@
         "type": "object",
         "title": "RebuildRequest"
       },
+      "Reliability": {
+        "properties": {
+          "fit": {
+            "type": "integer",
+            "title": "Fit"
+          },
+          "sample": {
+            "type": "integer",
+            "title": "Sample"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fit",
+          "sample"
+        ],
+        "title": "Reliability",
+        "description": "Posters accepted under the rule that held only the allowed text, of those sampled."
+      },
       "RemoveRequest": {
         "properties": {
           "idempotency_key": {
@@ -11285,6 +11473,402 @@
           "evaluation"
         ],
         "title": "TasteStatus"
+      },
+      "TextElement": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "title",
+              "tagline",
+              "billing",
+              "director",
+              "studio",
+              "rating",
+              "format",
+              "other"
+            ],
+            "title": "Key"
+          },
+          "rules": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "required",
+                "optional",
+                "not_allowed"
+              ]
+            },
+            "type": "array",
+            "title": "Rules",
+            "description": "The rules this element takes"
+          },
+          "reliability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reliability"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measured for this element alone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "rules",
+          "reliability"
+        ],
+        "title": "TextElement"
+      },
+      "TextProfileCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "1 to 64 characters after trimming; unique, case ignored"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/TextRulesInput"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "rules"
+        ],
+        "title": "TextProfileCreate"
+      },
+      "TextProfileEntry": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "title_only, textless, or custom-<id>"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/TextRules"
+          },
+          "reliability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reliability"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The profile's own measured figure"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "builtin",
+          "active",
+          "rules",
+          "reliability"
+        ],
+        "title": "TextProfileEntry"
+      },
+      "TextProfileList": {
+        "properties": {
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/TextProfileEntry"
+            },
+            "type": "array",
+            "title": "Profiles",
+            "description": "The built-ins first (Title only, Textless), then the custom ones by name"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/TextElement"
+            },
+            "type": "array",
+            "title": "Elements",
+            "description": "Every element, in element order"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profiles",
+          "elements"
+        ],
+        "title": "TextProfileList"
+      },
+      "TextProfileUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextRulesInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TextProfileUpdate",
+        "description": "A new name, new rules, or both."
+      },
+      "TextRules": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Title"
+          },
+          "tagline": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Tagline"
+          },
+          "billing": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Billing"
+          },
+          "director": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Director"
+          },
+          "studio": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Studio"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Rating"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "required",
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Format"
+          },
+          "other": {
+            "type": "string",
+            "enum": [
+              "optional",
+              "not_allowed"
+            ],
+            "title": "Other"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "tagline",
+          "billing",
+          "director",
+          "studio",
+          "rating",
+          "format",
+          "other"
+        ],
+        "title": "TextRules",
+        "description": "One rule per element: every element, in element order."
+      },
+      "TextRulesInput": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagline"
+          },
+          "billing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing"
+          },
+          "director": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Director"
+          },
+          "studio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Studio"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "required",
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "optional",
+                  "not_allowed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TextRulesInput",
+        "description": "Rules for any of the elements; an element left out is not allowed. Other text takes\n``optional`` or ``not_allowed`` only."
       },
       "ThumbnailWidth": {
         "type": "integer",

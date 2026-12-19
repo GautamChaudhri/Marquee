@@ -455,7 +455,7 @@ def test_a_built_in_text_mode_is_the_engines_built_in_profile(
         lambda *_: None,
     )
     profile = child_setup["ocr_gate"].profile
-    assert (profile.id, profile.builtin, profile.settings.mode) == (mode, True, mode)
+    assert (profile.id, profile.builtin, profile.key) == (mode, True, mode)
     assert profile.gate_payload() == {"mode": mode}
 
 
@@ -470,11 +470,11 @@ def test_custom_allows_the_title_and_the_chosen_categories(child_setup: dict[str
     profile = child_setup["ocr_gate"].profile
     assert (profile.id, profile.builtin) == ("custom", False)
     assert profile.name == "Custom (title, tagline, rating)"
-    chosen = profile.gate_payload()
-    assert chosen["mode"] == "custom"
-    assert chosen["allow_title"] is True and chosen["require_title"] is True
-    assert chosen["allow_tagline"] is True and chosen["allow_rating"] is True
-    assert not any(chosen[f"allow_{c}"] for c in ("studio", "director", "billing"))
+    # An older custom mode is the title required and each chosen category optional.
+    assert profile.gate_payload() == {
+        "mode": "custom",
+        "rules": {"title": "required", "tagline": "optional", "rating": "optional"},
+    }
     # The movie's own gate inputs stay.
     assert child_setup["ocr_gate"].director == "John McTiernan"
 
@@ -486,10 +486,44 @@ def test_custom_with_nothing_chosen_is_title_only_text(child_setup: dict[str, An
         lambda *_: None,
     )
     chosen = child_setup["ocr_gate"].profile.gate_payload()
-    assert not any(
-        chosen[f"allow_{c}"] for c in ("tagline", "studio", "director", "rating", "billing")
+    assert chosen == {"mode": "custom", "rules": {"title": "required"}}
+
+
+@pytest.mark.parametrize("key", ["title_only", "textless"])
+def test_a_built_in_profile_hands_the_gate_only_its_mode(
+    child_setup: dict[str, Any], key: str
+) -> None:
+    from marquee.library import text_profiles
+    from marquee.pipeline.text_profiles import BUILTINS
+
+    text = text_profiles.policy_payload(text_profiles.TextPolicy(BUILTINS[key]))
+    gpu.poster_run(
+        _run_payload(engine={"fields": {}, "text": text}), threading.Event(), lambda *_: None
     )
-    assert chosen["allow_title"] is True
+    gate = child_setup["ocr_gate"]
+    assert gate.profile.gate_payload() == {"mode": key}
+    assert gate.extra_allowed == []
+
+
+def test_a_custom_profile_hands_the_gate_its_rules_and_name(child_setup: dict[str, Any]) -> None:
+    text = {
+        "profile": {
+            "key": "custom-7",
+            "name": "Title and rating",
+            "builtin": False,
+            "rules": {"title": "required", "rating": "optional", "format": "not_allowed"},
+        },
+        "extra_allowed": [],
+    }
+    gpu.poster_run(
+        _run_payload(engine={"fields": {}, "text": text}), threading.Event(), lambda *_: None
+    )
+    profile = child_setup["ocr_gate"].profile
+    assert (profile.id, profile.name) == ("custom-7", "Title and rating")
+    assert profile.gate_payload() == {
+        "mode": "custom",
+        "rules": {"title": "required", "rating": "optional"},
+    }
 
 
 @pytest.mark.parametrize(
@@ -500,6 +534,30 @@ def test_custom_with_nothing_chosen_is_title_only_text(child_setup: dict[str, An
         {"fields": {"SCORER": "sometimes"}},
         {"fields": {}, "text": {"mode": "season"}},
         {"fields": {}, "text": {"mode": "custom", "allowed": ["title"]}},
+        {"fields": {}, "text": {"profile": "title_only"}},
+        {
+            "fields": {},
+            "text": {
+                "profile": {
+                    "key": "custom-1",
+                    "name": "X",
+                    "builtin": False,
+                    "rules": {"other": "required"},
+                }
+            },
+        },
+        {"fields": {}, "text": {"profile": {"key": "season", "name": "X", "builtin": True}}},
+        {
+            "fields": {},
+            "text": {
+                "profile": {
+                    "key": "custom-1",
+                    "name": "X",
+                    "builtin": False,
+                    "rules": {"logo": "optional"},
+                }
+            },
+        },
     ],
 )
 def test_refused_engine_values_fail_for_good(child_setup: dict[str, Any], engine: Any) -> None:

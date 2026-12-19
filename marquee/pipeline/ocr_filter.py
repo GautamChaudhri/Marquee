@@ -13,7 +13,7 @@ import re
 import signal
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -995,8 +995,14 @@ def effective_gate_knobs(profile: dict | None) -> dict:
     workers) wins over the raw ``pipeline_settings`` knobs; any key the
     profile omits falls back to the live setting, so built-in presets pin only
     the mode while the advanced knobs keep working.
+
+    A custom profile's payload carries its ``rules`` (``{"mode": "custom", "rules": ...}``):
+    its knobs come from those rules alone (:func:`_rule_knobs`). A payload without rules
+    (the built-ins, and no profile at all) resolves exactly as it always has.
     """
     prof = profile or {}
+    if "rules" in prof:
+        return _rule_knobs(prof.get("rules"))
     return {
         "mode": prof.get("mode") or pipeline_settings.OCR_TEXT_MODE,
         "allow_map": {
@@ -1021,6 +1027,52 @@ def effective_gate_knobs(profile: dict | None) -> dict:
         ),
         "require_title": bool(prof.get("require_title", pipeline_settings.OCR_REQUIRE_TITLE)),
     }
+
+
+def _rule_knobs(rules: object) -> dict:
+    """The knobs for a custom profile's rules: an element is allowed when its rule is
+    ``optional`` or ``required``, the title is required when its rule is ``required``, and
+    ``required`` lists the elements other than the title that must be read. The residual
+    tolerances are the engine's own, as for the built-ins; the season classes are never
+    allowed (Marquee picks movie posters)."""
+    from marquee.pipeline.text_profiles import ALLOWING, ELEMENTS, REQUIRED
+
+    given = rules if isinstance(rules, dict) else {}
+
+    def allowed(element: str) -> bool:
+        return given.get(element) in ALLOWING
+
+    return {
+        "mode": "custom",
+        "allow_map": {
+            "title": allowed("title"),
+            "director": allowed("director"),
+            "studio": allowed("studio"),
+            "rating": allowed("rating"),
+            "tagline": allowed("tagline"),
+            "billing": allowed("billing"),
+            "season": False,
+            "season_title": False,
+            "season_edition": False,
+            "format": allowed("format"),
+            "other": allowed("other"),
+        },
+        "max_residual_boxes": int(pipeline_settings.OCR_MAX_RESIDUAL_BOXES),
+        "max_residual_area_fraction": float(pipeline_settings.OCR_MAX_RESIDUAL_AREA_FRACTION),
+        "require_title": given.get("title") == REQUIRED,
+        "required": [
+            element for element in ELEMENTS if element != "title" and given.get(element) == REQUIRED
+        ],
+    }
+
+
+PRESENCE_BY_PATTERN: frozenset[str] = frozenset(
+    {"rating", "format", "director", "studio", "tagline"}
+)
+"""The classes a leftover box under the significance filter can show a required element
+by: each rests on a pattern or a name (a rating mark, a format word, the director's name or
+"directed by", a studio's name or mark, TMDB's tagline). The position guesses (a centred
+short box as a tagline, a bottom box as billing) count only for significant boxes."""
 
 
 _SEASON_PATTERNS = [
@@ -1509,11 +1561,16 @@ def classify_text_box(
     season_number_ids: set[tuple[str, BoundingBox]] | None = None,
     season_title_ids: set[tuple[str, BoundingBox]] | None = None,
     season_edition_ids: set[tuple[str, BoundingBox]] | None = None,
+    classify_format: bool = False,
+    position_guesses: bool = True,
 ) -> str:
     """Classify a detected text box into a semantic category.
 
     Returns one of: ``title``, ``director``, ``rating``, ``studio``,
-    ``tagline``, ``billing``, ``other``.
+    ``tagline``, ``billing``, ``other``, and with ``classify_format`` (a custom
+    profile only) ``format`` for a box holding a word of ``FORMAT_BLOCKLIST``.
+    Without ``position_guesses`` a box is never a tagline or billing by its
+    place alone: a centred short box and a bottom box are ``other``.
     """
     text = _normalise(box.text)
     words = set(text.split())
@@ -1535,6 +1592,9 @@ def classify_text_box(
 
     if _is_season_text(text, season_number):
         return "season"
+
+    if classify_format and words & FORMAT_BLOCKLIST:
+        return "format"
 
     if (billing_band_ids and id(box) in billing_band_ids) or (
         billing_band_keys and evidence_key in billing_band_keys
@@ -1565,6 +1625,9 @@ def classify_text_box(
         and difflib.SequenceMatcher(None, compact_text, compact_tagline).ratio() >= 0.70
     ):
         return "tagline"
+
+    if not position_guesses:
+        return "other"
 
     # Tagline heuristic: not any of the above, short-ish, roughly centered,
     # upper/mid zone — promotional text.
@@ -1607,6 +1670,7 @@ def evaluate_custom_text_profile(
     season_number_ids: set[tuple[str, BoundingBox]] | None = None,
     season_title_ids: set[tuple[str, BoundingBox]] | None = None,
     season_edition_ids: set[tuple[str, BoundingBox]] | None = None,
+    classify_format: bool = False,
 ) -> _CustomTextDecision:
     """Deterministically evaluate classified residual boxes against a resolved profile."""
     allowed: list[OCRTextBox] = []
@@ -1634,6 +1698,7 @@ def evaluate_custom_text_profile(
             season_number_ids=season_number_ids,
             season_title_ids=season_title_ids,
             season_edition_ids=season_edition_ids,
+            classify_format=classify_format,
         )
         categories[(_normalise(box.text), box.bbox)] = category
         (allowed if allow_map.get(category, False) else denied).append(box)
@@ -1649,6 +1714,58 @@ def evaluate_custom_text_profile(
         allowed_area_fraction=allowed_area,
         denied_area_fraction=denied_area,
     )
+
+
+def _missing_required(
+    required: Sequence[str],
+    *,
+    read: Mapping[tuple[str, BoundingBox], str],
+    quiet: Sequence[OCRTextBox],
+    image_width: int,
+    image_height: int,
+    title_box: _DetectedBox | None,
+    title_tokens: set[str],
+    director_tokens: set[str],
+    studio_tokens: set[str] | None,
+    tagline_text: str | None,
+    billing_band_keys: set[tuple[str, BoundingBox]] | None,
+    season_number: int | None,
+    season_number_ids: set[tuple[str, BoundingBox]] | None,
+    season_title_ids: set[tuple[str, BoundingBox]] | None,
+    season_edition_ids: set[tuple[str, BoundingBox]] | None,
+) -> list[str]:
+    """The required elements (other than the title) no leftover box was read as.
+
+    ``read`` holds the significant leftover boxes' classes, which count whatever they are.
+    The leftover boxes under the significance filter (``quiet``) are classified too, without
+    the position guesses, and count only by :data:`PRESENCE_BY_PATTERN`."""
+    present = set(read.values())
+    for box in quiet:
+        category = classify_text_box(
+            _DetectedBox(
+                text=box.text,
+                confidence=box.confidence,
+                bbox=box.bbox,
+                geometry_valid=box.geometry_valid,
+            ),
+            image_w=image_width,
+            image_h=image_height,
+            title_box=title_box,
+            title_tokens=title_tokens,
+            director_tokens=director_tokens,
+            studio_tokens=studio_tokens,
+            tagline_text=tagline_text,
+            billing_band_keys=billing_band_keys,
+            season_number=season_number,
+            season_number_ids=season_number_ids,
+            season_title_ids=season_title_ids,
+            season_edition_ids=season_edition_ids,
+            classify_format=True,
+            position_guesses=False,
+        )
+        if category in PRESENCE_BY_PATTERN:
+            present.add(category)
+    return [element for element in required if element not in present]
 
 
 def _as_bbox(
@@ -1867,6 +1984,7 @@ def _build_detected_boxes_trace(
     min_big_width: float,
     prox: float,
     pass_by_id: dict[int, str],
+    classify_format: bool = False,
 ) -> list[dict]:
     """Per-box trace: what OCR read, how it was classified, and the significance
     decision for residual boxes. Read-only — never changes the gate outcome."""
@@ -1893,6 +2011,7 @@ def _build_detected_boxes_trace(
                 season_number_ids=season_number_ids,
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
+                classify_format=classify_format,
             )
         )
         if is_residual:
@@ -2088,6 +2207,9 @@ def _process_image(
     profile_id = (extras or {}).get("profile_id")
     profile_name = (extras or {}).get("profile_name")
     profile_scope = (extras or {}).get("profile_scope")
+    # A custom profile hands its rules; only then does the gate classify format marks,
+    # skip the format rule when they are allowed, and check required elements.
+    custom_rules = isinstance(profile, dict) and "rules" in profile
     studio_tokens: set[str] = set((extras or {}).get("studio_tokens") or ())
     tagline_text = (extras or {}).get("tagline") or None
     raw_season_number = (extras or {}).get("season_number")
@@ -2330,10 +2452,18 @@ def _process_image(
         denied_count = 0
         allowed_area = 0.0
         denied_area = 0.0
+        required: list[str] = list(knobs.get("required") or ())
+        missing: list[str] = []
         if not detected_text_current:
-            accepted = text_mode == "textless" or (text_mode == "custom" and not require_title)
+            if custom_rules:
+                # With nothing read, only a profile that requires nothing accepts.
+                accepted = not require_title and not required
+            else:
+                accepted = text_mode == "textless" or (text_mode == "custom" and not require_title)
             reason = None if accepted else "no_text"
-        elif set(detected_text_current.split()) & FORMAT_BLOCKLIST:
+        elif set(detected_text_current.split()) & FORMAT_BLOCKLIST and not (
+            custom_rules and knobs["allow_map"]["format"]
+        ):
             accepted = False
             reason = "format_blocklist"
         elif text_mode == "textless":
@@ -2367,6 +2497,7 @@ def _process_image(
                 season_number_ids=season_number_ids,
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
+                classify_format=custom_rules,
             )
             allowed_count = len(custom.allowed_boxes)
             denied_count = len(custom.denied_boxes)
@@ -2384,6 +2515,33 @@ def _process_image(
             if accepted and allow_title and title_box is None and require_title:
                 accepted = False
                 reason = "no_title"
+            if custom_rules and required:
+                # ``residual`` is every leftover box of the state this decision is made on
+                # (``_build_state`` sets it just before each call).
+                missing = _missing_required(
+                    required,
+                    read=custom.categories,
+                    quiet=[
+                        box
+                        for box in residual
+                        if (_normalise(box.text), box.bbox) not in custom.categories
+                    ],
+                    image_width=image_width,
+                    image_height=image_height,
+                    title_box=title_box,
+                    title_tokens=title_tokens,
+                    director_tokens=director_tokens,
+                    studio_tokens=studio_tokens,
+                    tagline_text=tagline_text,
+                    billing_band_keys=billing_band_keys,
+                    season_number=season_number,
+                    season_number_ids=season_number_ids,
+                    season_title_ids=season_title_ids,
+                    season_edition_ids=season_edition_ids,
+                )
+                if accepted and missing:
+                    accepted = False
+                    reason = "missing_required"
         else:
             # title_only (default): require title; reject significant residual
             # above the count/area thresholds.
@@ -2418,6 +2576,9 @@ def _process_image(
             "allowed_area_fraction": allowed_area,
             "denied_significant_count": denied_count,
             "denied_area_fraction": denied_area,
+            # Only a custom profile's trace says what it required, so a built-in's trace
+            # is exactly what it was before custom profiles.
+            **({"required": required, "missing": missing} if custom_rules else {}),
         }
 
     def _trace(
@@ -2460,6 +2621,7 @@ def _process_image(
             min_big_width=min_big_width,
             prox=prox,
             pass_by_id=pass_by_id,
+            classify_format=custom_rules,
         )
         # The added rules report only when switched on, so with all three off the trace
         # is exactly what it was before them.

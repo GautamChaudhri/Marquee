@@ -223,16 +223,19 @@ async def _recorded(session: AsyncSession, run: PosterRun, movie: Movie) -> dict
     }
 
 
-async def engine_of(session: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+async def engine_of(
+    session: AsyncSession, payload: dict[str, Any], movie_id: int | None = None
+) -> dict[str, Any]:
     """The engine values for this run: a blind evaluation's masked run uses the ones the
     evaluation recorded when it was queued, so a save while it runs cannot mix two
-    configurations; any other run uses the ones saved now."""
+    configurations; any other run uses the ones saved now, with the text policy the
+    resolver gives for its movie."""
     evaluation_id = evaluation_id_of(payload)
     if evaluation_id is not None:
         row = await session.get(Evaluation, evaluation_id)
         if row is not None and row.engine is not None:
             return row.engine
-    return await engine_settings.payload(session)
+    return await engine_settings.payload(session, movie_id)
 
 
 async def _tmdb_token(session: AsyncSession) -> str:
@@ -279,7 +282,7 @@ async def _run(
         payload["tmdb_token"] = token
         # The engine values for this run, read for each run so a save on the Settings page
         # reaches the next one; the child sets them for this job alone.
-        payload["engine"] = await engine_of(session, ctx.payload)
+        payload["engine"] = await engine_of(session, ctx.payload, movie.id)
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,

@@ -1,10 +1,13 @@
 """Engine settings the owner edits on the Settings page's Engine tab: store and resolver.
 
-A chosen set of engine values (the accepted poster text, the learned correction, the
-eleven ranking weights, three filters, design grouping, and the text reader's three rules)
-is kept in the same ``app_settings`` table as the page's other settings, under keys of their
-own, and read here. A value the page saved wins; with none saved, the environment's value or
-the code's default applies, so with nothing saved a run is exactly as before.
+A chosen set of engine values (the learned correction, the eleven ranking weights, three
+filters, design grouping, and the text reader's three rules) is kept in the same
+``app_settings`` table as the page's other settings, under keys of their own, and read here.
+A value the page saved wins; with none saved, the environment's value or the code's default
+applies, so with nothing saved a run is exactly as before. The text a poster may carry is
+not one of these values: it is the run's text profile, which
+:func:`marquee.library.text_profiles.resolve` chooses and :func:`payload` hands over with
+them.
 
 **How a value reaches a run.** The worker and the API never change their own engine
 settings. When the worker starts a GPU job it reads :func:`payload` and hands it to the GPU
@@ -39,28 +42,10 @@ from marquee.config.pipeline import (
     starting_pipeline_settings,
 )
 from marquee.db.models import AppSetting
+from marquee.library import text_profiles
 from marquee.library.app_settings import SAVE_LOCK, SettingError
 
 logger = logging.getLogger(__name__)
-
-TEXT_MODES: tuple[str, ...] = ("title_only", "textless", "custom")
-"""Every text mode the engine knows. :data:`OFFERED_TEXT_MODES` is what the page offers."""
-
-OFFERED_TEXT_MODES: tuple[str, ...] = ("title_only", "custom")
-"""The text modes the page offers and the store accepts. ``textless`` is left out: on its
-scratch proof (eight titles chosen for their textless posters) 31 of the 36 accepted posters
-looked at had no text, 86% against a bar of 90%; the reader does not read some stylised
-titles (letter-spaced, a reversed letter) as text, so those posters pass as textless."""
-
-TEXT_CATEGORIES: tuple[str, ...] = ("tagline", "studio", "director", "rating", "billing")
-"""Every category the engine's ``custom`` profile can allow besides the title."""
-
-OFFERED_TEXT_CATEGORIES: tuple[str, ...] = ("studio",)
-"""The categories the page offers and the store accepts. Each was proven alone on the same
-bytes as title only (posters Custom accepts and title only rejects, judged by eye; bar 90%):
-studio 24 of 25 fit; tagline 9 of 25, director 21 of 25, and billing 12 of 25 missed it (the
-reader labels release dates, festival laurels, format marks, and names as those
-categories); rating yielded none in 155 movies."""
 
 CORRECTION_MODES: tuple[str, ...] = ("auto", "off")
 """The learned correction: ``auto`` (``SCORER=auto``: a compatible residual ranks) or
@@ -89,11 +74,11 @@ WEIGHT_HIGH = 0.4
 @dataclass(frozen=True)
 class Spec:
     """One engine setting: its key, the ``PipelineSettings`` field it sets (none for the
-    text mode, which builds the run's text profile), and its bounds."""
+    weights, which set eleven), and its bounds."""
 
     key: str
     field: str | None
-    kind: Literal["choice", "categories", "weights", "int", "float", "bool"]
+    kind: Literal["choice", "weights", "int", "float", "bool"]
     choices: tuple[str, ...] = ()
     low: float = 0
     high: float = 0
@@ -102,8 +87,6 @@ class Spec:
 SPECS: dict[str, Spec] = {
     spec.key: spec
     for spec in (
-        Spec("engine_text_mode", None, "choice", choices=OFFERED_TEXT_MODES),
-        Spec("engine_text_allowed", None, "categories", choices=OFFERED_TEXT_CATEGORIES),
         Spec("engine_learned_correction", "SCORER", "choice", choices=CORRECTION_MODES),
         Spec("engine_weights", None, "weights", low=WEIGHT_LOW, high=WEIGHT_HIGH),
         Spec("engine_min_width", "GATE_MIN_WIDTH", "int", low=500, high=2000),
@@ -141,11 +124,6 @@ def validate(key: str, value: Any) -> Any:
         if not isinstance(value, bool):
             raise SettingError(key, f"{key}: true or false")
         return value
-    if spec.kind == "categories":
-        if not isinstance(value, list) or any(item not in spec.choices for item in value):
-            raise SettingError(key, f"{key}: a list of {', '.join(spec.choices)}")
-        chosen = set(value)
-        return [item for item in spec.choices if item in chosen]
     if spec.kind == "weights":
         if not isinstance(value, dict) or set(value) != set(WEIGHT_FIELD):
             raise SettingError(key, f"{key}: one value for each of {', '.join(WEIGHT_FIELD)}")
@@ -168,7 +146,7 @@ def validate(key: str, value: Any) -> Any:
 
 
 def _values_of(source: PipelineSettings) -> dict[str, Any]:
-    """The page's values that a ``PipelineSettings`` holds (all but the text mode)."""
+    """The page's values, as a ``PipelineSettings`` holds them."""
     values: dict[str, Any] = {
         "engine_learned_correction": "off" if source.SCORER == "weighted" else "auto",
         "engine_weights": {
@@ -186,18 +164,12 @@ def defaults() -> dict[str, Any]:
     code = PipelineSettings.model_construct(
         **{name: PipelineSettings.model_fields[name].default for name in ENGINE_FIELDS}
     )
-    return {"engine_text_mode": "title_only", "engine_text_allowed": [], **_values_of(code)}
+    return _values_of(code)
 
 
 def fallbacks() -> dict[str, Any]:
-    """The values with nothing saved: the environment's, else the code's defaults. With no
-    text mode saved, the engine chooses the run's text profile itself (title only unless an
-    old ``text_profiles.json`` says otherwise)."""
-    return {
-        "engine_text_mode": "title_only",
-        "engine_text_allowed": [],
-        **_values_of(starting_pipeline_settings),
-    }
+    """The values with nothing saved: the environment's, else the code's defaults."""
+    return _values_of(starting_pipeline_settings)
 
 
 async def stored(session: AsyncSession) -> dict[str, Any]:
@@ -236,22 +208,21 @@ def fields_of(saved: Mapping[str, Any]) -> dict[str, Any]:
     return fields
 
 
-def payload_of(saved: Mapping[str, Any]) -> dict[str, Any]:
-    """What the GPU child is handed for a job: every engine field, and the text mode
-    (``None`` when none is saved: the engine's own choice, as before)."""
-    mode = saved.get("engine_text_mode")
-    return {
-        "fields": fields_of(saved),
-        "text": {
-            "mode": mode,
-            "allowed": list(saved.get("engine_text_allowed") or []) if mode == "custom" else [],
-        },
-    }
+def payload_of(
+    saved: Mapping[str, Any],
+    policy: text_profiles.TextPolicy = text_profiles.DEFAULT_POLICY,
+) -> dict[str, Any]:
+    """What the GPU child is handed for a job: every engine field, and the text policy
+    (:func:`marquee.library.text_profiles.policy_payload`)."""
+    return {"fields": fields_of(saved), "text": text_profiles.policy_payload(policy)}
 
 
-async def payload(session: AsyncSession) -> dict[str, Any]:
-    """The engine values for a job about to start, as :func:`payload_of` gives them."""
-    return payload_of(await stored(session))
+async def payload(session: AsyncSession, movie_id: int | None = None) -> dict[str, Any]:
+    """The engine values for a job about to start, as :func:`payload_of` gives them, with
+    the text policy the resolver gives for ``movie_id`` (``None``: a job for no one movie,
+    an evaluation or a rebuild)."""
+    saved = await stored(session)
+    return payload_of(saved, await text_profiles.resolve(session, movie_id))
 
 
 def pipeline_of(engine: Mapping[str, Any] | None) -> PipelineSettings:
@@ -268,20 +239,19 @@ async def pipeline(session: AsyncSession) -> PipelineSettings:
 
 
 def _comparable(engine: Mapping[str, Any] | None) -> tuple[Any, ...]:
-    """A job payload's ``engine`` in a form two of them compare by: the checked fields, the
-    text mode (none is title only), and its categories when it is custom."""
+    """A job payload's ``engine`` in a form two of them compare by: the checked fields, and
+    what its text policy does (:func:`marquee.library.text_profiles.comparable`: a built-in by
+    its key, a custom profile by its rules, either shape, never a name or an id)."""
     checked = engine_values(pipeline_of(engine))
-    text = (engine or {}).get("text") or {}
-    mode = text.get("mode") or "title_only"
-    allowed = tuple(sorted(text.get("allowed") or [])) if mode == "custom" else ()
-    return tuple(sorted(checked.items())), mode, allowed
+    text = (engine or {}).get("text")
+    return tuple(sorted(checked.items())), text_profiles.comparable(text)
 
 
 def code_default_payload() -> dict[str, Any]:
     """The payload the code's defaults give: what the evaluations recorded before engine
     values were (null in their ``engine`` column) ran with."""
     fields = {name: PipelineSettings.model_fields[name].default for name in ENGINE_FIELDS}
-    return {"fields": fields, "text": {"mode": None, "allowed": []}}
+    return {"fields": fields, "text": text_profiles.policy_payload(text_profiles.DEFAULT_POLICY)}
 
 
 def same(recorded: Mapping[str, Any] | None, current: Mapping[str, Any]) -> bool:

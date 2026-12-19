@@ -39,6 +39,7 @@ from marquee.api.routes import (
     system,
     taste,
     taste_map,
+    text_profiles,
 )
 from marquee.api.routes import (
     health_check as health_check_routes,
@@ -146,6 +147,7 @@ def create_app(
     api.include_router(connections.router)
     api.include_router(app_settings.router)
     api.include_router(engine_settings.router)
+    api.include_router(text_profiles.router)
     api.include_router(notification_routes.router)
     api.include_router(health_check_routes.router)
     app.include_router(api)

@@ -87,7 +87,6 @@ class _MovieGateInputs:
     director: str | None
     production_companies_json: list[str]
     tagline: str | None
-    text_profile_id: str | None = None
 
 
 def _run_folder(payload: dict[str, Any]) -> str:
@@ -132,7 +131,7 @@ def _identity(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
 
 def apply_engine(payload: dict[str, Any]) -> Any:
     """Set this child's engine values for the job, from the payload's ``engine``; return
-    the run's text profile (``None``: the one the engine resolves itself, as before).
+    the run's text policy (:func:`text_policy`; Title only when the payload has none).
 
     The worker states the full set for every job (``{"fields": {...}, "text": {...}}``,
     :mod:`marquee.library.engine_settings`); a field it leaves out takes this process's
@@ -146,47 +145,26 @@ def apply_engine(payload: dict[str, Any]) -> Any:
     if not isinstance(engine, dict):
         raise PermanentJobError("the payload's engine values are malformed")
     fields = engine.get("fields") or {}
-    text = engine.get("text") or {}
-    if not isinstance(fields, dict) or not isinstance(text, dict):
+    text = engine.get("text")
+    if not isinstance(fields, dict) or not (text is None or isinstance(text, dict)):
         raise PermanentJobError("the payload's engine values are malformed")
     try:
         apply_engine_values(fields)
     except ValueError as exc:
         raise PermanentJobError(f"the payload's engine values are refused: {exc}") from exc
-    return text_profile(text.get("mode"), text.get("allowed") or [])
+    return text_policy(text)
 
 
-def text_profile(mode: Any, allowed: Any) -> Any:
-    """The run's text profile for a text mode: the built-in ``title_only`` or ``textless``,
-    or ``custom``: the title allowed and required, and the chosen categories allowed. No
-    mode is ``None``, which leaves the engine's own choice."""
-    from marquee.library.engine_settings import TEXT_CATEGORIES, TEXT_MODES
-    from marquee.pipeline.text_profiles import (
-        TextProfile,
-        TextProfileSettings,
-        get_active_profile,
-    )
+def text_policy(text: Any) -> Any:
+    """The run's text policy from the payload's ``engine.text``, in either shape
+    (:func:`marquee.library.text_profiles.policy_from_payload`): ``{"profile", "extra_allowed"}``,
+    or the older ``{"mode", "allowed"}`` that queued jobs may still hold."""
+    from marquee.library.text_profiles import TextProfileError, policy_from_payload
 
-    if mode is None:
-        return None
-    if mode not in TEXT_MODES:
-        raise PermanentJobError(f"the payload's text mode {mode!r} is unknown")
-    if not isinstance(allowed, list) or any(c not in TEXT_CATEGORIES for c in allowed):
-        raise PermanentJobError("the payload's allowed text categories are malformed")
-    if mode != "custom":
-        return get_active_profile("movie", mode)
-    labels = ", ".join(["title", *allowed])
-    return TextProfile(
-        id="custom",
-        # The run's archive keeps the name, so the Review page says what this run allowed.
-        name=f"Custom ({labels})",
-        settings=TextProfileSettings(
-            mode="custom",
-            allow_title=True,
-            require_title=True,
-            **{f"allow_{category}": True for category in allowed},
-        ),
-    )
+    try:
+        return policy_from_payload(text)
+    except TextProfileError as exc:
+        raise PermanentJobError(f"the payload's text policy is refused: {exc}") from exc
 
 
 def _mask(payload: dict[str, Any]) -> tuple[list[str], list[str]] | None:
@@ -228,7 +206,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     from marquee.pipeline.text_profiles import OcrGateContext
 
     folder = _run_folder(payload)
-    run_profile = apply_engine(payload)
+    policy = apply_engine(payload)
     movie_id = _required_int(payload, "movie_id")
     tmdb_id = _required_int(payload, "tmdb_id")
     title = payload.get("title")
@@ -255,8 +233,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
             tagline=payload.get("tagline"),
         )
     )
-    if run_profile is not None:
-        gate.profile = run_profile
+    gate.profile = policy.profile
+    gate.extra_allowed = list(policy.extra_allowed)
     stages: list[dict[str, Any]] = []
 
     def on_event(event: Any) -> None:

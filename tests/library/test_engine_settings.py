@@ -19,7 +19,8 @@ from marquee.config.pipeline import (
 )
 from marquee.db.engine import create_session_factory
 from marquee.db.models import AppSetting
-from marquee.library import app_settings, engine_settings
+from marquee.library import app_settings, engine_settings, text_profiles
+from marquee.pipeline.text_profiles import BUILTINS, TextProfile
 
 PACKAGE = Path(engine_settings.__file__).resolve().parents[1]
 DEFAULT_WEIGHTS = engine_settings.defaults()["engine_weights"]
@@ -37,8 +38,6 @@ def _weights(**changes: float) -> dict[str, float]:
 
 def test_the_keys_and_the_fields_they_set() -> None:
     assert engine_settings.KEYS == (
-        "engine_text_mode",
-        "engine_text_allowed",
         "engine_learned_correction",
         "engine_weights",
         "engine_min_width",
@@ -71,7 +70,6 @@ def test_the_defaults_are_the_codes() -> None:
         "official_family": 0.18,
         "provenance": 0.04,
     }
-    assert found["engine_text_mode"] == "title_only"
     assert found["engine_learned_correction"] == "auto"
     assert (found["engine_min_width"], found["engine_min_aesthetic"]) == (500, 4.5)
     assert found["engine_min_aesthetic_rescued"] == 2.0
@@ -84,11 +82,9 @@ def test_the_defaults_are_the_codes() -> None:
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("engine_text_mode", "season"),
-        ("engine_text_allowed", ["title"]),
-        ("engine_text_allowed", "studio"),
-        ("engine_text_allowed", ["tagline"]),
-        ("engine_text_allowed", ["billing"]),
+        # The text a poster may carry is a text profile now, not an engine value.
+        ("engine_text_mode", "title_only"),
+        ("engine_text_allowed", ["studio"]),
         ("engine_learned_correction", "residual"),
         ("engine_weights", {"knn_sim": 0.2}),
         ("engine_weights", _weights(knn_sim=0.41)),
@@ -115,10 +111,11 @@ def test_a_bad_value_or_an_unknown_key_is_refused(key: str, value: object) -> No
         engine_settings.validate(key, value)
 
 
-def test_categories_are_kept_in_the_pages_order_once() -> None:
-    assert engine_settings.validate("engine_text_allowed", ["studio", "studio"]) == [
-        "studio",
-    ]
+def test_the_text_mode_is_not_an_engine_value() -> None:
+    """The text a poster may carry is the run's text profile (``library/text_profiles.py``),
+    which the payload carries beside the engine values."""
+    assert not any("text" in key for key in engine_settings.KEYS)
+    assert not any("text" in key for key in engine_settings.defaults())
 
 
 def test_only_the_engine_and_the_store_read_the_engine_values() -> None:
@@ -148,7 +145,24 @@ def test_only_the_engine_and_the_store_read_the_engine_values() -> None:
 def test_nothing_saved_is_the_starting_values_exactly() -> None:
     payload = engine_settings.payload_of({})
     assert payload["fields"] == engine_values(starting_pipeline_settings)
-    assert payload["text"] == {"mode": None, "allowed": []}
+    assert payload["text"] == {
+        "profile": {
+            "key": "title_only",
+            "name": "Title only",
+            "builtin": True,
+            "rules": {
+                "title": "required",
+                "tagline": "not_allowed",
+                "billing": "not_allowed",
+                "director": "not_allowed",
+                "studio": "not_allowed",
+                "rating": "not_allowed",
+                "format": "not_allowed",
+                "other": "not_allowed",
+            },
+        },
+        "extra_allowed": [],
+    }
     assert engine_values(engine_settings.pipeline_of(payload)) == engine_values(
         starting_pipeline_settings
     )
@@ -161,8 +175,6 @@ def test_saved_values_become_engine_fields() -> None:
             "engine_weights": _weights(knn_sim=0.3),
             "engine_min_width": 1000,
             "engine_title_piece_rule": True,
-            "engine_text_mode": "custom",
-            "engine_text_allowed": ["studio"],
         }
     )
     fields = payload["fields"]
@@ -170,11 +182,13 @@ def test_saved_values_become_engine_fields() -> None:
     assert fields["WEIGHT_KNN_SIM"] == 0.3
     assert fields["GATE_MIN_WIDTH"] == 1000
     assert fields["OCR_TITLE_PIECE_RULE"] is True
-    assert payload["text"] == {"mode": "custom", "allowed": ["studio"]}
-    assert engine_settings.payload_of({"engine_text_allowed": ["studio"]})["text"] == {
-        "mode": None,
-        "allowed": [],
-    }
+    assert payload["text"] == text_profiles.policy_payload(text_profiles.DEFAULT_POLICY)
+    custom = text_profiles.TextPolicy(
+        TextProfile(
+            "custom-3", "Title and studio", False, {"title": "required", "studio": "optional"}
+        )
+    )
+    assert engine_settings.payload_of({}, custom)["text"] == text_profiles.policy_payload(custom)
 
 
 def test_measured_compares_values_not_times() -> None:
@@ -184,10 +198,9 @@ def test_measured_compares_values_not_times() -> None:
     assert not engine_settings.same(current, changed)
     reverted = engine_settings.payload_of({"engine_min_width": current["fields"]["GATE_MIN_WIDTH"]})
     assert engine_settings.same(current, reverted)
-    # A saved title only is the same run as no text mode saved.
-    assert engine_settings.same(
-        current, engine_settings.payload_of({"engine_text_mode": "title_only"})
-    )
+    # The text policy counts too.
+    textless = text_profiles.TextPolicy(BUILTINS["textless"])
+    assert not engine_settings.same(current, engine_settings.payload_of({}, textless))
 
 
 def test_an_evaluation_from_before_counts_as_the_codes_defaults() -> None:
@@ -254,21 +267,3 @@ async def test_a_stored_value_this_code_refuses_falls_back(session: AsyncSession
     session.add(AppSetting(key="engine_text_mode", value="season"))
     await session.commit()
     assert await engine_settings.read_all(session) == engine_settings.fallbacks()
-
-
-def test_textless_is_not_offered_and_a_stored_one_falls_back() -> None:
-    """Textless missed its bar on the scratch proof (86% of accepted posters textless against
-    90%), so the store refuses it; the engine still knows it."""
-    assert engine_settings.OFFERED_TEXT_MODES == ("title_only", "custom")
-    assert "textless" in engine_settings.TEXT_MODES
-    with pytest.raises(app_settings.SettingError):
-        engine_settings.validate("engine_text_mode", "textless")
-
-
-def test_only_the_proven_categories_are_offered() -> None:
-    """Each category was proven alone against title only; only studio met the bar."""
-    assert engine_settings.OFFERED_TEXT_CATEGORIES == ("studio",)
-    for category in ("tagline", "director", "rating", "billing"):
-        assert category in engine_settings.TEXT_CATEGORIES
-        with pytest.raises(app_settings.SettingError):
-            engine_settings.validate("engine_text_allowed", [category])

@@ -55,7 +55,6 @@ async def _info(session: AsyncSession) -> EngineSettingsInfo:
     info = EngineSettingsInfo(
         values=_values(values),
         defaults=_values(engine_settings.defaults()),
-        text_modes=list(engine_settings.OFFERED_TEXT_MODES),  # type: ignore[arg-type]
         measured=measured,
         evaluation=found,
         learned_correction=LearnedCorrectionProgress(

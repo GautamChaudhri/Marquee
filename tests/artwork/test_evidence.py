@@ -146,6 +146,12 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
         "Format mark detected",
     ),
     (
+        "missing_required",
+        {"rejection_reason": "missing_required"},
+        "Required text missing",
+        "Text the profile requires was not read.",
+    ),
+    (
         "title_excluded",
         {"rejection_reason": "has_title"},
         "Title present",
@@ -540,3 +546,16 @@ def test_aesthetic_floor_uses_recorded_taste_rescue_thresholds() -> None:
     assert lines["Taste match"] == "0.512"
     assert lines["Taste rescue"] == "0.55"
     assert lines["Rescued floor"] == "2"
+
+
+def test_a_format_mark_is_named_and_a_saved_custom_profile_quotes_the_runs_limits() -> None:
+    row = _ocr_row("text_heavy")
+    row["ocr_display_regions"][2]["category"] = "format"
+    row["ocr_text_profile"] = {"id": "custom-4", "name": "Title and studio"}
+    found = evidence.explain(row, CONFIG)
+    assert found.regions[2].kind == "Format mark"
+    assert any(line.label == "Allowed" for line in found.text_summary)
+    # The older custom profile carried its own limits, which no record holds.
+    row["ocr_text_profile"] = {"id": "custom", "name": "Custom (title, studio)"}
+    older = evidence.explain(row, CONFIG)
+    assert not any(line.label == "Allowed" for line in older.text_summary)

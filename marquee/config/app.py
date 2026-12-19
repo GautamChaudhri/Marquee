@@ -282,10 +282,6 @@ class Settings(BaseSettings):
         """The key that encrypts the stored connection secrets (mode 600)."""
         return self.secrets_dir / "connections.key"
 
-    @property
-    def text_profiles_path(self) -> Path:
-        return self.DATA_DIR / "text_profiles.json"
-
     def secret_values(self) -> list[str]:
         """Every secret value this process knows, so text can be scrubbed before it is shown:
         the ones set in the environment, and every stored or typed connection secret this

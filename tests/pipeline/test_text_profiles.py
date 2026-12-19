@@ -1,8 +1,8 @@
-"""Text profile persistence, resolution, and OCR-gate knob overrides."""
+"""Text profiles as the gate sees them: the elements and rules, the profile's gate payload,
+and the gate's classification of season text."""
 
 import pytest
 
-import marquee.pipeline.text_profiles as tp
 from marquee.pipeline.ocr_filter import (
     PosterTextFilter,
     _DetectedBox,
@@ -10,20 +10,16 @@ from marquee.pipeline.ocr_filter import (
     classify_text_box,
 )
 from marquee.pipeline.text_profiles import (
+    BUILTINS,
+    ELEMENT_RULES,
+    ELEMENTS,
+    TEXTLESS_PROFILE,
+    TITLE_ONLY_PROFILE,
+    OcrGateContext,
+    TextProfile,
     TextProfileError,
-    create_profile,
-    delete_profile,
-    get_active_profile,
-    get_default_profile_id,
-    load_profiles,
-    set_default_profile,
-    update_profile,
+    checked_rules,
 )
-
-
-@pytest.fixture(autouse=True)
-def isolated_profiles(tmp_path, monkeypatch):
-    monkeypatch.setattr(tp, "_PROFILES_PATH", tmp_path / "text_profiles.json")
 
 
 def _box(
@@ -42,120 +38,92 @@ def _box(
     )
 
 
-# ── Persistence + CRUD ────────────────────────────────────────────────────
+# ── Elements, rules, and the gate payload ─────────────────────────────────
 
 
-def test_builtins_always_present_without_file():
-    profiles = load_profiles("movie")
-    assert set(profiles) == {"title_only", "textless", "title_optional"}
-    assert profiles["title_only"].builtin
-    assert profiles["title_only"].is_default
-    assert profiles["textless"].settings.mode == "textless"
-
-    profiles_season = load_profiles("season")
-    assert "title_and_season" in profiles_season
-    assert profiles_season["title_and_season"].builtin
-    assert profiles_season["title_and_season"].is_default
-    assert profiles_season["title_season_and_name"].settings.allow_season_title
-    assert profiles_season["all_season_text"].settings.allow_season_edition
-
-
-def test_create_update_delete_roundtrip():
-    created = create_profile(
-        "movie", "Director + Title", {"mode": "custom", "allow_director": True}
+def test_the_elements_in_their_order_and_the_rules_each_takes():
+    assert ELEMENTS == (
+        "title",
+        "tagline",
+        "billing",
+        "director",
+        "studio",
+        "rating",
+        "format",
+        "other",
     )
-    assert created.id == "director_title"
-    assert created.settings.allow_director is True
+    assert ELEMENT_RULES["other"] == ("optional", "not_allowed")
+    assert all(ELEMENT_RULES[e] == ("required", "optional", "not_allowed") for e in ELEMENTS[:-1])
 
-    # Persists across a fresh load.
-    profiles = load_profiles("movie")
-    assert "director_title" in profiles
-    assert profiles["director_title"].settings.mode == "custom"
 
-    updated = update_profile(
-        "movie", "director_title", settings={"mode": "custom", "allow_studio": True}
+def test_rules_keep_only_what_is_allowed_in_element_order():
+    assert checked_rules({"studio": "optional", "title": "required", "rating": "not_allowed"}) == {
+        "title": "required",
+        "studio": "optional",
+    }
+    assert list(checked_rules({"other": "optional", "title": "optional"})) == ["title", "other"]
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"logo": "optional"},
+        {"title": "maybe"},
+        {"other": "required"},
+        ["title"],
+    ],
+)
+def test_rules_that_are_not_a_profile_are_refused(rules):
+    with pytest.raises(TextProfileError):
+        checked_rules(rules)
+
+
+def test_the_built_ins():
+    assert set(BUILTINS) == {"title_only", "textless"}
+    assert TITLE_ONLY_PROFILE.full_rules() == {
+        "title": "required",
+        **dict.fromkeys(ELEMENTS[1:], "not_allowed"),
+    }
+    assert TEXTLESS_PROFILE.full_rules() == dict.fromkeys(ELEMENTS, "not_allowed")
+
+
+def test_a_built_in_pins_only_its_mode():
+    """The payload a built-in hands the gate is the one it handed before custom profiles."""
+    assert TITLE_ONLY_PROFILE.gate_payload() == {"mode": "title_only"}
+    assert TEXTLESS_PROFILE.gate_payload() == {"mode": "textless"}
+
+
+def test_a_custom_profile_hands_its_rules():
+    profile = TextProfile(
+        "custom-3", "Title and studio", False, {"studio": "optional", "title": "required"}
     )
-    assert updated.settings.allow_studio is True
-    assert load_profiles("movie")["director_title"].settings.allow_studio is True
-
-    delete_profile("movie", "director_title")
-    assert "director_title" not in load_profiles("movie")
-
-
-def test_name_validation():
-    create_profile("movie", "My Profile", {})
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "my profile", {})  # duplicate (case-insensitive)
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "", {})
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "x" * 65, {})
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "Title Only", {})  # collides with built-in name
-
-
-def test_settings_validation():
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "Bad Mode", {"mode": "nope"})
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "Bad Boxes", {"max_residual_boxes": 21})
-    with pytest.raises(TextProfileError):
-        create_profile("movie", "Bad Area", {"max_residual_area_fraction": 1.5})
-
-
-def test_builtins_are_immutable():
-    with pytest.raises(TextProfileError):
-        update_profile("movie", "title_only", name="Renamed")
-    with pytest.raises(TextProfileError):
-        delete_profile("movie", "textless")
-
-
-def test_default_selection_and_fallback_on_delete():
-    create_profile("movie", "Loose", {"mode": "custom", "max_residual_boxes": 3})
-    set_default_profile("movie", "loose")
-    assert get_default_profile_id("movie") == "loose"
-    assert get_active_profile("movie").id == "loose"
-
-    delete_profile("movie", "loose")
-    assert get_default_profile_id("movie") == "title_only"
-
-
-def test_active_profile_resolution_order():
-    create_profile("movie", "Override Me", {"mode": "textless"})
-    # Unknown override falls back to the default.
-    assert get_active_profile("movie", "missing").id == "title_only"
-    # Known override wins over default.
-    assert get_active_profile("movie", "override_me").id == "override_me"
-    with pytest.raises(TextProfileError):
-        set_default_profile("movie", "missing")
-
-
-# ── Gate payload semantics ────────────────────────────────────────────────
-
-
-def test_gate_payload_builtin_pins_mode_only():
-    profiles = load_profiles("movie")
-    assert profiles["title_only"].gate_payload() == {"mode": "title_only"}
-
-
-def test_gate_payload_custom_is_explicit():
-    profile = create_profile("movie", "Strict", {"mode": "custom", "allow_tagline": True})
-    payload = profile.gate_payload()
-    assert payload["mode"] == "custom"
-    assert payload["allow_tagline"] is True
-    assert payload["allow_director"] is False  # code defaults ignored, profile is source of truth
+    assert profile.gate_payload() == {
+        "mode": "custom",
+        "rules": {"title": "required", "studio": "optional"},
+    }
+    assert profile.id == "custom-3"
 
 
 def test_poster_text_filter_carries_profile_payload():
-    profile = create_profile("movie", "Strict", {"mode": "custom", "allow_tagline": True})
+    profile = TextProfile("custom-4", "Strict", False, {"title": "required", "tagline": "optional"})
     filt = PosterTextFilter("Dune", profile=profile)
-    assert filt.profile_payload["allow_tagline"] is True
+    assert filt.profile_payload == {
+        "mode": "custom",
+        "rules": {"title": "required", "tagline": "optional"},
+    }
     assert filt.task_extras() == {
         "profile": filt.profile_payload,
-        "profile_id": "strict",
+        "profile_id": "custom-4",
         "profile_name": "Strict",
         "profile_scope": "movie",
     }
+
+
+def test_the_gate_context_is_title_only_unless_given_and_carries_no_extra_text():
+    assert OcrGateContext.default().profile is TITLE_ONLY_PROFILE
+    movie = OcrGateContext.from_movie(object())
+    assert movie.profile is TITLE_ONLY_PROFILE and movie.extra_allowed == []
+    assert OcrGateContext.from_movie(object(), TEXTLESS_PROFILE).profile is TEXTLESS_PROFILE
 
 
 def test_season_ocr_classification():

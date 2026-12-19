@@ -651,9 +651,6 @@ def _leftover_candidates(data: Path, recorded: set[str], kept: list[str]) -> lis
                     f"leftovers: {_relative(data, Path(entry.path))} is kept: the next taste "
                     "rebuild reads it to record its training"
                 )
-    text_profiles = settings.text_profiles_path.with_suffix(".json.tmp")
-    if text_profiles.exists() or text_profiles.is_symlink():
-        found.append(("text-profiles", text_profiles))
     return sorted(set(found), key=lambda pair: pair[1])
 
 
@@ -863,4 +860,4 @@ def _area(path: Path) -> str:
     ):
         if parent == folder:
             return area
-    return "text-profiles"
+    return "other"

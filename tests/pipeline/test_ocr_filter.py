@@ -796,3 +796,302 @@ def test_an_ocr_worker_stopped_with_sigterm_prints_no_paddle_traceback() -> None
     # Without it, Paddle's handler prints its traceback: the check above can see one.
     code, output = _stop_a_worker("without-the-fix")
     assert "Termination signal" in output
+
+
+# Text profiles. A built-in hands the gate only its mode, exactly as before custom profiles;
+# a custom profile hands its rules. The knobs below were written out from ``main`` at
+# 6924322, before ``effective_gate_knobs`` learned the rules.
+
+_MAIN_ALLOW_MAP = {
+    "title": True,
+    "director": False,
+    "studio": False,
+    "rating": False,
+    "tagline": False,
+    "billing": False,
+    "season": False,
+    "season_title": False,
+    "season_edition": False,
+}
+_MAIN_KNOBS = {
+    "allow_map": _MAIN_ALLOW_MAP,
+    "max_residual_boxes": 0,
+    "max_residual_area_fraction": 0.04,
+    "require_title": True,
+}
+OLD_CUSTOM_WITH_STUDIO = {
+    "mode": "custom",
+    "allow_title": True,
+    "allow_director": False,
+    "allow_studio": True,
+    "allow_rating": False,
+    "allow_tagline": False,
+    "allow_billing": False,
+    "allow_season": False,
+    "allow_season_title": False,
+    "allow_season_edition": False,
+    "max_residual_boxes": 0,
+    "max_residual_area_fraction": 0.04,
+    "require_title": True,
+}
+"""The payload the Engine tab's old ``custom`` mode with Studio handed the gate."""
+TITLE_AND_STUDIO = {"mode": "custom", "rules": {"title": "required", "studio": "optional"}}
+
+
+@pytest.mark.parametrize(
+    ("payload", "mode"),
+    [
+        (None, "title_only"),
+        ({"mode": "title_only"}, "title_only"),
+        ({"mode": "textless"}, "textless"),
+    ],
+)
+def test_the_built_ins_and_no_profile_resolve_as_main_did(
+    monkeypatch: pytest.MonkeyPatch, payload: dict | None, mode: str
+) -> None:
+    _defaults(monkeypatch)
+    assert ocr_filter.effective_gate_knobs(payload) == {"mode": mode, **_MAIN_KNOBS}
+
+
+def test_title_and_studio_resolves_to_the_old_custom_with_studio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _defaults(monkeypatch)
+    old = ocr_filter.effective_gate_knobs(OLD_CUSTOM_WITH_STUDIO)
+    new = ocr_filter.effective_gate_knobs(TITLE_AND_STUDIO)
+    assert old == {
+        "mode": "custom",
+        **_MAIN_KNOBS,
+        "allow_map": {**_MAIN_ALLOW_MAP, "studio": True},
+    }
+    assert new["required"] == []
+    assert {
+        key: value for key, value in new["allow_map"].items() if key not in {"format", "other"}
+    } == (old["allow_map"])
+    assert (new["allow_map"]["format"], new["allow_map"]["other"]) == (False, False)
+    assert {key: new[key] for key in old if key != "allow_map"} == {
+        key: old[key] for key in old if key != "allow_map"
+    }
+
+
+class _LenientReader(_RecordedReader):
+    """The recorded answers while the calls match them; no text for a call the recording
+    has not (a profile can ask for a pass the recording's own profile did not)."""
+
+    def predict(self, image: np.ndarray):
+        index = len(self.shapes)
+        shape = [int(image.shape[0]), int(image.shape[1])]
+        self.shapes.append(shape)
+        if index >= len(self.recorded) or self.recorded[index]["shape"] != shape:
+            return []
+        self.shapes.pop()
+        return super().predict(image)
+
+
+def _replay(fixture: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: dict):
+    _defaults(monkeypatch)
+    monkeypatch.setattr(ocr_filter, "_worker_ocr", _LenientReader(fixture["calls"]))
+    path = tmp_path / "poster.png"
+    Image.new("RGB", tuple(fixture["image_size"]), "black").save(path)
+    extras = {**fixture["extras"], "profile": profile}
+    extras["studio_tokens"] = set(extras.get("studio_tokens", ()))
+    return ocr_filter._process_image(
+        str(path),
+        set(fixture.get("title_tokens") or fixture["movie_title"].lower().split()),
+        set(fixture["director_tokens"]),
+        title_text=fixture["title_text"],
+        extras=extras,
+    )
+
+
+_RECORDED = sorted([*FIXTURES.glob("*.json"), *FIXED_FIXTURES.glob("*.json")])
+
+
+@pytest.mark.parametrize("path", _RECORDED, ids=lambda path: f"{path.parent.name}/{path.stem}")
+def test_title_and_studio_decides_as_the_old_custom_on_the_recorded_reads(
+    path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = json.loads(path.read_text())
+    old = _replay(fixture, tmp_path, monkeypatch, OLD_CUSTOM_WITH_STUDIO)
+    new = _replay(fixture, tmp_path, monkeypatch, TITLE_AND_STUDIO)
+    assert (new.accepted, new.reason) == (old.accepted, old.reason)
+    assert new.detected_text == old.detected_text
+    old_decision = old.diagnostics["decision"]
+    new_decision = dict(new.diagnostics["decision"])
+    assert (new_decision.pop("required"), new_decision.pop("missing")) == ([], [])
+    new_decision["allow_map"] = {
+        key: value
+        for key, value in new_decision["allow_map"].items()
+        if key not in {"format", "other"}
+    }
+    assert new_decision == old_decision
+
+
+def test_most_recorded_reads_reach_the_custom_rules() -> None:
+    """The equivalence above is not empty: most recordings read text and no format word."""
+    reached = 0
+    for path in _RECORDED:
+        fixture = json.loads(path.read_text())
+        texts = " ".join(" ".join(call["texts"]) for call in fixture["calls"]).lower()
+        if (
+            texts.strip()
+            and not set(ocr_filter._normalise(texts).split()) & ocr_filter.FORMAT_BLOCKLIST
+        ):
+            reached += 1
+    assert reached >= 20
+
+
+# New behaviour under custom profiles, on made-up reads of a 500 x 750 poster of "Dune".
+
+_DUNE = ("DUNE", 60, 500, 440, 620)
+
+
+class _OnePass:
+    """The full pass reads ``boxes``; every other pass reads nothing."""
+
+    def __init__(self, boxes: list[tuple[str, float, float, float, float]]):
+        self.boxes = boxes
+        self.calls = 0
+
+    def predict(self, image: np.ndarray):
+        self.calls += 1
+        if self.calls > 1 or not self.boxes:
+            return []
+        return [
+            {
+                "rec_texts": [text for text, *_ in self.boxes],
+                "rec_scores": [0.99] * len(self.boxes),
+                "rec_polys": [
+                    np.asarray([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=np.float32)
+                    for _, x0, y0, x1, y1 in self.boxes
+                ],
+            }
+        ]
+
+
+def _gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    boxes: list[tuple[str, float, float, float, float]],
+    rules: dict[str, str] | None,
+    *,
+    tagline: str = "fear is the mind killer",
+) -> OCRCandidateResult:
+    _defaults(monkeypatch)
+    monkeypatch.setattr(ocr_filter, "_worker_ocr", _OnePass(boxes))
+    path = tmp_path / "dune.png"
+    Image.new("RGB", (500, 750), "black").save(path)
+    profile = {"mode": "title_only"} if rules is None else {"mode": "custom", "rules": rules}
+    return ocr_filter._process_image(
+        str(path),
+        {"dune"},
+        {"villeneuve"},
+        title_text="dune",
+        extras={"profile": profile, "tagline": tagline},
+    )
+
+
+def _categories(result: OCRCandidateResult) -> dict[str, str]:
+    return {box["text"]: box["category"] for box in _boxes(result)}
+
+
+IMAX = ("IMAX", 150, 650, 350, 700)
+DATE = ("IN THEATERS DECEMBER", 20, 300, 160, 330)
+RATING_QUIET = ("PG-13", 20, 730, 50, 740)
+YEAR_CENTRED = ("2021", 230, 200, 270, 210)
+TITLE = {"title": "required"}
+
+
+def test_format_not_allowed_rejects_as_before_and_built_ins_never_say_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built_in = _gate(tmp_path, monkeypatch, [_DUNE, IMAX], None)
+    assert built_in.reason == "format_blocklist"
+    assert "format" not in _categories(built_in).values()
+    assert "required" not in built_in.diagnostics["decision"]
+    custom = _gate(tmp_path, monkeypatch, [_DUNE, IMAX], TITLE)
+    assert custom.reason == "format_blocklist"
+    assert _categories(custom)["IMAX"] == "format"
+
+
+@pytest.mark.parametrize("rule", ["optional", "required"])
+def test_format_allowed_lets_a_format_mark_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    result = _gate(tmp_path, monkeypatch, [_DUNE, IMAX], {**TITLE, "format": rule})
+    assert result.accepted
+    decision = result.diagnostics["decision"]
+    assert decision["allow_map"]["format"] is True
+    assert decision["missing"] == []
+
+
+def test_format_required_and_not_read_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _gate(tmp_path, monkeypatch, [_DUNE], {**TITLE, "format": "required"})
+    assert result.reason == "missing_required"
+    assert result.diagnostics["decision"]["required"] == ["format"]
+    assert result.diagnostics["decision"]["missing"] == ["format"]
+
+
+def test_other_text_optional_lets_other_text_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _gate(tmp_path, monkeypatch, [_DUNE, DATE], None).reason == "text_heavy"
+    assert _gate(tmp_path, monkeypatch, [_DUNE, DATE], TITLE).reason == "text_heavy"
+    result = _gate(tmp_path, monkeypatch, [_DUNE, DATE], {**TITLE, "other": "optional"})
+    assert result.accepted
+    assert _categories(result)[DATE[0]] == "other"
+
+
+def test_a_required_element_present_and_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    big_rating = ("PG-13", 150, 650, 350, 700)
+    present = _gate(tmp_path, monkeypatch, [_DUNE, big_rating], {**TITLE, "rating": "required"})
+    assert present.accepted
+    missing = _gate(tmp_path, monkeypatch, [_DUNE], {**TITLE, "rating": "required"})
+    assert missing.reason == "missing_required"
+    assert missing.diagnostics["decision"]["missing"] == ["rating"]
+
+
+def test_a_required_element_present_only_under_the_significance_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A small rating mark is not significant, so it never rejects a poster; it still shows
+    the rating is there, because a rating rests on a pattern."""
+    result = _gate(tmp_path, monkeypatch, [_DUNE, RATING_QUIET], {**TITLE, "rating": "required"})
+    assert result.accepted
+    region = next(box for box in _boxes(result) if box["text"] == "PG-13")
+    assert region["is_significant"] is False
+
+
+def test_a_position_guess_under_the_significance_filter_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A centred short box is a tagline only by its place: under the filter that is not
+    enough. TMDB's tagline read under the filter is."""
+    rules = {**TITLE, "tagline": "required"}
+    guessed = _gate(tmp_path, monkeypatch, [_DUNE, YEAR_CENTRED], rules)
+    region = next(box for box in _boxes(guessed) if box["text"] == "2021")
+    assert region["is_significant"] is False and region["category"] == "tagline"
+    assert guessed.reason == "missing_required"
+    matched = _gate(tmp_path, monkeypatch, [_DUNE, YEAR_CENTRED], rules, tagline="2021")
+    assert matched.accepted
+
+
+def test_nothing_read_is_accepted_only_when_nothing_is_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _gate(tmp_path, monkeypatch, [], {"title": "optional"}).accepted
+    assert _gate(tmp_path, monkeypatch, [], {}).accepted
+    assert _gate(tmp_path, monkeypatch, [], {"title": "optional", "rating": "required"}).reason == (
+        "no_text"
+    )
+    assert _gate(tmp_path, monkeypatch, [], TITLE).reason == "no_text"
+
+
+def test_a_custom_trace_is_finite_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _gate(tmp_path, monkeypatch, [_DUNE, IMAX], {**TITLE, "format": "required"})
+    text = json.dumps(result.diagnostics, allow_nan=False)
+    assert '"required": ["format"]' in text

@@ -1062,9 +1062,9 @@ async def test_the_menus_count_leaves_out_a_movie_being_run_again(
 async def test_an_evaluation_records_its_engine_values_and_its_runs_keep_them(
     client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
 ) -> None:
-    from marquee.db.models import Evaluation
+    from marquee.db.models import Evaluation, TextProfileRow
     from marquee.jobs.handlers import poster_run
-    from marquee.library import engine_settings
+    from marquee.library import engine_settings, text_profiles
 
     await _evaluable(db_session, 1)
     await engine_settings.save(db_session, {"engine_min_width": 1000})
@@ -1077,13 +1077,18 @@ async def test_an_evaluation_records_its_engine_values_and_its_runs_keep_them(
     assert recorded["fields"]["GATE_MIN_WIDTH"] == 1000
 
     # A save while it runs changes what a run of the product loop gets, not its runs.
-    await engine_settings.save(db_session, {"engine_min_width": 2000, "engine_text_mode": "custom"})
+    await engine_settings.save(db_session, {"engine_min_width": 2000})
+    textless = await db_session.scalar(
+        select(TextProfileRow.id).where(TextProfileRow.key == "textless")
+    )
+    await text_profiles.activate(db_session, textless)
     masked = await poster_run.engine_of(db_session, {"evaluation_id": evaluation_id, "movie_id": 1})
     product = await poster_run.engine_of(db_session, {"movie_id": 1})
     await db_session.commit()
     assert masked == recorded
     assert product["fields"]["GATE_MIN_WIDTH"] == 2000
-    assert product["text"]["mode"] == "custom"
+    assert product["text"]["profile"]["key"] == "textless"
+    assert masked["text"]["profile"]["key"] == "title_only"
 
 
 async def test_learned_correction_off_queues_a_weighted_evaluation(

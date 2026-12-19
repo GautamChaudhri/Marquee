@@ -147,8 +147,8 @@ async def test_get_answers_the_values_their_defaults_and_nothing_measured(
     body = response.json()
     assert body["values"] == body["defaults"]  # no environment value in the tests
     assert body["defaults"]["weights"] == DEFAULT_WEIGHTS
-    assert body["defaults"]["text_mode"] == "title_only"
-    assert body["text_modes"] == list(engine_settings.OFFERED_TEXT_MODES)
+    # The text a poster may carry is the text profile (/api/text-profiles), not a value here.
+    assert "text_mode" not in body["defaults"] and "text_modes" not in body
     assert body["measured"] is False and body["evaluation"] is None
     assert body["learned_correction"] == {"answered": 0, "needed": 25, "in_use": False}
 
@@ -159,8 +159,6 @@ async def test_put_saves_a_subset_and_answers_as_get(
     response = await client.put(
         "/api/settings/engine",
         json={
-            "text_mode": "custom",
-            "text_allowed": ["studio"],
             "weights": {**DEFAULT_WEIGHTS, "face_area": 0.3, "provenance": 0},
             "min_width": 1000,
             "group_similarity": 0.9,
@@ -169,14 +167,11 @@ async def test_put_saves_a_subset_and_answers_as_get(
     )
     assert response.status_code == 200
     values = response.json()["values"]
-    assert values["text_mode"] == "custom" and values["text_allowed"] == ["studio"]
     assert values["weights"]["face_area"] == 0.3 and values["weights"]["provenance"] == 0
     assert (values["min_width"], values["group_similarity"]) == (1000, 0.9)
     assert values["title_piece_rule"] is True
     assert values["min_aesthetic"] == 4.5
     assert set(await _stored(db_engine)) == {
-        "engine_text_mode",
-        "engine_text_allowed",
         "engine_weights",
         "engine_min_width",
         "engine_group_similarity",
@@ -194,8 +189,8 @@ async def test_put_saves_a_subset_and_answers_as_get(
         {"min_aesthetic_rescued": 4.6},
         {"group_similarity": 0.96},
         {"learned_correction": "residual"},
-        {"text_mode": "season"},
-        {"text_allowed": ["title"]},
+        {"text_mode": "custom"},
+        {"text_allowed": ["studio"]},
         {"weights": {**DEFAULT_WEIGHTS, "knn_sim": 0.41}},
         {"weights": {**DEFAULT_WEIGHTS, "knn_sim": "0.2"}},
         {"weights": dict.fromkeys(DEFAULT_WEIGHTS, 0)},
@@ -297,18 +292,15 @@ async def test_the_estimate_refuses_bad_weights(client: AsyncClient) -> None:
     assert response.status_code == 422
 
 
-async def test_textless_is_refused(client: AsyncClient, db_engine: AsyncEngine) -> None:
-    response = await client.put("/api/settings/engine", json={"text_mode": "textless"})
-    assert response.status_code == 422
-    assert await _stored(db_engine) == {}
-
-
-@pytest.mark.parametrize("category", ["tagline", "director", "rating", "billing"])
-async def test_categories_not_proven_are_refused(
-    client: AsyncClient, db_engine: AsyncEngine, category: str
+async def test_a_text_profile_change_counts_in_measured(
+    client: AsyncClient, db_engine: AsyncEngine, data: Path
 ) -> None:
-    response = await client.put(
-        "/api/settings/engine", json={"text_mode": "custom", "text_allowed": [category]}
-    )
-    assert response.status_code == 422
-    assert await _stored(db_engine) == {}
+    """The text policy is not an engine value, but the measured answer still counts it."""
+    async with create_session_factory(db_engine)() as session:
+        recorded = await engine_settings.payload(session)
+    await _evaluation(db_engine, recorded)
+    assert (await client.get("/api/settings/engine")).json()["measured"] is True
+    profiles = (await client.get("/api/text-profiles")).json()["profiles"]
+    textless = next(p for p in profiles if p["key"] == "textless")
+    await client.post(f"/api/text-profiles/{textless['id']}/activate")
+    assert (await client.get("/api/settings/engine")).json()["measured"] is False

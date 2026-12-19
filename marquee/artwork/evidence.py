@@ -51,6 +51,11 @@ SECTIONS: tuple[Section, ...] = (
         "Text the run does not accept was read: credits, names, taglines, marks.",
     ),
     Section("format_badge", "Format badge", "It carries a format mark such as 4K or IMAX."),
+    Section(
+        "missing_required",
+        "Required text missing",
+        "Text the profile requires was not read.",
+    ),
     Section("title_excluded", "Title present", "The run accepts only posters with no text."),
     Section(
         "quality_floor",
@@ -73,6 +78,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "no_title": ("no_title", "Title not read"),
     "text_heavy": ("other_text", "Other text"),
     "format_blocklist": ("format_badge", "Format badge"),
+    "missing_required": ("missing_required", "Required text missing"),
     "has_title": ("title_excluded", "Title present"),
     "aesthetic_floor": ("quality_floor", "Low quality score"),
     "fan_junk_combo": ("quality_floor", "Low on three counts"),
@@ -99,12 +105,17 @@ _KINDS = {
     "studio": "Studio",
     "director": "Director",
     "rating": "Rating",
+    "format": "Format mark",
     "season": "Season",
     "other": "Unclassified",
 }
 _BUILTIN_PROFILES = frozenset({"title_only", "textless"})
 """Text profiles that pin only the mode, so their limits are the run's ``config.ocr``
-(``marquee/pipeline/text_profiles.py``). A custom profile's own limits are not recorded."""
+(``marquee/pipeline/text_profiles.py``)."""
+_SAVED_CUSTOM_PREFIX = "custom-"
+"""A saved custom profile (``custom-<id>``) takes its limits from ``config.ocr`` too. The
+older Engine tab's ``custom`` profile and the old file's profiles carried their own, which
+are not recorded."""
 
 OLD_READER_NOTE = "Older reader: text positions unavailable."
 """The older reader turned some posters before reading them, so its boxes are in a turned
@@ -453,7 +464,9 @@ class _Builder:
     def ocr_limit(self, name: str) -> float | None:
         """A text-gate limit, only when this row's profile takes it from ``config.ocr``."""
         profile_id, _ = _profile(self.row)
-        if profile_id not in _BUILTIN_PROFILES:
+        if profile_id not in _BUILTIN_PROFILES and not (
+            isinstance(profile_id, str) and profile_id.startswith(_SAVED_CUSTOM_PREFIX)
+        ):
             return None
         return _number(self.ocr.get(name))
 
@@ -630,6 +643,9 @@ class _Builder:
 
     def _format_blocklist(self, _detail: str | None) -> None:
         self.sentence = "Format mark detected (4K, IMAX, Blu-ray, …)."
+
+    def _missing_required(self, _detail: str | None) -> None:
+        self.sentence = "Text the profile requires was not read."
 
     def _has_title(self, _detail: str | None) -> None:
         self.sentence = "Title detected; the text profile requires none."
