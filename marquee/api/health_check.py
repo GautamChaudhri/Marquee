@@ -40,52 +40,55 @@ State = Literal["passed", "warning", "failed", "not_checked", "waiting"]
 _STATE_OF = {"PASS": "passed", "WARN": "warning", "FAIL": "failed"}
 
 PAGE: dict[str, tuple[str, str]] = {
-    "Python": ("Python", "Marquee needs Python 3.12. Reinstall the image or the environment."),
-    "Settings": ("Settings", "A setting is missing or wrong. Details: marquee doctor."),
+    "Python": ("Python", "Requires Python 3.12. Reinstall the image or environment."),
+    "Settings": ("Settings", "Missing or invalid setting. Run marquee doctor for details."),
     "Data directory": (
         "Data folder",
-        "The data folder cannot be written. Runs, backups, and the taste profile need it.",
+        "Data folder is not writable.",
     ),
     "Backups": (
         "Poster backups",
-        "The poster backup folder cannot be written. No poster is written without a backup.",
+        "Poster backup folder is not writable.",
     ),
-    "Core models": ("Model files", "A model file is missing. Run marquee models fetch."),
-    "Style models": ("Style models", "A model file is missing. Run marquee models fetch."),
+    "Core models": ("Model files", "Model file missing. Run marquee models fetch."),
+    "Style models": ("Style models", "Style model file missing. Run marquee models fetch."),
     "Model manifest": (
         "Model checksums",
-        "The model files do not match their checksums. Run marquee models fetch.",
+        "Model checksum mismatch. Run marquee models fetch.",
     ),
-    "Taste profile": ("Taste profile", "Runs need a taste profile. Run marquee taste seed."),
-    "ONNX Runtime": ("Model inference", "Models do not run on the GPU. Runs are slow or fail."),
-    "GPU": ("GPU", "No NVIDIA GPU is visible to the worker."),
-    "OCR": ("Text reader", "The text reader does not run on the GPU. Runs are slow or fail."),
+    "Taste profile": (
+        "Taste profile",
+        "Taste profile missing or out of date. Run marquee taste seed.",
+    ),
+    "ONNX Runtime": ("Model inference", "Models are not running on GPU."),
+    "GPU": ("GPU", "No NVIDIA GPU visible to worker."),
+    "OCR": ("Text reader", "Text reader is not running on GPU."),
     "CUDA kernel cache": (
         "CUDA kernel cache",
-        "Near the driver's limit. Runs slow down past it; CUDA_CACHE_MAXSIZE raises it.",
+        "Near driver cache limit. Increase CUDA_CACHE_MAXSIZE to avoid slowdowns.",
     ),
     "Database": (
         "Database",
-        "The database does not answer or its schema is behind. Run marquee db upgrade.",
+        "Database unreachable or schema behind. Run marquee db upgrade.",
     ),
     "Backup tools": (
         "Backup tools",
-        "pg_dump is missing or of another version. Database backups fail.",
+        "pg_dump missing or version mismatch.",
     ),
     "Database dumps": (
         "Database dumps",
-        "The newest dump is old or missing. The backup job is on the Activity page.",
+        "Newest dump is stale or missing.",
     ),
-    "Worker": ("Worker", "Runs, syncs, and backups wait until it starts."),
+    "Worker": ("Worker", "Worker stopped; runs, syncs, and backups are paused."),
     "Media roots": (
         "Movie folders",
-        "A movie folder cannot be read, or written by the worker. Details: marquee doctor.",
+        "Movie folder unreadable or not writable by worker. Run marquee doctor for details.",
     ),
-    "TMDB": ("TMDB", "TMDB does not answer or refuses the token. See the Connections tab."),
-    "Radarr": ("Radarr", "Radarr does not answer or refuses the key. See the Connections tab."),
+    "TMDB": ("TMDB", "TMDB unreachable or token refused."),
+    "Radarr": ("Radarr", "Radarr unreachable or API key refused."),
     "Path mapping": (
         "Path mapping",
-        "Radarr's folders do not map to this machine's. See the Connections tab.",
+        "Radarr folders do not map to local paths.",
     ),
 }
 """A check's plain name, and the line its row shows when it is a problem."""
@@ -140,7 +143,7 @@ class View:
 
 
 def _row(check: str, state: State, line: str | None = None) -> Row:
-    name, problem = PAGE.get(check, (check, "Details: marquee doctor."))
+    name, problem = PAGE.get(check, (check, "Run marquee doctor for details."))
     if line is None and state in ("failed", "warning"):
         line = problem
     return Row(check, name, state, line)
@@ -192,9 +195,10 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
             state: State = "waiting"
             line = f"Job {job.id}"
         elif not worker.running:
-            state, line = "not_checked", "The worker is stopped"
+            state, line = "not_checked", "Worker stopped"
         elif job is not None and job.state in ("failed", "cancelled"):
-            state, line = "not_checked", f"Job {job.id} {job.state}"
+            label = "canceled" if job.state == "cancelled" else job.state
+            state, line = "not_checked", f"Job {job.id} {label}"
         else:
             state, line = "not_checked", None
         rows += [_row(check, state, line) for check in _gpu_names()]

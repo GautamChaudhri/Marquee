@@ -57,9 +57,9 @@ def test_an_address_is_kept_tidy(typed: str, kept: str) -> None:
         ("radarr.test:7878", "http:// or https://"),
         ("ftp://radarr.test", "http:// or https://"),
         ("file:///etc/passwd", "http:// or https://"),
-        ("http://user:pass@radarr.test", "user name or password"),
+        ("http://user:pass@radarr.test", "credentials"),
         ("http://radarr.test/?apikey=x", "query"),
-        ("http://radarr.test:99999", "not a web address"),
+        ("http://radarr.test:99999", "Invalid URL"),
         ("http://radarr test", "spaces"),
         ("http://", "no host"),
     ],
@@ -132,9 +132,13 @@ async def test_radarr_connected_reports_its_version_and_folders(tmp_path: Path) 
         (_radarr(status=401), "key_refused", "HTTP 401"),
         (_radarr(status=403), "key_refused", "HTTP 403"),
         (_radarr(status=404), "error", "No Radarr API"),
-        (_radarr(status=301), "error", "redirect"),
+        (_radarr(status=301), "error", "Redirect"),
         (_radarr(status=500), "error", "HTTP 500"),
-        (_radarr(body={"appName": "Sonarr", "version": "4"}), "error", "Sonarr, not Radarr"),
+        (
+            _radarr(body={"appName": "Sonarr", "version": "4"}),
+            "error",
+            "Unexpected service: Sonarr",
+        ),
         (_radarr(fail=httpx.ConnectError("refused")), "unreachable", "No answer"),
         (_radarr(fail=httpx.ConnectTimeout("slow")), "unreachable", "within 5 s"),
         (_radarr(fail=httpx.RemoteProtocolError("bad")), "unreachable", "No answer"),
@@ -165,7 +169,7 @@ async def test_slow_root_folders_leave_radarr_connected(tmp_path: Path) -> None:
         ADDRESS, RADARR_KEY, mapper=_mapper(tmp_path), transport=httpx.MockTransport(handle)
     )
     assert (outcome.status, outcome.app_version, outcome.folders) == ("connected", "7.0.3", None)
-    assert outcome.detail is not None and "root folders could not be read" in outcome.detail
+    assert outcome.detail is not None and "Root folders unreadable" in outcome.detail
     # The listing has a longer limit than the 5 s for reaching Radarr.
     assert seen[1].extensions["timeout"]["read"] == connections.ROOT_FOLDERS_TIMEOUT_S
     assert seen[0].extensions["timeout"]["read"] == connections.TEST_TIMEOUT_S
@@ -383,7 +387,7 @@ async def test_a_save_tests_first_and_refuses_a_failure(
     # At another scheme, host, or port the stored key is not sent: it must be typed again.
     asked = len(tested)
     elsewhere = connections.draft("radarr", name=None, address="http://attacker.test", secret=None)
-    with pytest.raises(connections.AddressChangedError, match="address changed"):
+    with pytest.raises(connections.AddressChangedError, match="Address changed"):
         await connections.update(db_session, saved, elsewhere)
     assert len(tested) == asked
     assert (await _rows(db_session))[0].address == moved
@@ -515,3 +519,30 @@ async def test_a_sync_without_radarr_says_where_to_set_it(
     env_values(radarr=False)
     with pytest.raises(sync.SyncError, match="Settings page"):
         await sync.sync_from_settings()
+
+
+@pytest.mark.db
+async def test_light_check_rejects_non_radarr_service(
+    db_session: AsyncSession, env_values: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_values()
+    await connections.resolve_radarr(db_session)
+    (row,) = await _rows(db_session)
+
+    class _FakeRadarr:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def connect(self) -> None:
+            pass
+
+        async def disconnect(self) -> None:
+            pass
+
+        async def get_system_status(self) -> dict[str, Any]:
+            return {"appName": "Sonarr", "version": "4.0"}
+
+    monkeypatch.setattr(connections, "RadarrClient", _FakeRadarr)
+    outcome = await connections.light_check(db_session, row)
+    assert outcome.status == "error"
+    assert outcome.detail is not None and "Unexpected service: Sonarr" in outcome.detail

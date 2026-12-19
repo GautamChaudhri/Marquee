@@ -831,3 +831,92 @@ async def test_needs_poster_covers_eligible_movies_with_no_poster_and_nothing_to
         "/api/runs/batch/preview", headers=headers, params={"scope": "needs-poster"}
     )
     assert after.json()["movies"] == 0
+
+
+async def test_deployment_backup_image_route_serves_verified_backup_and_thumbnail(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    from PIL import Image
+
+    from marquee.artwork import backup
+    from marquee.config import settings
+    from marquee.db.models import Deployment
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    buf = io.BytesIO()
+    Image.new("RGB", (400, 600), color=(40, 80, 120)).save(buf, format="JPEG")
+    poster_bytes = buf.getvalue()
+    sha = backup.sha256_of(poster_bytes)
+
+    movie = Movie(
+        radarr_id=888,
+        title="Backup Movie",
+        sort_title="backup movie",
+        year=2020,
+        radarr_path="/radarr/Backup Movie",
+        has_file=True,
+        is_present=True,
+        last_seen_at=NOW,
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    key = backup.store(poster_bytes, movie.id, tmp_path / "backups")
+    dep = Deployment(
+        movie_id=movie.id,
+        artwork_kind="poster",
+        action="deploy",
+        initiated_by="owner",
+        file_name="poster.jpg",
+        new_sha256="1" * 64,
+        new_size_bytes=123,
+        previous_sha256=sha,
+        previous_origin="library",
+        backup_file=key,
+    )
+    no_backup = Deployment(
+        movie_id=movie.id,
+        artwork_kind="poster",
+        action="deploy",
+        initiated_by="owner",
+        file_name="poster.jpg",
+        new_sha256="2" * 64,
+        new_size_bytes=123,
+        previous_sha256=None,
+        previous_origin=None,
+        backup_file=None,
+    )
+    db_session.add_all([dep, no_backup])
+    await db_session.commit()
+
+    listed = (
+        await client.get("/api/deployments", params={"movie_id": movie.id}, headers=headers)
+    ).json()["items"]
+    by_id = {item["id"]: item for item in listed}
+    assert by_id[dep.id]["backup_image_url"] == f"/api/deployments/{dep.id}/backup"
+    assert by_id[no_backup.id]["backup_image_url"] is None
+
+    full = await client.get(f"/api/deployments/{dep.id}/backup", headers=headers)
+    assert full.status_code == 200 and full.content == poster_bytes
+    cached = await client.get(
+        f"/api/deployments/{dep.id}/backup",
+        headers={**headers, "If-None-Match": full.headers["etag"]},
+    )
+    assert cached.status_code == 304
+
+    thumb = await client.get(
+        f"/api/deployments/{dep.id}/backup", params={"width": 160}, headers=headers
+    )
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/jpeg"
+    with Image.open(io.BytesIO(thumb.content)) as im:
+        assert im.size[0] == 160
+
+    assert (
+        await client.get(f"/api/deployments/{no_backup.id}/backup", headers=headers)
+    ).status_code == 404
+    assert (await client.get("/api/deployments/99999/backup", headers=headers)).status_code == 404

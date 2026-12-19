@@ -519,3 +519,24 @@ def test_the_older_readers_note_does_not_point_at_where_the_list_stands() -> Non
     note = evidence.explain(_ocr_row("text_heavy"), OLD_CONFIG).drawable_note
     assert note == evidence.OLD_READER_NOTE
     assert "below" not in note and "above" not in note
+
+
+def test_aesthetic_floor_uses_recorded_taste_rescue_thresholds() -> None:
+    config = {
+        "gates": {
+            "min_aesthetic": 4.5,
+            "aesthetic_rescue_knn": 0.55,
+            "min_aesthetic_rescued": 2.0,
+        },
+        "weights": {"knn_sim": 0.2},
+    }
+    row = _ocr_row("aesthetic_floor", raw_features={"aesthetic": 4.1, "knn_sim": 0.512})
+    found = evidence.explain(row, config)
+
+    assert "Taste rescue threshold" not in found.missing
+    lines = {line.label: line.value for line in found.lines}
+    assert lines["Quality score"] == "4.10"
+    assert lines["Quality floor"] == "4.5"
+    assert lines["Taste match"] == "0.512"
+    assert lines["Taste rescue"] == "0.55"
+    assert lines["Rescued floor"] == "2"

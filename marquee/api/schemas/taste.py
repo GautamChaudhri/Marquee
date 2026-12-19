@@ -255,6 +255,11 @@ class PendingItem(BaseModel):
     pick_image_url: str | None = Field(
         description="The run's pick, its 500 px file (null when it was never downloaded)"
     )
+    design_image_urls: list[str | None] = Field(
+        default_factory=list,
+        description="Up to 6 top designs in rank order (500 px file URL, or null when never "
+        "downloaded)",
+    )
 
 
 class PendingList(BaseModel):

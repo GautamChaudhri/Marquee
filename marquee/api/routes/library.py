@@ -57,6 +57,10 @@ async def list_movies(
     has_run: Annotated[
         bool | None, Query(description="Only movies with (true) or without (false) a run")
     ] = None,
+    awaiting_review: Annotated[
+        bool | None,
+        Query(description="Only movies with (true) or without (false) a run awaiting review"),
+    ] = None,
     include_unavailable: Annotated[
         bool, Query(description="Also list movies Radarr wants but has no file for")
     ] = False,
@@ -64,6 +68,10 @@ async def list_movies(
         queries.MovieSort,
         Query(description="title (A to Z by sort title), year or added (newest first)"),
     ] = "title",
+    order: Annotated[
+        queries.SortOrder | None,
+        Query(description="Sort direction: asc or desc (default depends on sort)"),
+    ] = None,
 ) -> MovieList:
     """Movies Radarr lists. Only movies with a file unless ``include_unavailable``."""
     result = await queries.list_movies(
@@ -74,8 +82,10 @@ async def list_movies(
         has_poster=has_poster,
         origin=origin,
         has_run=has_run,
+        needs_review=awaiting_review,
         include_unavailable=include_unavailable,
         sort=sort,
+        order=order,
         being_run=await movies_being_run(session),
     )
     return MovieList(

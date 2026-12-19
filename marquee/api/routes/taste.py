@@ -155,6 +155,10 @@ async def review_list(session: Session) -> PendingList:
                     if row.pick_id is not None
                     else None
                 ),
+                design_image_urls=[
+                    f"/api/runs/{row.run_id}/candidates/{cid}/image" if cid is not None else None
+                    for cid in row.design_ids
+                ],
             )
             for row in rows
         ],
@@ -462,6 +466,10 @@ async def queue_rebuild(
 async def list_exemplars(
     session: Session,
     movie_id: int | None = None,
+    movie_ids: Annotated[
+        list[int] | None,
+        Query(description="Only exemplars of these movies (repeatable)"),
+    ] = None,
     state: ExemplarState | None = None,
     polarity: Polarity | None = None,
     source: Annotated[
@@ -479,6 +487,8 @@ async def list_exemplars(
     conditions = []
     if movie_id is not None:
         conditions.append(Exemplar.movie_id == movie_id)
+    if movie_ids:
+        conditions.append(Exemplar.movie_id.in_(movie_ids))
     if state is not None:
         conditions.append(Exemplar.state == state)
     if polarity is not None:

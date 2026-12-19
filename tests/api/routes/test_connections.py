@@ -123,9 +123,9 @@ async def test_a_test_says_how_it_went_and_saves_nothing(
     ("body", "reason"),
     [
         ({"kind": "radarr", "address": "ftp://x", "api_key": RADARR_KEY}, "http://"),
-        ({"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY}, "password"),
+        ({"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY}, "credentials"),
         ({"kind": "radarr", "address": ADDRESS}, "Enter the key"),
-        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "not a key"),
+        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "Invalid key"),
     ],
 )
 async def test_a_refused_address_or_key_is_a_422_with_a_reason(
@@ -247,7 +247,7 @@ async def test_the_stored_key_goes_only_to_the_address_it_was_saved_for(
     )
     for response in (tested, saved):
         assert response.status_code == 422
-        assert response.json()["detail"] == "Enter the API key again: the address changed"
+        assert response.json()["detail"] == "Address changed. Enter the API key again."
         _no_secret(response)
     # Nothing was sent anywhere, and nothing changed.
     assert len(outside["asked"]) == asked

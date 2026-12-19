@@ -15,6 +15,7 @@ write are failures, not warnings.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -50,6 +51,20 @@ NETWORK_TIMEOUT_S = 5.0
 # slow, and a dead share can hang. Give up and say so rather than wait forever.
 MEDIA_LIST_TIMEOUT_S = 15.0
 MOUNTINFO = Path("/proc/self/mountinfo")
+
+_run_cache: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "_doctor_run_cache", default=None
+)
+
+
+def _cached[T](key: str, loader: Callable[[], T]) -> T:
+    """Cache ``loader()`` for the lifetime of a single :func:`run_checks` pass."""
+    cache = _run_cache.get()
+    if cache is None:
+        return loader()
+    if key not in cache:
+        cache[key] = loader()
+    return cache[key]  # type: ignore[no-any-return]
 
 
 # ── Individual checks ─────────────────────────────────────────────────────
@@ -192,16 +207,21 @@ def check_taste_profile() -> CheckResult:
     except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
         return CheckResult("Taste profile", "FAIL", f"cannot load {path.name}: {_error_text(exc)}")
     expected_dino = Path(pipeline_settings.DINO_MODEL_PATH).stem
+    registered = _cached("registered_profile", _registered_profile)
     if dino_model is not None and dino_model != expected_dino:
+        cmd = (
+            "marquee taste rebuild --force"
+            if registered is not None
+            else "marquee taste seed --reuse"
+        )
         return CheckResult(
             "Taste profile",
             "FAIL",
             f"DINOv2 embeddings were built with {dino_model}, not {expected_dino}; "
-            "rebuild with `marquee taste seed --reuse`",
+            f"rebuild with `{cmd}`",
         )
     dino = f"DINOv2 embeddings ({dino_model})" if dino_model else "no DINOv2 embeddings"
     summary = f"{exemplars} exemplars, {dino}; {pipeline_settings.AI_MODEL}"
-    registered = _registered_profile()
     if registered is None:  # nothing registered yet, or no database to ask
         return CheckResult("Taste profile", "PASS", summary)
     try:
@@ -258,10 +278,14 @@ def check_backup_tools(role: Role = "all") -> CheckResult:
 
     name = "Backup tools"
     missing: Status = "FAIL" if settings.production and role == "worker" else "WARN"
-    try:
-        server: int | None = dumps.database_state().server_major
-    except dumps.DumpError:
-        server = None
+    cache = _run_cache.get()
+    if cache is not None and "server_major" in cache:
+        server: int | None = cache["server_major"]
+    else:
+        try:
+            server = dumps.database_state().server_major
+        except dumps.DumpError:
+            server = None
     try:
         tools = dumps.find_tools(server)
     except dumps.DumpToolsError as exc:
@@ -297,7 +321,7 @@ def check_db_dumps(now: datetime | None = None) -> CheckResult:
     from marquee.maintenance import dumps
 
     name = "Database dumps"
-    interval = int(_saved_settings()["db_backup_interval_hours"])
+    interval = int(_cached("saved_settings", _saved_settings)["db_backup_interval_hours"])
     folder = settings.db_backups_dir
     try:
         found = dumps.list_dumps()
@@ -353,6 +377,10 @@ def check_database() -> CheckResult:
         return CheckResult("Database", "FAIL", f"{target}: {_error_text(exc)}")
     if one != 1:
         return CheckResult("Database", "FAIL", f"{target}: select 1 returned {one!r}")
+    if (cache := _run_cache.get()) is not None and server:
+        major_text = server.split(".", 1)[0].split(" ", 1)[0]
+        if major_text.isdigit():
+            cache["server_major"] = int(major_text)
     current = revision[0] if revision else None
     reached = f"{target}; select 1 ok; PostgreSQL {server}"
     if current != head:
@@ -551,7 +579,7 @@ def _connections() -> tuple[Any, str | None]:
     """The stored details, each secret remembered so every error text here blanks it."""
     from marquee.config import remember_secret
 
-    radarr, token = _stored_connections()
+    radarr, token = _cached("connections", _stored_connections)
     remember_secret(token)
     if radarr is not None:
         remember_secret(radarr.api_key)
@@ -662,16 +690,20 @@ def run_checks(role: Role | None = None, *, engine: bool = True) -> list[CheckRe
     """Every check for ``role`` (default: ``MARQUEE_ROLE``). ``engine=False`` leaves out the
     checks that touch CUDA, which the Settings page's health check runs in the worker."""
     role = role or settings.MARQUEE_ROLE
+    token = _run_cache.set({})
     results = []
-    for check in CHECKS:
-        if (role == "api" or not engine) and check in ENGINE_CHECKS:
-            continue
-        try:
-            results.append(check(role) if check in ROLE_CHECKS else check())  # type: ignore[call-arg]
-        except Exception as exc:  # noqa: BLE001 - one broken check must not hide the rest
-            results.append(
-                CheckResult(check.__name__, "FAIL", f"check crashed: {_error_text(exc)}")
-            )
+    try:
+        for check in CHECKS:
+            if (role == "api" or not engine) and check in ENGINE_CHECKS:
+                continue
+            try:
+                results.append(check(role) if check in ROLE_CHECKS else check())  # type: ignore[call-arg]
+            except Exception as exc:  # noqa: BLE001 - one broken check must not hide the rest
+                results.append(
+                    CheckResult(check.__name__, "FAIL", f"check crashed: {_error_text(exc)}")
+                )
+    finally:
+        _run_cache.reset(token)
     return results
 
 

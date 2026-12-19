@@ -538,9 +538,10 @@ class _Builder:
     def _aesthetic_floor(self, _detail: str | None) -> None:
         aesthetic = self.feature("aesthetic")
         floor = self.gate("min_aesthetic")
+        rescue_knn = self.gate("aesthetic_rescue_knn")
+        rescued_floor = self.gate("min_aesthetic_rescued")
         if self.personalized:
             self.sentence = "Quality score below the floor; taste match too low to pass it."
-            self.lack("Taste rescue threshold")
         else:
             self.sentence = "Quality score below the floor."
         if aesthetic is not None and floor is not None:
@@ -551,6 +552,18 @@ class _Builder:
         else:
             self.line("Quality score", _fixed(aesthetic, 2) if aesthetic is not None else None)
             self.line("Quality floor", _fmt(floor) if floor is not None else None)
+        if self.personalized:
+            if rescue_knn is not None and rescued_floor is not None:
+                knn = self.feature("knn_sim")
+                if knn is not None:
+                    shown_knn, bound_knn = _apart(knn, rescue_knn, 3)
+                    self.line("Taste match", shown_knn)
+                    self.line("Taste rescue", bound_knn)
+                else:
+                    self.line("Taste rescue", _fmt(rescue_knn, 3))
+                self.line("Rescued floor", _fmt(rescued_floor))
+            else:
+                self.lack("Taste rescue threshold")
 
     def _fan_junk_combo(self, _detail: str | None) -> None:
         limits = [

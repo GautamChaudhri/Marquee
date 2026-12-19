@@ -109,9 +109,7 @@ async def test_a_check_runs_its_api_half_here_and_its_gpu_half_as_a_job(
         "Path mapping",
         "failed",
     )
-    assert (
-        first["line"] == "Radarr's folders do not map to this machine's. See the Connections tab."
-    )
+    assert first["line"] == "Radarr folders do not map to local paths."
     assert SECRET_PATH not in started.text + str(body)
 
     # The worker's job writes its half.
@@ -166,7 +164,7 @@ async def test_without_a_worker_the_gpu_rows_are_not_checked_and_the_worker_is_l
     await _settle()
     body = (await client.get("/api/health/check")).json()["check"]
     gpu = [r for r in body["rows"] if r["check"] in health_check.GPU_NAMES]
-    assert {(r["state"], r["line"]) for r in gpu} == {("not_checked", "The worker is stopped")}
+    assert {(r["state"], r["line"]) for r in gpu} == {("not_checked", "Worker stopped")}
     # With no worker the check is finished once its API half ends, and can run again.
     assert body["running"] is False and body["finished_at"] is not None
     row = next(r for r in body["rows"] if r["check"] == "Worker")

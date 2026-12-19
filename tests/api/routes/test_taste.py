@@ -1166,3 +1166,81 @@ async def test_an_evaluation_records_the_scorer_its_runs_will_use(
     state = await residuals.state(db_session)
     assert state["in_use"] is False and "ranking weights changed" in state["why"]
     assert await residuals.ranking(db_session) is None
+
+
+async def test_review_queue_includes_top_six_design_image_urls_and_exemplars_filter_by_movie_ids(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+) -> None:
+    from marquee.db.models import Exemplar, RunCandidate
+
+    alpha = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    # Add 7 distinct designs on Alpha's run (including a second variant in stack 1).
+    extra = [
+        RunCandidate(
+            run_id=alpha["run"],
+            source_file="stack1_b.jpg",
+            sha256="1" * 64,
+            rank=2,
+            stack_rank=1,
+            stack_label="B",
+            is_pick=False,
+        ),
+        *[
+            RunCandidate(
+                run_id=alpha["run"],
+                source_file=f"design_{k}.jpg",
+                sha256=f"{k}" * 64,
+                rank=k + 1,
+                stack_rank=k,
+                stack_label="A",
+                is_pick=False,
+            )
+            for k in range(3, 9)
+        ],
+    ]
+    db_session.add_all(extra)
+    await db_session.commit()
+
+    listed = (await client.get("/api/review", headers=headers)).json()["items"]
+    alpha_item = next(item for item in listed if item["movie_id"] == alpha["movie"])
+    assert len(alpha_item["design_image_urls"]) == 6
+    assert alpha_item["design_image_urls"][0] == alpha_item["pick_image_url"]
+    assert alpha_item["designs"] == 10
+
+    # Batch exemplar query by movie_ids.
+    db_session.add_all(
+        [
+            Exemplar(
+                movie_id=alpha["movie"],
+                polarity="positive",
+                weight=1.0,
+                source="seed",
+                state="active",
+                sha256="a" * 64,
+                file_name=f"{'a' * 64}.png",
+                staged_name="Alpha (2000).png",
+            ),
+            Exemplar(
+                movie_id=beta["movie"],
+                polarity="positive",
+                weight=1.0,
+                source="seed",
+                state="active",
+                sha256="b" * 64,
+                file_name=f"{'b' * 64}.png",
+                staged_name="Beta (2001).png",
+            ),
+        ]
+    )
+    await db_session.commit()
+    fetched = await client.get(
+        "/api/taste/exemplars",
+        headers=headers,
+        params=[("movie_ids", alpha["movie"]), ("movie_ids", beta["movie"])],
+    )
+    assert fetched.status_code == 200
+    assert {item["movie_id"] for item in fetched.json()["items"]} == {
+        alpha["movie"],
+        beta["movie"],
+    }

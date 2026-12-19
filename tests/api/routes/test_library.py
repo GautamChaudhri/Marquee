@@ -428,3 +428,48 @@ async def test_a_thumbnail_of_a_poster_changed_since_the_sync_is_404(
     )
     assert response.status_code == 404
     assert not thumbs.exists() or not list(thumbs.iterdir())
+
+
+async def test_sort_order_and_awaiting_review_filter(
+    client: AsyncClient, db_session: AsyncSession, headers: dict
+) -> None:
+    from marquee.db.models import PosterRun
+
+    movies = await _seed(db_session)
+    # Give Alpha a completed unreviewed run so it awaits review.
+    db_session.add(
+        PosterRun(
+            movie_id=movies["alpha"].id,
+            state="completed",
+            run_folder="00000001-alpha",
+            started_at=NOW,
+            finished_at=NOW,
+        )
+    )
+    await db_session.commit()
+
+    desc_title = (
+        await client.get("/api/movies", params={"sort": "title", "order": "desc"}, headers=headers)
+    ).json()
+    assert [m["title"] for m in desc_title["items"]] == [
+        "Delta 100%_done",
+        "The Charlie Movie",
+        "Alpha",
+    ]
+    asc_year = (
+        await client.get("/api/movies", params={"sort": "year", "order": "asc"}, headers=headers)
+    ).json()
+    assert [m["title"] for m in asc_year["items"]] == [
+        "Alpha",
+        "Delta 100%_done",
+        "The Charlie Movie",
+    ]
+
+    waiting = (
+        await client.get("/api/movies", params={"awaiting_review": "true"}, headers=headers)
+    ).json()
+    assert [m["title"] for m in waiting["items"]] == ["Alpha"]
+    not_waiting = (
+        await client.get("/api/movies", params={"awaiting_review": "false"}, headers=headers)
+    ).json()
+    assert {m["title"] for m in not_waiting["items"]} == {"The Charlie Movie", "Delta 100%_done"}

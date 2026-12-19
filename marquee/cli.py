@@ -20,7 +20,7 @@ JOBS_SHOWN = 50
 JOB_STATES = ("queued", "running", "succeeded", "failed", "cancelled")
 # Likewise from marquee.db.models.run and marquee.artwork.runs.
 RUN_STATES = ("running", "completed", "failed", "cancelled")
-RUN_SCOPES = ("never-run", "no-poster", "all")
+RUN_SCOPES = ("never-run", "no-poster", "needs-poster", "all")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -180,7 +180,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "batch",
         help="queue runs of many movies as one batch",
         description="never-run: eligible movies with no run yet; no-poster: eligible movies "
-        "with no poster; all: every eligible movie (present, with a file and TMDB details). "
+        "with no poster; needs-poster: eligible movies with no poster and no run awaiting "
+        "review; all: every eligible movie (present, with a file and TMDB details). "
         "A movie whose run is already queued or running is left out.",
     )
     runs_batch.add_argument("--scope", required=True, choices=RUN_SCOPES)
@@ -1319,10 +1320,13 @@ def _rescan_refusal() -> str | None:
             f"{_database_target()}: {_error_line(exc)}"
         )
     if deployed:
+        from marquee.config import pipeline_settings
+
         return (
             f"--rescan is refused: Marquee has written to the library ({deployed} deployment "
             "row(s)), so it now holds the AI's picks beside yours. The staged set in "
-            "data/ml/seed/ stays the record of your own picks; use --reuse to rebuild from it"
+            f"{pipeline_settings.TASTE_SEEDING_DIR} stays the record of your own picks; "
+            "use --reuse to rebuild from it"
         )
     return None
 
@@ -1716,7 +1720,7 @@ def _print_status(status: Any) -> None:
 
 def _print_residual(state: dict[str, Any]) -> None:
     used = "in use" if state["in_use"] else "not in use"
-    print(f"residual  {used}: {state['why']} (SCORER={state['scorer']})")
+    print(f"residual  {used}: {state['why']} (scorer: {state['scorer']})")
     print(
         f"          the events give {state['pairs']} pair(s) over {state['subjects']} movie(s); "
         f"it needs {state['min_pairs']} over {state['min_subjects']}"
@@ -1789,9 +1793,9 @@ def _tally_lines(name: str, tally: dict[str, Any]) -> list[str]:
         f"{name:<9} {n} evaluated: {tally['ranked']} ranked, {tally['gated']} gated, "
         f"{tally['not_offered']} not offered, {tally['failed']} failed",
         f"{'':<9} of the ranked: pick is the poster {share(tally['exact'], ranked)}, the same "
-        f"design {share(tally['same_design'], ranked)}; in the first 3 cards "
+        f"design {share(tally['same_design'], ranked)}; in the first 3 designs "
         f"{share(tally['top3'], ranked)}, first 5 {share(tally['top5'], ranked)}",
-        f"{'':<9} median card {tally['median_card']}, mean reciprocal card "
+        f"{'':<9} median design {tally['median_card']}, mean reciprocal design "
         f"{tally['mean_reciprocal_card']}",
     ]
     for reason, count in tally["gated_by"].items():
@@ -1803,7 +1807,7 @@ def _result_line(row: Any, title: str, year: int | None) -> str:
     name = f"{title} ({year})" if year else title
     if row.outcome == "ranked":
         pick = "the pick" if row.pick_is_match else "same design" if row.same_design else ""
-        what = f"rank {row.rank} of {row.ranked_count}, card {row.card} of {row.cards} {pick}"
+        what = f"rank {row.rank} of {row.ranked_count}, design {row.card} of {row.cards} {pick}"
     elif row.outcome == "gated":
         what = f"removed at {row.stage}: {row.reason}"
     elif row.outcome == "not_offered":

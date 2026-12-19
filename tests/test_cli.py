@@ -943,7 +943,7 @@ def test_review_commands(
     assert "profile   none registered" in out
     assert "agreement blind runs: 0 reviewed" in out
     assert (
-        "residual  not in use: it has not been trained yet; a rebuild trains it (SCORER=auto)"
+        "residual  not in use: it has not been trained yet; a rebuild trains it (scorer: auto)"
         in out
     )
     assert "the events give 0 pair(s) over 0 movie(s); it needs 200 over 25" in out
@@ -959,6 +959,11 @@ def test_id_lists() -> None:
     for bad in ("", "a,b", ","):
         with pytest.raises(argparse.ArgumentTypeError):
             cli._id_list(bad)
+
+
+def test_runs_batch_parser_accepts_needs_poster() -> None:
+    args = cli._build_parser().parse_args(["runs", "batch", "--scope", "needs-poster"])
+    assert args.scope == "needs-poster"
 
 
 # ── marquee runs, deploy, deployments, restore ────────────────────────────
