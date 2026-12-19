@@ -14,7 +14,8 @@ does not hold is not quoted, and what the record did not keep is listed as missi
 ``gate.py``, ``ocr_filter.py``, ``deduper.py``). A reason may carry a detail after a colon
 (``download_error: …``); the code before it picks the section. A code the table does not know
 goes to the ``other`` section with the code itself as its tag. Nothing here imports the
-engine, and nothing here raises on a row of the wrong shape.
+engine but the built-in text profiles' names, and nothing here raises on a row of the
+wrong shape.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
+
+from marquee.pipeline.text_profiles import BUILTINS
 
 RANKED = "ranked"
 OTHER = "other"
@@ -717,7 +720,9 @@ def run_text_profile(payload: Any) -> str | None:
 
     Each candidate the reader saw records the profile it was read with; a run uses one
     profile for its movie, so the most common one is given (the first seen on a tie), and
-    nothing when no candidate reached the reader.
+    nothing when no candidate reached the reader. A built-in is named by its current
+    name (``pipeline.text_profiles.BUILTINS``), whatever the archive recorded, so a run
+    from before it was renamed ("Title Only") reads as one made now.
     """
     ledger = _mapping(_mapping(payload).get("diagnostic_ledger"))
     rows = ledger.get("candidates")
@@ -726,7 +731,8 @@ def run_text_profile(payload: Any) -> str | None:
         if not isinstance(row, Mapping):
             continue
         profile_id, name = _profile(row)
-        if label := (name or profile_id):
+        builtin = BUILTINS.get(profile_id) if isinstance(profile_id, str) else None
+        if label := (builtin.name if builtin else name or profile_id):
             names[label] += 1
     return names.most_common(1)[0][0] if names else None
 

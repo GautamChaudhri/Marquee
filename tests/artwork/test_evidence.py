@@ -399,10 +399,30 @@ def test_the_runs_text_profile_is_the_one_its_rows_were_read_with() -> None:
         "junk",
     ]
     payload = {"diagnostic_ledger": {"candidates": rows}}
-    assert evidence.run_text_profile(payload) == "Title Only"
+    # A built-in is named as it is named now (below).
+    assert evidence.run_text_profile(payload) == "Title only"
     assert evidence.run_text_profile({"diagnostic_ledger": {"candidates": rows[3:]}}) is None
     assert evidence.run_text_profile(None) is None
     assert evidence.run_text_profile([]) is None
+
+
+@pytest.mark.parametrize(
+    ("recorded", "shown"),
+    [
+        ({"id": "title_only", "name": "Title Only"}, "Title only"),
+        ({"id": "textless", "name": "Textless"}, "Textless"),
+        ({"id": "textless"}, "Textless"),
+        ({"id": "custom-4", "name": "Title and studio"}, "Title and studio"),
+        ({"id": "custom", "name": "Custom (title, studio)"}, "Custom (title, studio)"),
+    ],
+)
+def test_a_built_in_is_named_by_its_current_name_whatever_the_archive_says(
+    recorded: dict[str, str], shown: str
+) -> None:
+    """A run from before the built-in was renamed recorded "Title Only"; the run page says
+    the name it has now. A custom profile keeps the name its run recorded."""
+    rows = [{"ocr_text_profile": recorded}]
+    assert evidence.run_text_profile({"diagnostic_ledger": {"candidates": rows}}) == shown
 
 
 def test_a_value_just_under_its_floor_never_reads_as_equal() -> None:
