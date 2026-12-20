@@ -510,18 +510,20 @@
 				title="Keyboard shortcuts (?)"
 				data-testid="shortcuts-toggle">?</Button
 			>
-			{#key run.movie_id}
-				<MovieTextSettings
-					mode="button"
-					movieId={run.movie_id}
-					movieTitle={movie?.title ?? 'Movie'}
-					bind:open={textOpen}
-					onResorted={() => {
-						void loadRun(runId);
-						void loadEvents(runId);
-					}}
-				/>
-			{/key}
+			<span class="text-entry">
+				{#key run.movie_id}
+					<MovieTextSettings
+						mode="button"
+						movieId={run.movie_id}
+						movieTitle={movie?.title ?? 'Movie'}
+						bind:open={textOpen}
+						onResorted={() => {
+							void loadRun(runId);
+							void loadEvents(runId);
+						}}
+					/>
+				{/key}
+			</span>
 			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
 				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
 				Rerun this movie
@@ -778,6 +780,30 @@
 		gap: 8px;
 		min-width: 0;
 	}
+	.text-entry {
+		display: inline-flex;
+		min-width: 0;
+		max-width: 100%;
+	}
+	/* Narrow: the text profile button takes a line of its own, the page's full width, below
+	   "← Review", "?", and "Rerun this movie". */
+	@media (max-width: 640px) {
+		.top {
+			flex-wrap: wrap;
+			row-gap: 8px;
+		}
+		.top-actions {
+			display: contents;
+		}
+		.back {
+			margin-right: auto;
+		}
+		.text-entry {
+			order: 1;
+			flex-basis: 100%;
+			justify-content: flex-end;
+		}
+	}
 	.shortcuts {
 		display: flex;
 		flex-wrap: wrap;
@@ -801,6 +827,7 @@
 	}
 	.back {
 		display: inline-block;
+		white-space: nowrap;
 		color: var(--muted);
 		font-size: 13px;
 	}

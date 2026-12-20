@@ -395,3 +395,21 @@ test('Movie text: the open popup passes the axe check', async ({ page }) => {
 	const result = await new AxeBuilder({ page }).include('[data-testid="movie-text"]').analyze();
 	expect(result.violations.map((v) => v.id)).toEqual([]);
 });
+
+test('Movie text: at 390 px the button takes the line below "Rerun this movie"', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/review/12');
+	await expect(page.getByTestId('preview')).toBeVisible();
+	const own = (await page.getByTestId('movie-text-button').boundingBox())!;
+	const rerun = (await page.getByTestId('rerun-movie').boundingBox())!;
+	expect(own.y).toBeGreaterThan(rerun.y + rerun.height - 1);
+	expect(own.x + own.width).toBeLessThanOrEqual(390);
+	const sideways = await page.evaluate(
+		() => document.documentElement.scrollWidth > window.innerWidth + 1
+	);
+	expect(sideways).toBe(false);
+});

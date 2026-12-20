@@ -365,10 +365,11 @@
 		margin: 0 0 16px;
 		font-size: 13px;
 	}
-	dt {
+	/* Global inside the list: the text settings' two rows come from a child component. */
+	dl :global(dt) {
 		color: var(--muted);
 	}
-	dd {
+	dl :global(dd) {
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
