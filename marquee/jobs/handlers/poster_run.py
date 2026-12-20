@@ -26,8 +26,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
@@ -35,16 +37,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.artwork import large, runs
 from marquee.cancellation import JobCancelledError
+from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Evaluation, Job, Movie, PosterRun, ResidualTraining
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import connections, engine_settings
+from marquee.library import connections, engine_settings, poster_sources
 from marquee.taste import evaluation, exemplars, rebuild, residuals
 
 logger = logging.getLogger(__name__)
@@ -174,6 +178,23 @@ async def _drop_stage_folders(run_id: int, folder: str) -> None:
         logger.info("RUN | %d: stage folders removed: %s", run_id, ", ".join(removed))
 
 
+def source_cache_name(run_id: int) -> str:
+    """The folder under the sources cache that holds one run's fetched files."""
+    return f"{run_id:08d}"
+
+
+def source_cache(run_id: int) -> Path:
+    return settings.sources_cache_dir / source_cache_name(run_id)
+
+
+async def _drop_source_cache(run_id: int) -> None:
+    """Delete what the run fetched from fanart.tv and Mediux, now that it is recorded and its
+    large copies are made. A folder left behind is swept by retention's ``source_cache``
+    rule."""
+    with contextlib.suppress(OSError):
+        await asyncio.to_thread(shutil.rmtree, source_cache(run_id), True)
+
+
 async def _large_copies(run_id: int, folder: str, read: runs.RunFolder) -> dict[str, int] | None:
     """Fetch a large copy of each ranked poster that was downloaded, best first; what the
     result reports. Never fails the job: the run is complete, and the copies are extra."""
@@ -183,8 +204,11 @@ async def _large_copies(run_id: int, folder: str, read: runs.RunFolder) -> dict[
     )
     if not ranked:
         return None
+    sources = [
+        SourceRef(c.source_file, c.provider, c.provider_ref, dict(c.provider_meta)) for c in ranked
+    ]
     try:
-        copies = await large.fetch_large(folder, [c.source_file for c in ranked])
+        copies = await large.fetch_large(folder, sources, source_cache=source_cache(run_id))
     except Exception as exc:
         logger.warning("RUN | %d: no large copies: %s", run_id, describe_error(exc))
         return {"saved": 0, "failed": len(ranked)}
@@ -283,6 +307,15 @@ async def _run(
         # The engine values for this run, read for each run so a save on the Settings page
         # reaches the next one; the child sets them for this job alone.
         payload["engine"] = await engine_of(session, ctx.payload, movie.id)
+        # The poster sources beside TMDB: an evaluation's runs use the switches it recorded,
+        # every other run the ones saved now. fanart.tv's keys go through the pipe only.
+        on = (
+            poster_sources.recorded_switches(payload["engine"])
+            if evaluation_id_of(ctx.payload) is not None
+            else await poster_sources.switches(session)
+        )
+        payload["sources"] = await poster_sources.run_payload(session, on)
+        payload["source_cache"] = source_cache_name(run_id)
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,
@@ -304,10 +337,14 @@ async def _run(
     except BaseException as exc:
         with contextlib.suppress(Exception):
             await _end_run(sessions, ctx, run_id, exc)
+        await _drop_source_cache(run_id)
         raise
     await _drop_stage_folders(run_id, folder)
     deployed = None if masked else await _policy(sessions, movie_id, pick_id)
-    copies = None if masked else await _large_copies(run_id, folder, read)
+    try:
+        copies = None if masked else await _large_copies(run_id, folder, read)
+    finally:
+        await _drop_source_cache(run_id)
     pick_row = next((row for row in read.ranked if row["file"] == result.pick_file), None)
     return {
         "run_id": run_id,
@@ -316,6 +353,7 @@ async def _run(
         "run_folder": folder,
         "status": result.status,
         "counts": result.counts,
+        "providers": read.providers,
         "stages": result.stages,
         "scorer": result.scorer,
         "ranked_total": read.ranked_total,
@@ -491,6 +529,8 @@ async def enqueue_evaluation(
     if not found:
         raise EvaluationRefusedError("no movie can be evaluated")
     engine = await engine_settings.payload(session)
+    # Which poster sources its runs ask besides TMDB, fixed for the whole evaluation.
+    engine["sources"] = await poster_sources.switches(session)
     # What its runs will rank with: the active residual only when it is bound to the active
     # profile and to these values' weights (changed weights leave it dormant).
     ranks_with = await residuals.ranking(session, engine)

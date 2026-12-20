@@ -300,8 +300,8 @@ def movie_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database_url: 
     real = db_engine_module.create_engine
     monkeypatch.setattr(poster_write, "create_engine", lambda url=None: real(database_url))
 
-    async def fake_fetch(source_file: str, client: object = None) -> bytes:
-        return ORIGINALS[source_file]
+    async def fake_fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+        return ORIGINALS[source.source_file]
 
     monkeypatch.setattr(deploy, "fetch_original", fake_fetch)
     return folder

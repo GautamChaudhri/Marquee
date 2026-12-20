@@ -573,6 +573,7 @@ async def test_leftovers_go_after_a_day_unless_a_job_still_owns_them(
         _file(cache / "deploys" / f".{finished}.json.part", day_old),
         _folder(cache / "taste-build" / "123", day_old, {"staged/a.png": b"png"}),
         _file(cache / "blind-profiles" / f"{SHA}-7.npz", day_old),
+        _folder(cache / "sources" / "00000042", day_old, {"fanart-7.jpg": b"jpg"}),
         _file(data / "backups" / "db" / ".marquee-dump-abc", day_old),
         _file(data / "ml" / "profiles" / f".{SHA}.npz.part", day_old),
         _file(data / "ml" / "residuals" / f".pending-{'b' * 64}.json", day_old),
@@ -1007,3 +1008,17 @@ async def test_a_saved_retention_days_value_is_followed(
     report = await _plan(sessions)
     assert _names(report, "jobs") == [f"job {ten_days}"]
     assert report.days == 7
+
+
+async def test_a_run_s_source_cache_stays_while_a_run_is_active(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        await _job(session, kind="poster_run", job_class="gpu", state="running")
+        await session.commit()
+    kept = _folder(
+        data / "cache" / "sources" / "00000043", NOW - timedelta(hours=25), {"a.jpg": b"x"}
+    )
+    report = await _run(sessions)
+    assert kept.exists()
+    assert any("sources/00000043 is kept: a queued or running job" in n for n in report.kept)

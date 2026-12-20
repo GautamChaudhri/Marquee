@@ -49,6 +49,7 @@ from marquee.db.models import (
 from marquee.db.models.deployment import INITIATED_BY_OWNER, INITIATED_BY_POLICY, INITIATORS
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.fs.paths import PathMappingError
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
@@ -135,7 +136,9 @@ def missing_guard(
 
 
 def _staged_path(job_id: int) -> Path:
-    return settings.deploy_staging_dir / f"{job_id}.jpg"
+    """Where a deploy keeps the original it fetched (a JPEG, PNG, or WebP) until its write is
+    recorded, so every attempt writes from the same bytes."""
+    return settings.deploy_staging_dir / f"{job_id}.original"
 
 
 def _keep_staged(job_id: int, data: bytes) -> None:
@@ -152,7 +155,7 @@ def _staged(job_id: int) -> bytes | None:
         return None
     data = path.read_bytes()
     try:
-        deploy.validate_jpeg(data)
+        deploy.validate_original(data)
     except deploy.NotAJpegError:
         path.unlink(missing_ok=True)
         return None
@@ -167,11 +170,22 @@ async def _own_write(sessions: async_sessionmaker[AsyncSession], job_id: int) ->
     return own
 
 
-async def _original(job_id: int, source_file: str) -> bytes:
-    """The bytes this job deploys: fetched once, then the same bytes on every attempt."""
+def source_of(candidate: RunCandidate) -> SourceRef:
+    """A stored candidate's source, as the deploy fetches and records it."""
+    return SourceRef(
+        source_file=candidate.source_file,
+        provider=candidate.provider,
+        provider_ref=candidate.provider_ref,
+        provider_meta=dict(candidate.provider_meta or {}),
+    )
+
+
+async def _original(job_id: int, source: SourceRef) -> bytes:
+    """The original this job deploys from: fetched once, then the same bytes on every
+    attempt."""
     data = await asyncio.to_thread(_staged, job_id)
     if data is None:
-        data = await deploy.fetch_original(source_file)
+        data = await deploy.fetch_original(source)
         await asyncio.to_thread(_keep_staged, job_id, data)
     return data
 
@@ -282,12 +296,16 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                     done, "already_deployed", "the poster was already deployed"
                 )
                 return {**base, "skipped": False, **result.to_dict()}
-            data = await _original(ctx.job_id, candidate.source_file)
+            source = source_of(candidate)
+            original = await _original(ctx.job_id, source)
+            data = await asyncio.to_thread(deploy.deploy_bytes, original)
             result = await deploy.write_poster(
                 sessions,
                 deploy.Write(
                     movie=movie,
                     new=data,
+                    original=original,
+                    source=source,
                     new_origin=ORIGIN_MARQUEE,
                     action="deploy",
                     initiated_by=initiated_by,

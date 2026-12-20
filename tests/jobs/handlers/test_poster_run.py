@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +19,7 @@ from marquee.config import settings
 from marquee.db import engine as db_engine_module
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Job, Movie, PosterRun, RunCandidate
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs.handlers import poster_run as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
 from marquee.library import engine_settings
@@ -64,9 +66,12 @@ def large_copies(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]
     """No test here reaches TMDB: the fetch of large copies is recorded instead."""
     calls: list[tuple[str, list[str]]] = []
 
-    async def fake_fetch(run_folder: str, source_files: list[str]) -> large.LargeCopies:
-        calls.append((run_folder, list(source_files)))
-        return large.LargeCopies(saved=list(source_files))
+    async def fake_fetch(
+        run_folder: str, sources: list[SourceRef], *, source_cache: Path | None = None
+    ) -> large.LargeCopies:
+        names = [source.source_file for source in sources]
+        calls.append((run_folder, names))
+        return large.LargeCopies(saved=names)
 
     monkeypatch.setattr(large, "fetch_large", fake_fetch)
     return calls
@@ -205,6 +210,12 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
         "residual": None,
         # Nothing saved on the Settings page: the starting values, and no text mode.
         "engine": engine_settings.payload_of({}),
+        # Both optional sources are on by default; fanart.tv has no key in this test.
+        "sources": {
+            "fanart": {"enabled": False, "reason": "No project key"},
+            "mediux": {"enabled": True},
+        },
+        "source_cache": f"{int(result['run_folder'][:8]):08d}",
     }
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)
