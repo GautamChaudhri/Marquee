@@ -23,7 +23,13 @@ import warnings
 from PIL import Image, ImageOps
 
 WORKING_WIDTH = 500
-WORKING_JPEG_QUALITY = 90
+WORKING_JPEG_QUALITY = 85
+"""Measured on 2026-12-19: Mediux posters paired with the same design on TMDB by CLIP cosine
+(23 pairs at 0.98 or more, 86 at 0.95). At 85 the median ``quality_artifacts`` difference
+from TMDB's ``w500`` is -0.0005 on the close pairs (the smallest of 70 to 95), and the
+distance over both features is the smallest there (and within 2% of 80's on the wider set).
+Sharpness sits about 17% under TMDB's at every quality: the source files are softer, not the
+encoding."""
 DEPLOY_MAX_WIDTH = 1500
 DEPLOY_JPEG_QUALITY = 95
 _MAX_PIXELS = 4000 * 6000 * 2
