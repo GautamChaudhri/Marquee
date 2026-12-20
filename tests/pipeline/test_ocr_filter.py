@@ -976,18 +976,24 @@ def _gate(
     rules: dict[str, str] | None,
     *,
     tagline: str = "fear is the mind killer",
+    profile: dict | None = None,
+    extra_allowed: list[str] | None = None,
 ) -> OCRCandidateResult:
     _defaults(monkeypatch)
     monkeypatch.setattr(ocr_filter, "_worker_ocr", _OnePass(boxes))
     path = tmp_path / "dune.png"
     Image.new("RGB", (500, 750), "black").save(path)
-    profile = {"mode": "title_only"} if rules is None else {"mode": "custom", "rules": rules}
+    if profile is None:
+        profile = {"mode": "title_only"} if rules is None else {"mode": "custom", "rules": rules}
+    extras: dict = {"profile": profile, "tagline": tagline}
+    if extra_allowed:
+        extras["extra_allowed"] = extra_allowed
     return ocr_filter._process_image(
         str(path),
         {"dune"},
         {"villeneuve"},
         title_text="dune",
-        extras={"profile": profile, "tagline": tagline},
+        extras=extras,
     )
 
 
@@ -1095,3 +1101,130 @@ def test_a_custom_trace_is_finite_json(tmp_path: Path, monkeypatch: pytest.Monke
     result = _gate(tmp_path, monkeypatch, [_DUNE, IMAX], {**TITLE, "format": "required"})
     text = json.dumps(result.diagnostics, allow_nan=False)
     assert '"required": ["format"]' in text
+
+
+# Reading and deciding (the gate split in two). The live gate reads, then decides; a re-sort
+# decides again from what a run recorded.
+
+
+def _decide_again(result: OCRCandidateResult, extras: dict, context) -> OCRCandidateResult:
+    reading = ocr_filter.TextReading.from_json(json.loads(json.dumps(result.reading)))
+    return ocr_filter.decide_reading(result.image_path, reading, context, extras)
+
+
+def _same_result(a: OCRCandidateResult, b: OCRCandidateResult) -> None:
+    assert (a.accepted, a.reason, a.detected_text) == (b.accepted, b.reason, b.detected_text)
+    assert a.title_bbox == b.title_bbox
+    assert a.residual_boxes == b.residual_boxes
+    assert a.diagnostics == b.diagnostics
+
+
+POLICIES = {
+    "title_only": {"profile": {"mode": "title_only"}},
+    "textless": {"profile": {"mode": "textless"}},
+    "custom": {"profile": {"mode": "custom", "rules": {"title": "required", "other": "optional"}}},
+}
+
+
+@pytest.mark.parametrize("policy", list(POLICIES))
+@pytest.mark.parametrize("path", _RECORDED, ids=lambda path: f"{path.parent.name}/{path.stem}")
+def test_a_recorded_reading_decides_exactly_as_the_live_gate(
+    path: Path, policy: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through JSON and back, a poster's reading gives the live gate's decision and trace."""
+    fixture = json.loads(path.read_text())
+    live = _replay(fixture, tmp_path, monkeypatch, POLICIES[policy]["profile"])
+    assert live.reading is not None
+    extras = {**fixture["extras"], **POLICIES[policy]}
+    extras["studio_tokens"] = set(extras.get("studio_tokens", ()))
+    context = ocr_filter.gate_context(
+        set(fixture.get("title_tokens") or fixture["movie_title"].lower().split()),
+        set(fixture["director_tokens"]),
+        fixture["title_text"],
+        extras,
+    )
+    _same_result(live, _decide_again(live, extras, context))
+
+
+def test_the_reading_does_not_depend_on_the_profile(tmp_path: Path, monkeypatch) -> None:
+    """A poster with no title and nothing significant gets the title recovery and the
+    smaller copies under Textless too (Textless accepted it unread before the split)."""
+    year = ("2021", 230, 200, 270, 210)
+    title_only = _gate(tmp_path, monkeypatch, [year], None)
+    textless = _gate(tmp_path, monkeypatch, [year], None, profile={"mode": "textless"})
+    assert title_only.reading == textless.reading
+    passes = title_only.diagnostics["passes_run"]
+    assert "title_recovery" in passes and "small_60" in passes
+    assert title_only.reason == "no_title" and textless.accepted
+
+
+def test_a_format_word_stops_the_extra_passes_as_it_did(tmp_path: Path, monkeypatch) -> None:
+    result = _gate(tmp_path, monkeypatch, [IMAX], None, profile={"mode": "textless"})
+    assert "title_recovery" not in result.diagnostics["passes_run"]
+    assert "small_60" not in result.diagnostics["passes_run"]
+
+
+def test_a_reading_of_another_version_is_refused() -> None:
+    with pytest.raises(ValueError):
+        ocr_filter.TextReading.from_json({"version": 99})
+    with pytest.raises(ValueError):
+        ocr_filter.TextReading.from_json({"version": ocr_filter.READING_VERSION})
+
+
+# Additional allowed text: a movie's own phrases, allowed under any profile, never required.
+
+DATE_PHRASE = "In theaters December"
+
+
+def test_a_box_of_the_phrase_is_allowed_and_marked(tmp_path: Path, monkeypatch) -> None:
+    assert _gate(tmp_path, monkeypatch, [_DUNE, DATE], None).reason == "text_heavy"
+    result = _gate(tmp_path, monkeypatch, [_DUNE, DATE], None, extra_allowed=[DATE_PHRASE])
+    assert result.accepted
+    region = next(box for box in _boxes(result) if box["text"] == DATE[0])
+    assert region["is_allowed_extra"] is True and region["is_significant"] is True
+    assert region["counts_toward_rejection"] is False
+    decision = result.diagnostics["decision"]
+    assert decision["extra_allowed"] == [DATE_PHRASE] and decision["allowed_extra_count"] == 1
+    # It stays a leftover box, so the ranking's text_residual still counts it.
+    assert [box.text for box in result.residual_boxes] == [DATE[0]]
+
+
+def test_a_piece_of_the_phrase_is_allowed(tmp_path: Path, monkeypatch) -> None:
+    piece = ("IN THEATERS", 20, 300, 160, 330)
+    result = _gate(
+        tmp_path, monkeypatch, [_DUNE, piece], None, extra_allowed=["In theaters December 2021"]
+    )
+    assert result.accepted
+
+
+def test_a_box_with_one_word_outside_the_phrase_is_not(tmp_path: Path, monkeypatch) -> None:
+    result = _gate(tmp_path, monkeypatch, [_DUNE, DATE], None, extra_allowed=["In theaters"])
+    assert result.reason == "text_heavy"
+
+
+def test_no_phrases_leave_the_trace_as_it_was(tmp_path: Path, monkeypatch) -> None:
+    result = _gate(tmp_path, monkeypatch, [_DUNE, DATE], None)
+    assert all("is_allowed_extra" not in box for box in _boxes(result))
+    assert "extra_allowed" not in result.diagnostics["decision"]
+
+
+@pytest.mark.parametrize("profile", [{"mode": "title_only"}, {"mode": "textless"}])
+def test_an_allowed_format_word_skips_the_format_rule_under_each_built_in(
+    tmp_path: Path, monkeypatch, profile: dict
+) -> None:
+    boxes = [_DUNE, IMAX] if profile["mode"] == "title_only" else [IMAX]
+    assert _gate(tmp_path, monkeypatch, boxes, None, profile=profile).reason == "format_blocklist"
+    allowed = _gate(tmp_path, monkeypatch, boxes, None, profile=profile, extra_allowed=["IMAX"])
+    assert allowed.accepted
+
+
+def test_textless_allows_a_phrase_but_never_requires_it(tmp_path: Path, monkeypatch) -> None:
+    textless = {"mode": "textless"}
+    assert _gate(tmp_path, monkeypatch, [DATE], None, profile=textless).reason == "text_heavy"
+    assert _gate(
+        tmp_path, monkeypatch, [DATE], None, profile=textless, extra_allowed=[DATE_PHRASE]
+    ).accepted
+    # Nothing read, a phrase listed: still accepted (the phrase is never required).
+    assert _gate(
+        tmp_path, monkeypatch, [], None, profile=textless, extra_allowed=[DATE_PHRASE]
+    ).accepted

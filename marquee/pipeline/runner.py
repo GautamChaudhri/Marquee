@@ -25,6 +25,7 @@ Stage order (cheapest signal first):
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -50,7 +51,9 @@ from marquee.pipeline.features import FeatureExtractor, file_sha256, load_cached
 from marquee.pipeline.gate import PosterGate
 from marquee.pipeline.ocr_filter import OcrPool, PosterTextFilter
 from marquee.pipeline.output import OutputResult, place_gated, place_ranked
+from marquee.pipeline.resort import RESORT_RECORD, build_record, write_record
 from marquee.pipeline.scorer import (
+    PosterScorer,
     ResidualCompatibilityError,
     ResidualRuntimeContext,
     WeightedScorer,
@@ -61,6 +64,7 @@ from marquee.pipeline.text_profiles import OcrGateContext
 from marquee.pipeline.types import (
     BoundingBox,
     CandidateScore,
+    FeatureVector,
     OCRCandidateResult,
     OCRTextBox,
     SubjectRef,
@@ -261,6 +265,9 @@ def _ocr_display_regions(diagnostics: dict | None) -> list[dict] | None:
             regions[-1]["is_title_piece"] = bool(raw_box.get("is_title_piece"))
         if "second_read_rule" in diagnostics:
             regions[-1]["is_second_read"] = bool(raw_box.get("is_second_read"))
+        # Only when the movie had additional allowed text, so other archives are unchanged.
+        if "is_allowed_extra" in raw_box:
+            regions[-1]["is_allowed_extra"] = bool(raw_box.get("is_allowed_extra"))
     return regions
 
 
@@ -863,8 +870,15 @@ def run_sync_stages(
     residual_path: Path | None = None,
     residual_context: ResidualRuntimeContext | None = None,
     personalization_mode: str = "personalized",
+    score_text_rejected: bool = True,
 ) -> SyncOutcome:
-    """All CPU/GPU-bound stages, run off the event loop via asyncio.to_thread."""
+    """All CPU/GPU-bound stages, run off the event loop via asyncio.to_thread.
+
+    The run also writes the record a re-sort reads (``resort.json.gz``, see
+    :mod:`marquee.pipeline.resort`). With ``score_text_rejected`` (a run of the product
+    loop) the posters the text gate left out are measured and kept in it too; a masked run
+    passes False and keeps only the readings.
+    """
 
     def check_cancelled() -> None:
         if should_cancel is not None and should_cancel():
@@ -1009,7 +1023,7 @@ def run_sync_stages(
     # Per-movie gate context (director tokens + effective text profile); the
     # direct/test path without one falls back to the global default profile.
     gate_ctx = ocr_gate or OcrGateContext.default()
-    ocr_results = PosterTextFilter(
+    text_filter = PosterTextFilter(
         ocr_title or movie_title,
         director=gate_ctx.director,
         studios=gate_ctx.studios,
@@ -1017,11 +1031,20 @@ def run_sync_stages(
         season_number=gate_ctx.season_number,
         season_title=gate_ctx.season_title,
         profile=gate_ctx.profile,
-    ).filter_batch(style_survivors, progress=_ocr_tick, pool=ocr_pool)
+        extra_allowed=gate_ctx.extra_allowed,
+    )
+    ocr_results = text_filter.filter_batch(style_survivors, progress=_ocr_tick, pool=ocr_pool)
     ocr_survivors: list[OCRCandidateResult] = []
+    # What a re-sort needs (pipeline/resort.py): each poster's reading, its style-only
+    # features (the detail phase fills the same vector in place), and its gate result.
+    gate_results: dict[str, OCRCandidateResult] = {}
+    style_features: dict[str, FeatureVector] = {}
     for result in ocr_results:
         check_cancelled()
         record = records[result.image_path.name]
+        gate_results[record.orig_filename] = result
+        if record.features is not None:
+            style_features[record.orig_filename] = copy.deepcopy(record.features)
         record.stage_reached = "ocr"
         # Durably capture what OCR actually read — for every candidate that
         # reached this stage, accepted or rejected — so the diagnostics live in
@@ -1051,55 +1074,19 @@ def run_sync_stages(
     outcome.counts["ocr_survivors"] = len(ocr_survivors)
     _stage_done("ocr", stage_started, timings, survivors=len(ocr_survivors), progress=progress)
 
-    # Stage 2b: perceptual dedup on OCR survivors. When STACK_ENABLED this
-    # removal stage is replaced by the stack layer (same-design variants are
-    # grouped and ranked, not deleted), so it is skipped entirely.
-    if pipeline_settings.STACK_ENABLED and personalization_mode == "personalized":
-        outcome.counts["phash_survivors"] = len(ocr_survivors)
-    else:
-        stage_started = _stage_start("phash", total=len(ocr_survivors), progress=progress)
-        ocr_survivor_paths = [r.image_path for r in ocr_survivors]
-        phash_rejected_dir = out_dir / "3-phash-rejected"
-        phash_rejected_dir.mkdir()
-        dedup_preference = {
-            r.image_path.name: (
-                1 if r.title_bbox is not None else 0,
-                -len(r.residual_boxes),
-                1 if r.image_path.name == primary_name else 0,
-                (
-                    records[r.image_path.name].features.knn_sim
-                    if personalization_mode == "personalized"
-                    else 0.0
-                ),
-            )
-            for r in ocr_survivors
-            if records[r.image_path.name].features is not None
-        }
-        phash_result = PosterDeduper(
-            min_width=0,
-            resolution_by_name=resolution_by_name,
-            preference_by_name=dedup_preference,
-        ).deduplicate(ocr_survivor_paths)
-        check_cancelled()
-        phash_survivor_names = {path.name for path in phash_result.survivors}
-        for removal in phash_result.removals:
-            if removal.reason != "phash":
-                continue
-            _log_dedup_removal(removal)
-            record = records[removal.removed.name]
-            record.stage_reached = "phash"
-            record.rejection_reason = "dedup_phash"
-            record.dedup_kept = removal.kept.name if removal.kept else None
-            record.image_path = _copy_with_reason(
-                removal.removed,
-                phash_rejected_dir,
-                "phash",
-            )
-        ocr_survivors = [r for r in ocr_survivors if r.image_path.name in phash_survivor_names]
-        outcome.counts["phash_survivors"] = len(ocr_survivors)
-        _stage_done(
-            "phash", stage_started, timings, survivors=len(ocr_survivors), progress=progress
-        )
+    # Stage 2b: perceptual dedup on OCR survivors (skipped when stacks group designs).
+    ocr_survivors = dedup_survivors(
+        ocr_survivors,
+        records,
+        out_dir=out_dir,
+        resolution_by_name=resolution_by_name,
+        primary_name=primary_name,
+        personalization_mode=personalization_mode,
+        timings=timings,
+        progress=progress,
+        check_cancelled=check_cancelled,
+    )
+    outcome.counts["phash_survivors"] = len(ocr_survivors)
 
     # Stage 4b: detail features + the remaining hard gate.
     stage_started = _stage_start("detail-features", total=len(ocr_survivors), progress=progress)
@@ -1108,68 +1095,102 @@ def run_sync_stages(
         if personalization_mode == "personalized"
         else None
     )
-    passed: list[CandidateScore] = []
+    scorer_at_start = diagnostic_scorer.name if diagnostic_scorer is not None else None
     detail_items = [(records[r.image_path.name].features, r) for r in ocr_survivors]
     # The stacker reuses the DINOv2 vectors computed here as its grouping
     # signal — capture them keyed by item index (aligned to ocr_survivors).
     dino_vectors: dict = {}
     check_cancelled()
     detail_results = feature_extractor.complete_batch(detail_items, dino_vectors_out=dino_vectors)
-    for index, (ocr_result, detail_result) in enumerate(
-        zip(ocr_survivors, detail_results, strict=True)
-    ):
-        check_cancelled()
-        filename = ocr_result.image_path.name
-        record = records[filename]
-        record.stage_reached = "features"
-        if isinstance(detail_result, Exception):
-            record.rejection_reason = f"feature_error: {detail_result}"
-            record.image_path = _copy_with_reason(
-                ocr_result.image_path,
-                errored_dir,
-                "feature_error",
-            )
-            logger.error("FEATURE ERROR | file=%s | error=%s", filename, detail_result)
-            continue
-        record.features = detail_result
-        if diagnostic_scorer is not None:
-            try:
-                _, record.contributions = diagnostic_scorer.score(record.features)
-            except RuntimeError as exc:
-                if pipeline_settings.SCORER == "residual":
-                    raise ResidualCompatibilityError(
-                        f"forced residual cannot score this feature schema: {exc}"
-                    ) from exc
-                logger.warning("SCORER | weighted (auto: residual dormant: %s)", exc)
-                diagnostic_scorer = WeightedScorer()
-                _, record.contributions = diagnostic_scorer.score(record.features)
-        _log_detail_features(feature_extractor, record)
 
-        record.stage_reached = "gate"
-        decision = gate.evaluate_detail(record.features)
-        record.gate_decision = "passed" if decision.passed else "gated"
-        record.gate_reason = decision.reason
-        if decision.passed:
-            if pipeline_settings.STACK_ENABLED and personalization_mode == "personalized":
-                record.embedding = _stack_signal_value(
-                    record,
-                    ocr_result.image_path,
-                    dino_vectors.get(index),
-                    embedding_loader=feature_extractor.load_run_embedding,
-                )
-            passed.append(record)
-            logger.info("GATE PASS | file=%s", record.orig_filename)
-        else:
-            record.rejection_reason = decision.reason
-            gated.append(record)
-            logger.info(
-                "GATE REJECT | file=%s | reason=%s | detail=%s",
-                record.orig_filename,
-                decision.reason,
-                decision.detail,
-            )
+    def _signal(index: int, record: CandidateScore, ocr_result: OCRCandidateResult):
+        return _stack_signal_value(
+            record,
+            ocr_result.image_path,
+            dino_vectors.get(index),
+            embedding_loader=feature_extractor.load_run_embedding,
+        )
+
+    passed, detail_gated, diagnostic_scorer = score_and_gate(
+        records,
+        list(zip(ocr_survivors, detail_results, strict=True)),
+        scorer=diagnostic_scorer,
+        gate=gate,
+        signal=_signal,
+        personalization_mode=personalization_mode,
+        errored_dir=errored_dir,
+        check_cancelled=check_cancelled,
+        log_features=lambda record: _log_detail_features(feature_extractor, record),
+    )
+    gated.extend(detail_gated)
     outcome.counts["feature_survivors"] = len(passed)
     _stage_done("detail-features", stage_started, timings, survivors=len(passed), progress=progress)
+
+    # The record a re-sort reads (pipeline/resort.py). The survivors' measurements are the
+    # ones above, untouched. For a run of the product loop the posters the text gate (or the
+    # perceptual dedup) left out are measured too, in a batch of their own so nothing the
+    # survivors were measured with changes.
+    measured = {
+        result.image_path.name: (
+            detail_result,
+            _signal(index, records[result.image_path.name], result)
+            if not isinstance(detail_result, Exception)
+            else None,
+            result.title_bbox,
+        )
+        for index, (result, detail_result) in enumerate(
+            zip(ocr_survivors, detail_results, strict=True)
+        )
+    }
+    if score_text_rejected and personalization_mode == "personalized":
+        stage_started = time.perf_counter()
+        left_out = [
+            result
+            for name, result in gate_results.items()
+            if name not in measured and result.reading is not None and name in style_features
+        ]
+        extra_vectors: dict = {}
+        check_cancelled()
+        extra_results = feature_extractor.complete_batch(
+            [
+                (copy.deepcopy(style_features[r.image_path.name]), replace(r, accepted=True))
+                for r in left_out
+            ],
+            dino_vectors_out=extra_vectors,
+        )
+        for index, (result, detail_result) in enumerate(zip(left_out, extra_results, strict=True)):
+            signal = None
+            if not isinstance(detail_result, Exception):
+                shadow = CandidateScore(
+                    image_path=result.image_path,
+                    orig_filename=result.image_path.name,
+                    features=detail_result,
+                )
+                signal = _stack_signal_value(
+                    shadow,
+                    result.image_path,
+                    extra_vectors.get(index),
+                    embedding_loader=feature_extractor.load_run_embedding,
+                )
+            measured[result.image_path.name] = (detail_result, signal, result.title_bbox)
+        timings["resort-features"] = round(time.perf_counter() - stage_started, 3)
+    write_record(
+        out_dir / RESORT_RECORD,
+        build_record(
+            text_filter=text_filter,
+            gate_results=gate_results,
+            style_features=style_features,
+            measured=measured,
+            scorer_at_start=scorer_at_start,
+            scorer_at_end=diagnostic_scorer.name if diagnostic_scorer is not None else None,
+            residual_path=residual_path,
+            residual_context=residual_context,
+            personalization_mode=personalization_mode,
+            primary_name=primary_name,
+            scored_text_rejected=score_text_rejected and personalization_mode == "personalized",
+            resolution_by_name=resolution_by_name,
+        ),
+    )
 
     gated_dir = out_dir / "gated"
     place_gated(gated, gated_dir)
@@ -1198,9 +1219,157 @@ def run_sync_stages(
     # Stage 6: within-movie ranking.
     stage_started = _stage_start("rank", total=len(passed), progress=progress)
     assert diagnostic_scorer is not None
-    logger.info("RANK | scorer=%s", diagnostic_scorer.name)
     check_cancelled()
-    ranked = diagnostic_scorer.rank(passed)
+    ranked = rank_passed(passed, diagnostic_scorer, check_cancelled=check_cancelled)
+    outcome.ranked = ranked
+    outcome.counts["ranked"] = len(ranked)
+    _stage_done("rank", stage_started, timings, survivors=len(ranked), progress=progress)
+    return outcome
+
+
+def dedup_survivors(
+    ocr_survivors: list[OCRCandidateResult],
+    records: dict[str, CandidateScore],
+    *,
+    out_dir: Path | None,
+    resolution_by_name: dict[str, tuple[int, int]],
+    primary_name: str | None,
+    personalization_mode: str,
+    timings: dict[str, float],
+    progress: ProgressCallback | None = None,
+    check_cancelled: Callable[[], None] = lambda: None,
+) -> list[OCRCandidateResult]:
+    """Stage 2b, the perceptual dedup on the text gate's survivors, shared by a run and a
+    re-sort. When STACK_ENABLED (and personalized) the stack layer groups same-design
+    variants instead, so nothing is removed. ``out_dir`` None (a re-sort) copies nothing
+    into the stage folder."""
+    if pipeline_settings.STACK_ENABLED and personalization_mode == "personalized":
+        return ocr_survivors
+    stage_started = _stage_start("phash", total=len(ocr_survivors), progress=progress)
+    ocr_survivor_paths = [r.image_path for r in ocr_survivors]
+    phash_rejected_dir = out_dir / "3-phash-rejected" if out_dir is not None else None
+    if phash_rejected_dir is not None:
+        phash_rejected_dir.mkdir()
+    dedup_preference = {
+        r.image_path.name: (
+            1 if r.title_bbox is not None else 0,
+            -len(r.residual_boxes),
+            1 if r.image_path.name == primary_name else 0,
+            (
+                records[r.image_path.name].features.knn_sim
+                if personalization_mode == "personalized"
+                else 0.0
+            ),
+        )
+        for r in ocr_survivors
+        if records[r.image_path.name].features is not None
+    }
+    phash_result = PosterDeduper(
+        min_width=0,
+        resolution_by_name=resolution_by_name,
+        preference_by_name=dedup_preference,
+    ).deduplicate(ocr_survivor_paths)
+    check_cancelled()
+    phash_survivor_names = {path.name for path in phash_result.survivors}
+    for removal in phash_result.removals:
+        if removal.reason != "phash":
+            continue
+        _log_dedup_removal(removal)
+        record = records[removal.removed.name]
+        record.stage_reached = "phash"
+        record.rejection_reason = "dedup_phash"
+        record.dedup_kept = removal.kept.name if removal.kept else None
+        if phash_rejected_dir is not None:
+            record.image_path = _copy_with_reason(
+                removal.removed,
+                phash_rejected_dir,
+                "phash",
+            )
+    survivors = [r for r in ocr_survivors if r.image_path.name in phash_survivor_names]
+    _stage_done("phash", stage_started, timings, survivors=len(survivors), progress=progress)
+    return survivors
+
+
+def score_and_gate(
+    records: dict[str, CandidateScore],
+    items: list[tuple[OCRCandidateResult, FeatureVector | Exception]],
+    *,
+    scorer: PosterScorer | None,
+    gate: PosterGate,
+    signal: Callable[[int, CandidateScore, OCRCandidateResult], object],
+    personalization_mode: str,
+    errored_dir: Path | None,
+    check_cancelled: Callable[[], None] = lambda: None,
+    log_features: Callable[[CandidateScore], None] | None = None,
+) -> tuple[list[CandidateScore], list[CandidateScore], PosterScorer | None]:
+    """Stage 4b after the measurements, shared by a run and a re-sort: each survivor's
+    detail features (or the error measuring it), its contributions, the final gate, and the
+    stack signal of each one that passes. In ``auto`` a residual the features do not fit
+    falls back to the weighted scorer here, so the scorer in use is handed back.
+    ``errored_dir`` None (a re-sort) copies nothing."""
+    passed: list[CandidateScore] = []
+    gated: list[CandidateScore] = []
+    for index, (ocr_result, detail_result) in enumerate(items):
+        check_cancelled()
+        filename = ocr_result.image_path.name
+        record = records[filename]
+        record.stage_reached = "features"
+        if isinstance(detail_result, Exception):
+            record.rejection_reason = f"feature_error: {detail_result}"
+            if errored_dir is not None:
+                record.image_path = _copy_with_reason(
+                    ocr_result.image_path,
+                    errored_dir,
+                    "feature_error",
+                )
+            logger.error("FEATURE ERROR | file=%s | error=%s", filename, detail_result)
+            continue
+        record.features = detail_result
+        if scorer is not None:
+            try:
+                _, record.contributions = scorer.score(record.features)
+            except RuntimeError as exc:
+                if pipeline_settings.SCORER == "residual":
+                    raise ResidualCompatibilityError(
+                        f"forced residual cannot score this feature schema: {exc}"
+                    ) from exc
+                logger.warning("SCORER | weighted (auto: residual dormant: %s)", exc)
+                scorer = WeightedScorer()
+                _, record.contributions = scorer.score(record.features)
+        if log_features is not None:
+            log_features(record)
+
+        record.stage_reached = "gate"
+        decision = gate.evaluate_detail(record.features)
+        record.gate_decision = "passed" if decision.passed else "gated"
+        record.gate_reason = decision.reason
+        if decision.passed:
+            if pipeline_settings.STACK_ENABLED and personalization_mode == "personalized":
+                record.embedding = signal(index, record, ocr_result)
+            passed.append(record)
+            logger.info("GATE PASS | file=%s", record.orig_filename)
+        else:
+            record.rejection_reason = decision.reason
+            gated.append(record)
+            logger.info(
+                "GATE REJECT | file=%s | reason=%s | detail=%s",
+                record.orig_filename,
+                decision.reason,
+                decision.detail,
+            )
+    return passed, gated, scorer
+
+
+def rank_passed(
+    passed: list[CandidateScore],
+    scorer: PosterScorer,
+    *,
+    check_cancelled: Callable[[], None] = lambda: None,
+) -> list[CandidateScore]:
+    """Stage 6, shared by a run and a re-sort: order the survivors of every gate by score
+    and, with STACK_ENABLED, group same-design variants into stacks (auto-pick = 1A)."""
+    logger.info("RANK | scorer=%s", scorer.name)
+    ranked = scorer.rank(passed)
     # Stage 6b: group same-design variants into stacks and rank designs
     # against each other (auto-pick = 1A). Mutates stack fields on records;
     # the flat `ranked` order (by global rank) is kept for output/back-compat.
@@ -1213,7 +1382,7 @@ def run_sync_stages(
             record.rank,
             record.orig_filename,
             record.final_score,
-            diagnostic_scorer.name,
+            scorer.name,
         )
         configured_weights = pipeline_settings.scorer_weights
         active_total = sum(
@@ -1247,10 +1416,7 @@ def run_sync_stages(
                 effective_weight,
                 record.contributions.get(feature_name, 0.0),
             )
-    outcome.ranked = ranked
-    outcome.counts["ranked"] = len(ranked)
-    _stage_done("rank", stage_started, timings, survivors=len(ranked), progress=progress)
-    return outcome
+    return ranked
 
 
 async def place_outputs(

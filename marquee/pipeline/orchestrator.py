@@ -249,6 +249,7 @@ async def run_poster_pipeline(
     residual_context: ResidualRuntimeContext | None = None,
     personalization_mode: str = "personalized",
     tmdb_token: str | None = None,
+    score_text_rejected: bool = True,
 ) -> PosterPipelineOutput:
     """Run the real pipeline for one subject inside ``out_dir`` and summarize it.
 
@@ -356,6 +357,7 @@ async def run_poster_pipeline(
             residual_path=residual_path,
             residual_context=residual_context,
             personalization_mode=personalization_mode,
+            score_text_rejected=score_text_rejected,
         )
 
         if sync.ranked and personalization_mode == "personalized":

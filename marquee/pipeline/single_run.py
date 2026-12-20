@@ -40,6 +40,7 @@ async def run_single_subject(
     residual_path: Path | None = None,
     residual_context: ResidualRuntimeContext | None = None,
     tmdb_token: str | None = None,
+    score_text_rejected: bool = True,
 ) -> PosterPipelineOutput:
     """Run ``subject`` inside ``run_dir`` (created here; it must not exist yet).
 
@@ -65,6 +66,7 @@ async def run_single_subject(
             residual_context=residual_context,
             personalization_mode="personalized",
             tmdb_token=tmdb_token,
+            score_text_rejected=score_text_rejected,
         )
         runner.write_run_json(run_dir / RUN_ARCHIVE, output.payload)
     finally:

@@ -1985,6 +1985,7 @@ def _build_detected_boxes_trace(
     prox: float,
     pass_by_id: dict[int, str],
     classify_format: bool = False,
+    allowed_extra: set[int] | None = None,
 ) -> list[dict]:
     """Per-box trace: what OCR read, how it was classified, and the significance
     decision for residual boxes. Read-only — never changes the gate outcome."""
@@ -2046,6 +2047,13 @@ def _build_detected_boxes_trace(
                 and (_normalise(box.text), box.bbox) in rejection_box_keys,
                 "significant_reason": sig_reason,
                 "proximity_discounted": discounted,
+                # Only when the movie has additional allowed text, so every other trace is
+                # what it was before it existed.
+                **(
+                    {"is_allowed_extra": id(box) in allowed_extra}
+                    if allowed_extra is not None
+                    else {}
+                ),
             }
         )
     return out
@@ -2183,33 +2191,32 @@ def _worker_main(
     _exit_worker(result_queue, 0)
 
 
-def _process_image(
-    path_string: str,
-    title_tokens: set[str] | None = None,
-    director_tokens: set[str] | None = None,
-    *,
-    title_text: str | None = None,
-    extras: dict | None = None,
-) -> OCRCandidateResult:
-    """Detect text and decide accept/reject against this image's own title.
+READING_VERSION = 1
+"""The shape of :meth:`TextReading.to_json`."""
 
-    Title/director tokens are passed per call so a single worker pool can serve
-    many movies in one batch — the expensive PaddleOCR model load stays
-    once-per-worker while the cheap title matching varies per task. When omitted
-    they fall back to the worker-global tokens (the single-movie / test path).
 
-    ``extras`` carries the optional per-movie text-gate context: a resolved
-    text profile's gate payload (``TextProfile.gate_payload()``, a plain dict that
-    survives pickling into worker processes). When absent, ``_decide`` falls back
-    to the raw ``pipeline_settings`` knobs.
-    """
-    profile: dict | None = (extras or {}).get("profile") or None
-    profile_id = (extras or {}).get("profile_id")
-    profile_name = (extras or {}).get("profile_name")
-    profile_scope = (extras or {}).get("profile_scope")
-    # A custom profile hands its rules; only then does the gate classify format marks,
-    # skip the format rule when they are allowed, and check required elements.
-    custom_rules = isinstance(profile, dict) and "rules" in profile
+@dataclass(frozen=True)
+class GateContext:
+    """One movie's inputs to the text gate that do not depend on its text policy: the title
+    and director tokens, the title as text, the studios, TMDB's tagline, and the season."""
+
+    title_tokens: set[str]
+    director_tokens: set[str]
+    title_text: str
+    studio_tokens: set[str]
+    tagline_text: str | None
+    season_number: int | None
+    season_title_text: str | None
+
+
+def gate_context(
+    title_tokens: set[str] | None,
+    director_tokens: set[str] | None,
+    title_text: str | None,
+    extras: dict | None,
+) -> GateContext:
+    """The gate's movie context from a task's arguments; tokens left out fall back to the
+    worker's own (the single-movie and test path)."""
     studio_tokens: set[str] = set((extras or {}).get("studio_tokens") or ())
     tagline_text = (extras or {}).get("tagline") or None
     raw_season_number = (extras or {}).get("season_number")
@@ -2225,9 +2232,267 @@ def _process_image(
             _worker_title_text if using_worker_title_text else " ".join(sorted(title_tokens))
         )
     title_text = _normalise(title_text) if title_text else " ".join(sorted(title_tokens))
-    path = Path(path_string)
-    if _worker_ocr is None:
-        return OCRCandidateResult(path, False, "", "ocr_error", None)
+    return GateContext(
+        title_tokens=set(title_tokens),
+        director_tokens=set(director_tokens),
+        title_text=title_text,
+        studio_tokens=studio_tokens,
+        tagline_text=tagline_text,
+        season_number=season_number,
+        season_title_text=season_title_text,
+    )
+
+
+@dataclass
+class TextReading:
+    """What the reader read on one poster, before any decision: every box it kept, in
+    order, with the pass that read it; the image's size; the passes that ran; and how the
+    contrast retry, the title recovery, and the smaller-copy retry went. JSON-native through
+    :meth:`to_json`, so a run can keep it and the gate can decide again from it alone."""
+
+    image_width: int
+    image_height: int
+    boxes: list[_DetectedBox]
+    passes: list[str]
+    passes_run: list[str]
+    retry_triggered: bool = False
+    title_recovery_triggered: bool = False
+    title_recovery_recovered: bool = False
+    title_recovery_error: str | None = None
+    small_copy_triggered: bool = False
+    small_copy_recovered: bool = False
+    small_copy_error: str | None = None
+
+    def to_json(self) -> dict:
+        return {
+            "version": READING_VERSION,
+            "size": [self.image_width, self.image_height],
+            "boxes": [
+                [
+                    box.text,
+                    float(box.confidence),
+                    [[float(x), float(y)] for x, y in box.bbox],
+                    bool(box.geometry_valid),
+                    pass_name,
+                ]
+                for box, pass_name in zip(self.boxes, self.passes, strict=True)
+            ],
+            "passes_run": list(self.passes_run),
+            "retry": self.retry_triggered,
+            "title_recovery": [
+                self.title_recovery_triggered,
+                self.title_recovery_recovered,
+                self.title_recovery_error,
+            ],
+            "small_copy": [
+                self.small_copy_triggered,
+                self.small_copy_recovered,
+                self.small_copy_error,
+            ],
+        }
+
+    @classmethod
+    def from_json(cls, value: dict) -> TextReading:
+        """A reading from :meth:`to_json`. Raises ``ValueError`` for anything else."""
+        try:
+            if value["version"] != READING_VERSION:
+                raise ValueError(f"reading version {value['version']!r} is not known")
+            width, height = (int(n) for n in value["size"])
+            boxes: list[_DetectedBox] = []
+            passes: list[str] = []
+            for text, confidence, polygon, geometry_valid, pass_name in value["boxes"]:
+                boxes.append(
+                    _DetectedBox(
+                        text=str(text),
+                        confidence=float(confidence),
+                        bbox=tuple((float(x), float(y)) for x, y in polygon),  # type: ignore[arg-type]
+                        geometry_valid=bool(geometry_valid),
+                    )
+                )
+                passes.append(str(pass_name))
+            recovery = value["title_recovery"]
+            small = value["small_copy"]
+            return cls(
+                image_width=width,
+                image_height=height,
+                boxes=boxes,
+                passes=passes,
+                passes_run=[str(p) for p in value["passes_run"]],
+                retry_triggered=bool(value["retry"]),
+                title_recovery_triggered=bool(recovery[0]),
+                title_recovery_recovered=bool(recovery[1]),
+                title_recovery_error=recovery[2],
+                small_copy_triggered=bool(small[0]),
+                small_copy_recovered=bool(small[1]),
+                small_copy_error=small[2],
+            )
+        except (KeyError, TypeError, IndexError) as exc:
+            raise ValueError(f"the reading is malformed: {exc}") from exc
+
+
+@dataclass
+class _TextState:
+    """The leftover-box state of one set of boxes (see :func:`_text_state`)."""
+
+    season_semantic_evidence: dict[tuple[str, BoundingBox], _SemanticEvidence]
+    season_number_ids: set[tuple[str, BoundingBox]]
+    season_title_ids: set[tuple[str, BoundingBox]]
+    season_edition_ids: set[tuple[str, BoundingBox]]
+    title_evidence: dict[int, _TitleEvidence]
+    title_box: _DetectedBox | None
+    residual: list[OCRTextBox]
+    significant_residual: list[OCRTextBox]
+    significant_area_fraction: float
+    billing_band_ids: set[int]
+
+
+def _text_state(
+    boxes: list[_DetectedBox],
+    context: GateContext,
+    *,
+    image_width: int,
+    image_height: int,
+    title_pieces: dict[int, _TitleEvidence] | None = None,
+    second_reads: set[int] | frozenset[int] = frozenset(),
+    allowed_extra: set[int] | frozenset[int] = frozenset(),
+) -> _TextState:
+    """Which boxes are the title, which are left over, and which of those are significant.
+
+    ``title_pieces`` (rule B) add title evidence; ``second_reads`` (rule C) and boxes the
+    movie's additional allowed text covers (``allowed_extra``) stay leftover boxes but never
+    count as significant. The reader calls this with none of them, to decide its extra
+    passes on what it read alone; the deciding step with all three.
+    """
+    title_tokens = context.title_tokens
+    director_tokens = context.director_tokens
+    title_text = context.title_text
+    season_number = context.season_number
+    season_title_text = context.season_title_text
+    image_area = float(image_height * image_width)
+    min_big_area = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_AREA_FRACTION * image_area
+    min_big_width = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_WIDTH_FRACTION * image_width
+    prox = pipeline_settings.OCR_TITLE_PROXIMITY_PIXELS
+    title_pieces = title_pieces or {}
+
+    season_semantic_evidence = _season_semantic_evidence(
+        boxes,
+        image_width=image_width,
+        image_height=image_height,
+        season_number=season_number,
+        season_title=season_title_text,
+    )
+    season_number_ids = {
+        key for key, value in season_semantic_evidence.items() if value.category == "season"
+    }
+    season_title_ids = {
+        key for key, value in season_semantic_evidence.items() if value.category == "season_title"
+    }
+    season_edition_ids = {
+        key for key, value in season_semantic_evidence.items() if value.category == "season_edition"
+    }
+    title_evidence = _find_title_evidence(
+        boxes,
+        title_text=title_text or "",
+        title_tokens=title_tokens,
+        image_width=image_width,
+        image_height=image_height,
+    )
+    for box_id, piece in title_pieces.items():
+        title_evidence.setdefault(box_id, piece)
+    billing_band_ids = _detect_top_billing_bands(
+        boxes,
+        image_width=image_width,
+        image_height=image_height,
+    )
+    title_boxes = [box for box in boxes if id(box) in title_evidence]
+    title_box = _synthetic_title_box(
+        title_boxes,
+        fallback_text=title_text or " ".join(sorted(title_tokens)),
+    )
+    all_tokens = title_tokens | director_tokens
+    leftover = [box for box in boxes if id(box) not in title_evidence]
+    residual = [
+        OCRTextBox(
+            text=box.text,
+            confidence=box.confidence,
+            bbox=box.bbox,
+            area=_polygon_area(box.bbox),
+            geometry_valid=box.geometry_valid,
+        )
+        for box in leftover
+    ]
+
+    # RC-2 + RC-3 + RC-4 fix: evaluate significance at the *word* level, not
+    # the box level.  A box that mixes title words with noise fragments (e.g.
+    # "1917 ll6l") used to fail the box-level _matches_allowed check entirely,
+    # causing the title words inside to trigger significant_residual.  Now:
+    #   • title-evidence fragments are removed from residuals first
+    #   • each residual word is individually classified against tokens
+    #   • pure-digit strings (catalog numbers, scan labels) are not significant
+    #   • SMALL boxes whose centre lies within OCR_TITLE_PROXIMITY_PIXELS of
+    #     the title bbox are treated as OCR fragments of the title and skipped
+    #   • a box past the geometry thresholds (area/width fraction) is
+    #     significant no matter what the recognizer read out of it — garbled
+    #     reads of big text ("70MM" -> "mm") must not slip the word rule
+    # Geometry significance only trusts confident, geometrically valid
+    # detections: the low-confidence strip passes (0.50-0.65) routinely
+    # hallucinate big boxes on imagery (truck grilles, ferns), and rotated-frame
+    # vertical reads shed garbled title-edge fragments at high confidence — both
+    # must stay subject to the word rule. Small artifacts within
+    # OCR_TITLE_PROXIMITY_PIXELS of the title are discounted as title noise. The
+    # rule lives in _residual_significance (shared with the trace builder).
+    significant_residual = [
+        box
+        for detected, box in zip(leftover, residual, strict=True)
+        if id(detected) not in second_reads
+        and id(detected) not in allowed_extra
+        and _residual_significance(
+            box,
+            title_box=title_box,
+            min_big_area=min_big_area,
+            min_big_width=min_big_width,
+            prox=prox,
+            all_tokens=all_tokens,
+        )[0]
+    ]
+    significant_area_fraction = (
+        sum(box.area for box in significant_residual) / image_area if image_area > 0 else 0.0
+    )
+    return _TextState(
+        season_semantic_evidence=season_semantic_evidence,
+        season_number_ids=season_number_ids,
+        season_title_ids=season_title_ids,
+        season_edition_ids=season_edition_ids,
+        title_evidence=title_evidence,
+        title_box=title_box,
+        residual=residual,
+        significant_residual=significant_residual,
+        significant_area_fraction=significant_area_fraction,
+        billing_band_ids=billing_band_ids,
+    )
+
+
+def _format_words(text: str) -> set[str]:
+    """The words of ``text`` (normalised) that are format marks (``FORMAT_BLOCKLIST``)."""
+    return set(text.split()) & FORMAT_BLOCKLIST
+
+
+def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateResult:
+    """Read one poster: the reading step of the text gate (needs the worker's reader).
+
+    The whole poster, then the two strips at twice their size, a contrast-boosted copy when
+    nothing was read, the title recovery, and the smaller-copy retry. The two last run on
+    what was read alone, never on a text policy: the title recovery when no title was
+    found, no leftover box is significant, and no format word was read; the smaller-copy
+    retry when no title was found and no format word was read. Under Title only with the
+    code's default settings these are exactly the posters the gate used to read again (a
+    poster it rejected as ``no_text`` or ``no_title``, or for any reason but a format word
+    with no title found). Each keeps its own switch. A reader failure answers the
+    gate's ``ocr_error`` result.
+    """
+    title_tokens = context.title_tokens
+    title_text = context.title_text
+
     try:
         image = np.asarray(Image.open(path).convert("RGB"))
         height = image.shape[0]
@@ -2274,10 +2539,6 @@ def _process_image(
     # Track which detection pass each surviving box came from (object identity
     # is preserved through _dedupe_boxes) so the trace can attribute every read.
     image_height, image_width = int(image.shape[0]), int(image.shape[1])
-    image_area = float(image_height * image_width)
-    min_big_area = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_AREA_FRACTION * image_area
-    min_big_width = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_WIDTH_FRACTION * image_width
-    prox = pipeline_settings.OCR_TITLE_PROXIMITY_PIXELS
     pass_by_id: dict[int, str] = {}
     for _b in full:
         pass_by_id.setdefault(id(_b), "full")
@@ -2315,6 +2576,191 @@ def _process_image(
     small_copy_triggered = False
     small_copy_recovered = False
     small_copy_error: str | None = None
+
+    def _state() -> _TextState:
+        return _text_state(boxes, context, image_width=image_width, image_height=image_height)
+
+    state = _state()
+    if (
+        pipeline_settings.OCR_TITLE_RECOVERY_ENABLED
+        and state.title_box is None
+        and not state.significant_residual
+        and not _format_words(detected_text)
+    ):
+        title_recovery_triggered = True
+        passes_run.append("title_recovery")
+        try:
+            enhanced = _enhance_contrast(image)
+            recovery_image = np.asarray(
+                Image.fromarray(enhanced).resize(
+                    (image_width * 2, image_height * 2),
+                    Image.Resampling.LANCZOS,
+                )
+            )
+            recovery_boxes = _dedupe_boxes(
+                _detect_boxes(
+                    _worker_ocr,
+                    recovery_image,
+                    pipeline_settings.OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD,
+                    scale=2.0,
+                )
+            )
+            recovery_evidence = _find_title_evidence(
+                recovery_boxes,
+                title_text=title_text or "",
+                title_tokens=title_tokens,
+                image_width=image_width,
+                image_height=image_height,
+            )
+            recovered_title_boxes = [box for box in recovery_boxes if id(box) in recovery_evidence]
+            if recovered_title_boxes:
+                title_recovery_recovered = True
+                for box in recovered_title_boxes:
+                    pass_by_id[id(box)] = "title_recovery"
+                boxes = _dedupe_boxes(boxes + recovered_title_boxes)
+                detected_text = _normalise(" ".join(box.text for box in boxes))
+                state = _state()
+        except Exception as exc:
+            title_recovery_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("OCR title recovery failed for %s: %s", path.name, exc)
+
+    # Rule A, the smaller-copy retry. Only a poster with no title found and no format word
+    # gets these passes. What the copies read is kept only when it holds the title.
+    if (
+        pipeline_settings.OCR_SMALL_COPY_RETRY
+        and state.title_box is None
+        and not _format_words(detected_text)
+    ):
+        small_copy_triggered = True
+        try:
+            small_boxes: list[_DetectedBox] = []
+            small_pass_by_id: dict[int, str] = {}
+            for pass_name, fraction in _SMALL_COPY_PASSES:
+                passes_run.append(pass_name)
+                small_image = np.asarray(
+                    Image.fromarray(image).resize(
+                        (
+                            max(1, round(image_width * fraction)),
+                            max(1, round(image_height * fraction)),
+                        ),
+                        Image.Resampling.LANCZOS,
+                    )
+                )
+                # Read at the title recovery's threshold: on the tuning half it found
+                # more titles than the full pass's 0.75, and admitted no more other text.
+                read = _detect_boxes(
+                    _worker_ocr,
+                    small_image,
+                    pipeline_settings.OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD,
+                    scale=fraction,
+                )
+                for box in read:
+                    small_pass_by_id[id(box)] = pass_name
+                small_boxes.extend(read)
+            merged = _dedupe_boxes(boxes + small_boxes)
+            if _find_title_evidence(
+                merged,
+                title_text=title_text or "",
+                title_tokens=title_tokens,
+                image_width=image_width,
+                image_height=image_height,
+            ):
+                small_copy_recovered = True
+                pass_by_id.update(small_pass_by_id)
+                boxes = merged
+                detected_text = _normalise(" ".join(box.text for box in boxes))
+        except Exception as exc:
+            small_copy_error = f"{type(exc).__name__}: {exc}"
+            logger.warning("OCR smaller-copy retry failed for %s: %s", path.name, exc)
+
+    return TextReading(
+        image_width=image_width,
+        image_height=image_height,
+        boxes=list(boxes),
+        passes=[pass_by_id.get(id(box), "full") for box in boxes],
+        passes_run=passes_run,
+        retry_triggered=retry_triggered,
+        title_recovery_triggered=title_recovery_triggered,
+        title_recovery_recovered=title_recovery_recovered,
+        title_recovery_error=title_recovery_error,
+        small_copy_triggered=small_copy_triggered,
+        small_copy_recovered=small_copy_recovered,
+        small_copy_error=small_copy_error,
+    )
+
+
+def allowed_extra_boxes(
+    boxes: list[_DetectedBox], phrases: list[str] | tuple[str, ...]
+) -> set[int]:
+    """The boxes the movie's additional allowed text covers: every word of the box is a word
+    of one allowed phrase, by the gate's own word matching (``_matches_allowed``, with
+    ``OCR_FUZZY_CUTOFF``)."""
+    token_sets = [set(_normalise(p).split()) for p in phrases]
+    token_sets = [tokens for tokens in token_sets if tokens]
+    if not token_sets:
+        return set()
+    return {
+        id(box) for box in boxes if any(_matches_allowed(box.text, tokens) for tokens in token_sets)
+    }
+
+
+def decide_reading(
+    path: Path,
+    reading: TextReading,
+    context: GateContext,
+    extras: dict | None,
+) -> OCRCandidateResult:
+    """Decide one poster from its reading: the deciding step of the text gate.
+
+    ``extras`` carries the text policy (the profile's gate payload, its id, name, and scope,
+    and the movie's additional allowed text, ``extra_allowed``) as the task's extras do. It
+    reads nothing: the live gate calls it on what :func:`read_poster` just read, a re-sort on
+    what a run recorded. The title-piece rule (B) and the second-read rule (C) belong here.
+    """
+    profile: dict | None = (extras or {}).get("profile") or None
+    profile_id = (extras or {}).get("profile_id")
+    profile_name = (extras or {}).get("profile_name")
+    profile_scope = (extras or {}).get("profile_scope")
+    # A custom profile hands its rules; only then does the gate classify format marks,
+    # skip the format rule when they are allowed, and check required elements.
+    custom_rules = isinstance(profile, dict) and "rules" in profile
+    extra_phrases = [str(p) for p in ((extras or {}).get("extra_allowed") or ()) if str(p).strip()]
+    title_tokens = context.title_tokens
+    director_tokens = context.director_tokens
+    title_text = context.title_text
+    studio_tokens = context.studio_tokens
+    tagline_text = context.tagline_text
+    season_number = context.season_number
+    season_title_text = context.season_title_text
+    image_width = reading.image_width
+    image_height = reading.image_height
+    image_area = float(image_height * image_width)
+    min_big_area = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_AREA_FRACTION * image_area
+    min_big_width = pipeline_settings.OCR_RESIDUAL_SIGNIFICANT_WIDTH_FRACTION * image_width
+    prox = pipeline_settings.OCR_TITLE_PROXIMITY_PIXELS
+    boxes = list(reading.boxes)
+    pass_by_id: dict[int, str] = {
+        id(box): pass_name for box, pass_name in zip(boxes, reading.passes, strict=True)
+    }
+    passes_run = list(reading.passes_run)
+    retry_triggered = reading.retry_triggered
+    detected_text = _normalise(" ".join(box.text for box in boxes))
+    title_recovery_triggered = reading.title_recovery_triggered
+    title_recovery_recovered = reading.title_recovery_recovered
+    title_recovery_error = reading.title_recovery_error
+    small_copy_triggered = reading.small_copy_triggered
+    small_copy_recovered = reading.small_copy_recovered
+    small_copy_error = reading.small_copy_error
+    # Boxes the movie's additional allowed text covers: never significant, and their words
+    # are left out of the format-word check. With no phrases this is empty and nothing
+    # changes.
+    allowed_extra = allowed_extra_boxes(boxes, extra_phrases)
+    format_text = (
+        _normalise(" ".join(box.text for box in boxes if id(box) not in allowed_extra))
+        if allowed_extra
+        else detected_text
+    )
+
     title_piece_triggered = False
     season_number_ids: set[tuple[str, BoundingBox]] = set()
     season_title_ids: set[tuple[str, BoundingBox]] = set()
@@ -2338,100 +2784,26 @@ def _process_image(
     ]:
         nonlocal season_number_ids, season_title_ids, season_edition_ids
         nonlocal season_semantic_evidence
-        season_semantic_evidence = _season_semantic_evidence(
+        state = _text_state(
             boxes,
+            context,
             image_width=image_width,
             image_height=image_height,
-            season_number=season_number,
-            season_title=season_title_text,
+            title_pieces=title_pieces,
+            second_reads=second_reads,
+            allowed_extra=allowed_extra,
         )
-        season_number_ids = {
-            key for key, value in season_semantic_evidence.items() if value.category == "season"
-        }
-        season_title_ids = {
-            key
-            for key, value in season_semantic_evidence.items()
-            if value.category == "season_title"
-        }
-        season_edition_ids = {
-            key
-            for key, value in season_semantic_evidence.items()
-            if value.category == "season_edition"
-        }
-        title_evidence = _find_title_evidence(
-            boxes,
-            title_text=title_text or "",
-            title_tokens=title_tokens,
-            image_width=image_width,
-            image_height=image_height,
-        )
-        for box_id, piece in title_pieces.items():
-            title_evidence.setdefault(box_id, piece)
-        billing_band_ids = _detect_top_billing_bands(
-            boxes,
-            image_width=image_width,
-            image_height=image_height,
-        )
-        title_boxes = [box for box in boxes if id(box) in title_evidence]
-        title_box = _synthetic_title_box(
-            title_boxes,
-            fallback_text=title_text or " ".join(sorted(title_tokens)),
-        )
-        all_tokens = title_tokens | director_tokens
-        leftover = [box for box in boxes if id(box) not in title_evidence]
-        residual = [
-            OCRTextBox(
-                text=box.text,
-                confidence=box.confidence,
-                bbox=box.bbox,
-                area=_polygon_area(box.bbox),
-                geometry_valid=box.geometry_valid,
-            )
-            for box in leftover
-        ]
-
-        # RC-2 + RC-3 + RC-4 fix: evaluate significance at the *word* level, not
-        # the box level.  A box that mixes title words with noise fragments (e.g.
-        # "1917 ll6l") used to fail the box-level _matches_allowed check entirely,
-        # causing the title words inside to trigger significant_residual.  Now:
-        #   • title-evidence fragments are removed from residuals first
-        #   • each residual word is individually classified against tokens
-        #   • pure-digit strings (catalog numbers, scan labels) are not significant
-        #   • SMALL boxes whose centre lies within OCR_TITLE_PROXIMITY_PIXELS of
-        #     the title bbox are treated as OCR fragments of the title and skipped
-        #   • a box past the geometry thresholds (area/width fraction) is
-        #     significant no matter what the recognizer read out of it — garbled
-        #     reads of big text ("70MM" -> "mm") must not slip the word rule
-        # Geometry significance only trusts confident, geometrically valid
-        # detections: the low-confidence strip passes (0.50-0.65) routinely
-        # hallucinate big boxes on imagery (truck grilles, ferns), and rotated-frame
-        # vertical reads shed garbled title-edge fragments at high confidence — both
-        # must stay subject to the word rule. Small artifacts within
-        # OCR_TITLE_PROXIMITY_PIXELS of the title are discounted as title noise. The
-        # rule lives in _residual_significance (shared with the trace builder).
-        significant_residual = [
-            box
-            for detected, box in zip(leftover, residual, strict=True)
-            if id(detected) not in second_reads
-            and _residual_significance(
-                box,
-                title_box=title_box,
-                min_big_area=min_big_area,
-                min_big_width=min_big_width,
-                prox=prox,
-                all_tokens=all_tokens,
-            )[0]
-        ]
-        significant_area_fraction = (
-            sum(box.area for box in significant_residual) / image_area if image_area > 0 else 0.0
-        )
+        season_semantic_evidence = state.season_semantic_evidence
+        season_number_ids = state.season_number_ids
+        season_title_ids = state.season_title_ids
+        season_edition_ids = state.season_edition_ids
         return (
-            title_evidence,
-            title_box,
-            residual,
-            significant_residual,
-            significant_area_fraction,
-            billing_band_ids,
+            state.title_evidence,
+            state.title_box,
+            state.residual,
+            state.significant_residual,
+            state.significant_area_fraction,
+            state.billing_band_ids,
         )
 
     def _decide(
@@ -2461,9 +2833,7 @@ def _process_image(
             else:
                 accepted = text_mode == "textless" or (text_mode == "custom" and not require_title)
             reason = None if accepted else "no_text"
-        elif set(detected_text_current.split()) & FORMAT_BLOCKLIST and not (
-            custom_rules and knobs["allow_map"]["format"]
-        ):
+        elif _format_words(format_text) and not (custom_rules and knobs["allow_map"]["format"]):
             accepted = False
             reason = "format_blocklist"
         elif text_mode == "textless":
@@ -2579,6 +2949,12 @@ def _process_image(
             # Only a custom profile's trace says what it required, so a built-in's trace
             # is exactly what it was before custom profiles.
             **({"required": required, "missing": missing} if custom_rules else {}),
+            # Only a movie with additional allowed text says what it allowed.
+            **(
+                {"extra_allowed": extra_phrases, "allowed_extra_count": len(allowed_extra)}
+                if extra_phrases
+                else {}
+            ),
         }
 
     def _trace(
@@ -2622,6 +2998,7 @@ def _process_image(
             prox=prox,
             pass_by_id=pass_by_id,
             classify_format=custom_rules,
+            allowed_extra=allowed_extra if extra_phrases else None,
         )
         # The added rules report only when switched on, so with all three off the trace
         # is exactly what it was before them.
@@ -2705,129 +3082,6 @@ def _process_image(
         significant_area_fraction=significant_area_fraction,
         detected_text_current=detected_text,
     )
-
-    if (
-        pipeline_settings.OCR_TITLE_RECOVERY_ENABLED
-        and not decision["accepted"]
-        and decision["reason"] in {"no_text", "no_title"}
-        and not significant_residual
-    ):
-        title_recovery_triggered = True
-        passes_run.append("title_recovery")
-        try:
-            enhanced = _enhance_contrast(image)
-            recovery_image = np.asarray(
-                Image.fromarray(enhanced).resize(
-                    (image_width * 2, image_height * 2),
-                    Image.Resampling.LANCZOS,
-                )
-            )
-            recovery_boxes = _dedupe_boxes(
-                _detect_boxes(
-                    _worker_ocr,
-                    recovery_image,
-                    pipeline_settings.OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD,
-                    scale=2.0,
-                )
-            )
-            recovery_evidence = _find_title_evidence(
-                recovery_boxes,
-                title_text=title_text or "",
-                title_tokens=title_tokens,
-                image_width=image_width,
-                image_height=image_height,
-            )
-            recovered_title_boxes = [box for box in recovery_boxes if id(box) in recovery_evidence]
-            if recovered_title_boxes:
-                title_recovery_recovered = True
-                for box in recovered_title_boxes:
-                    pass_by_id[id(box)] = "title_recovery"
-                boxes = _dedupe_boxes(boxes + recovered_title_boxes)
-                detected_text = _normalise(" ".join(box.text for box in boxes))
-                (
-                    title_evidence,
-                    title_box,
-                    residual,
-                    significant_residual,
-                    significant_area_fraction,
-                    billing_band_ids,
-                ) = _build_state()
-                decision = _decide(
-                    title_box=title_box,
-                    significant_residual=significant_residual,
-                    significant_area_fraction=significant_area_fraction,
-                    detected_text_current=detected_text,
-                )
-        except Exception as exc:
-            title_recovery_error = f"{type(exc).__name__}: {exc}"
-            logger.warning("OCR title recovery failed for %s: %s", path.name, exc)
-
-    # Rule A, the smaller-copy retry. Only a rejected poster with no title found gets
-    # these passes, so a poster where a title was found, or one already accepted, can
-    # never change by this rule. A format word stays whatever else is read, so such a
-    # poster is left alone. What the copies read is kept only when it holds the title:
-    # a poster with no title is rejected either way, and its reason stays as it was.
-    if (
-        pipeline_settings.OCR_SMALL_COPY_RETRY
-        and not decision["accepted"]
-        and title_box is None
-        and decision["reason"] != "format_blocklist"
-    ):
-        small_copy_triggered = True
-        try:
-            small_boxes: list[_DetectedBox] = []
-            small_pass_by_id: dict[int, str] = {}
-            for pass_name, fraction in _SMALL_COPY_PASSES:
-                passes_run.append(pass_name)
-                small_image = np.asarray(
-                    Image.fromarray(image).resize(
-                        (
-                            max(1, round(image_width * fraction)),
-                            max(1, round(image_height * fraction)),
-                        ),
-                        Image.Resampling.LANCZOS,
-                    )
-                )
-                # Read at the title recovery's threshold: on the tuning half it found
-                # more titles than the full pass's 0.75, and admitted no more other text.
-                read = _detect_boxes(
-                    _worker_ocr,
-                    small_image,
-                    pipeline_settings.OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD,
-                    scale=fraction,
-                )
-                for box in read:
-                    small_pass_by_id[id(box)] = pass_name
-                small_boxes.extend(read)
-            merged = _dedupe_boxes(boxes + small_boxes)
-            if _find_title_evidence(
-                merged,
-                title_text=title_text or "",
-                title_tokens=title_tokens,
-                image_width=image_width,
-                image_height=image_height,
-            ):
-                small_copy_recovered = True
-                pass_by_id.update(small_pass_by_id)
-                boxes = merged
-                detected_text = _normalise(" ".join(box.text for box in boxes))
-                (
-                    title_evidence,
-                    title_box,
-                    residual,
-                    significant_residual,
-                    significant_area_fraction,
-                    billing_band_ids,
-                ) = _build_state()
-                decision = _decide(
-                    title_box=title_box,
-                    significant_residual=significant_residual,
-                    significant_area_fraction=significant_area_fraction,
-                    detected_text_current=detected_text,
-                )
-        except Exception as exc:
-            small_copy_error = f"{type(exc).__name__}: {exc}"
-            logger.warning("OCR smaller-copy retry failed for %s: %s", path.name, exc)
 
     # Rule B, title pieces. Only a poster rejected for other text with a title found is
     # looked at again, so a poster accepted today can never change by this rule.
@@ -2934,7 +3188,39 @@ def _process_image(
             title_evidence=title_evidence,
             decision=decision,
         ),
+        reading=reading.to_json(),
     )
+
+
+def _process_image(
+    path_string: str,
+    title_tokens: set[str] | None = None,
+    director_tokens: set[str] | None = None,
+    *,
+    title_text: str | None = None,
+    extras: dict | None = None,
+) -> OCRCandidateResult:
+    """Detect text and decide accept/reject against this image's own title.
+
+    The text gate in two steps: :func:`read_poster` reads the poster, then
+    :func:`decide_reading` decides from what it read. Title/director tokens are passed per
+    call so a single worker pool can serve many movies in one batch (the expensive PaddleOCR
+    model load stays once-per-worker while the cheap title matching varies per task). When
+    omitted they fall back to the worker-global tokens (the single-movie / test path).
+
+    ``extras`` carries the optional per-movie text-gate context: a resolved text profile's
+    gate payload (``TextProfile.gate_payload()``, a plain dict that survives pickling into
+    worker processes), and the movie's additional allowed text. When the profile is absent,
+    the decision falls back to the raw ``pipeline_settings`` knobs.
+    """
+    context = gate_context(title_tokens, director_tokens, title_text, extras)
+    path = Path(path_string)
+    if _worker_ocr is None:
+        return OCRCandidateResult(path, False, "", "ocr_error", None)
+    reading = read_poster(path, context)
+    if isinstance(reading, OCRCandidateResult):
+        return reading
+    return decide_reading(path, reading, context, extras)
 
 
 def apply_no_text_fallback(
@@ -2981,6 +3267,7 @@ class PosterTextFilter:
         season_title: str | None = None,
         num_workers: int | None = None,
         profile: TextProfile | None = None,
+        extra_allowed: list[str] | tuple[str, ...] = (),
     ):
         self.title = _normalise(title)
         self.director = _normalise(director) if director else ""
@@ -3003,6 +3290,22 @@ class PosterTextFilter:
         self.profile_payload: dict | None = profile.gate_payload() if profile else None
         self.profile_id = profile.id if profile else None
         self.profile_name = profile.name if profile else None
+        # The movie's additional allowed text: allowed on its posters under any profile.
+        self.extra_allowed = [phrase for phrase in extra_allowed if phrase.strip()]
+
+    def gate_context(self) -> GateContext:
+        """The movie context every task of this filter is decided with."""
+        return gate_context(self.title_tokens, self.director_tokens, self.title, self.task_extras())
+
+    def policy_extras(self) -> dict[str, object]:
+        """The text policy part of the task extras: the profile's gate payload, id, name,
+        and scope, and the movie's additional allowed text."""
+        extras = self.task_extras() or {}
+        return {
+            key: extras[key]
+            for key in ("profile", "profile_id", "profile_name", "profile_scope", "extra_allowed")
+            if key in extras
+        }
 
     def task_extras(self) -> dict[str, object] | None:
         """Per-task text-gate context for run_ocr_tasks item tuples."""
@@ -3014,6 +3317,8 @@ class PosterTextFilter:
         if self.profile_name:
             extras["profile_name"] = self.profile_name
         extras["profile_scope"] = self.profile_scope
+        if self.extra_allowed:
+            extras["extra_allowed"] = list(self.extra_allowed)
         if self.studio_tokens:
             extras["studio_tokens"] = self.studio_tokens
         if self.tagline:

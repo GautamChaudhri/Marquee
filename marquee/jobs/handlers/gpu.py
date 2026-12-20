@@ -297,6 +297,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                 residual_path=residual_path,
                 residual_context=residual_context,
                 tmdb_token=token,
+                # A masked run keeps its readings but measures only what it ranks.
+                score_text_rejected=mask is None,
             )
         )
     except TMDBError as exc:

@@ -295,9 +295,15 @@ def _region_key(text: Any, confidence: Any) -> tuple[str, float | None]:
     return str(text), None if number is None else round(number, 6)
 
 
+ALLOWED_FOR_MOVIE = "Allowed for this movie"
+"""A region the movie's additional allowed text covers (``is_allowed_extra``)."""
+
+
 def _kind(region: Mapping[str, Any]) -> str:
     if region.get("is_title") is True:
         return "Title"
+    if region.get("is_allowed_extra") is True:
+        return ALLOWED_FOR_MOVIE
     category = _text(region.get("category"))
     if category is None:
         return "Unclassified"

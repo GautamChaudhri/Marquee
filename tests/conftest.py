@@ -23,6 +23,7 @@ every traceback style.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import secrets
@@ -334,3 +335,210 @@ def test_database_name_check() -> Callable[[str], str]:
 @pytest.fixture
 def secret_scrubbing() -> tuple[type[HiddenUrl], Callable[[str], str]]:
     return HiddenUrl, scrub_secrets
+
+
+# ── A whole run with no model and no GPU, for the re-sort ─────────────────
+# A stand-in reader answers each poster's boxes, and a stand-in feature extractor measures
+# each poster from its file name; everything else is the engine's own code: the text gate,
+# the run's stages, the record a re-sort reads, and the archive.
+
+FAKE_TITLE = "Dune"
+FAKE_POSTERS: dict[str, list[tuple[str, float, float, float, float]]] = {
+    "a_title.png": [("DUNE", 60, 500, 440, 620)],
+    "b_date.png": [("DUNE", 60, 500, 440, 620), ("IN THEATERS DECEMBER", 20, 300, 160, 330)],
+    "c_imax.png": [("DUNE", 60, 500, 440, 620), ("IMAX", 150, 650, 350, 700)],
+    "d_textless.png": [],
+    "e_rating.png": [("DUNE", 60, 500, 440, 620), ("PG-13", 150, 650, 350, 700)],
+    "f_title.png": [("DUNE", 40, 480, 460, 640)],
+}
+
+
+class FakeReader:
+    """The reader: this poster's boxes on the full pass, nothing on any other."""
+
+    def __init__(self) -> None:
+        self.boxes: list[tuple[str, float, float, float, float]] = []
+        self.calls = 0
+
+    def predict(self, image: object) -> list[dict]:
+        import numpy as np
+
+        self.calls += 1
+        if self.calls > 1 or not self.boxes:
+            return []
+        return [
+            {
+                "rec_texts": [text for text, *_ in self.boxes],
+                "rec_scores": [0.99] * len(self.boxes),
+                "rec_polys": [
+                    np.asarray([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=np.float32)
+                    for _, x0, y0, x1, y1 in self.boxes
+                ],
+            }
+        ]
+
+
+class FakeExtractor:
+    """Measures a poster from its name and its text gate result, deterministically."""
+
+    def _seed(self, name: str) -> float:
+        import hashlib
+
+        return int(hashlib.sha256(name.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+
+    def extract_style_batch(self, items: list, primary_name: str | None = None) -> list:
+        from marquee.pipeline.types import FeatureVector
+
+        out = []
+        for path, _candidate in items:
+            seed = self._seed(path.name)
+            out.append(
+                FeatureVector(
+                    knn_sim=0.7 + 0.2 * seed,
+                    aesthetic=5.0 + 2.0 * seed,
+                    title_colorfulness=0.0,
+                    text_residual=0.0,
+                    resolution=0.3,
+                    sharpness=100.0,
+                    face_area=0.0,
+                    provenance=0.5,
+                    lang_match=0.5,
+                )
+            )
+        return out
+
+    def complete_batch(self, items: list, *, dino_vectors_out: dict | None = None) -> list:
+        import numpy as np
+
+        out = []
+        for index, (features, ocr_result) in enumerate(items):
+            seed = self._seed(ocr_result.image_path.name)
+            features.text_residual = 0.1 * len(ocr_result.residual_boxes)
+            features.title_found = ocr_result.title_bbox is not None
+            features.title_colorfulness = 0.3 * seed
+            features.face_area = 0.2 * seed
+            features.dino_knn = 0.5 + 0.3 * seed
+            features.normalized = {
+                "knn_sim": features.knn_sim,
+                "aesthetic": features.aesthetic / 10,
+                "title_colorfulness": features.title_colorfulness,
+                "text_residual": max(0.0, 1.0 - features.text_residual),
+                "face_area": 1.0 - features.face_area,
+                "dino_knn": features.dino_knn,
+                "provenance": 0.5,
+            }
+            if dino_vectors_out is not None:
+                vector = np.asarray(
+                    [1.0, seed, 1.0 - seed] if seed < 0.5 else [seed, 1.0, 0.2], dtype=np.float32
+                )
+                dino_vectors_out[index] = vector / np.linalg.norm(vector)
+            out.append(features)
+        return out
+
+    def load_run_embedding(self, _name: str) -> None:
+        return None
+
+
+@pytest.fixture
+def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]]:
+    """``fake_run(folder, profile, extra_allowed=())`` runs the six posters of
+    :data:`FAKE_POSTERS` through the real stages in ``folder`` under ``profile`` (a
+    ``TextProfile``) and returns the run's archive payload and its folder, which holds the
+    posters, ``pipeline_run.json``, and the re-sort record."""
+    from PIL import Image
+
+    from marquee.config.pipeline import PipelineSettings
+    from marquee.integrations.tmdb.client import PosterCandidate
+    from marquee.pipeline import ocr_filter, runner
+    from marquee.pipeline.output import ranked_filename
+    from marquee.pipeline.text_profiles import OcrGateContext
+    from marquee.pipeline.types import CandidateScore, SubjectRef
+
+    for name, field in PipelineSettings.model_fields.items():
+        if name.startswith(("OCR_", "STACK_", "GATE_", "WEIGHT_", "SCORER")):
+            monkeypatch.setattr(ocr_filter.pipeline_settings, name, field.default)
+    reader = FakeReader()
+    monkeypatch.setattr(ocr_filter, "_worker_ocr", reader)
+
+    def filter_batch(self, paths, *, progress=None, pool=None):  # noqa: ANN001, ANN202
+        results = []
+        for path in paths:
+            reader.boxes, reader.calls = FAKE_POSTERS[path.name], 0
+            results.append(
+                ocr_filter._process_image(
+                    str(path),
+                    self.title_tokens,
+                    self.director_tokens,
+                    title_text=self.title,
+                    extras=self.task_extras(),
+                )
+            )
+        return ocr_filter.apply_no_text_fallback(results)
+
+    monkeypatch.setattr(ocr_filter.PosterTextFilter, "filter_batch", filter_batch)
+
+    def run(folder: Path, profile, extra_allowed=()) -> tuple[dict, Path]:  # noqa: ANN001
+        folder.mkdir(parents=True, exist_ok=True)
+        records, candidates, sizes, files = {}, {}, {}, []
+        for index, name in enumerate(FAKE_POSTERS):
+            path = folder / name
+            if not path.exists():
+                Image.new("RGB", (500, 750), (index * 40, 90, 160)).save(path)
+            records[name] = CandidateScore(image_path=path, orig_filename=name)
+            candidates[name] = PosterCandidate(
+                file_path=f"/{name}",
+                width=500,
+                height=750,
+                aspect_ratio=500 / 750,
+                language=None,
+                vote_average=0.0,
+                vote_count=0,
+            )
+            sizes[name] = (500, 750)
+            files.append(path)
+        for stage in ("1-sha256-rejected", "2-ocr-rejected", "errored", "gated", "ranked"):
+            shutil.rmtree(folder / stage, ignore_errors=True)
+        outcome = runner.run_sync_stages(
+            movie_title=FAKE_TITLE,
+            out_dir=folder,
+            records=records,
+            candidate_map=candidates,
+            all_files=sorted(files),
+            resolution_by_name=sizes,
+            timings={},
+            feature_extractor=FakeExtractor(),  # type: ignore[arg-type]
+            ocr_gate=OcrGateContext(profile=profile, extra_allowed=list(extra_allowed)),
+        )
+        # What place_ranked does to each ranked poster (no original is fetched here).
+        (folder / "ranked").mkdir(exist_ok=True)
+        for record in outcome.ranked:
+            destination = folder / "ranked" / ranked_filename(record)
+            shutil.copy2(record.image_path, destination)
+            record.image_path = destination
+        payload = runner.build_run_payload(
+            movie=SubjectRef(id=1, title=FAKE_TITLE, tmdb_id=1),
+            started_at="2026-12-19T00:00:00+00:00",
+            status=outcome.status,
+            timings={},
+            records=records,
+            total_duration=1.0,
+            run_id="fake",
+            review_survivors=outcome.ranked,
+            review_order_algorithm=runner.SCORED_REVIEW_ORDER,
+        )
+        payload["recommendation"] = (
+            {
+                "orig_filename": outcome.ranked[0].orig_filename,
+                "rank": outcome.ranked[0].rank,
+                "final_score": outcome.ranked[0].final_score,
+                "stack_label": outcome.ranked[0].stack_label,
+            }
+            if outcome.ranked
+            else None
+        )
+        payload["personalization_mode"] = "personalized"
+        payload["scorer"] = "weighted"
+        runner.write_run_json(folder / "pipeline_run.json", payload)
+        return json.loads((folder / "pipeline_run.json").read_text()), folder
+
+    return run
