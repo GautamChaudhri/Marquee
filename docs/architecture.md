@@ -19,7 +19,7 @@ marquee/
                    artwork, jobs, poster_runs, run_candidates, deployments,
                    preference_events, exemplars, taste_profiles, residual_trainings,
                    evaluations, evaluation_results, connections, app_settings,
-                   notification_targets, notifications, notification_watch, health_checks),
+                   text_profiles, movie_text_settings, notification_targets, notifications, notification_watch, health_checks),
                    the Alembic migrations, and migrate.py, which applies them
   fs/              filesystem safety: confined roots, symlink rejection, download validation,
                    paths.py, the only place a path from Radarr becomes a local path, and
@@ -29,8 +29,9 @@ marquee/
                    hardware and execution-provider selection, the taste store, calibration,
                    the residual learner, geometry types, the model checksum manifest
   pipeline/        the selection engine: gate and rank stages, OCR text gate, feature assembly,
-                   normalisation, scoring, design stacking, run output, text profiles, and
-                   single_run.py, which runs one subject and leaves a complete run folder
+                   normalisation, scoring, design stacking, run output, text profiles,
+                   resort.py, which sorts a run again from its record, and single_run.py,
+                   which runs one subject and leaves a complete run folder
   library/         the movie library: a read-only scan of the movie folders (folders.py, used
                    by the seed), the Radarr sync (sync.py), the read queries over the
                    library (queries.py), connections to Radarr and TMDB (connections.py),
@@ -39,7 +40,8 @@ marquee/
   artwork/         what Marquee chooses and writes: the run record (runs.py), poster backups
                    (backup.py), the one path that writes a poster into a movie folder,
                    for a deploy and for a restore (deploy.py), large copies for review
-                   (large.py), structured rejection/ranking evidence (evidence.py), and the
+                   (large.py), re-sorting a run awaiting review (resort.py), structured
+                   rejection/ranking evidence (evidence.py), and the
                    small copies of library posters, backups, and exemplar images the web app
                    shows (thumbnails.py)
   taste/           building the taste profile (trainer.py),
@@ -210,7 +212,7 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 |---|---|
 | `movies` | Every movie Radarr lists, with or without a file (`has_file`): Radarr's id (unique), the TMDB and IMDb ids (`tmdb_id` is indexed but not unique), title, sort title, year, genres, Radarr's folder path, the movie file's relative path, size, and Radarr id, the TMDB details the text gate uses (director, production companies, tagline), and presence: a movie Radarr stops listing is kept, with `is_present` false and `retired_at` set |
 | `artwork` | One row per movie per artwork kind, for the file in the movie folder: the file's name (never a path), its SHA-256, size, and modification time when it was hashed, its origin, and when it was first and last seen. The origin is `library` (found there by a sync: the owner's) or `marquee` (written by a deploy). `subject_kind` and `artwork_kind` accept one value today (`movie`, `poster`); every value set is a check constraint, and adding a value is a migration. Rows go with their movie (`ON DELETE CASCADE`) |
-| `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), how many candidates and how many ranked, a one-line error, when it started and finished, and `masked`: a blind evaluation's run, never part of the product loop |
+| `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), how many candidates and how many ranked, a one-line error, when it started and finished, and `masked`: a blind evaluation's run, never part of the product loop. Migration `0018` adds `text_policy` (the policy the run is sorted with: the profile's key, name, and rules and the additional text; null for a run made before) and `resorted_at` (the last re-sort) |
 | `run_candidates` | One row per candidate a run considered (unique per run and TMDB file name): the SHA-256 of the 500 px file it downloaded (null when it never downloaded it), the stage it reached, its gate decision and rejection reason, its rank, final score, and design stack, and whether it is the pick (a partial unique index allows one per run). Feature values stay in the archive. Rows go with their run |
 | `deployments` | Append-only (`created_at`, no `updated_at`): every write to a movie folder, a `deploy` or a `restore`, who asked (`owner` or `policy`), the run, candidate, and TMDB file it came from, the job (unique: a job writes at most one row), the file's name, the new file's SHA-256 and size (null when the write removed the poster), the previous poster's SHA-256 and origin (null when there was none), its backup's name relative to the backups directory, and for a restore the row it undoes |
 | `preference_events` | Append-only (`created_at` only; no code updates or deletes a row): one act of feedback (`approval`, `override`, `rank`, `reject`, `revoke`, `remove`) on a movie's run (set null if the run is deleted). It keeps its own copy of what was shown, because candidate rows go with their run: `exposed`, one object per shown candidate (TMDB's file name as `candidate_id`, its SHA-256, `baseline_rank`, `baseline_score`, `stack`, and `normalized_features` from the archive), at most 100; `context` (`order`, `hated`, `selected_candidate`, as file names); the chosen and the picked file, the chosen file's hash, the run's profile hash and scorer, and `blind` (null: unknown). A `revoke` names the event it revokes (unique). `idempotency_key` is unique, 1 to 160 characters |
@@ -222,6 +224,7 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 | `connections` | Stored Radarr and TMDB connections (migration `0009`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
 | `app_settings` | Page-editable settings key/JSON value store (migration `0010`): automation, backup/retention, `engine_*`, and notification event switches (see [Settings the page edits](#settings-the-page-edits)) |
 | `text_profiles` | Text profiles (migration `0017`): an id, a `key` (`title_only`, `textless`, or `custom-<id>`), a name unique without regard to case, `builtin`, `rules` (each element the profile allows and its rule; one not named is not allowed), and `is_active`, true on exactly one row. The two built-ins are inserted by the migration, Title only active (see [Engine settings the page edits](#engine-settings-the-page-edits)) |
+| `movie_text_settings` | A movie's own text settings (migration `0018`; see [A movie's text settings](#a-movies-text-settings)): the movie (primary key, cascade), the profile it overrides with (null: it follows the active profile; set null when that profile is deleted), `extra_allowed` (a JSON array of at most 10 phrases), and when it changed. A movie with neither has no row |
 | `notification_targets`, `notifications`, `notification_watch` | Webhook destination, delivery outbox, and watcher state for connection/worker alerts (migrations `0012`, `0014`; see [Notifications](#notifications)) |
 | `health_checks` | Saved browser health-check snapshots (newest 10 kept, migration `0013`; see [The health check](#the-health-check)) |
 
@@ -368,10 +371,10 @@ required; active on a new installation) and Textless (`textless`). The rest are 
 keyed `custom-<id>`, and a name is unique without regard to case. Exactly one profile is
 active (a partial unique index), and a change applies to runs started after it; it is not
 part of the tab's Save. `marquee/library/text_profiles.py` is the store and holds the
-resolver, `resolve(session, movie_id)`, the one place that decides which profile a run
-uses: today the active profile, with no additional allowed text, for every movie; it takes
-the movie's id so a per-movie override can be read there later. Writes take the settings'
-advisory lock. The popup shows each element's measured reliability (`RELIABILITY` there):
+resolver, `resolve(session, movie_id)`, the one place that decides which policy a run
+uses: the movie's override profile when it has one, otherwise the active profile, with the
+movie's additional allowed text (see [A movie's text settings](#a-movies-text-settings)).
+Writes take the settings' advisory lock. The popup shows each element's measured reliability (`RELIABILITY` there):
 each rule that lets one element in was proven alone on the same posters as Title only
 (those it accepts and Title only rejects, judged by eye against a bar of 90%); the reader
 labels release dates, festival laurels, format marks, and names as tagline, director, or
@@ -395,13 +398,13 @@ spawned by the child for each run and build their own settings from that environ
 reader's rules reach the process that makes the text decision. Because every job states the
 full set, a value one job set never reaches the next. Beside the values the payload carries
 the text policy the resolver gave (`engine.text`:
-`{"profile": {"key", "name", "builtin", "rules"}, "extra_allowed": []}`; a product-loop run
-asks for its movie, an evaluation and a rebuild for none), and the child sets it on the
+`{"profile": {"key", "name", "builtin", "rules"}, "extra_allowed": [...]}`; a product-loop
+run asks for its movie, a masked run takes its movie's from the evaluation's record, a
+rebuild asks for none), and the child sets it on the
 gate's context. A queued job or an evaluation's record may hold the older shape,
 `{"mode": null | "title_only" | "textless" | "custom", "allowed": [...]}`: it is read as the
 same policy (no mode or `title_only` is Title only, `custom` the title required and each
-category optional, with the id `custom`). `extra_allowed` is carried through and not yet read
-by the gate. `marquee taste seed` applies the saved values in
+category optional, with the id `custom`). `marquee taste seed` applies the saved values in
 its own process the same way. The run archive reports what a run used; its gates now include
 the aesthetic rescue values.
 
@@ -411,7 +414,10 @@ the aesthetic rescue values.
   active one dormant until the next rebuild trains it again, and its state says so.
 - **A blind evaluation** records the values it ran with (`evaluations.engine`, migration
   `0011`; null for the five before it, which ran with the code's defaults), and all its
-  masked runs use them, so a save while it runs cannot mix two configurations. The values are
+  masked runs use them, so a save while it runs cannot mix two configurations. The text
+  policy is recorded per movie as it stood when the evaluation was queued
+  (`engine.text_by_movie`, the movies with their own settings; the others take the recorded
+  active profile). The values are
   "measured" when the newest succeeded evaluation's recorded values equal the ones in effect,
   compared by value, so a save that is reverted counts as measured again. The text policy
   counts too, by what it does: a built-in by its key, a custom profile by its rules, and the
@@ -429,6 +435,31 @@ figures (77, 109, 121 of 147). The API process keeps the loaded features by eval
 run is no longer kept counts as a miss and is counted. It sees only the weights: gates,
 grouping, and the reader need a blind evaluation, and it undervalues taste match, because a
 blind run leaves the movie's own exemplar out.
+
+### A movie's text settings
+
+A movie may override the active profile with another one and may list additional allowed
+text, kept in `movie_text_settings` (migration `0018`) and edited in the movie's popup (the
+Review page's run and the movie page open it). Its policy is its override profile if it has
+one, else the active profile, with its phrases either way (`text_profiles.resolve`). A
+phrase is 1 to 80 characters after trimming, at most 10 a movie, none listed twice without
+regard to case (`text_profiles.checked_phrases`); a movie with no override and no phrases
+has no row, and with no row nothing anywhere changes.
+
+- **Saving re-sorts.** `PUT /api/movies/{id}/text-settings` stores both and re-sorts the
+  movie's run awaiting review when it can be (see [Runs](#runs)); when it cannot, the save
+  still succeeds and says "rerun required". Nothing is rerun unasked.
+- **Changing the active profile applies to new runs.** After another profile is set active,
+  or the active profile's rules are saved, the web app asks once whether to apply it to the
+  movies awaiting review that follow the active profile and whose run is not sorted with it
+  (`GET /api/review/text-profile` counts them); with none it asks nothing. Applying re-sorts
+  each run that can be re-sorted and queues one batch of runs for the rest. A movie with an
+  override is never touched by it.
+- **Deleting a profile** that movies override with is allowed; those movies return to the
+  active profile (a row left with no phrases is deleted), and their runs awaiting review are
+  left as they are.
+- Profiles are created and changed only in the text profile popup; the movie's popup shows
+  their rules read-only and opens that popup from "Edit profiles".
 
 ## Notifications
 
@@ -605,6 +636,7 @@ kind's timeout.
 | `gpu_selftest` | gpu | 1 | 5 min | In the GPU child, loads CLIP as the doctor does (once per child) and embeds one batch; reports the provider, the time, and whether the session was already loaded |
 | `poster_run` | gpu | 2 | 10 min | One movie (`{"movie_id": N}`) through the pipeline, with its run record (see [Runs](#runs)). One active run per movie (`poster_run:<movie id>`) |
 | `poster_run_masked` | gpu | 2 | 10 min | The same run against the active profile without the movie's own exemplars (`{"movie_id", "evaluation_id"}`), recorded as masked, and the evaluation's result for the movie (see [Blind evaluation](#blind-evaluation)). Its own dedupe key (`poster_run_masked:<movie id>`), so it and a normal run never swallow each other |
+| `poster_large` | network | 2 | 4 min | Fetches the large copies of the posters a re-sort newly ranked (`{"run_id", "run_folder", "files"}`); the same fetch a run makes when it completes (see [Runs](#runs)) |
 | `poster_deploy` | media_write | 3 | 5 min | Writes a candidate's original into the movie folder (`{"candidate_id", "initiated_by", "movie_id"}`, and `event_id` when feedback asked for it); see [Writing a poster](#writing-a-poster). No dedupe key: the newest write request for a movie wins |
 | `poster_restore` | media_write | 3 | 5 min | Puts back what was in the folder before a deployment, any deployment of the movie (`{"deployment_id", "movie_id"}`); the newest write request wins here too |
 | `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. Its result: the file's name, size, SHA-256, schema revision, seconds, and what was deleted. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
@@ -758,6 +790,38 @@ when an attempt starts and the job's run already completed (the worker died betw
 it and finishing the job), the handler returns the recorded result and changes nothing, since
 feedback and deployments point at its candidates.
 
+**What a run records to be re-sorted.** A run of the product loop writes
+`resort.json.gz` beside its archive (`pipeline/resort.py::build_record`): the engine values
+the run used (the `OCR_`, `GATE_`, `STACK_`, `WEIGHT_`, `RESIDUAL_`, and `DEDUP_` settings and
+`SCORER`), the movie's gate context and the policy's extras, the scorer and, when the
+residual ranked, its artifact's file name and context, the candidates' order and
+resolutions, every poster's `TextReading`, the style features, and the detail features of
+every poster that reached that stage, with its DINOv2 signal (base64) and title box. The
+posters the text gate rejected are measured too, after the run's own measuring and in a
+separate call, so the survivors' batches and every value the run ranks with are exactly as
+before; a masked run measures none of them. The record is about 2 KB a measured poster (144
+to 412 KB for runs of 60 to 164 candidates, beside their 12 to 19 MB of downloads), and
+measuring the rejected posters adds about 8% to a run's time. The job stores the policy on the run (`text_policy`).
+
+**A re-sort** (`artwork/resort.py`, with the engine's `pipeline/resort.py::resort`) sorts a
+run again under its movie's policy now from that record alone: no reader, no download, no
+GPU. It decides every poster from its recorded reading, then runs the post-gate steps the
+run itself runs (`runner.dedup_survivors`, `score_and_gate`, `rank_passed`), with the run's
+own recorded engine values swapped in for the call. A poster's DINOv2 vector depends on the
+other posters in its batch (by up to 2e-4 a component), so a re-sort and a real rerun
+under the new policy agree on every reason and the ranked set and differ in score only
+through `dino_knn`, by at most about 1e-5. Only the movie's run awaiting review can be
+re-sorted, and only when it is a completed run of the product loop, no run of the movie is
+queued or running, it has no answer, it recorded its policy and its record, and a residual
+that ranked it is still kept; a decision that would move a poster's title box (possible
+only with the title-piece rule on) needs a rerun. Each refusal says which. It happens in the
+request under the movie's write lock: the archive is replaced through a temporary name, the
+candidate rows are updated in place (ids kept; the pick moves), the run's `text_policy` and
+`resorted_at` are set, and a `poster_large` job is queued for the newly ranked posters'
+large copies (the page shows the 500 px file until then). Nothing is deployed, no policy
+deploy is queued, and no notification is sent; a repeat does the same again. On runs of 60 to 164
+candidates the request takes about 150 ms (the engine's part 20 to 200 ms). Runs made before this change have no record and need a rerun.
+
 **The pick is the engine's recommendation:** the highest-scoring candidate, rank 1. Stacks are
 how designs are shown, not what is deployed. A run of a movie whose own poster seeded the taste
 profile picks that poster, because the poster's exemplar is its candidate's nearest neighbour.
@@ -820,6 +884,31 @@ limit) rejects the poster as `text_heavy`; a poster where no title was found is 
 `no_title`, or `no_text` when nothing was read at all. The title's words are matched in a fixed
 order (sorted, and each word once in reading order when scores are summed), so the same reader
 answers give the same decision and trace in every process, whatever Python's hash seed.
+
+**Reading, then deciding.** The gate is two steps. `read_poster` reads a poster with every
+pass and returns a `TextReading`: every box with the pass that read it, the image's size,
+the passes that ran, and whether the contrast retry, the title recovery, and the smaller
+copies ran (JSON, `READING_VERSION` 1). `decide_reading` takes a reading, the movie's
+`GateContext` (its title and director tokens, studios, and tagline, the same under every
+policy), and the policy (the profile and the additional allowed text), and makes the
+decision and the trace: the classification, the three rules below, and every rejection.
+The reading does not depend on the policy. Which passes run is decided from what was read
+alone: the title recovery runs when no title box was found, no significant leftover box was
+read, and no format word was read; the smaller copies run when no title box was found and no
+format word was read. Under Title only these are exactly the conditions they had before, so
+every decision and trace is unchanged (proved on 1,001 posters of 20 runs, trace included);
+under another profile a poster may now be read by a pass it skipped before, because that
+profile's decision no longer stops it. `_process_image` is the two steps in a row.
+
+**Additional allowed text.** A movie may list phrases (see [A movie's text
+settings](#a-movies-text-settings)). They are always optional, never required, and work
+under every profile, built-ins included. A leftover box is covered when every word of it is a word
+of one phrase, by the gate's own fuzzy word matching (`allowed_extra_boxes`): the whole
+phrase or a piece of it, never a box with a word outside it; a covered box never counts toward rejection and is never read as a
+format word. Nothing else changes: it is not title evidence and stays among the leftover
+boxes the ranking's `text_residual` counts. With no phrases nothing runs and no trace
+changes; with phrases each region carries `is_allowed_extra`, the decision `extra_allowed`
+and `allowed_extra_count`, and the run page labels a covered region "Allowed for this movie".
 
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line
@@ -1344,7 +1433,9 @@ of it. `marquee api` serves it under uvicorn.
 |---|---|---|
 | `GET /health/live` | no | the process is up |
 | `GET /health/ready` | no | the database answers and its schema is the newest migration; 503 otherwise |
-| `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `awaiting_review` (in the review queue), `sort` (`title`, `year`, `added`), `order` (`asc` or `desc`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash |
+| `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `awaiting_review` (in the review queue), `text_settings=custom` (an override profile or additional text), `sort` (`title`, `year`, `added`), `order` (`asc` or `desc`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash, and `has_text_settings` says whether it has its own text settings |
+| `GET /api/movies/{id}/text-settings` | yes | the movie's override profile id (or null) and additional text, the profile its runs use (`effective`) and the active one, and its run awaiting review: `state` (`none`, `current`, `stale`: sorted with another policy and can be re-sorted, `rerun_required` with the `reason`), `run_id`, and the profile it is sorted with. 404 for an unknown movie |
+| `PUT /api/movies/{id}/text-settings` | yes | `{profile_id, extra_allowed}`: stores both and re-sorts the run awaiting review when it is stale; answers what `GET` answers with `result` (`resorted`, `rerun_required`, `nothing`) and the ranked counts before and after. 404 for an unknown movie; 422 for an unknown profile or a bad phrase |
 | `GET /api/movies/{id}` | yes | one movie; 404 when absent or retired |
 | `GET /api/movies/{id}/poster` | yes | the poster file, with its SHA-256 as the ETag; 404 when there is no poster row or the file is gone or changed. With `width` (160, 320, or 640; 422 otherwise) a JPEG thumbnail, never enlarged, ETag `"<sha256>-<width>"`, made once from the library file (whose bytes must hash to the row's) and kept in `data/cache/thumbs/`; 409 when the poster does not decode. With `v` equal to the poster's current `version`, the answer is `private, max-age=31536000, immutable`; otherwise `private, no-cache` |
 | `GET /api/jobs` | yes | one page of jobs, newest first unless `order` says otherwise, with `state` and `kind` filters (each may be given more than once: any of them), `parent_id`, `top_level` (leave out every job with a parent), `q` (jobs about a movie whose title contains it, case ignored), `order` (`newest`, by job id descending, the default; or `oldest`, ascending; anything else is a 422), and paging as for movies. Every job answer, here and wherever a route returns a job, carries `subject`: the movie its payload names (id, title, year), or null; `children`: a batch parent's children by state and in all (null for any other job); `dismissed_at`; and `counts_as_issue`. A page's movies, children counts, and issue flags are one query each |
@@ -1361,7 +1452,7 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/runs/batch/preview` | yes | `scope` (`never-run`, `no-poster`, `needs-poster`, `all`): count of eligible movies without queueing |
 | `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
-| `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate |
+| `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate. `extra_allowed` is the additional text the run is sorted with, and `policy_changed` says whether its movie's policy has changed since (never for a masked run or a run from before) |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image` | yes | the 500 px file the run downloaded, confined to the runs directory and checked against its recorded hash (the ETag) |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image/large` | yes | the large copy the run kept of a ranked candidate (a JPEG up to 1500 px wide), confined to the run folder's `large` folder; 404 when the run kept none |
 | `GET /api/runs/{id}/candidates/{candidate_id}/evidence` | yes | structured gate/OCR evidence for one candidate (reason, key-value lines, detected text regions and polygons, title area, missing fields), read from the run archive |
@@ -1369,6 +1460,9 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/deployments` | yes | one page of deployments, newest first, with a `movie_id` filter; each row includes `backup_image_url` when a backup exists |
 | `GET /api/deployments/{id}/backup` | yes | the backed-up previous poster image for a deployment, SHA-256 verified against `previous_sha256`, with optional `width` (160, 320, 640) thumbnail caching and ETag / 304; 404 when no backup exists |
 | `POST /api/deployments/{id}/restore` | yes | queues a restore of any deployment, 202; 200 with the job when the same request is the movie's newest write and still queued |
+| `POST /api/runs/{id}/resort` | yes | re-sorts the movie's run awaiting review with its policy now, from the run's record; `{run_id, ranked_before, ranked_after, large_job_id}`. 404 for an unknown run; 409 with the reason when it cannot be re-sorted |
+| `GET /api/review/text-profile` | yes | the active profile (`{id, name}`) and how many movies awaiting review follow it and are sorted with another policy |
+| `POST /api/review/text-profile/apply` | yes | re-sorts each of those runs that can be and queues one batch of runs for the rest; `{resorted, queued, batch_job_id}`. Movies with an override are left alone |
 | `GET /api/review` | yes | movies whose latest completed run has no feedback that stands, policy deploys first, each with `ranked`, `designs`, the movie's `poster`, `pick_image_url`, and `design_image_urls` (up to 6 top design representative URLs in rank order), plus `being_run` |
 | `POST /api/runs/{id}/feedback` | yes | `{"action", "candidate_id", "order", "hated", "shown", "deploy" (default true), "idempotency_key" (required)}`: 201 with the event, the exemplar changes, and the job ids; 200 with the same body when the key was used before; 404 for an unknown run or candidate; 409 with the reason when refused; 422 for a malformed body |
 | `GET /api/runs/{id}/feedback` | yes | the run's events and the revokes of them |
@@ -1390,10 +1484,10 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/settings/engine` | yes | the engine values in effect and the code's defaults, whether the newest succeeded blind evaluation measured them, its id and headline (top pick, first 3, first 5, of how many), and the learned correction's progress (movies answered, needed) |
 | `PUT /api/settings/engine` | yes | any subset of the engine values; all or nothing (422 on an unknown key, a bad value, or a minimum with a strong taste match above the plain one); answers what `GET` answers. Applies to runs started after it; starts nothing |
 | `POST /api/settings/engine/estimate` | yes | all eleven weights in; the newest succeeded evaluation's three figures with them and with the code's defaults, and how many hand picks were missing. Writes nothing; 409 when no evaluation can be used |
-| `GET /api/text-profiles` | yes | every text profile (id, key, name, builtin, active, its rules as a full element-to-rule map, its own measured reliability or null; the built-ins first, then the custom ones by name) and every element (key, the rules it takes, its measured reliability or null); a reliability is `{fit, sample}` |
+| `GET /api/text-profiles` | yes | every text profile (id, key, name, builtin, active, its rules as a full element-to-rule map, its own measured reliability or null, and `movies`, how many movies override with it; the built-ins first, then the custom ones by name) and every element (key, the rules it takes, its measured reliability or null); a reliability is `{fit, sample}` |
 | `POST /api/text-profiles` | yes | `{name, rules}`: a new custom profile, not active; 201 with it. 422 for an unknown element or rule, `other` required, or a bad name (1 to 64 characters after trimming); 409 for a name in use, case ignored |
 | `PUT /api/text-profiles/{id}` | yes | a new `name`, new `rules`, or both; answers the profile. 404 for an unknown id; 409 for a built-in or a name in use; 422 as for a new one |
-| `DELETE /api/text-profiles/{id}` | yes | 204. 404 for an unknown id; 409 for a built-in or the active profile |
+| `DELETE /api/text-profiles/{id}` | yes | 204; movies that override with it return to the active profile. 404 for an unknown id; 409 for a built-in or the active profile |
 | `POST /api/text-profiles/{id}/activate` | yes | makes it the active one, for runs started after; answers what `GET` answers. 404 for an unknown id |
 | `GET /api/notifications` | yes | the seven switches and their defaults; for the webhook whether an address is set, its last four characters, whether it can be decrypted, and the last attempt's time and outcome; one sample message an event (the tab's preview) |
 | `PUT /api/notifications/events` | yes | any subset of the switches, all or nothing |
@@ -1523,10 +1617,10 @@ it sends one.
 
 | Page | Shows | Can do |
 |---|---|---|
-| `/` Library | the grid of movies with a file (`Unavailable` toggle adds movies without a file), width-320 thumbnails with their `version`, title and year, badges for no poster, Marquee's poster, and unavailable; search, filters (poster, source, runs, awaiting review), sort and sort direction (`↑`/`↓`), kept in the address; more load as you scroll | Sync now (`POST /api/sync`, refreshes the list on completion), Run missing (`POST /api/runs/batch` with `needs-poster`, behind a confirmation showing count and estimated time), and multi-select mode to queue a batch (`Run selected`) |
-| `/movies/[id]` | the poster at width 640, the facts, the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first, with thumbnails of backed-up previous posters | Run (`POST /api/movies/{id}/run`, follows the job, shows the new run, and refreshes the Review badge); put back what was there before a deployment, behind a confirmation |
+| `/` Library | the grid of movies with a file (`Unavailable` toggle adds movies without a file), width-320 thumbnails with their `version`, title and year, badges for no poster, Marquee's poster, and unavailable; search, filters (poster, source, runs, awaiting review, text settings: Any or Custom), sort and sort direction (`↑`/`↓`), kept in the address; more load as you scroll | Sync now (`POST /api/sync`, refreshes the list on completion), Run missing (`POST /api/runs/batch` with `needs-poster`, behind a confirmation showing count and estimated time), and multi-select mode to queue a batch (`Run selected`) |
+| `/movies/[id]` | the poster at width 640, the facts (with "Text profile": the profile its runs use, then "Active profile" or the "Override" tag, then Change; and "Additional text": its phrases or None), the latest run (when, blind, reviewed, the ranked candidates with rank, score, stack, and the pick, read-only), and the poster history, newest first, with thumbnails of backed-up previous posters | Run (`POST /api/movies/{id}/run`, follows the job, shows the new run, and refreshes the Review badge); put back what was there before a deployment, behind a confirmation; Change opens the movie's text profile popup |
 | `/review` | the active text profile first in the page's top row ("Text profile: <name>", opening the text profile popup: the profiles, one profile's rules with each element's measured reliability, and New profile, Duplicate, Save, Delete, Set as active), then the runs waiting for an answer, as a list or a gallery (a switch, remembered in the browser). The list is two columns of cards (one on a narrow screen): title and year, how many were ranked, a Blind mark, and a mark when the deploy policy already wrote the top pick, with the Review button on the title's line, then one row of small posters from the left, at most 96 px wide: the movie's current poster (captioned Current) and, after a thin rule, the run's best designs in rank order (from `GET /api/review`'s `design_image_urls`): six on a card at least 580 px wide inside, five on a narrower one. The gallery shows each run's pick alone, with its title and year, the same two marks, and between the poster and the title `6 designs · 9 posters` | opens a run's review from its title, any poster, the Review button, or a gallery tile; Rerun all (behind a confirmation showing count and estimated time) |
-| `/review/[runId]` | the movie, its current poster and source (`PreviewCard`), the run's line, earlier answers (newest first), the rank panel (`Ranked` tab), and rejected candidates grouped by reason (`Rejected` tab with OCR/gate evidence dialog) | the four answers, Undo, Next, Rerun, keyboard shortcuts (`←`/`→`, `Space`, `Enter`, `n`/`p`, `?`) |
+| `/review/[runId]` | the movie, its current poster and source (`PreviewCard`), the run's line, earlier answers (newest first), the rank panel (`Ranked` tab), and rejected candidates grouped by reason (`Rejected` tab with OCR/gate evidence dialog) | the four answers, Undo, Next, Rerun, keyboard shortcuts (`←`/`→`, `Space`, `Enter`, `n`/`p`, `?`); "Text profile: <name>" left of Rerun (tags "Override" and "Text: n") opens the movie's text profile popup: the movie follows the active profile or overrides it with another (the rules read-only; "Edit profiles" opens the text profile popup), its additional allowed text, and Save, which re-sorts the run in place when it can; the footer names a run sorted with another policy, with Re-sort run, or says a rerun is required |
 | `/taste` | one overview page, each section a headline that opens a popup (one at a time; a confirmation may sit on one). A status row (up to date and when built, a rebuild due, rebuilding with its job, or no profile yet; Profile opens the profile's number, hash, source, counts by state, and revision). Headline cards for the latest succeeded evaluation's Top pick match and First 3 designs, Training posters (exemplars), and Learned correction (residual). Where your posters landed stacked bar beside the Taste map card; Training posters row; five newest answers with batched exemplar lookup. Each popup (*Evaluation*, *Posters* with Stop learning, *Learning*, *Reviews*, *Answers*) shows details without leaving the page | Rebuild; Run blind evaluation (behind a confirmation); Stop learning from an active exemplar; Undo an answer |
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details, toolbar (2D or 3D, Color by, Find poster, Reset view), canvas beside a detail panel (poster, source, landing, group, measured values, eight nearest neighbors, Stop learning, Open movie), and legend (shape legend shown only when 2+ shapes are present) | Build map, Try again, Rebuild map in Details |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie (linked to `/movies/[id]`): your poster, the blind pick, the outcome badge, how the poster was matched, filtered by outcome and source, paged | opens a movie page or a result's masked run on its review page, read-only |
