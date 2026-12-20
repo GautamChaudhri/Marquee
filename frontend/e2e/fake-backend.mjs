@@ -2466,6 +2466,7 @@ function addJob(
 }
 
 let state = initialState();
+const WORKER_DELAY_MS = Number(process.env.FAKE_WORKER_DELAY_MS ?? 0);
 
 // Jobs made through the API move on by themselves, like a worker would run them.
 setInterval(() => {
@@ -3232,6 +3233,10 @@ createServer((req, res) => {
 			delete state.failNext[failKey];
 			return send(res, failWith, { detail: 'the fake failed this request on purpose' });
 		}
+		// Opt-in, for timing tests: answer /api/worker this much later than it was asked, so
+		// its moment can differ from the jobs read beside it (a job starts or ends between).
+		if (WORKER_DELAY_MS > 0 && url.pathname === '/api/worker')
+			return setTimeout(() => route(req, res, url), WORKER_DELAY_MS);
 		return route(req, res, url);
 	});
 }).listen(PORT, '127.0.0.1');
