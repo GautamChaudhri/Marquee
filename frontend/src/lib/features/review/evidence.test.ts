@@ -37,6 +37,8 @@ function evidence(values: Partial<CandidateEvidence> = {}): CandidateEvidence {
 		frame: { width: 500, height: 750 },
 		same_as: null,
 		missing: [],
+		provider: 'tmdb',
+		creator: null,
 		...values
 	};
 }

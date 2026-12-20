@@ -31,6 +31,8 @@ function candidate(id: number, rank: number | null, stack: string | null, sha = 
 	return {
 		id,
 		source_file: `c${id}.jpg`,
+		provider: 'tmdb',
+		creator: null,
 		sha256: sha ? 'a'.repeat(64) : null,
 		stage_reached: 'ranked',
 		gate_decision: 'pass',

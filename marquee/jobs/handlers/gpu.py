@@ -129,6 +129,48 @@ def _identity(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
     return value
 
 
+def poster_sources(payload: dict[str, Any]) -> list[Any]:
+    """The optional poster sources the worker switched on for this run, as clients, or as
+    skipped sources that say why. Their keys travel through the pipe only; they are handed
+    to the scrubbers here."""
+    from marquee.config import remember_secret
+    from marquee.integrations.fanart import FanartClient
+    from marquee.integrations.mediux import MediuxClient
+    from marquee.integrations.sources.base import SkippedSource
+
+    given = payload.get("sources") or {}
+    if not isinstance(given, dict):
+        raise PermanentJobError("the payload's poster sources are malformed")
+    sources: list[Any] = []
+    fanart = given.get("fanart") if isinstance(given.get("fanart"), dict) else {}
+    if fanart.get("enabled") and isinstance(fanart.get("api_key"), str) and fanart["api_key"]:
+        personal = fanart.get("client_key") if isinstance(fanart.get("client_key"), str) else None
+        remember_secret(fanart["api_key"])
+        if personal:
+            remember_secret(personal)
+        sources.append(FanartClient(fanart["api_key"], personal or None))
+    else:
+        sources.append(SkippedSource("fanart", str(fanart.get("reason") or "Off in Settings")))
+    mediux = given.get("mediux") if isinstance(given.get("mediux"), dict) else {}
+    if mediux.get("enabled"):
+        sources.append(MediuxClient())
+    else:
+        sources.append(SkippedSource("mediux", str(mediux.get("reason") or "Off in Settings")))
+    return sources
+
+
+def _source_cache(payload: dict[str, Any]) -> Path | None:
+    """Where this run keeps what fanart.tv and Mediux sent: its run id, eight digits."""
+    from marquee.config import settings
+
+    name = payload.get("source_cache")
+    if name is None:
+        return None
+    if not isinstance(name, str) or not name.isdigit() or len(name) != 8:
+        raise PermanentJobError("the payload's source cache folder is malformed")
+    return settings.sources_cache_dir / name
+
+
 def apply_engine(payload: dict[str, Any]) -> Any:
     """Set this child's engine values for the job, from the payload's ``engine``; return
     the run's text policy (:func:`text_policy`; Title only when the payload has none).
@@ -286,21 +328,31 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                 artifact_id=residual["id"],
                 artifact_checksum=residual["sha256"],
             )
-        output = run_async(
-            run_single_subject(
-                subject=PosterSubjectInput(title=title, tmdb_id=tmdb_id, movie_id=movie_id),
-                run_dir=settings.runs_dir / folder,
-                ocr_gate=gate,
-                progress=on_event,
-                should_cancel=cancel.is_set,
-                feature_extractor=extractor,
-                residual_path=residual_path,
-                residual_context=residual_context,
-                tmdb_token=token,
-                # A masked run keeps its readings but measures only what it ranks.
-                score_text_rejected=mask is None,
-            )
-        )
+        sources = poster_sources(payload)
+        source_cache = _source_cache(payload)
+
+        async def run_with_sources() -> Any:
+            try:
+                return await run_single_subject(
+                    subject=PosterSubjectInput(title=title, tmdb_id=tmdb_id, movie_id=movie_id),
+                    run_dir=settings.runs_dir / folder,
+                    ocr_gate=gate,
+                    progress=on_event,
+                    should_cancel=cancel.is_set,
+                    feature_extractor=extractor,
+                    residual_path=residual_path,
+                    residual_context=residual_context,
+                    tmdb_token=token,
+                    sources=sources,
+                    source_cache=source_cache,
+                    # A masked run keeps its readings but measures only what it ranks.
+                    score_text_rejected=mask is None,
+                )
+            finally:
+                for source in sources:
+                    await source.close()
+
+        output = run_async(run_with_sources())
     except TMDBError as exc:
         raise RuntimeError(f"TMDB: {exc}") from exc
     finally:

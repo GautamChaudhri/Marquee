@@ -184,6 +184,12 @@
 		<img src="/tmdb-logo.svg" alt="TMDB" width="91" height="12" />
 		<span>{TMDB_NOTICE} Movie details and posters come from TMDB.</span>
 	</p>
+	<p data-testid="credits-sources">
+		Posters also come from <a href="https://fanart.tv" rel="noreferrer">fanart.tv</a> and
+		<a href="https://mediux.io" rel="noreferrer">Mediux</a>, when they are switched on under
+		Connections. Their posters are made by their communities; a Mediux poster is shown with its
+		creator's name.
+	</p>
 	<p>
 		Marquee is free software under the GNU GPL v3. The models it downloads come under their own
 		licenses; with the default models an installation is for personal, non-commercial use (see

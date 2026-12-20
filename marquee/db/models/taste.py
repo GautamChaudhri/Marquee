@@ -30,7 +30,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from marquee.db.base import Base
 from marquee.db.models.artwork import SUBJECT_MOVIE
-from marquee.db.models.run import SHA256_CHECK
+from marquee.db.models.run import PROVIDER_CHECK, SHA256_CHECK
 
 ACTION_APPROVAL = "approval"
 ACTION_OVERRIDE = "override"
@@ -172,6 +172,7 @@ class Exemplar(Base):
         CheckConstraint(plain_name("file_name"), name="file_name"),
         CheckConstraint(plain_name("staged_name"), name="staged_name"),
         CheckConstraint(plain_name("source_file"), name="source_file"),
+        CheckConstraint(PROVIDER_CHECK, name="provider"),
         Index(
             "ix_exemplars_active_positive",
             "movie_id",
@@ -206,6 +207,9 @@ class Exemplar(Base):
     file_name: Mapped[str] = mapped_column(Text, nullable=False)
     staged_name: Mapped[str | None] = mapped_column(Text)
     source_file: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(Text)
+    """The poster source of a feedback exemplar's candidate; None for a seed exemplar."""
+    provider_ref: Mapped[str | None] = mapped_column(Text)
     replaced_exemplar_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("exemplars.id"))
     ended_by_event_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("preference_events.id")

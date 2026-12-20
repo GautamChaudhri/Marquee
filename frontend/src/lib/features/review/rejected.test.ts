@@ -18,6 +18,8 @@ function candidate(id: number, group: string, rank: number | null = null): Candi
 	return {
 		id,
 		source_file: `c${id}.jpg`,
+		provider: 'tmdb',
+		creator: null,
 		sha256: 'a'.repeat(64),
 		stage_reached: rank === null ? 'ocr' : 'ranked',
 		gate_decision: null,

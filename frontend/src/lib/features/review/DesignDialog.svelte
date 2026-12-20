@@ -7,6 +7,7 @@
 	import { answerable, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBreakdown from './ScoreBreakdown.svelte';
+	import SourceLine from './SourceLine.svelte';
 
 	/** A design with variants, opened. On top the selected variant, larger, with its file's
 	 *  size under it, and beside it its score, part by part, and what the reader read; along
@@ -119,6 +120,11 @@
 						{formatScore(selected.final_score)}
 					</div>
 				</div>
+				<SourceLine
+					provider={selected.provider}
+					creator={selected.creator}
+					testid="design-source"
+				/>
 				<ScoreBar parts={selected.score_parts} large />
 				<ScoreBreakdown parts={selected.score_parts} />
 				<EvidencePanel {runId} candidateId={selected.id} />
@@ -166,6 +172,12 @@
 							<span class="score">Score: {formatScore(variant.final_score)}</span>
 						</div>
 						<ScoreBar parts={variant.score_parts} />
+						<SourceLine
+							provider={variant.provider}
+							creator={variant.creator}
+							wrap
+							testid="variant-source"
+						/>
 					</li>
 				{/each}
 			</ul>

@@ -122,6 +122,29 @@ def test_the_policies_do_move_posters(fake_run, tmp_path):
     assert ranked["rating"] == ["e_rating.png"]
 
 
+def test_a_resort_keeps_where_each_poster_came_from(fake_run, tmp_path):
+    """The archive's rows name each poster's source, and the run its sources' parts; a
+    re-sort moves posters between ranked and rejected and leaves both as the run wrote them."""
+    payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
+    creator = {"creator_username": "someone", "width": 1000}
+    for row in payload["diagnostic_ledger"]["candidates"]:
+        mediux = row["orig_filename"] == "d_textless.png"
+        row["provider"] = "mediux" if mediux else "tmdb"
+        row["provider_ref"] = "0b0e5b0e-0000-4000-8000-000000000000" if mediux else None
+        row["provider_meta"] = dict(creator) if mediux else {}
+    payload["providers"] = {"tmdb": {"state": "asked", "found": 5}, "mediux": {"found": 1}}
+
+    outcome = _resort(payload, folder, TEXTLESS)
+
+    assert outcome.ranked == ["d_textless.png"]
+    rows = _rows(outcome.payload)
+    assert rows["d_textless.png"]["provider"] == "mediux"
+    assert rows["d_textless.png"]["provider_ref"] == "0b0e5b0e-0000-4000-8000-000000000000"
+    assert rows["d_textless.png"]["provider_meta"] == creator
+    assert {row["provider"] for name, row in rows.items() if name != "d_textless.png"} == {"tmdb"}
+    assert outcome.payload["providers"] == payload["providers"]
+
+
 def test_a_rejected_poster_says_why_under_the_new_policy(fake_run, tmp_path):
     base, folder = fake_run(tmp_path / "base", TITLE_ONLY)
     rows = _rows(_resort(base, folder, RATING_REQUIRED).payload)

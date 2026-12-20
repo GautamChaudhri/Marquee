@@ -13,6 +13,27 @@ from marquee.artwork.runs import ScorePart
 from marquee.db.models import Deployment, PosterRun, RunCandidate
 
 RunState = Literal["running", "completed", "failed", "cancelled"]
+Provider = Literal["tmdb", "fanart", "mediux"]
+
+
+def creator_of(meta: dict[str, Any] | None) -> str | None:
+    """The poster's creator, where its source names one (Mediux)."""
+    value = (meta or {}).get("creator_username")
+    return value if isinstance(value, str) and value else None
+
+
+class ProviderReport(BaseModel):
+    """One poster source's part in a run."""
+
+    state: Literal["asked", "skipped", "failed"] = Field(
+        description="asked; skipped (not asked: off, no key); failed (asked, no usable answer)"
+    )
+    reason: str | None = Field(default=None, description="Why skipped or failed, in words")
+    found: int = 0
+    downloaded: int = 0
+    errors: int = 0
+
+
 MaskedFilter = Literal["false", "true", "any"]
 Scope = Literal["never-run", "no-poster", "needs-poster", "all"]
 
@@ -33,6 +54,11 @@ class RunItem(BaseModel):
     ai_model: str | None
     profile_sha256: str | None = Field(description="The taste profile's hash when it started")
     counts: dict[str, Any] | None
+    providers: dict[str, ProviderReport] | None = Field(
+        default=None,
+        description="Each poster source's part in the run, by source (tmdb, fanart, mediux); "
+        "null for a run before poster sources",
+    )
     stages: list[dict[str, Any]] | None
     candidate_count: int | None
     ranked_count: int | None
@@ -66,7 +92,14 @@ class ScorePartItem(BaseModel):
 
 class CandidateItem(BaseModel):
     id: int
-    source_file: str = Field(description="TMDB's file name")
+    source_file: str = Field(
+        description="The run's file name: TMDB's own, fanart-<id>.jpg, or mediux-<uuid>.jpg"
+    )
+    provider: Provider = Field(description="The poster source")
+    creator: str | None = Field(
+        description="Who made the poster, where its source names one (Mediux); shown "
+        "wherever the poster is"
+    )
     sha256: str | None = Field(description="Of the 500 px file; null if never downloaded")
     stage_reached: str | None
     gate_decision: str | None
@@ -110,6 +143,8 @@ class CandidateItem(BaseModel):
         return cls(
             id=row.id,
             source_file=row.source_file,
+            provider=row.provider,  # type: ignore[arg-type]
+            creator=creator_of(row.provider_meta),
             sha256=row.sha256,
             stage_reached=row.stage_reached,
             gate_decision=row.gate_decision,
@@ -261,6 +296,10 @@ class CandidateEvidence(BaseModel):
         description="For a duplicate: the candidate kept in its place, when it is known"
     )
     missing: list[str] = Field(description="What the run's record did not keep")
+    provider: Provider = Field(default="tmdb", description="The poster source")
+    creator: str | None = Field(
+        default=None, description="Who made the poster, where its source names one (Mediux)"
+    )
 
     @classmethod
     def build(
@@ -270,9 +309,13 @@ class CandidateEvidence(BaseModel):
         *,
         frame: tuple[int, int] | None,
         same_as: int | None,
+        provider: str = "tmdb",
+        meta: dict[str, Any] | None = None,
     ) -> Self:
         return cls(
             candidate_id=candidate_id,
+            provider=provider,  # type: ignore[arg-type]
+            creator=creator_of(meta),
             group=found.group,
             heading=found.heading,
             reason=found.tag,
@@ -340,6 +383,12 @@ class DeploymentItem(BaseModel):
     run_id: int | None
     candidate_id: int | None
     source_file: str | None
+    provider: Provider | None = Field(
+        default=None, description="Where the written poster came from; null for a restore"
+    )
+    creator: str | None = Field(
+        default=None, description="Who made the written poster, where its source names one"
+    )
     job_id: int | None
     file_name: str
     new_sha256: str | None = Field(description="Null when the write removed the poster")
@@ -357,6 +406,7 @@ class DeploymentItem(BaseModel):
     @classmethod
     def build(cls, row: Deployment) -> Self:
         item = cls.model_validate(row)
+        item.creator = creator_of(row.provider_meta)
         if row.backup_file and row.previous_sha256:
             item.backup_image_url = f"/api/deployments/{row.id}/backup"
         return item

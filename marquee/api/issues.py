@@ -2,7 +2,8 @@
 open issues.
 
 An issue clears itself when its cause is gone, except a failed job, which the owner may
-also dismiss. The issues are: a connection that is not set or fails its check, a failed
+also dismiss. The issues are: a connection that is not set or fails its check (fanart.tv
+and Mediux, optional poster sources, only when switched on and failing; never Offline), a failed
 job that still counts (:func:`marquee.jobs.queries.counts_as_issue`), a job waiting for a
 retry, a failed row in the newest finished health check, and an overdue database backup.
 
@@ -25,13 +26,14 @@ from marquee.api.job_items import job_items
 from marquee.api.schemas.jobs import WorkerInfo, WorkerIssue
 from marquee.api.system import backups_info
 from marquee.db.models.connection import (
+    KIND_FANART,
     KINDS,
     STATUS_ERROR,
     STATUS_KEY_REFUSED,
     STATUS_UNREACHABLE,
 )
 from marquee.jobs import queries
-from marquee.library import connections
+from marquee.library import app_settings, connections, notifications
 
 MAX_ISSUES = 20
 BACKUP_TTL_S = 60.0
@@ -64,11 +66,15 @@ async def connection_issues(session: AsyncSession) -> list[WorkerIssue]:
     """A kind with no row is not set; a row whose key cannot be read, or whose last check
     failed, needs attention. A row never checked is not an issue. Reads the database only."""
     found: list[WorkerIssue] = []
+    switches = await app_settings.read_all(session)
     for kind in KINDS:
+        if kind == KIND_FANART and not switches["provider_fanart_enabled"]:
+            continue
         rows = await connections.rows_of(session, kind)
         status: str | None
         if not rows:
-            status = "not_set"
+            # fanart.tv is optional: without its key a run simply does not ask it.
+            status = None if kind == KIND_FANART else "not_set"
         elif not connections.readable(rows[0]):
             status = "key_unreadable"
         else:
@@ -79,6 +85,16 @@ async def connection_issues(session: AsyncSession) -> list[WorkerIssue]:
                     kind="connection",
                     connection_kind=kind,  # type: ignore[arg-type]
                     connection_status=status,  # type: ignore[arg-type]
+                )
+            )
+    if switches["provider_mediux_enabled"]:
+        check = await notifications.last_check(session, "mediux")
+        if check["status"] in _FAILING:
+            found.append(
+                WorkerIssue(
+                    kind="connection",
+                    connection_kind="mediux",
+                    connection_status=check["status"],
                 )
             )
     return found

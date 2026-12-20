@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { get } from 'svelte/store';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Job, JobEvent, JobSummary, ScheduleState, WorkerInfo } from '#lib/api/types.ts';
@@ -22,7 +23,9 @@
 		FEED_LIMIT,
 		JOB_PAGE_SIZE,
 		LIST_EVERY_MS,
-		digestFeed
+		MOMENT_RETRIES,
+		digestFeed,
+		momentGaps
 	} from '#lib/features/jobs/feed.ts';
 	import JobDetail from '#lib/features/jobs/JobDetail.svelte';
 	import JobTable from '#lib/features/jobs/JobTable.svelte';
@@ -31,7 +34,13 @@
 	import UpNext from '#lib/features/jobs/UpNext.svelte';
 	import { poll } from '#lib/poll.ts';
 	import { toast } from '#lib/stores/toast.ts';
-	import { applyWorkerRead, beginWorkerRead, worker as workerStore } from '#lib/stores/worker.ts';
+	import {
+		applyWorkerRead,
+		beginWorkerRead,
+		canApplyWorkerRead,
+		readWorkerThrough,
+		worker as workerStore
+	} from '#lib/stores/worker.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -95,10 +104,29 @@
 
 	// ── Reads ────────────────────────────────────────────────────────────
 
+	/** The worker and every open batch's movies, read together and shown in the same tick,
+	 *  so the panel, the badge, and the rows tell one moment. While the page is open the top
+	 *  bar's poll reads through here too. Rows read for a worker answer that is no longer
+	 *  shown (a newer one already is) are dropped; the next read brings them. */
 	async function readWorker() {
-		const { seq, answer } = beginWorkerRead();
-		const result = await answer;
-		if (applyWorkerRead(seq, result) && result.ok) await afterWorker(result.data);
+		const readBoth = async () => {
+			const read = beginWorkerRead();
+			const result = await read.answer;
+			// The movies of every batch open now are asked once the worker has answered, so
+			// they are never older than it (a batch opened while it was asked is among them).
+			const loads = await Promise.all([...open].map((id) => loadChildren(id, 'again')));
+			return { read, result, loads };
+		};
+		let { read, result, loads } = await readBoth();
+		// As in the feed: a movie can start or end between the two answers; read again.
+		for (let retry = 0; retry < MOMENT_RETRIES && result.ok; retry += 1) {
+			const fresh = loads.flatMap((load) => load.items);
+			if (momentGaps(result.data.active, rowsWith([], fresh)).length === 0) break;
+			({ read, result, loads } = await readBoth());
+		}
+		if (!canApplyWorkerRead(read.seq)) return;
+		for (const load of loads) load.show();
+		if (applyWorkerRead(read.seq, result) && result.ok) await afterWorker(result.data);
 	}
 
 	/** The running jobs' batches, read again: the strip shows their place and counts. */
@@ -176,6 +204,19 @@
 	/** A batch's movies: the first page when it opens, the next with `more`. With `again`, every
 	 *  page loaded so far is read anew, so a refresh keeps what "Load more" brought in. */
 	async function readChildren(parentId: number, how: 'first' | 'more' | 'again' = 'first') {
+		(await loadChildren(parentId, how)).show();
+		// Rows read on their own (a batch opened, "Load more") can tell a later moment than
+		// the worker shown: then read the worker and the rows again, together.
+		const info = get(workerStore).info;
+		if (info && momentGaps(info.active, rowsWith([])).length > 0) await readWorker();
+	}
+
+	/** Read a batch's movies (as `readChildren` says) and return what shows them, so a caller
+	 *  can show them beside the worker's answer in the same tick. */
+	async function loadChildren(
+		parentId: number,
+		how: 'first' | 'more' | 'again' = 'first'
+	): Promise<{ items: Job[]; show: () => void }> {
 		const known = children[parentId];
 		const loaded = known ? Math.max(1, Math.ceil(known.items.length / CHILD_PAGE)) : 1;
 		const pageNos =
@@ -191,24 +232,28 @@
 			error: null
 		};
 		const results = await Promise.all(pageNos.map((pageNo) => childPage(parentId, pageNo)));
-		const current = children[parentId];
-		const failed = results.find((result) => !result.ok);
-		if (failed && !failed.ok) {
-			children[parentId] = { ...current, loading: false, error: failed.message };
-			return;
-		}
-		const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
-		const read = pages.flatMap((data) => data.items);
-		const items = how === 'more' ? [...current.items, ...read] : read;
-		for (const job of read) parentOf[job.id] = parentId;
-		children[parentId] = {
-			items: items.filter(
-				(job, index) => items.findIndex((other) => other.id === job.id) === index
-			),
-			total: pages.at(-1)?.total ?? current.total,
-			loading: false,
-			error: null
+		const fresh = results.flatMap((result) => (result.ok ? result.data.items : []));
+		const show = () => {
+			const current = children[parentId];
+			const failed = results.find((result) => !result.ok);
+			if (failed && !failed.ok) {
+				children[parentId] = { ...current, loading: false, error: failed.message };
+				return;
+			}
+			const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
+			const read = pages.flatMap((data) => data.items);
+			const items = how === 'more' ? [...current.items, ...read] : read;
+			for (const job of read) parentOf[job.id] = parentId;
+			children[parentId] = {
+				items: items.filter(
+					(job, index) => items.findIndex((other) => other.id === job.id) === index
+				),
+				total: pages.at(-1)?.total ?? current.total,
+				loading: false,
+				error: null
+			};
 		};
+		return { items: fresh, show };
 	}
 
 	async function readEvents(jobId: number) {
@@ -282,6 +327,16 @@
 		return result.ok ? result.data.next_after : null;
 	}
 
+	/** Every shown row (the list and the open batches' movies), with fresh reads over them. */
+	function rowsWith(answers: Awaited<ReturnType<typeof fetchJob>>[], fresh: Job[] = []): Job[] {
+		const rows: Record<number, Job> = {};
+		for (const job of jobs) rows[job.id] = job;
+		for (const id of open) for (const job of children[id]?.items ?? []) rows[job.id] = job;
+		for (const job of fresh) rows[job.id] = job;
+		for (const answer of answers) if (answer.ok) rows[answer.data.id] = answer.data;
+		return Object.values(rows);
+	}
+
 	function shownIds(): number[] {
 		const ids = jobs.map((job) => job.id);
 		for (const id of open) ids.push(...(children[id]?.items.map((job) => job.id) ?? []));
@@ -307,14 +362,24 @@
 			.filter((job) => job.job_class === 'batch' && job.state === 'running')
 			.map((job) => job.id);
 		const named = result.data.items.flatMap((event) => parentOf[event.job_id] ?? []);
-		const ids = [...new Set([...reread, ...batches, ...named])];
+		let ids = [...new Set([...reread, ...batches, ...named])];
 		// The worker and the jobs are read together and shown at once, so the strip and the
-		// rows never tell two moments apart.
-		const read = beginWorkerRead();
-		const [workerAnswer, ...answers] = await Promise.all([
-			read.answer,
-			...ids.map((id) => fetchJob(id))
-		]);
+		// rows never tell two moments apart. They are separate answers: the jobs are asked
+		// once the worker has answered, so a row is never older than the worker, and when the
+		// two still disagree (a job started or ended in between) the jobs they disagree on are
+		// read again with the worker before anything is shown.
+		let read = beginWorkerRead();
+		let workerAnswer = await read.answer;
+		let answers = await Promise.all(ids.map((id) => fetchJob(id)));
+		for (let retry = 0; retry < MOMENT_RETRIES && workerAnswer.ok; retry += 1) {
+			const gaps = momentGaps(workerAnswer.data.active, rowsWith(answers));
+			if (gaps.length === 0) break;
+			ids = [...new Set([...ids, ...gaps])];
+			read = beginWorkerRead();
+			workerAnswer = await read.answer;
+			answers = await Promise.all(ids.map((id) => fetchJob(id)));
+		}
+		if (!canApplyWorkerRead(read.seq)) return;
 		ids.forEach((id, index) => placeAnswer(id, answers[index]));
 		const shown = applyWorkerRead(read.seq, workerAnswer);
 		if (view.job !== null && reread.includes(view.job)) await readEvents(view.job);
@@ -331,15 +396,17 @@
 				await Promise.all([readWorker(), readSummary(), readSchedules()]);
 				return;
 			}
+			// readWorker reads the open batches' movies with the worker, and shows them together.
 			await Promise.all([readList(), readWorker(), readSummary(), readSchedules()]);
-			await Promise.all([...open].map((id) => readChildren(id, 'again')));
 			if (view.job !== null) await Promise.all([readJob(view.job), readEvents(view.job)]);
 		}, LIST_EVERY_MS);
 		const tick = setInterval(() => (now = Date.now()), 1000);
+		const unpair = readWorkerThrough(readWorker);
 		return () => {
 			stopFeed();
 			stopList();
 			clearInterval(tick);
+			unpair();
 		};
 	});
 

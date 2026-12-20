@@ -303,6 +303,8 @@ const DEFAULT_SETTINGS = {
 	deploy_policy: 'off',
 	run_new_movies: false,
 	poster_file_name: 'poster',
+	provider_fanart_enabled: true,
+	provider_mediux_enabled: true,
 	sync_interval_minutes: 360,
 	db_backup_interval_hours: 24,
 	db_backup_keep: 14,
@@ -1023,6 +1025,16 @@ function routeSettings(req, res, path, method) {
 		});
 	}
 	if (path === '/api/settings' && method === 'GET') return send(res, 200, settingsInfo());
+	if (path === '/api/settings/poster-sources' && method === 'GET')
+		return send(res, 200, posterSources());
+	if (path === '/api/settings/poster-sources/mediux/check' && method === 'POST') {
+		state.mediuxCheck = {
+			status: 'connected',
+			detail: null,
+			checked_at: iso(Date.now())
+		};
+		return send(res, 200, posterSources());
+	}
 	if (path === '/api/settings/poster-name' && method === 'GET')
 		return send(res, 200, {
 			example_movie_file: 'Die Hard (1988) [Bluray-1080p].mkv',
@@ -1127,10 +1139,12 @@ function connectionsState(mode) {
 const NOT_SET = (kind) => ({
 	id: null,
 	kind,
-	name: kind === 'radarr' ? 'Radarr' : 'TMDB',
+	name: { radarr: 'Radarr', tmdb: 'TMDB', fanart: 'fanart.tv' }[kind],
 	address: null,
 	key_set: false,
 	key_hint: null,
+	personal_key_set: false,
+	personal_key_hint: null,
 	status: 'not_set',
 	detail: null,
 	checked_at: null,
@@ -1162,8 +1176,17 @@ function connectionOutcome(kind) {
 	};
 }
 
+/** The two poster-source switches and Mediux's last check, as the real API answers them. */
+function posterSources() {
+	return {
+		fanart_enabled: state.appSettings.provider_fanart_enabled,
+		mediux_enabled: state.appSettings.provider_mediux_enabled,
+		mediux: state.mediuxCheck ?? { status: 'unchecked', detail: null, checked_at: null }
+	};
+}
+
 function connectionList() {
-	return ['radarr', 'tmdb'].map(
+	return ['radarr', 'tmdb', 'fanart'].map(
 		(kind) => state.connections.find((c) => c.kind === kind) ?? NOT_SET(kind)
 	);
 }
@@ -1236,7 +1259,10 @@ function routeConnections(req, res, path, method) {
 			name: body.name?.trim() || NOT_SET(body.kind).name,
 			address: body.kind === 'radarr' ? body.address.trim().replace(/\/+$/, '') : null,
 			key_set: true,
-			key_hint: body.api_key.slice(-4)
+			key_hint: body.api_key.slice(-4),
+			personal_key_set: body.kind === 'fanart' && Boolean(body.personal_key),
+			personal_key_hint:
+				body.kind === 'fanart' && body.personal_key ? body.personal_key.slice(-4) : null
 		};
 		state.connections.push(entry);
 		return saved(entry, outcome, 201);
@@ -1256,6 +1282,13 @@ function routeConnections(req, res, path, method) {
 		entry.name = body.name?.trim() || entry.name;
 		if (entry.kind === 'radarr') entry.address = body.address.trim().replace(/\/+$/, '');
 		if (body.api_key) entry.key_hint = body.api_key.slice(-4);
+		if (entry.kind === 'fanart' && body.personal_key === '') {
+			entry.personal_key_set = false;
+			entry.personal_key_hint = null;
+		} else if (entry.kind === 'fanart' && body.personal_key) {
+			entry.personal_key_set = true;
+			entry.personal_key_hint = body.personal_key.slice(-4);
+		}
 		return saved(entry, outcome, 200);
 	}
 	return null;
@@ -1517,13 +1550,23 @@ function candidateRow(
 	id,
 	rank,
 	stack,
-	{ sha = true, pick = false, large = false, parts = true, reason = 'text_heavy' } = {}
+	{
+		sha = true,
+		pick = false,
+		large = false,
+		parts = true,
+		reason = 'text_heavy',
+		provider = 'tmdb',
+		creator = null
+	} = {}
 ) {
 	const score = rank === null ? null : 0.95 - rank / 50;
 	const [group, short] = groupOf(rank, rank === null ? reason : null);
 	return {
 		id,
-		source_file: `r${runId}-${id}.jpg`,
+		source_file: provider === 'tmdb' ? `r${runId}-${id}.jpg` : `${provider}-r${runId}-${id}.jpg`,
+		provider,
+		creator,
 		sha256: sha ? String(id).padStart(64, 'c') : null,
 		stage_reached: rank === null ? 'style_gate' : 'ranked',
 		gate_decision: rank === null ? 'reject' : 'pass',
@@ -1607,10 +1650,18 @@ function reviewRuns() {
 			'completed',
 			[
 				candidateRow(13, 1301, 1, '1A', { pick: true }),
-				candidateRow(13, 1302, 2, '2A'),
-				candidateRow(13, 1303, 3, '3A')
+				candidateRow(13, 1302, 2, '2A', { provider: 'mediux', creator: 'sexten' }),
+				candidateRow(13, 1303, 3, '3A', { provider: 'fanart' })
 			],
-			{ blind: false, policy_deployed: true }
+			{
+				blind: false,
+				policy_deployed: true,
+				providers: {
+					tmdb: { state: 'asked', reason: null, found: 1, downloaded: 1, errors: 0 },
+					fanart: { state: 'asked', reason: null, found: 1, downloaded: 1, errors: 0 },
+					mediux: { state: 'asked', reason: null, found: 1, downloaded: 1, errors: 0 }
+				}
+			}
 		),
 		16: runRow(16, 7, 'running', []),
 		17: runRow(17, 8, 'completed', [candidateRow(17, 1701, null, null)]),
@@ -2611,6 +2662,7 @@ function addJob(
 }
 
 let state = initialState();
+const WORKER_DELAY_MS = Number(process.env.FAKE_WORKER_DELAY_MS ?? 0);
 
 // Jobs made through the API move on by themselves, like a worker would run them.
 setInterval(() => {
@@ -3379,6 +3431,10 @@ createServer((req, res) => {
 			delete state.failNext[failKey];
 			return send(res, failWith, { detail: 'the fake failed this request on purpose' });
 		}
+		// Opt-in, for timing tests: answer /api/worker this much later than it was asked, so
+		// its moment can differ from the jobs read beside it (a job starts or ends between).
+		if (WORKER_DELAY_MS > 0 && url.pathname === '/api/worker')
+			return setTimeout(() => route(req, res, url), WORKER_DELAY_MS);
 		return route(req, res, url);
 	});
 }).listen(PORT, '127.0.0.1');

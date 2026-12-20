@@ -51,7 +51,14 @@
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import {
+		providerLabel,
+		reportLine,
+		sourceCounts,
+		type ProviderReport
+	} from '#lib/features/review/source.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -88,7 +95,22 @@
 		previewId === null ? undefined : cards.find((c) => c.variants.some((v) => v.id === previewId))
 	);
 	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
-	const sections = $derived(run ? sectionsOf(run) : []);
+	/** The source picked in the filter; null shows every source. */
+	let source = $state<string | null>(null);
+	const sources = $derived(run ? sourceCounts(run.candidates) : []);
+	/** The sources a run left out (not asked, or failed), each with why. */
+	const leftOut = $derived(
+		Object.entries((run?.providers ?? {}) as Record<string, ProviderReport>)
+			.filter(([, report]) => report.state !== 'asked')
+			.map(([name, report]) => reportLine(name, report))
+	);
+	const matches = (c: { provider?: string | null }) => source === null || c.provider === source;
+	const allSections = $derived(run ? sectionsOf(run) : []);
+	const sections = $derived(
+		allSections
+			.map((section) => ({ ...section, candidates: section.candidates.filter(matches) }))
+			.filter((section) => section.candidates.length > 0)
+	);
 	/** The Ranked tab's count: its designs, which are its cards (a stack counts once). */
 	const rankedTotal = $derived(cards.length);
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
@@ -621,6 +643,29 @@
 		</div>
 	{/if}
 
+	{#if sources.length > 1 || leftOut.length > 0}
+		<div class="sources" data-testid="source-filter">
+			{#if sources.length > 1}
+				<div class="chips" role="group" aria-label="Source">
+					<Chip on={source === null} onclick={() => (source = null)} testid="source-all"
+						>All sources</Chip
+					>
+					{#each sources as item (item.provider)}
+						<Chip
+							on={source === item.provider}
+							count={item.count}
+							onclick={() => (source = source === item.provider ? null : item.provider)}
+							testid="source-{item.provider}">{providerLabel(item.provider)}</Chip
+						>
+					{/each}
+				</div>
+			{/if}
+			{#each leftOut as line (line)}
+				<p class="note" data-testid="source-left-out">{line}</p>
+			{/each}
+		</div>
+	{/if}
+
 	<div class="tabs">
 		<Tabs
 			tabs={[
@@ -661,7 +706,10 @@
 		<section class="block">
 			{#if readOnly}
 				{#if cards.length > 0}
-					<CandidateGrid candidates={run.candidates} onSelect={(id) => preview(id)} />
+					<CandidateGrid
+						candidates={run.candidates.filter(matches)}
+						onSelect={(id) => preview(id)}
+					/>
 				{:else}
 					<p class="note">No ranked posters.</p>
 				{/if}
@@ -675,6 +723,7 @@
 					disabled={sending !== null}
 					saved={rankingSaved}
 					previewed={previewId}
+					{source}
 					onUse={useThis}
 					onPreview={(id) => preview(id, true)}
 					onSave={() => (rankingSaved = true)}
@@ -698,7 +747,11 @@
 				onSelect={(id, clicked) => preview(id, clicked)}
 			/>
 		{:else}
-			<Notice message="No rejected posters." />
+			<Notice
+				message={source === null
+					? 'No rejected posters.'
+					: `No rejected posters from ${providerLabel(source)}.`}
+			/>
 		{/if}
 	</div>
 {/if}
@@ -842,6 +895,17 @@
 		flex-direction: column;
 		gap: 8px;
 		margin-bottom: 16px;
+	}
+	.sources {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-top: 22px;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.tabs {
 		margin: 22px 0 6px;

@@ -6,6 +6,7 @@
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
+	import SourceLine from '#lib/features/review/SourceLine.svelte';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
@@ -28,6 +29,15 @@
 	let posterBroken = $state(false);
 	const origin = $derived(
 		movie ? originLabel(movie.poster_origin, history?.[0]?.initiated_by) : null
+	);
+	/** The deployment that wrote the poster in the folder now, when Marquee wrote it: its
+	 *  source, and its creator where the source names one. */
+	const writer = $derived(
+		movie?.poster &&
+			history?.[0]?.action === 'deploy' &&
+			history[0].new_sha256 === movie.poster.sha256
+			? history[0]
+			: null
 	);
 
 	async function loadMovie(id: number) {
@@ -189,6 +199,14 @@
 				<div class="none">{movie.poster ? 'Poster unavailable' : 'No poster'}</div>
 			{/if}
 			{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
+			{#if writer?.provider}
+				<SourceLine
+					provider={writer.provider}
+					creator={writer.creator}
+					label="Poster source"
+					testid="poster-source"
+				/>
+			{/if}
 		</div>
 		<div class="facts">
 			<h1>{movie.title} <span class="year">{movie.year ?? ''}</span></h1>

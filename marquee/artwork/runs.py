@@ -41,6 +41,7 @@ from marquee.config import settings
 from marquee.db.models import ARTWORK_POSTER, Artwork, Job, Movie, PosterRun, RunCandidate
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.run import (
+    PROVIDERS,
     RUN_ACTIVE,
     RUN_CANCELLED,
     RUN_COMPLETED,
@@ -289,6 +290,9 @@ class CandidateRow:
     final_score: float | None
     stack_rank: int | None
     stack_label: str | None
+    provider: str = "tmdb"
+    provider_ref: str | None = None
+    provider_meta: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -299,6 +303,8 @@ class RunFolder:
     ranked_total: int
     ranked: list[dict[str, Any]] = field(default_factory=list)
     """The top :data:`RANKED_SHOWN` ranked candidates, as :func:`ranked_row` gives them."""
+    providers: dict[str, Any] | None = None
+    """Each poster source's part in the run, from the archive; None before poster sources."""
     residual_ranked: bool = False
     """Every ranked candidate carries the residual's contributions: the residual ranked it.
     The engine can fall back to the weighted scorer part way through a run; then this is
@@ -356,6 +362,21 @@ def _optional_float(value: Any) -> float | None:
     return None if value is None else float(value)
 
 
+def _provider_fields(row: dict[str, Any]) -> dict[str, Any]:
+    """A ledger row's source, as a candidate row records it; an archive before poster
+    sources is TMDB's."""
+    provider = row.get("provider")
+    if provider not in PROVIDERS:
+        return {"provider": "tmdb", "provider_ref": None, "provider_meta": {}}
+    ref = row.get("provider_ref")
+    meta = row.get("provider_meta")
+    return {
+        "provider": provider,
+        "provider_ref": str(ref) if ref is not None else None,
+        "provider_meta": dict(meta) if isinstance(meta, dict) else {},
+    }
+
+
 def read_run_folder(folder: Path) -> RunFolder:
     """Read a finished run's archive and hash its downloaded candidates. Blocking.
 
@@ -384,6 +405,7 @@ def read_run_folder(folder: Path) -> RunFolder:
             final_score=_optional_float(row.get("final_score")),
             stack_rank=_optional_int(row.get("stack_rank")),
             stack_label=row.get("stack_label"),
+            **_provider_fields(row),
         )
         for row in rows
     ]
@@ -393,6 +415,7 @@ def read_run_folder(folder: Path) -> RunFolder:
         candidates=candidates,
         ranked_total=len(ranked),
         ranked=[ranked_row(row, ranks) for row in ranked[:RANKED_SHOWN]],  # type: ignore[misc]
+        providers=payload.get("providers") if isinstance(payload.get("providers"), dict) else None,
         residual_ranked=bool(ranked)
         and all(RESIDUAL_MARK in (row.get("contributions") or {}) for row in ranked),
     )
@@ -555,7 +578,7 @@ async def start(
         run.engine_run_id = run.engine_status = run.scorer_name = None
         run.ai_model = run.profile_sha256 = run.error = None
         run.residual_id = None
-        run.counts = run.stages = None
+        run.counts = run.stages = run.providers = None
         run.candidate_count = run.ranked_count = None
         run.started_at = now
         run.finished_at = None
@@ -613,6 +636,9 @@ async def complete(
             stack_rank=c.stack_rank,
             stack_label=c.stack_label,
             is_pick=c.source_file == result.pick_file,
+            provider=c.provider,
+            provider_ref=c.provider_ref,
+            provider_meta=c.provider_meta,
         )
         for c in folder.candidates
     )
@@ -627,6 +653,7 @@ async def complete(
     run.ai_model = result.ai_model
     run.profile_sha256 = result.profile_sha256
     run.counts = result.counts
+    run.providers = folder.providers
     run.stages = result.stages
     run.candidate_count = len(folder.candidates)
     run.ranked_count = sum(1 for c in folder.candidates if c.rank is not None)

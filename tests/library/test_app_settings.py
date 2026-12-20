@@ -47,6 +47,8 @@ def test_the_eight_settings_and_their_bounds() -> None:
         "deploy_policy",
         "run_new_movies",
         "poster_file_name",
+        "provider_fanart_enabled",
+        "provider_mediux_enabled",
         "sync_interval_minutes",
         "db_backup_interval_hours",
         "db_backup_keep",

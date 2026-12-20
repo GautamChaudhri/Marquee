@@ -18,6 +18,8 @@
 		isDirty,
 		keyPlaceholder,
 		keyRequired,
+		personalKeyLine,
+		personalPlaceholder,
 		resultLine,
 		secretLabel,
 		statusView,
@@ -49,11 +51,18 @@
 
 	const kind = $derived(connection.kind);
 	const isRadarr = $derived(kind === 'radarr');
+	const isFanart = $derived(kind === 'fanart');
 	const stored = $derived(connection.id !== null);
 	const prefix = $derived(`conn-${kind}`);
 
 	function blank(): ConnectionForm {
-		return { name: connection.name, address: connection.address ?? '', key: '' };
+		return {
+			name: connection.name,
+			address: connection.address ?? '',
+			key: '',
+			personal: '',
+			dropPersonal: false
+		};
 	}
 
 	// A kind with nothing stored opens straight in the form.
@@ -109,6 +118,12 @@
 		editing = !stored;
 	}
 
+	/** fanart.tv's personal key as the API takes it: empty removes it, null keeps the stored. */
+	function personalSent(values: typeof form): string | null {
+		if (values.dropPersonal) return '';
+		return values.personal ? values.personal : null;
+	}
+
 	async function test() {
 		testing = true;
 		failure = null;
@@ -119,6 +134,7 @@
 					kind,
 					address: isRadarr ? sent.address : null,
 					api_key: sent.key === '' ? null : sent.key,
+					personal_key: isFanart ? personalSent(sent) : null,
 					id: connection.id
 				}
 			})
@@ -140,7 +156,8 @@
 			kind,
 			name: form.name,
 			address: isRadarr ? form.address : null,
-			api_key: form.key === '' ? null : form.key
+			api_key: form.key === '' ? null : form.key,
+			personal_key: isFanart ? personalSent(form) : null
 		};
 		const saved = stored
 			? await call(
@@ -157,7 +174,7 @@
 			passed = null;
 			return;
 		}
-		form = { ...form, key: '' };
+		form = { ...form, key: '', personal: '', dropPersonal: false };
 		result = null;
 		passed = null;
 		tested = null;
@@ -195,6 +212,10 @@
 				<dd>{connection.address}</dd>
 				<dt>Version</dt>
 				<dd>{connection.app_version ?? 'Unknown'}</dd>
+			{/if}
+			{#if isFanart && stored}
+				<dt>Personal key</dt>
+				<dd data-testid="fanart-personal">{personalKeyLine(connection)}</dd>
 			{/if}
 			{#if facts}{@render facts()}{/if}
 			<dt>Checked</dt>
@@ -251,6 +272,31 @@
 				bind:value={form.key}
 				data-testid="{kind}-key"
 			/>
+
+			{#if isFanart}
+				<label for="{prefix}-field-personal">Personal key</label>
+				<input
+					id="{prefix}-field-personal"
+					type="password"
+					autocomplete="off"
+					spellcheck="false"
+					placeholder={personalPlaceholder(connection)}
+					disabled={form.dropPersonal}
+					bind:value={form.personal}
+					data-testid="fanart-personal-key"
+				/>
+				{#if connection.personal_key_set}
+					<span></span>
+					<label class="check">
+						<input
+							type="checkbox"
+							bind:checked={form.dropPersonal}
+							data-testid="fanart-drop-personal"
+						/>
+						Remove the personal key
+					</label>
+				{/if}
+			{/if}
 
 			{#if addressMoved}
 				<p class="why" id="{prefix}-key-why" data-testid="{kind}-key-why">
@@ -396,6 +442,17 @@
 	label {
 		font-size: 13px;
 		color: var(--muted);
+	}
+	label.check {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		color: var(--text);
+	}
+	label.check input {
+		width: auto;
+		height: auto;
+		margin: 0;
 	}
 	input {
 		height: 34px;

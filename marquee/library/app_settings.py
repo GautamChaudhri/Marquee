@@ -1,7 +1,7 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Eight settings (the deploy policy, new-movie runs, the poster file name, the three schedule
-intervals, the dumps kept, and the retention days) are read here and nowhere else. A value
+Ten settings (the deploy policy, new-movie runs, the poster file name, the two poster-source
+switches, the three schedule intervals, the dumps kept, and the retention days) are read here and nowhere else. A value
 the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
 value or the code's default applies, so an installation that never opened the page behaves
 as before. The poster file name has no environment variable: with nothing saved it is
@@ -67,6 +67,9 @@ SPECS: dict[str, Spec] = {
         Spec("deploy_policy", "DEPLOY_POLICY", "choice", choices=DEPLOY_POLICIES),
         Spec("run_new_movies", "RUN_NEW_MOVIES", "bool"),
         Spec("poster_file_name", None, "text", default=poster_name.FALLBACK),
+        # The poster sources beside TMDB; fanart.tv also needs its key (Connections).
+        Spec("provider_fanart_enabled", None, "bool", default=True),
+        Spec("provider_mediux_enabled", None, "bool", default=True),
         Spec(
             "sync_interval_minutes",
             "SYNC_INTERVAL_MINUTES",

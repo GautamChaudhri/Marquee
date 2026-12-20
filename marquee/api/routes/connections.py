@@ -53,6 +53,8 @@ def _entry(row: Connection) -> ConnectionEntry:
         address=row.address,
         key_set=True,
         key_hint=row.secret_hint or None,
+        personal_key_set=row.extra_secret is not None,
+        personal_key_hint=(row.extra_secret_hint or None) if row.extra_secret is not None else None,
         status="key_unreadable" if unreadable else (row.status or "unchecked"),  # type: ignore[arg-type]
         detail=connections.UNREADABLE_DETAIL if unreadable else row.detail,
         checked_at=row.checked_at,
@@ -131,7 +133,13 @@ async def test_connection(body: ConnectionTestRequest, session: Session) -> Conn
     """Test what was typed without saving it. With no key and an ``id``, the stored key is
     used with the typed address. A failed test is an answer, not an HTTP error."""
     try:
-        typed = connections.draft(body.kind, name=None, address=body.address, secret=body.api_key)
+        typed = connections.draft(
+            body.kind,
+            name=None,
+            address=body.address,
+            secret=body.api_key,
+            extra_secret=body.personal_key,
+        )
         outcome = await connections.try_draft(session, typed, body.id)
     except connections.ConnectionDetailsError as exc:
         raise _unprocessable(exc) from None
@@ -154,7 +162,11 @@ async def create_connection(
     """Save a new connection. The server tests it first and refuses one that fails (409)."""
     try:
         typed = connections.draft(
-            body.kind, name=body.name, address=body.address, secret=body.api_key
+            body.kind,
+            name=body.name,
+            address=body.address,
+            secret=body.api_key,
+            extra_secret=body.personal_key,
         )
         row, outcome = await connections.create(session, typed)
     except connections.LimitError as exc:
@@ -177,7 +189,11 @@ async def update_connection(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The kind cannot change")
     try:
         typed = connections.draft(
-            body.kind, name=body.name, address=body.address, secret=body.api_key
+            body.kind,
+            name=body.name,
+            address=body.address,
+            secret=body.api_key,
+            extra_secret=body.personal_key,
         )
         row, outcome = await connections.update(session, existing, typed)
     except connections.ConnectionDetailsError as exc:

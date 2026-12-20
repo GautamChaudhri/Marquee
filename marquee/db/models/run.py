@@ -39,6 +39,10 @@ RUN_CANCELLED = "cancelled"
 
 SHA256_CHECK = "~ '^[0-9a-f]{64}$'"
 
+PROVIDERS = ("tmdb", "fanart", "mediux")
+"""The poster sources a candidate can come from (``marquee.integrations.sources``)."""
+PROVIDER_CHECK = f"provider IN ({', '.join(repr(p) for p in PROVIDERS)})"
+
 
 def _one_of(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
@@ -81,6 +85,9 @@ class PosterRun(TimestampMixin, Base):
     ai_model: Mapped[str | None] = mapped_column(Text)
     profile_sha256: Mapped[str | None] = mapped_column(Text)
     counts: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    providers: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    """Each poster source's part in the run: asked or skipped and why, found, downloaded,
+    errors. Null for a run before poster sources."""
     stages: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     candidate_count: Mapped[int | None] = mapped_column(Integer)
     ranked_count: Mapped[int | None] = mapped_column(Integer)
@@ -121,14 +128,19 @@ def in_product_loop() -> ColumnElement[bool]:
 class RunCandidate(TimestampMixin, Base):
     """One candidate a run considered: where it stopped, and its rank, score, and stack.
 
-    ``source_file`` is TMDB's file name. ``sha256`` is the hash of the 500 px file the run
-    downloaded, or null when it was never downloaded. One candidate per run is the pick.
+    ``source_file`` is the file name the run used: TMDB's own, ``fanart-<id>.jpg``, or
+    ``mediux-<uuid>.jpg``. ``provider`` is the source (``tmdb``, ``fanart``, ``mediux``),
+    ``provider_ref`` the source's id for the image, ``provider_meta`` what it said about it.
+    ``sha256`` is the hash of the 500 px file the run read, or null when it was never
+    downloaded. One candidate per run is the pick.
     """
 
     __tablename__ = "run_candidates"
     __table_args__ = (
         UniqueConstraint("run_id", "source_file"),
         CheckConstraint(f"sha256 {SHA256_CHECK}", name="sha256"),
+        CheckConstraint(PROVIDER_CHECK, name="provider"),
+        CheckConstraint("jsonb_typeof(provider_meta) = 'object'", name="provider_meta"),
         CheckConstraint(
             "source_file <> '' AND source_file NOT IN ('.', '..') AND strpos(source_file, '/') = 0",
             name="source_file",
@@ -142,6 +154,13 @@ class RunCandidate(TimestampMixin, Base):
         BigInteger, ForeignKey("poster_runs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     source_file: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(
+        Text, nullable=False, default="tmdb", server_default=text("'tmdb'")
+    )
+    provider_ref: Mapped[str | None] = mapped_column(Text)
+    provider_meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     sha256: Mapped[str | None] = mapped_column(Text)
     stage_reached: Mapped[str | None] = mapped_column(Text)
     gate_decision: Mapped[str | None] = mapped_column(Text)

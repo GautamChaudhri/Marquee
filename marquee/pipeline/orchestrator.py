@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,7 +25,9 @@ from pathlib import Path
 from PIL import Image
 
 from marquee.config import settings
-from marquee.integrations.tmdb.client import PosterCandidate, TMDBClient
+from marquee.integrations.sources.base import PosterSource
+from marquee.integrations.sources.candidate import PosterCandidate, provider_of_file
+from marquee.integrations.tmdb.client import TMDBClient
 from marquee.pipeline.features import FeatureExtractor
 from marquee.pipeline.ocr_filter import OcrPool, OcrPoolTeardownError, PosterTextFilter
 from marquee.pipeline.runner import (
@@ -217,6 +219,8 @@ def _fixture_fetch(
             destination.write_bytes(image.read_bytes())
         with Image.open(destination) as handle:
             width, height = handle.size
+        # A staged file named like a fanart.tv or Mediux candidate is one of theirs.
+        provider = provider_of_file(image.name)
         candidate = PosterCandidate(
             file_path=f"/{image.name}",
             width=width,
@@ -225,6 +229,8 @@ def _fixture_fetch(
             language=None,
             vote_average=0.0,
             vote_count=0,
+            provider=provider,
+            provider_ref=None if provider == "tmdb" else image.stem.split("-", 1)[1],
         )
         candidate_map[image.name] = candidate
         records[image.name] = CandidateScore(
@@ -250,11 +256,15 @@ async def run_poster_pipeline(
     personalization_mode: str = "personalized",
     tmdb_token: str | None = None,
     score_text_rejected: bool = True,
+    sources: Sequence[PosterSource] = (),
+    source_cache: Path | None = None,
 ) -> PosterPipelineOutput:
     """Run the real pipeline for one subject inside ``out_dir`` and summarize it.
 
     ``tmdb_token`` is the caller's TMDB token (the worker reads it from the database); when
-    it is not given, the setting is read as before.
+    it is not given, the setting is read as before. ``sources`` are the optional poster
+    sources beside TMDB (fanart.tv, Mediux), and ``source_cache`` the folder their fetched
+    files are kept in until the caller has recorded the run.
     """
     if personalization_mode not in {"collecting", "personalized"}:
         raise ValueError(f"Unsupported personalization mode: {personalization_mode}")
@@ -263,6 +273,7 @@ async def run_poster_pipeline(
     started_at = datetime.now(UTC).isoformat()
     timings: dict[str, float] = {}
     primary_name: str | None = None
+    providers: dict[str, dict[str, object]] | None = None
     message = (
         "Marquee filtered unusable posters, but has not learned your preferences yet."
         if personalization_mode == "collecting"
@@ -301,6 +312,8 @@ async def run_poster_pipeline(
                     progress=progress,
                     media_type=subject.media_type,
                     season_number=subject.season_number,
+                    sources=sources,
+                    source_cache=source_cache,
                 )
             candidate_map = fetch.candidate_map
             records = fetch.records
@@ -308,6 +321,7 @@ async def run_poster_pipeline(
             all_files = fetch.all_files
             primary_name = fetch.primary_name
             fetch_counts = fetch.counts
+            providers = fetch.providers
 
         source_count = len(candidate_map)
         if not all_files:
@@ -320,6 +334,8 @@ async def run_poster_pipeline(
                 total_duration=0.0,
                 run_id=run_id,
                 media_type=subject.media_type,
+                candidate_map=candidate_map,
+                providers=providers,
             )
             payload.update(
                 personalization_mode=personalization_mode,
@@ -367,6 +383,7 @@ async def run_poster_pipeline(
                 out_dir=out_dir,
                 timings=timings,
                 progress=progress,
+                source_cache=source_cache,
             )
 
         total_duration = (datetime.now(UTC) - sync_started).total_seconds()
@@ -388,6 +405,8 @@ async def run_poster_pipeline(
                 if personalization_mode == "collecting"
                 else SCORED_REVIEW_ORDER
             ),
+            candidate_map=candidate_map,
+            providers=providers,
         )
         counts = {**fetch_counts, **sync.counts}
         recommendation = (

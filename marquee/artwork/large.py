@@ -1,10 +1,13 @@
 """Large copies of a run's ranked posters, for looking at one closely in the web app.
 
-The pipeline works on TMDB's 500 px files, which is all the engine ever reads. When a run
-has ranked its candidates, each ranked one is fetched once more at TMDB's original size,
-scaled down to at most :data:`LARGE_WIDTH` pixels wide (never enlarged), and kept as
-``<run folder>/large/<TMDB file stem>.jpg``. The copies are for the eye only: nothing ranks
-with them, and a deploy still fetches its own original and writes those bytes untouched.
+The pipeline works on 500 px files, which is all the engine ever reads. When a run has
+ranked its candidates, each ranked one gets a copy scaled down to at most
+:data:`LARGE_WIDTH` pixels wide (never enlarged), kept as ``<run folder>/large/<file
+stem>.jpg``. A TMDB poster is fetched once more at TMDB's original size. A fanart.tv poster
+is made from the file the run already fetched, and so is a Mediux poster at most 1000 px
+wide (its ``jpg`` rendition); a wider Mediux poster is fetched at its original size
+(:func:`marquee.integrations.sources.urls.large_from_working`). The copies are for the eye
+only: nothing ranks with them, and a deploy fetches its own original.
 
 It is best effort. A poster TMDB will not send, or one that does not decode, is left out
 and the web app shows its 500 px file; a run never fails over a large copy. The copies live
@@ -28,6 +31,10 @@ import httpx
 from PIL import Image, ImageOps
 
 from marquee.artwork import deploy, runs
+from marquee.fs.download_guard import DownloadRejectedError, ensure_image_response
+from marquee.integrations.sources.candidate import SourceRef
+from marquee.integrations.sources.http import get_image
+from marquee.integrations.sources.urls import SourceAddressError, large_from_working, source_url
 
 logger = logging.getLogger(__name__)
 
@@ -133,24 +140,50 @@ def store(target: Path, data: bytes) -> None:
         raise
 
 
+def _kept(source: SourceRef, source_cache: Path | None) -> bytes | None:
+    """The file the run already fetched for ``source``, when a large copy is made from it."""
+    if source_cache is None or not large_from_working(source.provider, source.provider_meta):
+        return None
+    try:
+        return (source_cache / source.source_file).read_bytes()
+    except OSError:
+        return None
+
+
 async def _one(
-    target: Path, source_file: str, client: httpx.AsyncClient, gate: asyncio.Semaphore, width: int
+    target: Path,
+    source: SourceRef,
+    client: httpx.AsyncClient,
+    gate: asyncio.Semaphore,
+    width: int,
+    source_cache: Path | None,
 ) -> None:
     async with gate:
-        data = await deploy.fetch_original(source_file, client)
+        data = await asyncio.to_thread(_kept, source, source_cache)
+        if data is None:
+            try:
+                url = source_url(source.provider, source.ref, source.provider_meta, "large")
+            except SourceAddressError as exc:
+                raise LargeCopyError(str(exc)) from exc
+            response = await get_image(client, url)
+            ensure_image_response(response)
+            data = response.content
         await asyncio.to_thread(store, target, await asyncio.to_thread(make_large, data, width))
 
 
 async def fetch_large(
     run_folder: str,
-    source_files: list[str],
+    sources: list[SourceRef],
     *,
+    source_cache: Path | None = None,
     client: httpx.AsyncClient | None = None,
     width: int = LARGE_WIDTH,
     time_limit_s: float = TIME_LIMIT_S,
     runs_dir: Path | None = None,
 ) -> LargeCopies:
-    """Fetch and keep the large copy of each named candidate of a run, best first.
+    """Make and keep the large copy of each named candidate of a run, best first.
+
+    ``source_cache`` is the folder holding what the run fetched from fanart.tv and Mediux.
 
     A copy already in the folder is kept as it is, so a second call fetches only what is
     missing. One poster's failure never stops the others, and nothing is raised for one:
@@ -158,7 +191,8 @@ async def fetch_large(
     """
     result = LargeCopies()
     wanted: dict[str, Path] = {}
-    for source_file in dict.fromkeys(source_files):
+    by_file = {source.source_file: source for source in sources}
+    for source_file in by_file:
         try:
             target = large_path(run_folder, source_file, runs_dir)
         except (LargeCopyError, runs.RunRecordError) as exc:
@@ -174,7 +208,9 @@ async def fetch_large(
     client = client or httpx.AsyncClient(timeout=deploy.FETCH_TIMEOUT_S)
     gate = asyncio.Semaphore(CONCURRENCY)
     tasks = {
-        asyncio.create_task(_one(target, source_file, client, gate, width)): source_file
+        asyncio.create_task(
+            _one(target, by_file[source_file], client, gate, width, source_cache)
+        ): source_file
         for source_file, target in wanted.items()
     }
     try:
@@ -195,7 +231,10 @@ async def fetch_large(
             result.failed[source_file] = f"not fetched within {time_limit_s:.0f} s"
         elif (error := task.exception()) is None:
             result.saved.append(source_file)
-        elif isinstance(error, httpx.HTTPError | deploy.DeployError | LargeCopyError | OSError):
+        elif isinstance(
+            error,
+            httpx.HTTPError | deploy.DeployError | LargeCopyError | DownloadRejectedError | OSError,
+        ):
             result.failed[source_file] = f"{type(error).__name__}: {error}"
         else:
             raise error

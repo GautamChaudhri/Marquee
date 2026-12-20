@@ -4,14 +4,21 @@ that replays the archive (/api/pipeline/runs/{id}, /rescore, feedback)."""
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pytest
+from PIL import Image
 
+from marquee.integrations.sources.base import SkippedSource, SourceFailedError
+from marquee.integrations.sources.candidate import PosterCandidate
+from marquee.integrations.sources.renditions import working_copy
+from marquee.pipeline import runner
 from marquee.pipeline.runner import _attach_ocr_diagnostics, write_run_json
-from marquee.pipeline.types import CandidateScore, OCRCandidateResult
+from marquee.pipeline.types import CandidateScore, OCRCandidateResult, SubjectRef
 
 
 def _strict_loads(text: str) -> dict:
@@ -152,3 +159,183 @@ def test_archive_regions_carry_no_second_read_mark_without_the_rule():
     _attach_ocr_diagnostics(rejected, _ocr_result(accepted=False, diagnostics=trace))
     assert rejected.ocr_display_regions is not None
     assert "is_second_read" not in rejected.ocr_display_regions[0]
+
+
+# ── Poster sources beside TMDB ─────────────────────────────────────────────
+
+
+def _jpeg(width: int, height: int, shade: int) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (shade, 40, 80)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def _tmdb(name: str) -> PosterCandidate:
+    return PosterCandidate(f"/{name}", 2000, 3000, 2 / 3, "en", 5.5, 4)
+
+
+class FakeTMDB:
+    async def get_movie_images(self, _tmdb_id: int) -> list[PosterCandidate]:
+        return [_tmdb("aaa.jpg"), _tmdb("bbb.jpg")]
+
+    async def get_movie_primary_poster(self, _tmdb_id: int) -> str:
+        return "aaa.jpg"
+
+
+class FakeSource:
+    def __init__(self, name: str, posters: list[PosterCandidate], *, fail: str | None = None):
+        self.name = name
+        self.posters = posters
+        self.fail = fail
+        self.downloads: list[str] = []
+
+    async def list_posters(self, _tmdb_id: int) -> list[PosterCandidate]:
+        if self.fail:
+            raise SourceFailedError(self.fail)
+        return self.posters
+
+    async def download(self, candidate: PosterCandidate) -> httpx.Response:
+        self.downloads.append(candidate.file_name)
+        if candidate.file_name.endswith("-broken.jpg"):
+            return httpx.Response(200, text="<html>", headers={"content-type": "text/html"})
+        return httpx.Response(
+            200, content=_jpeg(1000, 1426, 200), headers={"content-type": "image/jpeg"}
+        )
+
+    async def close(self) -> None:
+        return None
+
+
+def _fanart(image_id: str) -> PosterCandidate:
+    return PosterCandidate(
+        f"/fanart-{image_id}.jpg",
+        1000,
+        1426,
+        1000 / 1426,
+        None,
+        0.0,
+        0,
+        provider="fanart",
+        provider_ref=image_id,
+        provider_meta={"path": "/fanart/x.jpg"},
+    )
+
+
+@pytest.fixture
+def tmdb_downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    fetched: list[str] = []
+
+    async def fake_download(poster, destination: Path, _client):  # noqa: ANN001
+        fetched.append(poster.file_name)
+        destination.write_bytes(_jpeg(500, 750, 10))
+        return "downloaded", None
+
+    monkeypatch.setattr(runner, "_download_poster", fake_download)
+    return fetched
+
+
+async def _fetch(tmp_path: Path, sources) -> runner.FetchOutcome:  # noqa: ANN001
+    return await runner.fetch_and_download(
+        tmdb=FakeTMDB(),  # type: ignore[arg-type]
+        movie=SubjectRef(id=1, title="Die Hard", tmdb_id=562),
+        originals_dir=tmp_path / "run",
+        timings={},
+        sources=sources,
+        source_cache=tmp_path / "cache",
+    )
+
+
+async def test_tmdb_alone_reports_only_tmdb(tmp_path: Path, tmdb_downloads: list[str]) -> None:
+    (tmp_path / "run").mkdir()
+    outcome = await _fetch(tmp_path, ())
+    assert sorted(outcome.candidate_map) == ["aaa.jpg", "bbb.jpg"]
+    assert set(outcome.providers) == {"tmdb"}
+    assert outcome.providers["tmdb"]["found"] == 2
+    assert not (tmp_path / "cache").exists()
+
+
+async def test_an_optional_source_adds_working_copies_and_keeps_what_it_sent(
+    tmp_path: Path, tmdb_downloads: list[str]
+) -> None:
+    (tmp_path / "run").mkdir()
+    fanart = FakeSource("fanart", [_fanart("7"), _fanart("8-broken")])
+    outcome = await _fetch(tmp_path, [fanart, SkippedSource("mediux", "Off in Settings")])
+
+    assert sorted(outcome.candidate_map) == [
+        "aaa.jpg",
+        "bbb.jpg",
+        "fanart-7.jpg",
+        "fanart-8-broken.jpg",
+    ]
+    working = tmp_path / "run" / "fanart-7.jpg"
+    kept = tmp_path / "cache" / "fanart-7.jpg"
+    assert working.read_bytes() == working_copy(kept.read_bytes())
+    with Image.open(working) as image:
+        assert image.width == 500
+    assert outcome.providers["fanart"] == {
+        "state": "asked",
+        "reason": None,
+        "found": 2,
+        "downloaded": 1,
+        "errors": 1,
+        "error_samples": [outcome.providers["fanart"]["error_samples"][0]],
+    }
+    assert "content-type" in outcome.providers["fanart"]["error_samples"][0]
+    assert outcome.providers["mediux"]["state"] == "skipped"
+    assert outcome.providers["mediux"]["reason"] == "Off in Settings"
+    assert outcome.records["fanart-8-broken.jpg"].rejection_reason.startswith("download_error")
+    assert tmdb_downloads == ["aaa.jpg", "bbb.jpg"]
+
+
+async def test_a_failing_optional_source_never_fails_the_run(
+    tmp_path: Path, tmdb_downloads: list[str]
+) -> None:
+    (tmp_path / "run").mkdir()
+    outcome = await _fetch(tmp_path, [FakeSource("mediux", [], fail="Mediux answered HTTP 503")])
+    assert sorted(outcome.candidate_map) == ["aaa.jpg", "bbb.jpg"]
+    assert outcome.providers["mediux"]["state"] == "failed"
+    assert outcome.providers["mediux"]["reason"] == "Mediux answered HTTP 503"
+
+
+async def test_a_name_already_taken_is_dropped(tmp_path: Path, tmdb_downloads: list[str]) -> None:
+    (tmp_path / "run").mkdir()
+    twin = FakeSource("fanart", [_fanart("7"), _fanart("7")])
+    outcome = await _fetch(tmp_path, [twin])
+    assert outcome.providers["fanart"]["found"] == 1
+
+
+def test_the_ledger_rows_say_where_each_candidate_came_from() -> None:
+    records = {
+        "aaa.jpg": CandidateScore(image_path=Path("aaa.jpg"), orig_filename="aaa.jpg"),
+        "fanart-7.jpg": CandidateScore(
+            image_path=Path("fanart-7.jpg"), orig_filename="fanart-7.jpg"
+        ),
+    }
+    candidate_map = {"aaa.jpg": _tmdb("aaa.jpg"), "fanart-7.jpg": _fanart("7")}
+    payload = runner.build_run_payload(
+        movie=SubjectRef(id=1, title="M", tmdb_id=1),
+        started_at="2026-12-19T00:00:00+00:00",
+        status="completed",
+        timings={},
+        records=records,
+        total_duration=0.0,
+        candidate_map=candidate_map,
+        providers={"tmdb": {"state": "asked"}},
+    )
+    rows = {r["orig_filename"]: r for r in payload["diagnostic_ledger"]["candidates"]}
+    assert rows["aaa.jpg"]["provider"] == "tmdb"
+    assert rows["aaa.jpg"]["provider_ref"] == "/aaa.jpg"
+    assert rows["fanart-7.jpg"]["provider"] == "fanart"
+    assert rows["fanart-7.jpg"]["provider_ref"] == "7"
+    assert payload["providers"] == {"tmdb": {"state": "asked"}}
+    # Without the map the rows are what they were before poster sources.
+    plain = runner.build_run_payload(
+        movie=SubjectRef(id=1, title="M", tmdb_id=1),
+        started_at="2026-12-19T00:00:00+00:00",
+        status="completed",
+        timings={},
+        records=records,
+        total_duration=0.0,
+    )
+    assert "provider" not in plain["diagnostic_ledger"]["candidates"][0]
+    assert "providers" not in plain

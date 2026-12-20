@@ -238,3 +238,40 @@ async def test_the_state_and_the_count_come_from_the_list_of_running_jobs(
     assert info.state == "running"
     assert info.running_jobs == 1
     assert [job.id for job in info.active] == [running]
+
+
+async def test_optional_poster_sources_are_issues_only_when_on_and_failing(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.library import app_settings, notifications
+
+    def kinds(found: list) -> list[tuple[str | None, str | None]]:
+        return [
+            (i.connection_kind, i.connection_status)
+            for i in found
+            if i.connection_kind in ("fanart", "mediux")
+        ]
+
+    async with create_session_factory(db_engine)() as session:
+        # fanart.tv without a key is no issue: a run simply does not ask it.
+        assert kinds(await issues.connection_issues(session)) == []
+        now = datetime.now(UTC)
+        session.add(
+            Connection(
+                kind="fanart", name="fanart.tv", secret=b"z", status="key_refused", checked_at=now
+            )
+        )
+        await session.commit()
+        monkeypatch.setattr(connections, "readable", lambda row: True)
+        await notifications.connection_checked(session, "mediux", "unreachable", detail="down")
+        assert kinds(await issues.connection_issues(session)) == [
+            ("fanart", "key_refused"),
+            ("mediux", "unreachable"),
+        ]
+        await app_settings.save(
+            session, {"provider_fanart_enabled": False, "provider_mediux_enabled": False}
+        )
+        assert kinds(await issues.connection_issues(session)) == []
+        await app_settings.save(session, {"provider_mediux_enabled": True})
+        await notifications.connection_checked(session, "mediux", "connected")
+        assert kinds(await issues.connection_issues(session)) == []

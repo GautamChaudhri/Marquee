@@ -416,7 +416,12 @@ export function byDay<T extends Pick<Job, 'started_at' | 'created_at'>>(
 
 // ── Issues ──────────────────────────────────────────────────────────────
 
-const CONNECTION_NAMES: Record<string, string> = { radarr: 'Radarr', tmdb: 'TMDB' };
+const CONNECTION_NAMES: Record<string, string> = {
+	radarr: 'Radarr',
+	tmdb: 'TMDB',
+	fanart: 'fanart.tv',
+	mediux: 'Mediux'
+};
 const CONNECTION_STATUS: Record<string, string> = {
 	not_set: 'Not set',
 	unreachable: 'Unreachable',

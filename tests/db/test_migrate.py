@@ -92,7 +92,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0018"
+    assert after.current == migrate.head_revision() == "0019"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -171,7 +171,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0018"
+        assert migrate.upgrade(url=empty_database_url).current == "0019"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -222,7 +222,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0018"
+    assert migrate.status(url=empty_database_url).current == "0019"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -385,6 +385,8 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
     assert _check_constraints(database_url, "run_candidates") == {
         "ck_run_candidates_sha256",
         "ck_run_candidates_source_file",
+        "ck_run_candidates_provider",
+        "ck_run_candidates_provider_meta",
     }
     assert _check_constraints(database_url, "deployments") == {
         "ck_deployments_subject_kind",
@@ -398,6 +400,8 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
         "ck_deployments_file_name",
         "ck_deployments_backup_file",
         "ck_deployments_restores",
+        "ck_deployments_provider",
+        "ck_deployments_provider_meta",
     }
     assert _check_definition(database_url, "ck_artwork_origin") == (
         "CHECK ((origin = ANY (ARRAY['library'::text, 'marquee'::text])))"
@@ -429,6 +433,7 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
         "ck_exemplars_file_name",
         "ck_exemplars_staged_name",
         "ck_exemplars_source_file",
+        "ck_exemplars_provider",
     }
     assert _check_constraints(database_url, "taste_profiles") == {
         "ck_taste_profiles_sha256",
@@ -568,7 +573,7 @@ def test_the_poster_name_migration_keeps_poster_for_an_installation_with_movies(
             )
     finally:
         engine.dispose()
-    assert migrate.upgrade(url=empty_database_url).current == "0018"
+    assert migrate.upgrade(url=empty_database_url).current == "0019"
     assert _poster_file_name(empty_database_url) == "poster"
 
 
@@ -590,7 +595,7 @@ def test_the_poster_name_migration_leaves_a_saved_value_alone(empty_database_url
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0019"
+    assert migrate._next_revision_id() == "0020"
 
 
 # ── Constraints ───────────────────────────────────────────────────────────
@@ -1257,7 +1262,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0018"
+        assert migrate.upgrade(url=empty_database_url).current == "0019"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1288,7 +1293,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
                     "values ('library_sync', 'network', 'failed') returning id"
                 )
             ).scalar_one()
-        assert migrate.upgrade(url=empty_database_url).current == "0018"
+        assert migrate.upgrade(url=empty_database_url).current == "0019"
         assert "dismissed_at" in _columns(empty_database_url, "jobs")
         with engine.begin() as conn:
             conn.execute(text("update jobs set dismissed_at = now()"))
@@ -1303,7 +1308,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
         # A dismissed event is kept, so the old check cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0014", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0018"
+        assert migrate.status(url=empty_database_url).current == "0019"
         with engine.begin() as conn:
             conn.execute(text("delete from job_events"))
     finally:
@@ -1388,7 +1393,7 @@ def test_the_text_profiles_migration_turns_a_saved_custom_mode_into_the_active_p
 ) -> None:
     migrate.upgrade("0016", url=empty_database_url)
     _save_text_mode(empty_database_url, "custom", ["studio"])
-    assert migrate.upgrade(url=empty_database_url).current == "0018"
+    assert migrate.upgrade(url=empty_database_url).current == "0019"
     found = _text_profiles(empty_database_url)
     assert found[:2] == [(*BUILT_INS[0][:4], False), BUILT_INS[1]]
     assert found[2] == (
@@ -1437,12 +1442,79 @@ def test_the_text_profiles_downgrade_saves_nothing_it_cannot_hold(
     assert _text_profiles(empty_database_url) == BUILT_INS
 
 
-def test_the_movie_text_settings_migration_adds_its_table_and_two_run_columns(
+def _insert_run_with_candidate(url: str) -> None:
+    engine = _sync_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into movies (id, radarr_id, title, sort_title, radarr_path, "
+                    "has_file, last_seen_at) values (1, 1, 'M', 'm', '/r/M', true, now())"
+                )
+            )
+            conn.execute(
+                text(
+                    "insert into poster_runs (id, movie_id, state, run_folder, started_at) "
+                    "values (1, 1, 'completed', '00000001-m', now())"
+                )
+            )
+            conn.execute(
+                text("insert into run_candidates (run_id, source_file) values (1, 'abc.jpg')")
+            )
+    finally:
+        engine.dispose()
+
+
+def test_the_poster_sources_migration_marks_existing_rows_tmdb_and_downgrades(
     empty_database_url: str,
 ) -> None:
     migrate.upgrade("0017", url=empty_database_url)
+    _insert_run_with_candidate(empty_database_url)
+    assert migrate.upgrade("0018", url=empty_database_url).current == "0018"
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("select provider, provider_ref, provider_meta from run_candidates")
+            ).one()
+            assert tuple(row) == ("tmdb", None, {})
+            conn.execute(
+                text(
+                    "insert into connections (kind, name, secret) "
+                    "values ('fanart', 'fanart.tv', '\\x00'::bytea)"
+                )
+            )
+    finally:
+        engine.dispose()
+    assert "address IS NOT NULL" in _check_definition(empty_database_url, "ck_connections_address")
+    with pytest.raises(Exception, match="fanart.tv connection"):
+        migrate.downgrade("0017", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("delete from connections where kind = 'fanart'"))
+            conn.execute(text("update run_candidates set provider = 'mediux'"))
+    finally:
+        engine.dispose()
+    with pytest.raises(Exception, match="fanart.tv or Mediux"):
+        migrate.downgrade("0017", url=empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("update run_candidates set provider = 'tmdb'"))
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0017", url=empty_database_url).current == "0017"
+    assert "provider" not in _columns(empty_database_url, "run_candidates")
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_movie_text_settings_migration_adds_its_table_and_two_run_columns(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0018", url=empty_database_url)
     assert "movie_text_settings" not in _tables(empty_database_url)
-    assert migrate.upgrade(url=empty_database_url).current == "0018"
+    assert migrate.upgrade(url=empty_database_url).current == "0019"
     assert "movie_text_settings" in _tables(empty_database_url)
     assert {"text_policy", "resorted_at"} <= _columns(empty_database_url, "poster_runs")
     engine = _sync_engine(empty_database_url)
@@ -1452,7 +1524,7 @@ def test_the_movie_text_settings_migration_adds_its_table_and_two_run_columns(
             conn.execute(text("insert into movie_text_settings (movie_id) values (1)"))
     finally:
         engine.dispose()
-    assert migrate.downgrade("0017", url=empty_database_url).current == "0017"
+    assert migrate.downgrade("0018", url=empty_database_url).current == "0018"
     assert "movie_text_settings" not in _tables(empty_database_url)
     assert "text_policy" not in _columns(empty_database_url, "poster_runs")
     assert migrate.upgrade(url=empty_database_url).at_head

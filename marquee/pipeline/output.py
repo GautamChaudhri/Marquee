@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 
 from marquee.fs.download_guard import ensure_image_response
-from marquee.integrations.tmdb.client import PosterCandidate
+from marquee.integrations.sources.candidate import PROVIDER_TMDB, PosterCandidate
 from marquee.pipeline.types import CandidateScore
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,18 @@ async def _download_original(
     score: CandidateScore,
     candidate: PosterCandidate,
     client: httpx.AsyncClient,
+    source_cache: Path | None = None,
 ) -> tuple[CandidateScore, bool, str | None]:
+    if candidate.provider != PROVIDER_TMDB:
+        # fanart.tv and Mediux: the file the fetch stage kept, never a second download.
+        try:
+            if source_cache is None:
+                raise FileNotFoundError("no source cache for this run")
+            kept = source_cache / score.orig_filename
+            score.image_path.write_bytes(await asyncio.to_thread(kept.read_bytes))
+            return score, True, None
+        except Exception as exc:
+            return score, False, str(exc)
     async with _OUTPUT_DOWNLOAD_SEMAPHORE:
         try:
             response = await client.get(candidate.url(size="original"))
@@ -86,6 +97,7 @@ async def place_ranked(
     candidate_map: dict[str, PosterCandidate],
     ranked_dir: Path,
     top_n: int = 5,
+    source_cache: Path | None = None,
 ) -> OutputResult:
     ranked_dir.mkdir(parents=True, exist_ok=True)
     result = OutputResult()
@@ -129,7 +141,10 @@ async def place_ranked(
 
         if tasks:
             gathered = await asyncio.gather(
-                *[_download_original(score, candidate, client) for score, candidate in tasks]
+                *[
+                    _download_original(score, candidate, client, source_cache)
+                    for score, candidate in tasks
+                ]
             )
             for score, ok, error in gathered:
                 if ok:

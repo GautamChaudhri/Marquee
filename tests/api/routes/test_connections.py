@@ -57,13 +57,14 @@ def _no_secret(response: Any) -> None:
         assert secret not in text
 
 
-async def test_with_nothing_stored_both_kinds_are_not_set(client: AsyncClient) -> None:
+async def test_with_nothing_stored_every_kind_is_not_set(client: AsyncClient) -> None:
     response = await client.get("/api/connections")
     assert response.status_code == 200
     items = response.json()["items"]
     assert [(i["kind"], i["status"], i["id"], i["key_set"]) for i in items] == [
         ("radarr", "not_set", None, False),
         ("tmdb", "not_set", None, False),
+        ("fanart", "not_set", None, False),
     ]
 
 
@@ -75,7 +76,9 @@ async def test_the_list_imports_the_environment_and_never_shows_a_key(
     monkeypatch.setattr(settings, "TMDB_READ_ACCESS_TOKEN", SecretStr(TMDB_TOKEN))
     response = await client.get("/api/connections")
     _no_secret(response)
-    radarr, tmdb = response.json()["items"]
+    radarr, tmdb, fanart = response.json()["items"]
+    # fanart.tv has no environment variable: it is entered on the Settings page only.
+    assert (fanart["kind"], fanart["status"]) == ("fanart", "not_set")
     assert radarr | {"id": 0, "checked_at": None} == {
         "id": 0,
         "kind": "radarr",
@@ -83,6 +86,8 @@ async def test_the_list_imports_the_environment_and_never_shows_a_key(
         "address": ADDRESS,
         "key_set": True,
         "key_hint": "4f2a",
+        "personal_key_set": False,
+        "personal_key_hint": None,
         "status": "unchecked",
         "detail": None,
         "checked_at": None,
@@ -275,3 +280,40 @@ async def test_tmdb_is_saved_with_its_token_alone(
     assert (response.json()["address"], response.json()["key_hint"]) == (None, "9c1e")
     assert outside["asked"] == [("tmdb", None, TMDB_TOKEN)]
     _no_secret(response)
+
+
+FANART_KEY = "fanart-project-key-0a1b"
+FANART_PERSONAL = "fanart-personal-key-7c8d"
+
+
+async def test_fanart_saves_two_keys_shows_neither_and_keeps_the_personal_one(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[Any, ...]] = []
+
+    async def fake(kind: str, address: str | None, secret: str, *extra: str | None):  # noqa: ANN202
+        asked.append((kind, address, secret, *extra))
+        return connections.Outcome("connected")
+
+    monkeypatch.setattr(connections, "try_connection", fake)
+    body = {"kind": "fanart", "api_key": FANART_KEY, "personal_key": FANART_PERSONAL}
+    created = await client.post("/api/connections", json=body)
+    assert created.status_code == 201
+    entry = created.json()
+    for secret in (FANART_KEY, FANART_PERSONAL):
+        assert secret not in created.text
+    assert (entry["kind"], entry["address"], entry["key_hint"]) == ("fanart", None, "0a1b")
+    assert (entry["personal_key_set"], entry["personal_key_hint"]) == (True, "7c8d")
+    assert asked == [("fanart", None, FANART_KEY, FANART_PERSONAL)]
+
+    # No keys typed: both stored ones are kept and tested.
+    kept = await client.put(f"/api/connections/{entry['id']}", json={"kind": "fanart"})
+    assert kept.status_code == 200 and kept.json()["personal_key_set"] is True
+    assert asked[-1] == ("fanart", None, FANART_KEY, FANART_PERSONAL)
+
+    # An empty personal key removes it.
+    cleared = await client.put(
+        f"/api/connections/{entry['id']}", json={"kind": "fanart", "personal_key": ""}
+    )
+    assert cleared.json()["personal_key_set"] is False
+    assert asked[-1] == ("fanart", None, FANART_KEY, None)

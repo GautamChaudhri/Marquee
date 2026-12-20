@@ -24,16 +24,18 @@ from marquee.api.schemas.settings import (
     BackupDump,
     BackupList,
     PosterNameInfo,
+    PosterSourcesInfo,
     RetentionPreview,
     RetentionRuleTotal,
     ScheduleState,
+    SourceCheck,
     ThumbnailsCleared,
 )
 from marquee.api.sessions import Session
 from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
 from marquee.jobs import schedules
 from marquee.jobs.registry import default_registry
-from marquee.library import app_settings
+from marquee.library import app_settings, notifications
 from marquee.maintenance import dumps, retention, storage
 
 router = APIRouter(tags=["settings"])
@@ -93,6 +95,37 @@ async def put_settings(session: Session, body: AppSettingsUpdate) -> AppSettings
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     return await _info(session, values)
+
+
+async def _sources(session: AsyncSession) -> PosterSourcesInfo:
+    values = await app_settings.read_all(session)
+    check = await notifications.last_check(session, "mediux")
+    await session.commit()
+    status = check["status"] if check["status"] in {"connected", "unreachable"} else "error"
+    return PosterSourcesInfo(
+        fanart_enabled=values["provider_fanart_enabled"],
+        mediux_enabled=values["provider_mediux_enabled"],
+        mediux=SourceCheck(
+            status="unchecked" if check["status"] == "unchecked" else status,
+            detail=check["detail"],
+            checked_at=check["checked_at"],
+        ),
+    )
+
+
+@router.get("/settings/poster-sources")
+async def poster_sources_info(session: Session) -> PosterSourcesInfo:
+    """The two poster-source switches and Mediux's last check (fanart.tv's keys and check
+    are on the connections routes). Reads the database only."""
+    return await _sources(session)
+
+
+@router.post("/settings/poster-sources/mediux/check")
+async def check_mediux(session: Session) -> PosterSourcesInfo:
+    """Ask Mediux's ``GET /config`` now and keep the outcome as its last check."""
+    status, detail = await notifications.check_mediux()
+    await notifications.connection_checked(session, "mediux", status, detail=detail)
+    return await _sources(session)
 
 
 @router.get("/settings/poster-name")

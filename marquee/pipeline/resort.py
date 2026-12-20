@@ -47,6 +47,10 @@ if TYPE_CHECKING:
 RESORT_RECORD = "resort.json.gz"
 RECORD_VERSION = 1
 
+SOURCE_FIELDS: tuple[str, ...] = ("provider", "provider_ref", "provider_meta")
+"""What an archive row says about where its poster came from
+(``marquee.integrations.sources.candidate.ledger_fields``)."""
+
 SETTING_FAMILIES: tuple[str, ...] = (
     "OCR_",
     "GATE_",
@@ -473,9 +477,15 @@ def resort(
             review_survivors=ranked,
             review_order_algorithm=runner.SCORED_REVIEW_ORDER,
         )
+    # Where each poster came from is the run's to say (its fetch stage): a re-sort keeps
+    # what the run wrote on every row.
+    before = {str(row["orig_filename"]): row for row in rows}
     # Text-rejected posters are named in their stage folder, as a run names them.
     for row in rebuilt["diagnostic_ledger"]["candidates"]:
         name = row["orig_filename"]
+        for key in SOURCE_FIELDS:
+            if key in before.get(name, {}):
+                row[key] = copy.deepcopy(before[name][key])
         if name in decided and row.get("rank") is None and row.get("stage_reached") == "ocr":
             reason = str(row.get("rejection_reason") or "ocr_rejected")
             row["image_path"] = str(_stage_path(folder, reason, name))
@@ -491,6 +501,7 @@ def resort(
         "scorer",
         "message",
         "subject",
+        "providers",
     ):
         if key in payload:
             rebuilt[key] = copy.deepcopy(payload[key])
