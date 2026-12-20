@@ -210,16 +210,16 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 |---|---|
 | `movies` | Every movie Radarr lists, with or without a file (`has_file`): Radarr's id (unique), the TMDB and IMDb ids (`tmdb_id` is indexed but not unique), title, sort title, year, genres, Radarr's folder path, the movie file's relative path, size, and Radarr id, the TMDB details the text gate uses (director, production companies, tagline), and presence: a movie Radarr stops listing is kept, with `is_present` false and `retired_at` set |
 | `artwork` | One row per movie per artwork kind, for the file in the movie folder: the file's name (never a path), its SHA-256, size, and modification time when it was hashed, its origin, and when it was first and last seen. The origin is `library` (found there by a sync: the owner's) or `marquee` (written by a deploy). `subject_kind` and `artwork_kind` accept one value today (`movie`, `poster`); every value set is a check constraint, and adding a value is a migration. Rows go with their movie (`ON DELETE CASCADE`) |
-| `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), how many candidates and how many ranked, a one-line error, when it started and finished, and `masked`: a blind evaluation's run, never part of the product loop |
-| `run_candidates` | One row per candidate a run considered (unique per run and TMDB file name): the SHA-256 of the 500 px file it downloaded (null when it never downloaded it), the stage it reached, its gate decision and rejection reason, its rank, final score, and design stack, and whether it is the pick (a partial unique index allows one per run). Feature values stay in the archive. Rows go with their run |
-| `deployments` | Append-only (`created_at`, no `updated_at`): every write to a movie folder, a `deploy` or a `restore`, who asked (`owner` or `policy`), the run, candidate, and TMDB file it came from, the job (unique: a job writes at most one row), the file's name, the new file's SHA-256 and size (null when the write removed the poster), the previous poster's SHA-256 and origin (null when there was none), its backup's name relative to the backups directory, and for a restore the row it undoes |
+| `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), each poster source's part in it (`providers`: asked or skipped and why, found, downloaded, errors), how many candidates and how many ranked, a one-line error, when it started and finished, and `masked`: a blind evaluation's run, never part of the product loop |
+| `run_candidates` | One row per candidate a run considered (unique per run and file name: TMDB's own, `fanart-<id>.jpg`, or `mediux-<uuid>.jpg`), with its source (`provider`: `tmdb`, `fanart`, `mediux`; migration `0018`), the source's id for the image (`provider_ref`), and what the source said about it (`provider_meta`: size, language, likes, and for Mediux the creator, set, and edition): the SHA-256 of the 500 px file it downloaded (null when it never downloaded it), the stage it reached, its gate decision and rejection reason, its rank, final score, and design stack, and whether it is the pick (a partial unique index allows one per run). Feature values stay in the archive. Rows go with their run |
+| `deployments` | Append-only (`created_at`, no `updated_at`): every write to a movie folder, a `deploy` or a `restore`, who asked (`owner` or `policy`), the run, candidate, and file it came from with its source (`provider`, `provider_ref`, `provider_meta`, kept after the run is gone; null for a restore), the job (unique: a job writes at most one row), the file's name, the new file's SHA-256 and size (null when the write removed the poster), the previous poster's SHA-256 and origin (null when there was none), its backup's name relative to the backups directory, and for a restore the row it undoes |
 | `preference_events` | Append-only (`created_at` only; no code updates or deletes a row): one act of feedback (`approval`, `override`, `rank`, `reject`, `revoke`, `remove`) on a movie's run (set null if the run is deleted). It keeps its own copy of what was shown, because candidate rows go with their run: `exposed`, one object per shown candidate (TMDB's file name as `candidate_id`, its SHA-256, `baseline_rank`, `baseline_score`, `stack`, and `normalized_features` from the archive), at most 100; `context` (`order`, `hated`, `selected_candidate`, as file names); the chosen and the picked file, the chosen file's hash, the run's profile hash and scorer, and `blind` (null: unknown). A `revoke` names the event it revokes (unique). `idempotency_key` is unique, 1 to 160 characters |
-| `exemplars` | A poster the taste profile is built from: the movie, `positive` or `negative`, a weight in (0, 1], the source (`seed`, or `feedback` with its event and TMDB file), the state (`active`, `superseded`, `revoked`, `removed`, when it ended, and the act of feedback that ended it, `ended_by_event_id`: null while active, and for rows ended before `0005`), the kept image's SHA-256 and name in `data/ml/exemplars/`, the name the trainer sees (`staged_name`, positives only), and the exemplar it replaced. Partial unique indexes allow one active positive per movie and one active row per movie, polarity, and image |
+| `exemplars` | A poster the taste profile is built from: the movie, `positive` or `negative`, a weight in (0, 1], the source (`seed`, or `feedback` with its event and file, and that file's poster source in `provider` and `provider_ref`), the state (`active`, `superseded`, `revoked`, `removed`, when it ended, and the act of feedback that ended it, `ended_by_event_id`: null while active, and for rows ended before `0005`), the kept image's SHA-256 and name in `data/ml/exemplars/`, the name the trainer sees (`staged_name`, positives only), and the exemplar it replaced. Partial unique indexes allow one active positive per movie and one active row per movie, polarity, and image |
 | `residual_trainings` | Every training of the residual, whatever came of it: the rebuild job (or null from the command), the profile it was trained for (id and SHA-256), the engine's outcome (`activate`, `no_change`) or `failed`, the reason, movies, pairs, events, the evidence digest, and the engine's report (JSONB). A row that activated keeps its artifact's SHA-256 and name (`<sha256>.npz` in `data/ml/residuals/`); a partial unique index allows one active row, and `deactivated_at` says when it stopped |
 | `evaluations` | One blind evaluation: its batch's parent job (unique), the active profile and residual artifact when it was queued, the scorer the runs were expected to use, the engine settings snapshot (`engine`, migration `0011`), and how many movies it asked for and queued. Its state is its batch's |
 | `evaluation_results` | One row per evaluation and movie (unique): the exemplar and its source (`seed` or `feedback`), the masked run (set null when a newer one replaces it; the numbers stay), the outcome (`ranked`, `gated`, `not_offered`, `failed`), how the match was found (`file` or `cosine`), its file, hash, and cosine, the closest candidate and its cosine, how many candidates had no cached embedding, rank of ranked count, card of cards, the pick's file, whether the pick is the match and whether it is the same design, and a gate's stage and reason |
 | `taste_profiles` | Every profile built or registered: its SHA-256 (unique), the exemplar revision it was built from, `seed` or `rebuild`, its positive and negative counts, the movie ids of its positives (sorted; what makes a run blind), its copy's name in `data/ml/profiles/`, the job that built it, and whether it is the active one (a partial unique index allows one) |
-| `connections` | Stored Radarr and TMDB connections (migration `0009`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
+| `connections` | Stored Radarr, TMDB, and fanart.tv connections (migration `0009`; fanart.tv from `0018`, with its optional personal key encrypted in `extra_secret`): encrypted secret, last-4 hint, last check status/detail, Radarr version and mapped root folders (see [Connections](#connections)) |
 | `app_settings` | Page-editable settings key/JSON value store (migration `0010`): automation, backup/retention, `engine_*`, and notification event switches (see [Settings the page edits](#settings-the-page-edits)) |
 | `text_profiles` | Text profiles (migration `0017`): an id, a `key` (`title_only`, `textless`, or `custom-<id>`), a name unique without regard to case, `builtin`, `rules` (each element the profile allows and its rule; one not named is not allowed), and `is_active`, true on exactly one row. The two built-ins are inserted by the migration, Title only active (see [Engine settings the page edits](#engine-settings-the-page-edits)) |
 | `notification_targets`, `notifications`, `notification_watch` | Webhook destination, delivery outbox, and watcher state for connection/worker alerts (migrations `0012`, `0014`; see [Notifications](#notifications)) |
@@ -242,6 +242,46 @@ Translation is lexical: it matches whole path components (`/movies2` is not unde
 result outside its root, rather than collapse or guess. Nothing opens, stats, or lists a
 path from Radarr before it has been translated, and files are opened through
 `fs/boundary.py`, which refuses symbolic links.
+
+## Poster sources
+
+A run's candidates come from TMDB (required) and, when switched on, from fanart.tv and
+Mediux, mixed at the engine's fetch stage into one pool. From the SHA-256 dedup on the
+engine does not know where a poster came from: the same gates, stacks, ranking, and pick.
+
+- **One candidate type** (`marquee/integrations/sources/candidate.py`): what the engine
+  reads (`width`, `height`, `aspect_ratio`, `language`, `vote_average`, `vote_count`) plus
+  `provider`, `provider_ref`, and `provider_meta`. A poster from fanart.tv or Mediux has no
+  votes, so `provenance` gives it the prior a TMDB poster without votes gets; its language
+  is `en` or none (fanart.tv `00`, Mediux `xx`), as TMDB's `en,null`.
+- **One address function** (`sources/urls.py::source_url`): (provider, reference,
+  metadata) to the `working`, `large`, or `original` file. Ids are stored, never addresses;
+  fanart.tv's path is kept after checking it is on its asset host.
+- **Clients**: `integrations/fanart/` (project key and optional personal key; a 404 is no
+  posters), `integrations/mediux/` (the lookup by TMDB id, then the movie's assets once a
+  run; `GET /config` says whether its `jpg` rendition is served, kept an hour per process).
+  Both send Marquee's `User-Agent` and wait on a 429 as asked (`sources/http.py`).
+- **The 500 px working copy.** Neither service sends 500 px, so the run fetches fanart.tv's
+  original or Mediux's `jpg` rendition, keeps it in `data/cache/sources/<run id>/`, and
+  writes a 500 px JPEG (Lanczos, quality 85, measured against TMDB's `w500`;
+  `sources/renditions.py`). The same fetched bytes always give the same copy.
+- **An optional source that fails** (off, no key, an error, a 429 that does not clear) is
+  left out of that run; its report in `poster_runs.providers` and on the run page says why.
+  TMDB failing fails the run.
+- **Switches**: `provider_fanart_enabled` and `provider_mediux_enabled` (app settings, on by
+  default), read by the worker for each run and handed to the GPU child through the pipe
+  with fanart.tv's keys (`library/poster_sources.py`). A blind evaluation records them in
+  `evaluations.engine["sources"]` and its runs use what it recorded.
+- **Large copies** (`artwork/large.py`): fanart.tv's from the file the run fetched; Mediux's
+  from the rendition for a poster at most 1000 px wide, else its original. The run's
+  `cache/sources/` folder goes once the copies are made; retention's `leftovers` rule
+  sweeps one left behind.
+- **Deploy** fetches the candidate's original from its source and writes it untouched when it
+  is a JPEG at most 1500 px wide; otherwise a JPEG scaled to 1500 px wide (quality 95). A
+  folder that already holds exactly the fetched original is left alone.
+- **Checks**: fanart.tv joins the 15-minute connection check once it has a key; Mediux's
+  check is its `GET /config`, kept in `notification_watch`. Either failing while switched on
+  is an Attention issue, never Offline.
 
 ## Connections
 
@@ -1314,7 +1354,7 @@ checking each item again just before it goes.
 | run_slim | `large/` in the folder of a run of the product loop that is not running, whose newest answer (a preference event on it that is not a revoke) was recorded more than `RUN_SLIM_DAYS` (30) days ago, and that `runs` does not delete whole. A run with no answer keeps `large/` at any age; a masked run has none. The run's downloads, archive, and log stay, so its page and evidence still answer; only `large_image_url` becomes null. Rows, candidates, answers, and deployments stay |
 | run_folders | A folder in `runs/` that no `poster_runs.run_folder` names, untouched for 7 days |
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
-| leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, and a `.part` file in `ml/profiles/` or `ml/residuals/`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
+| leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, `cache/sources/` (a run's fetched fanart.tv and Mediux files), a dump's or restore's temporary file in `backups/db/`, and a `.part` file in `ml/profiles/` or `ml/residuals/`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
 | profiles, residuals | A copy in `ml/profiles/` or `ml/residuals/` that is not the active one, not among the newest 20 rows, and (profiles) not the seed's, or (residuals) not named by a pending record. Rows stay |
 | notifications | Notification outbox rows finished (sent, failed, or dropped) more than 30 days ago |
 
@@ -1653,7 +1693,9 @@ data/
               deploys/ (originals a deploy fetched and the write's intent, <job id>.json, until
               it records its write), taste-build/<job id>/ (a rebuild's staged exemplars and
               its build, removed once published), blind-profiles/ (a masked run's derived
-              profile, <profile sha256>-<movie id>.npz, while it runs), taste-map/
+              profile, <profile sha256>-<movie id>.npz, while it runs), sources/<run id>/
+              (what a run fetched from fanart.tv and Mediux, until it is recorded and its
+              large copies are made), taste-map/
               (the taste map of a profile, <profile sha256>.npz: the active profile's and
               the newest one other), numba/ (what numba compiled for the map's layout),
               and in a container cuda-jit/, the CUDA driver's kernel cache (the image points the
