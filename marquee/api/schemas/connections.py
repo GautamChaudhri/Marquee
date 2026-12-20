@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ConnectionKind = Literal["radarr", "tmdb"]
+ConnectionKind = Literal["radarr", "tmdb", "fanart"]
 ConnectionStatus = Literal[
     "not_set", "unchecked", "connected", "unreachable", "key_refused", "error", "key_unreadable"
 ]
@@ -32,6 +32,12 @@ class ConnectionEntry(BaseModel):
     address: str | None = Field(description="Radarr's address; null for TMDB")
     key_set: bool
     key_hint: str | None = Field(description="The secret's last four characters, if any")
+    personal_key_set: bool = Field(
+        default=False, description="fanart.tv only: whether a personal key is stored"
+    )
+    personal_key_hint: str | None = Field(
+        default=None, description="fanart.tv only: the personal key's last four characters"
+    )
     status: ConnectionStatus = Field(
         description="The last check's outcome; not_set with nothing stored, unchecked before "
         "the first check, key_unreadable when the stored secret cannot be decrypted"
@@ -61,6 +67,11 @@ class ConnectionTestRequest(BaseModel):
         default=None,
         description="The key or token to test; omitted, with an id, the stored one is used",
     )
+    personal_key: str | None = Field(
+        default=None,
+        description="fanart.tv only: its personal key; omitted keeps the stored one, empty "
+        "tests without one",
+    )
     id: int | None = Field(default=None, description="The stored connection being edited")
 
 
@@ -72,6 +83,11 @@ class ConnectionSaveRequest(BaseModel):
     address: str | None = Field(default=None, description="Radarr only")
     api_key: str | None = Field(
         default=None, description="Needed for a new connection; omitted on an update, kept"
+    )
+    personal_key: str | None = Field(
+        default=None,
+        description="fanart.tv only: its optional personal key; omitted keeps the stored one, "
+        "empty removes it",
     )
 
 

@@ -338,7 +338,14 @@ async def get_candidate_evidence(
                 RunCandidate.run_id == run_id, RunCandidate.source_file == found.same_as
             )
         )
-    return CandidateEvidence.build(candidate_id, found, frame=frame, same_as=same_as)
+    return CandidateEvidence.build(
+        candidate_id,
+        found,
+        frame=frame,
+        same_as=same_as,
+        provider=candidate.provider,
+        meta=candidate.provider_meta,
+    )
 
 
 def _large_response(run_folder: str, source_file: str, if_none_match: str | None) -> FileResponse:

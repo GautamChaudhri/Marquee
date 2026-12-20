@@ -3489,6 +3489,66 @@
         ]
       }
     },
+    "/api/settings/poster-sources": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Poster Sources Info",
+        "description": "The two poster-source switches and Mediux's last check (fanart.tv's keys and check\nare on the connections routes). Reads the database only.",
+        "operationId": "poster_sources_info_api_settings_poster_sources_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosterSourcesInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/settings/poster-sources/mediux/check": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Check Mediux",
+        "description": "Ask Mediux's ``GET /config`` now and keep the outcome as its last check.",
+        "operationId": "check_mediux_api_settings_poster_sources_mediux_check_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosterSourcesInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/settings/poster-name": {
       "get": {
         "tags": [
@@ -4445,6 +4505,28 @@
             "title": "Poster File Name",
             "description": "Checked like the page checks it; a refused pattern answers 422 with why"
           },
+          "provider_fanart_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Fanart Enabled"
+          },
+          "provider_mediux_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Mediux Enabled"
+          },
           "sync_interval_minutes": {
             "anyOf": [
               {
@@ -4536,6 +4618,16 @@
             "title": "Poster File Name",
             "description": "The poster's file name without its extension: text with at most one {filename} token (the movie file's name without its extension); .jpg is added"
           },
+          "provider_fanart_enabled": {
+            "type": "boolean",
+            "title": "Provider Fanart Enabled",
+            "description": "Runs ask fanart.tv for posters too (with its project key set)"
+          },
+          "provider_mediux_enabled": {
+            "type": "boolean",
+            "title": "Provider Mediux Enabled",
+            "description": "Runs ask Mediux for posters too"
+          },
           "sync_interval_minutes": {
             "type": "integer",
             "title": "Sync Interval Minutes",
@@ -4567,6 +4659,8 @@
           "deploy_policy",
           "run_new_movies",
           "poster_file_name",
+          "provider_fanart_enabled",
+          "provider_mediux_enabled",
           "sync_interval_minutes",
           "db_backup_interval_hours",
           "db_backup_keep",
@@ -4949,6 +5043,29 @@
             "type": "array",
             "title": "Missing",
             "description": "What the run's record did not keep"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "tmdb",
+              "fanart",
+              "mediux"
+            ],
+            "title": "Provider",
+            "description": "The poster source",
+            "default": "tmdb"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator",
+            "description": "Who made the poster, where its source names one (Mediux)"
           }
         },
         "type": "object",
@@ -4980,7 +5097,29 @@
           "source_file": {
             "type": "string",
             "title": "Source File",
-            "description": "TMDB's file name"
+            "description": "The run's file name: TMDB's own, fanart-<id>.jpg, or mediux-<uuid>.jpg"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "tmdb",
+              "fanart",
+              "mediux"
+            ],
+            "title": "Provider",
+            "description": "The poster source"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator",
+            "description": "Who made the poster, where its source names one (Mediux); shown wherever the poster is"
           },
           "sha256": {
             "anyOf": [
@@ -5127,6 +5266,8 @@
         "required": [
           "id",
           "source_file",
+          "provider",
+          "creator",
           "sha256",
           "stage_reached",
           "gate_decision",
@@ -5161,7 +5302,8 @@
             "type": "string",
             "enum": [
               "radarr",
-              "tmdb"
+              "tmdb",
+              "fanart"
             ],
             "title": "Kind"
           },
@@ -5196,6 +5338,24 @@
             ],
             "title": "Key Hint",
             "description": "The secret's last four characters, if any"
+          },
+          "personal_key_set": {
+            "type": "boolean",
+            "title": "Personal Key Set",
+            "description": "fanart.tv only: whether a personal key is stored",
+            "default": false
+          },
+          "personal_key_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Key Hint",
+            "description": "fanart.tv only: the personal key's last four characters"
           },
           "status": {
             "type": "string",
@@ -5349,7 +5509,8 @@
             "type": "string",
             "enum": [
               "radarr",
-              "tmdb"
+              "tmdb",
+              "fanart"
             ],
             "title": "Kind"
           },
@@ -5388,6 +5549,18 @@
             ],
             "title": "Api Key",
             "description": "Needed for a new connection; omitted on an update, kept"
+          },
+          "personal_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Key",
+            "description": "fanart.tv only: its optional personal key; omitted keeps the stored one, empty removes it"
           }
         },
         "additionalProperties": false,
@@ -5403,7 +5576,8 @@
             "type": "string",
             "enum": [
               "radarr",
-              "tmdb"
+              "tmdb",
+              "fanart"
             ],
             "title": "Kind"
           },
@@ -5430,6 +5604,18 @@
             ],
             "title": "Api Key",
             "description": "The key or token to test; omitted, with an id, the stored one is used"
+          },
+          "personal_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Key",
+            "description": "fanart.tv only: its personal key; omitted keeps the stored one, empty tests without one"
           },
           "id": {
             "anyOf": [
@@ -5585,6 +5771,35 @@
               }
             ],
             "title": "Source File"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "tmdb",
+                  "fanart",
+                  "mediux"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider",
+            "description": "Where the written poster came from; null for a restore"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator",
+            "description": "Who made the written poster, where its source names one"
           },
           "job_id": {
             "anyOf": [
@@ -9991,6 +10206,30 @@
         "title": "PosterNameInfo",
         "description": "What the poster file name row shows beside the setting."
       },
+      "PosterSourcesInfo": {
+        "properties": {
+          "fanart_enabled": {
+            "type": "boolean",
+            "title": "Fanart Enabled"
+          },
+          "mediux_enabled": {
+            "type": "boolean",
+            "title": "Mediux Enabled"
+          },
+          "mediux": {
+            "$ref": "#/components/schemas/SourceCheck",
+            "description": "Mediux's last check (its GET /config), by the worker every 15 minutes while it is on, or from this page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fanart_enabled",
+          "mediux_enabled",
+          "mediux"
+        ],
+        "title": "PosterSourcesInfo",
+        "description": "What the Settings page shows about the poster sources beside TMDB."
+      },
       "ProfileItem": {
         "properties": {
           "id": {
@@ -10038,6 +10277,53 @@
           "created_at"
         ],
         "title": "ProfileItem"
+      },
+      "ProviderReport": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "asked",
+              "skipped",
+              "failed"
+            ],
+            "title": "State",
+            "description": "asked; skipped (not asked: off, no key); failed (asked, no usable answer)"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why skipped or failed, in words"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found",
+            "default": 0
+          },
+          "downloaded": {
+            "type": "integer",
+            "title": "Downloaded",
+            "default": 0
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "ProviderReport",
+        "description": "One poster source's part in a run."
       },
       "Ready": {
         "properties": {
@@ -10648,6 +10934,21 @@
             ],
             "title": "Counts"
           },
+          "providers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ProviderReport"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providers",
+            "description": "Each poster source's part in the run, by source (tmdb, fanart, mediux); null for a run before poster sources"
+          },
           "stages": {
             "anyOf": [
               {
@@ -10908,6 +11209,21 @@
               }
             ],
             "title": "Counts"
+          },
+          "providers": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ProviderReport"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providers",
+            "description": "Each poster source's part in the run, by source (tmdb, fanart, mediux); null for a run before poster sources"
           },
           "stages": {
             "anyOf": [
@@ -11210,6 +11526,52 @@
           "data_dir"
         ],
         "title": "SettingsInfo"
+      },
+      "SourceCheck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unchecked",
+              "connected",
+              "unreachable",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Why the check failed, in words"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "detail",
+          "checked_at"
+        ],
+        "title": "SourceCheck",
+        "description": "The last check of a poster source that has no stored connection (Mediux)."
       },
       "StorageInfo": {
         "properties": {
@@ -12152,7 +12514,9 @@
                 "type": "string",
                 "enum": [
                   "radarr",
-                  "tmdb"
+                  "tmdb",
+                  "fanart",
+                  "mediux"
                 ]
               },
               {
@@ -12160,7 +12524,7 @@
               }
             ],
             "title": "Connection Kind",
-            "description": "connection"
+            "description": "connection; fanart.tv and Mediux are optional poster sources: never not_set, and only while switched on"
           },
           "connection_status": {
             "anyOf": [
