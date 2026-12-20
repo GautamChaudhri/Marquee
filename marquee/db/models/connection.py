@@ -1,4 +1,4 @@
-"""Connections to outside services (Radarr, TMDB): their address, their secret, encrypted,
+"""Connections to outside services (Radarr, TMDB, fanart.tv): their address, their secret, encrypted,
 and the last check of them.
 
 ``secret`` holds the API key or token encrypted with the key in the data directory
@@ -24,7 +24,8 @@ from marquee.db.base import Base, TimestampMixin
 
 KIND_RADARR = "radarr"
 KIND_TMDB = "tmdb"
-KINDS = (KIND_RADARR, KIND_TMDB)
+KIND_FANART = "fanart"
+KINDS = (KIND_RADARR, KIND_TMDB, KIND_FANART)
 
 STATUS_CONNECTED = "connected"
 STATUS_UNREACHABLE = "unreachable"
@@ -45,7 +46,8 @@ class Connection(TimestampMixin, Base):
         CheckConstraint(_one_of("kind", KINDS), name="kind"),
         CheckConstraint(_one_of("status", STATUSES), name="status"),
         CheckConstraint("name <> ''", name="name"),
-        CheckConstraint(f"(kind = '{KIND_TMDB}') = (address IS NULL)", name="address"),
+        CheckConstraint(f"(kind = '{KIND_RADARR}') = (address IS NOT NULL)", name="address"),
+        CheckConstraint(f"kind = '{KIND_FANART}' OR extra_secret IS NULL", name="extra_secret"),
         CheckConstraint("(checked_at IS NULL) = (status IS NULL)", name="checked"),
     )
 
@@ -55,6 +57,9 @@ class Connection(TimestampMixin, Base):
     address: Mapped[str | None] = mapped_column(Text)
     secret: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     secret_hint: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    extra_secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    """fanart.tv's optional personal key, encrypted like ``secret`` (its project key)."""
+    extra_secret_hint: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str | None] = mapped_column(Text)
     detail: Mapped[str | None] = mapped_column(Text)
