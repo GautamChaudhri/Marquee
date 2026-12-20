@@ -46,6 +46,10 @@ class OCRCandidateResult:
     # carried back from the worker so the pipeline can persist it for the
     # OCR-label tooling. None on the no-text/error early paths if unbuilt.
     diagnostics: dict | None = None
+    # What the reader read, before any decision (ocr_filter.TextReading.to_json): kept by
+    # the run so its text gate can be decided again under another policy. None when the
+    # reader failed.
+    reading: dict | None = None
 
 
 @dataclass

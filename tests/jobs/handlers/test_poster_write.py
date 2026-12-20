@@ -58,9 +58,9 @@ def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     files = {"pick.jpg": PICK, "other.jpg": OTHER, "later.jpg": LATER}
 
-    async def fake_fetch(source_file: str, client: object = None) -> bytes:
-        calls.append(source_file)
-        return files[source_file]
+    async def fake_fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+        calls.append(source.source_file)
+        return files[source.source_file]
 
     monkeypatch.setattr(deploy, "fetch_original", fake_fetch)
     return calls
@@ -193,7 +193,7 @@ async def test_deploy_then_restore_puts_the_owners_poster_back_byte_for_byte(
     assert row is not None and (row.origin, row.sha256) == ("library", backup.sha256_of(OWNERS))
     # The deployed poster was backed up before the restore overwrote it.
     assert (settings.backups_dir / restored["backup_file"]).read_bytes() == PICK
-    assert not list(settings.deploy_staging_dir.glob("*.jpg"))
+    assert not list(settings.deploy_staging_dir.glob("*.original"))
 
 
 async def test_the_same_deploy_twice_writes_once_and_fetches_once(
@@ -228,7 +228,7 @@ async def test_a_retry_writes_the_bytes_the_first_attempt_fetched(
     monkeypatch.setattr(deploy, "write_poster", dies)
     with pytest.raises(OSError):
         await handler.poster_deploy(_ctx(job_id, payload))
-    assert (settings.deploy_staging_dir / f"{job_id}.jpg").read_bytes() == PICK
+    assert (settings.deploy_staging_dir / f"{job_id}.original").read_bytes() == PICK
 
     # TMDB would now serve other bytes under the same name; the retry must not ask.
     async def other_bytes(source_file: str, client: object = None) -> bytes:
@@ -240,7 +240,7 @@ async def test_a_retry_writes_the_bytes_the_first_attempt_fetched(
 
     assert result["outcome"] == "written"
     assert (library / "poster.jpg").read_bytes() == PICK
-    assert not (settings.deploy_staging_dir / f"{job_id}.jpg").exists()
+    assert not (settings.deploy_staging_dir / f"{job_id}.original").exists()
 
 
 async def test_the_owner_may_deploy_any_downloaded_candidate(
@@ -895,8 +895,8 @@ async def test_missing_replaces_only_what_the_policy_itself_deployed(
     if case == "a policy deploy that found the owner's own file in place":
         fetched_files = {"pick.jpg": OWNERS, "later.jpg": LATER}
 
-        async def owners_file_is_the_pick(source_file: str, client: object = None) -> bytes:
-            return fetched_files[source_file]
+        async def owners_file_is_the_pick(source: deploy.SourceRef, client: object = None) -> bytes:
+            return fetched_files[source.source_file]
 
         monkeypatch.setattr(deploy, "fetch_original", owners_file_is_the_pick)
         found = await _deploy(sessions, ids, by="policy")
@@ -1108,3 +1108,106 @@ async def test_a_restore_under_another_name_is_refused(
     assert sorted(p.name for p in library.iterdir()) == ["poster.jpg"]
     assert (library / "poster.jpg").read_bytes() == PICK
     assert await _deployment_count(sessions) == 1
+
+
+# ── The deploy cap and the poster's source ────────────────────────────────
+
+
+def _wide(fmt: str = "JPEG", width: int = 2000) -> bytes:
+    image = Image.new("RGB", (width, width * 3 // 2))
+    for x in range(0, image.width, 13):
+        image.putpixel((x, x % image.height), (x % 256, 90, 160))
+    out = io.BytesIO()
+    image.save(out, format=fmt)
+    return out.getvalue()
+
+
+def _size(data: bytes) -> tuple[int, int, str | None]:
+    with Image.open(io.BytesIO(data)) as image:
+        return image.width, image.height, image.format
+
+
+async def test_a_wide_original_is_written_1500_px_wide_and_a_retry_writes_the_same(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wide = _wide()
+
+    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+        return wide
+
+    monkeypatch.setattr(deploy, "fetch_original", fetch)
+    ids = await _setup(sessions, library, owners_poster=True)
+    result = await _deploy(sessions, ids)
+    written = (library / "poster.jpg").read_bytes()
+    assert result["outcome"] == "written"
+    assert _size(written) == (1500, 2250, "JPEG")
+    assert written == deploy.deploy_bytes(wide)
+    async with sessions() as session:
+        row = await session.scalar(select(Deployment))
+        assert row is not None and (row.provider, row.provider_ref) == ("tmdb", "pick.jpg")
+
+
+async def test_the_owners_own_file_that_is_the_wide_original_is_left_alone(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wide = _wide()
+
+    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+        return wide
+
+    monkeypatch.setattr(deploy, "fetch_original", fetch)
+    ids = await _setup(sessions, library, owners_poster=True)
+    (library / "poster.jpg").write_bytes(wide)
+    async with sessions() as session:
+        row = await session.scalar(select(Artwork))
+        assert row is not None
+        found = stat_poster(library / "poster.jpg")
+        assert found is not None
+        row.sha256, row.size_bytes = backup.sha256_of(wide), found.size_bytes
+        row.file_modified_at = found.modified_at
+        await session.commit()
+
+    result = await _deploy(sessions, ids)
+
+    assert result["outcome"] == "already_in_place"
+    assert (library / "poster.jpg").read_bytes() == wide
+    assert (await _row(sessions)).origin == "library"  # type: ignore[union-attr]
+
+
+async def test_a_mediux_png_is_deployed_as_a_jpeg_with_its_creator_recorded(
+    library: Path,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    png = _wide("PNG", 1000)
+    asked: list[deploy.SourceRef] = []
+
+    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+        asked.append(source)
+        return png
+
+    monkeypatch.setattr(deploy, "fetch_original", fetch)
+    ids = await _setup(sessions, library, owners_poster=False)
+    asset = "fc8b7510-6738-45b7-97bb-cfddd3612f70"
+    meta = {"extension": "png", "width": 1000, "creator_username": "sexten"}
+    async with sessions() as session:
+        pick = await session.get(RunCandidate, ids["pick"])
+        assert pick is not None
+        pick.source_file, pick.provider, pick.provider_ref = f"mediux-{asset}.jpg", "mediux", asset
+        pick.provider_meta = meta
+        await session.commit()
+
+    result = await _deploy(sessions, ids)
+
+    assert result["outcome"] == "written"
+    assert asked[0].provider == "mediux" and asked[0].provider_ref == asset
+    assert _size((library / "poster.jpg").read_bytes()) == (1000, 1500, "JPEG")
+    async with sessions() as session:
+        row = await session.scalar(select(Deployment))
+        assert row is not None
+        assert (row.provider, row.provider_ref) == ("mediux", asset)
+        assert row.provider_meta["creator_username"] == "sexten"

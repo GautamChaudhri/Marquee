@@ -31,8 +31,9 @@ default):
 - **thumbnails**: a file in ``cache/thumbs/`` untouched for 30 days.
 - **embeddings**: a file in ``cache/embeddings/`` untouched for ``RETENTION_DAYS``. Both
   caches are rebuilt on demand.
-- **leftovers**: anything in ``cache/deploys/``, ``cache/blind-profiles/``, and
-  ``cache/taste-build/``, and the temporary files of a dump or restore, a profile copy, or a
+- **leftovers**: anything in ``cache/deploys/``, ``cache/blind-profiles/``,
+  ``cache/taste-build/``, and ``cache/sources/`` (what a run fetched from fanart.tv and
+  Mediux, which the run removes itself once it is recorded), and the temporary files of a dump or restore, a profile copy, or a
   residual, untouched for 24 hours and owned by no queued or running job. A residual's
   ``.pending-*`` record goes only once a training row already records its artifact (until
   then the next rebuild reads it, and it is kept).
@@ -626,6 +627,8 @@ def _leftover_owned(area: str, name: str, owners: _Owners) -> bool:
         if movie.isdigit():
             return int(movie) in owners.masked_movies
         return "poster_run_masked" in owners.kinds
+    if area == "sources":
+        return bool(owners.kinds & {"poster_run", "poster_run_masked"})
     if area == "dumps":
         return "db_backup" in owners.kinds
     if area in ("profiles", "residuals"):
@@ -640,6 +643,7 @@ def _leftover_candidates(data: Path, recorded: set[str], kept: list[str]) -> lis
         ("deploys", settings.deploy_staging_dir),
         ("blind-profiles", settings.blind_profiles_dir),
         ("taste-build", settings.taste_build_dir),
+        ("sources", settings.sources_cache_dir),
     ):
         if folder.is_dir() and not folder.is_symlink():
             found.extend((area, Path(entry.path)) for entry in os.scandir(folder))
@@ -954,6 +958,7 @@ def _area(path: Path) -> str:
         ("deploys", settings.deploy_staging_dir),
         ("blind-profiles", settings.blind_profiles_dir),
         ("taste-build", settings.taste_build_dir),
+        ("sources", settings.sources_cache_dir),
         ("dumps", settings.db_backups_dir),
         ("profiles", settings.profiles_dir),
         ("residuals", settings.residuals_dir),

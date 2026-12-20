@@ -109,6 +109,11 @@ test('Engine: the text profile row opens the popup, outside Save and Reset', asy
 	await popup.getByTestId('profile-item-textless').click();
 	await popup.getByTestId('activate-profile').click();
 	await expect(page.getByText('Active text profile: Textless')).toBeVisible();
+	// It asks about the movies awaiting review here as on the Review page.
+	await page
+		.getByRole('dialog', { name: 'Apply to movies awaiting review' })
+		.getByRole('button', { name: 'New runs only' })
+		.click();
 	await popup.getByRole('button', { name: 'Close' }).click();
 	await expect(row.getByTestId('text-profile-button')).toHaveText('Textless');
 	await expect(row.getByTestId('text-profile-button')).toBeFocused();

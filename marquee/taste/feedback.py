@@ -213,7 +213,7 @@ def exposed_row(
     them. ``rank`` is always the run's own rank, the order the owner was shown.
     """
     weighted = (baseline or {}).get(row.source_file)
-    return {
+    shown: dict[str, Any] = {
         "candidate_id": row.source_file,
         "sha256": row.sha256,
         "rank": row.rank,
@@ -222,6 +222,18 @@ def exposed_row(
         "stack": _stack(row),
         "normalized_features": _finite((archived or {}).get("normalized_features")),
     }
+    # A poster from a source other than TMDB says which, and who made it where the source
+    # names one; a row without ``provider`` is TMDB's, as every row before poster sources.
+    if row.provider != "tmdb":
+        shown["provider"] = row.provider
+        if (creator := _creator(row.provider_meta)) is not None:
+            shown["creator"] = creator
+    return shown
+
+
+def _creator(meta: dict[str, Any] | None) -> str | None:
+    value = (meta or {}).get("creator_username")
+    return value if isinstance(value, str) and value else None
 
 
 def _ids(value: list[int] | None, what: str) -> list[int]:
@@ -394,6 +406,8 @@ async def record(
             event_id=event.id,
             source_file=chosen.source_file,
             now=now,
+            provider=chosen.provider,
+            provider_ref=chosen.provider_ref,
         )
     hated_rows = [by_id[n] for n in dict.fromkeys(hated_ids)]
     for row in hated_rows:
@@ -413,6 +427,8 @@ async def record(
             event_id=event.id,
             source_file=row.source_file,
             now=now,
+            provider=row.provider,
+            provider_ref=row.provider_ref,
         )
     outcome.revision_after = await exemplars.revision(session)
     outcome.deploy_candidate_id = chosen.id if chosen is not None and action in DEPLOYING else None

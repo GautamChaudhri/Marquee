@@ -159,8 +159,10 @@ class WorkerIssue(BaseModel):
 
     kind: IssueKind
     job: JobItem | None = Field(default=None, description="failed_job and retry_waiting")
-    connection_kind: Literal["radarr", "tmdb"] | None = Field(
-        default=None, description="connection"
+    connection_kind: Literal["radarr", "tmdb", "fanart", "mediux"] | None = Field(
+        default=None,
+        description="connection; fanart.tv and Mediux are optional poster sources: never "
+        "not_set, and only while switched on",
     )
     connection_status: (
         Literal["not_set", "unreachable", "key_refused", "error", "key_unreadable"] | None

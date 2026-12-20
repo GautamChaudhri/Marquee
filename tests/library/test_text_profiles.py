@@ -262,3 +262,105 @@ def test_the_reliability_figures() -> None:
         assert text_profiles.reliability_of(element) is None
     assert text_profiles.profile_reliability(BUILTINS["textless"]) == (31, 36)
     assert text_profiles.profile_reliability(BUILTINS["title_only"]) is None
+
+
+# ── A movie's own settings and the resolver ───────────────────────────────
+
+
+async def _movie(session: AsyncSession, radarr_id: int = 1) -> int:
+    from datetime import UTC, datetime
+
+    from marquee.db.models import Movie
+
+    now = datetime.now(UTC)
+    movie = Movie(
+        radarr_id=radarr_id,
+        title=f"M {radarr_id}",
+        sort_title=f"m {radarr_id}",
+        radarr_path=f"/r/M {radarr_id}",
+        has_file=True,
+        last_seen_at=now,
+    )
+    session.add(movie)
+    await session.commit()
+    return movie.id
+
+
+@pytest.mark.db
+async def test_the_resolver_gives_a_movies_override_and_its_text(session: AsyncSession) -> None:
+    plain, own = await _movie(session, 1), await _movie(session, 2)
+    textless = await _id(session, "textless")
+    await text_profiles.save_movie_text(
+        session, own, profile_id=textless, extra_allowed=["  Coming soon ", "IMAX"]
+    )
+    policy = await text_profiles.resolve(session, own)
+    assert (policy.profile.key, policy.extra_allowed) == ("textless", ("Coming soon", "IMAX"))
+    assert (await text_profiles.resolve(session, plain)).profile.key == "title_only"
+    assert (await text_profiles.resolve(session, None)).extra_allowed == ()
+    # Text alone follows the active profile.
+    await text_profiles.save_movie_text(session, own, profile_id=None, extra_allowed=["IMAX"])
+    policy = await text_profiles.resolve(session, own)
+    assert (policy.profile.key, policy.extra_allowed) == ("title_only", ("IMAX",))
+    payload = await engine_settings.payload(session, own)
+    assert payload["text"]["extra_allowed"] == ["IMAX"]
+
+
+@pytest.mark.parametrize(
+    ("phrases", "message"),
+    [
+        ([f"p{n}" for n in range(11)], "at most 10"),
+        (["x" * 81], "at most 80"),
+        (["Soon", "SOON"], "already listed"),
+        ([" "], "enter text"),
+        ("soon", "a list"),
+    ],
+)
+def test_phrases_are_checked(phrases: object, message: str) -> None:
+    with pytest.raises(TextProfileError, match=message):
+        text_profiles.checked_phrases(phrases)
+
+
+@pytest.mark.db
+async def test_an_evaluation_records_each_movies_policy_and_its_runs_use_theirs(
+    session: AsyncSession,
+) -> None:
+    from marquee.db.models import Evaluation
+    from marquee.jobs.handlers.poster_run import engine_of
+
+    plain, own = await _movie(session, 1), await _movie(session, 2)
+    textless = await _id(session, "textless")
+    await text_profiles.save_movie_text(session, own, profile_id=textless, extra_allowed=["x"])
+    recorded = await engine_settings.evaluation_payload(session, [plain, own])
+    by_movie = recorded[engine_settings.TEXT_BY_MOVIE]
+    assert by_movie[str(plain)]["profile"]["key"] == "title_only"
+    assert by_movie[str(own)]["profile"]["key"] == "textless"
+    assert engine_settings.for_movie(recorded, own)["text"]["extra_allowed"] == ["x"]
+    # Unchanged settings: the same; a movie's change since: not the same.
+    assert engine_settings.same(recorded, await engine_settings.current_for(session, recorded))
+    row = Evaluation(
+        engine=recorded,
+        profile_sha256="a" * 64,
+        scorer="weighted",
+        movies=2,
+        queued=2,
+    )
+    session.add(row)
+    await session.commit()
+    await text_profiles.save_movie_text(session, own, profile_id=None, extra_allowed=[])
+    assert not engine_settings.same(recorded, await engine_settings.current_for(session, recorded))
+    # A masked run of the evaluation keeps its movie's recorded policy.
+    masked = await engine_of(session, {"evaluation_id": row.id}, own)
+    assert masked["text"]["profile"]["key"] == "textless"
+
+
+@pytest.mark.db
+async def test_an_older_evaluation_record_reads_as_one_policy_for_all(
+    session: AsyncSession,
+) -> None:
+    fields = engine_settings.payload_of({})["fields"]
+    old = {"fields": fields, "text": {"mode": None, "allowed": []}}
+    assert engine_settings.for_movie(old, 7)["text"] == {"mode": None, "allowed": []}
+    assert engine_settings.same(old, await engine_settings.current_for(session, old))
+    own = await _movie(session, 1)
+    await text_profiles.save_movie_text(session, own, profile_id=None, extra_allowed=["x"])
+    assert not engine_settings.same(old, await engine_settings.current_for(session, old))

@@ -258,6 +258,12 @@ class Settings(BaseSettings):
         return self.cache_dir / "thumbs"
 
     @property
+    def sources_cache_dir(self) -> Path:
+        """What a run fetched from fanart.tv and Mediux, one folder per run (its id, eight
+        digits), kept until the run is recorded and its large copies are made."""
+        return self.cache_dir / "sources"
+
+    @property
     def runs_dir(self) -> Path:
         return self.DATA_DIR / "runs"
 

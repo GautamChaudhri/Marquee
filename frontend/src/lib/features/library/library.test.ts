@@ -12,7 +12,7 @@ import { originLabel, thumbnailUrl } from './poster';
 describe('library filters', () => {
 	it('read the address, ignoring what is not allowed', () => {
 		const params = new URLSearchParams(
-			'q=alien&poster=no&origin=marquee&run=yes&review=yes&unavailable=1&sort=year&order=asc'
+			'q=alien&poster=no&origin=marquee&run=yes&review=yes&text=custom&unavailable=1&sort=year&order=asc'
 		);
 		expect(filtersFromParams(params)).toEqual({
 			q: 'alien',
@@ -21,11 +21,12 @@ describe('library filters', () => {
 			run: 'yes',
 			review: 'yes',
 			unavailable: true,
+			text: 'custom',
 			sort: 'year',
 			order: 'asc'
 		});
 		const odd = new URLSearchParams(
-			'poster=maybe&origin=tmdb&run=1&review=maybe&sort=rating&order=side'
+			'poster=maybe&origin=tmdb&run=1&review=maybe&text=all&sort=rating&order=side'
 		);
 		expect(filtersFromParams(odd)).toEqual(DEFAULT_FILTERS);
 		expect(filtersFromParams(new URLSearchParams(`q=${'x'.repeat(300)}`)).q).toHaveLength(200);
@@ -38,12 +39,13 @@ describe('library filters', () => {
 			q: '  heat ',
 			origin: 'library' as const,
 			review: 'yes' as const,
+			text: 'custom' as const,
 			unavailable: true,
 			sort: 'added' as const,
 			order: 'asc' as const
 		};
 		expect(paramsFromFilters(changed).toString()).toBe(
-			'q=heat&origin=library&review=yes&sort=added&unavailable=1&order=asc'
+			'q=heat&origin=library&review=yes&text=custom&sort=added&unavailable=1&order=asc'
 		);
 		expect(filtersFromParams(paramsFromFilters(changed))).toEqual({ ...changed, q: 'heat' });
 	});
@@ -72,6 +74,7 @@ describe('library filters', () => {
 					run: 'no',
 					review: 'yes',
 					unavailable: true,
+					text: 'custom',
 					sort: 'year',
 					order: 'asc'
 				},
@@ -88,7 +91,8 @@ describe('library filters', () => {
 			origin: 'marquee',
 			has_run: false,
 			awaiting_review: true,
-			include_unavailable: true
+			include_unavailable: true,
+			text_settings: 'custom'
 		});
 	});
 });

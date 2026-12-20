@@ -40,6 +40,8 @@ function radarr(overrides: Partial<Connection> = {}): Connection {
 		address: 'http://radarr.test:7878',
 		key_set: true,
 		key_hint: '4f2a',
+		personal_key_set: false,
+		personal_key_hint: null,
 		status: 'connected',
 		detail: null,
 		checked_at: '2026-12-15T10:00:00Z',
@@ -173,6 +175,8 @@ describe('the Automation and Backups tabs', () => {
 		deploy_policy: 'off',
 		run_new_movies: false,
 		poster_file_name: 'poster',
+		provider_fanart_enabled: true,
+		provider_mediux_enabled: true,
 		sync_interval_minutes: 360,
 		poster_recovery_interval_hours: 24,
 		db_backup_interval_hours: 24,
@@ -322,5 +326,28 @@ describe('the poster file name', () => {
 				'deploy writes, the new name from now on. New example: Die Hard.jpg'
 		);
 		expect(nameChangeMessage(null, null)).not.toContain('Posters recorded');
+	});
+});
+
+describe('fanart.tv and Mediux on the Connections tab', () => {
+	it('names fanart.tv key a project key and says how its personal key stands', async () => {
+		const { secretLabel, personalKeyLine, personalPlaceholder } = await import('./settings');
+		expect(secretLabel('fanart')).toBe('Project key');
+		const none = { personal_key_set: false, personal_key_hint: null };
+		const set = { personal_key_set: true, personal_key_hint: '7c8d' };
+		expect(personalKeyLine(none)).toBe('Not set');
+		expect(personalKeyLine(set)).toBe('Set, ends in 7c8d');
+		expect(personalPlaceholder(none)).toBe('Optional');
+		expect(personalPlaceholder(set)).toBe('Unchanged, ends in 7c8d');
+	});
+
+	it('counts a typed or removed personal key as a change that needs a new test', async () => {
+		const { formFingerprint, isDirty } = await import('./settings');
+		const stored = radarr({ kind: 'fanart', name: 'fanart.tv', address: null });
+		const form = { name: 'fanart.tv', address: '', key: '', personal: '', dropPersonal: false };
+		expect(isDirty(form, stored)).toBe(false);
+		expect(isDirty({ ...form, personal: 'abc' }, stored)).toBe(true);
+		expect(isDirty({ ...form, dropPersonal: true }, stored)).toBe(true);
+		expect(formFingerprint(form)).not.toBe(formFingerprint({ ...form, dropPersonal: true }));
 	});
 });

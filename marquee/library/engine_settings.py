@@ -41,7 +41,7 @@ from marquee.config.pipeline import (
     pipeline_with,
     starting_pipeline_settings,
 )
-from marquee.db.models import AppSetting
+from marquee.db.models import AppSetting, MovieTextSettings
 from marquee.library import text_profiles
 from marquee.library.app_settings import SAVE_LOCK, SettingError
 
@@ -244,7 +244,58 @@ def _comparable(engine: Mapping[str, Any] | None) -> tuple[Any, ...]:
     its key, a custom profile by its rules, either shape, never a name or an id)."""
     checked = engine_values(pipeline_of(engine))
     text = (engine or {}).get("text")
-    return tuple(sorted(checked.items())), text_profiles.comparable(text)
+    by_movie = (engine or {}).get(TEXT_BY_MOVIE) or {}
+    movies = tuple(
+        sorted((str(movie), text_profiles.comparable(value)) for movie, value in by_movie.items())
+    )
+    return tuple(sorted(checked.items())), text_profiles.comparable(text), movies
+
+
+TEXT_BY_MOVIE = "text_by_movie"
+"""A blind evaluation's record of each movie's text policy as the evaluation began, by the
+movie's id as text. Its masked runs use their movie's (:func:`for_movie`)."""
+
+
+async def evaluation_payload(session: AsyncSession, movie_ids: list[int]) -> dict[str, Any]:
+    """The engine values a blind evaluation records: those in effect now, and each movie's
+    text policy (:func:`marquee.library.text_profiles.resolve`) as the evaluation begins."""
+    found = await payload(session)
+    found[TEXT_BY_MOVIE] = {
+        str(movie_id): text_profiles.policy_payload(policy)
+        for movie_id, policy in (await text_profiles.policies(session, movie_ids)).items()
+    }
+    return found
+
+
+def for_movie(engine: Mapping[str, Any], movie_id: int | None) -> dict[str, Any]:
+    """An evaluation's recorded engine values as one of its masked runs uses them: with that
+    movie's recorded text policy. An evaluation from before per-movie policies has one text
+    policy for all its movies."""
+    found = dict(engine)
+    by_movie = found.get(TEXT_BY_MOVIE)
+    if isinstance(by_movie, Mapping) and movie_id is not None and str(movie_id) in by_movie:
+        found["text"] = by_movie[str(movie_id)]
+    return found
+
+
+async def current_for(session: AsyncSession, recorded: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The engine values in effect now, in the shape ``recorded`` (an evaluation's) has, so
+    :func:`same` can compare them: with each of its movies' text policy now when it recorded
+    them per movie. An older record ran every movie with one policy, so any movie with text
+    settings of its own now makes it differ."""
+    found = await payload(session)
+    by_movie = (recorded or {}).get(TEXT_BY_MOVIE)
+    if isinstance(by_movie, Mapping):
+        ids = [int(movie) for movie in by_movie]
+        found[TEXT_BY_MOVIE] = {
+            str(movie_id): text_profiles.policy_payload(policy)
+            for movie_id, policy in (await text_profiles.policies(session, ids)).items()
+        }
+    elif await session.scalar(select(func.count()).select_from(MovieTextSettings)):
+        # A policy no record can hold: an older evaluation is never "the same" once any
+        # movie has text settings of its own.
+        found[TEXT_BY_MOVIE] = {"*": {"mode": "per-movie settings since"}}
+    return found
 
 
 def code_default_payload() -> dict[str, Any]:

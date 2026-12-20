@@ -32,18 +32,22 @@ from marquee.api.schemas.runs import (
     RunState,
     Scope,
 )
+from marquee.api.schemas.text_profiles import Resorted
 from marquee.api.sessions import Session
-from marquee.artwork import evidence, large, runs
+from marquee.artwork import evidence, large, resort, runs
 from marquee.config import settings
 from marquee.db.models import Movie, RunCandidate
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
+from marquee.jobs.handlers.poster_large import enqueue_large
 from marquee.jobs.handlers.poster_run import (
     enqueue_run,
     enqueue_runs,
     enqueue_scope,
+    movies_being_run,
     scope_movies,
 )
 from marquee.jobs.handlers.poster_write import WriteRefusedError, enqueue_deploy
+from marquee.library import text_profiles
 from marquee.taste import agreement, feedback
 
 logger = logging.getLogger(__name__)
@@ -158,6 +162,8 @@ async def get_run(session: Session, run_id: int) -> RunDetail:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
     candidates = await runs.candidates_of(session, run_id)
     parts, copies, text_profile = await asyncio.to_thread(_from_folder, run.run_folder)
+    policy = await text_profiles.resolve(session, run.movie_id)
+    sorted_with = (run.text_policy or {}).get("extra_allowed")
     return RunDetail.build(
         run,
         candidates,
@@ -165,6 +171,10 @@ async def get_run(session: Session, run_id: int) -> RunDetail:
         reviewed=await agreement.run_reviewed(session, run_id),
         parts=parts,
         text_profile=text_profile,
+        extra_allowed=[str(p) for p in sorted_with] if isinstance(sorted_with, list) else [],
+        policy_changed=run.text_policy is not None
+        and not run.masked
+        and not resort.is_current(run, policy),
         large=frozenset(
             c.id
             for c in candidates
@@ -338,7 +348,14 @@ async def get_candidate_evidence(
                 RunCandidate.run_id == run_id, RunCandidate.source_file == found.same_as
             )
         )
-    return CandidateEvidence.build(candidate_id, found, frame=frame, same_as=same_as)
+    return CandidateEvidence.build(
+        candidate_id,
+        found,
+        frame=frame,
+        same_as=same_as,
+        provider=candidate.provider,
+        meta=candidate.provider_meta,
+    )
 
 
 def _large_response(run_folder: str, source_file: str, if_none_match: str | None) -> FileResponse:
@@ -424,3 +441,39 @@ async def queue_deploy(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     _accepted(response, created)
     return await job_item(session, job)
+
+
+@router.post(
+    "/runs/{run_id}/resort",
+    responses={
+        **_RUN_NOT_FOUND,
+        409: {"description": "The run cannot be re-sorted; the detail says why"},
+    },
+)
+async def resort_run(session: Session, run_id: int) -> Resorted:
+    """Re-sort a run awaiting review with its movie's text policy now, from what the run
+    recorded: no reader, no GPU. 409 with the reason when it cannot be."""
+    run = await runs.get_run(session, run_id)
+    if run is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+    review = await resort.review_run(session, run.movie_id)
+    if review is None or review.id != run.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="only the movie's run awaiting review can be re-sorted",
+        )
+    policy = await text_profiles.resolve(session, run.movie_id)
+    being_run = run.movie_id in await movies_being_run(session)
+    try:
+        done = await resort.resort_run(session, run, policy, being_run=being_run)
+    except resort.ResortRefusedError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    large_job = await enqueue_large(session, run.id, run.run_folder, done.newly_ranked)
+    await session.commit()
+    return Resorted(
+        run_id=run.id,
+        ranked_before=done.ranked_before,
+        ranked_after=done.ranked_after,
+        large_job_id=large_job.id if large_job is not None else None,
+    )

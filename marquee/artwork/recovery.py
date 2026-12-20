@@ -57,6 +57,7 @@ from marquee.db.models.deployment import ACTION_RECOVER, ACTION_RESTORE
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.library import app_settings, poster_name
 
 logger = logging.getLogger(__name__)
@@ -628,12 +629,23 @@ async def recover_posters(
             await asyncio.to_thread(backup.store_deployed, data, movie.id, base)
             report.backfilled += 1
 
+        source = (
+            SourceRef(
+                source_file=newest.source_file,
+                provider=newest.provider,
+                provider_ref=newest.provider_ref,
+                provider_meta=dict(newest.provider_meta or {}),
+            )
+            if newest.provider is not None and newest.source_file is not None
+            else None
+        )
         try:
             written = await deploy.write_poster(
                 session_factory,
                 deploy.Write(
                     movie=movie,
                     new=data,
+                    source=source,
                     new_origin=ORIGIN_MARQUEE,
                     action=ACTION_RECOVER,
                     initiated_by=newest.initiated_by,

@@ -224,6 +224,8 @@ async def set_positive(
     event_id: int,
     source_file: str,
     now: datetime,
+    provider: str = "tmdb",
+    provider_ref: str | None = None,
 ) -> Exemplar:
     """The owner's newest choice becomes the movie's active positive; the one before it, if
     any, is superseded and named as the one it replaced."""
@@ -243,6 +245,8 @@ async def set_positive(
         file_name=file_name,
         staged_name=staged_name,
         source_file=source_file,
+        provider=provider,
+        provider_ref=provider_ref,
         replaced_exemplar_id=old.id if old is not None else None,
         created_at=now,
     )
@@ -262,6 +266,8 @@ async def add_negative(
     event_id: int,
     source_file: str,
     now: datetime,
+    provider: str = "tmdb",
+    provider_ref: str | None = None,
 ) -> Exemplar | None:
     """A disliked candidate becomes an active negative of the movie, unless that image
     already is one. Past :data:`MAX_ACTIVE_NEGATIVES`, the oldest ends, but never one this
@@ -284,6 +290,8 @@ async def add_negative(
         sha256=sha256,
         file_name=file_name,
         source_file=source_file,
+        provider=provider,
+        provider_ref=provider_ref,
         created_at=now,
     )
     session.add(row)

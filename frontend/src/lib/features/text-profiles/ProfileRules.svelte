@@ -24,7 +24,8 @@
 		profile,
 		draft = $bindable(null),
 		elements,
-		nameError = null
+		nameError = null,
+		note = null
 	}: {
 		/** The saved profile shown; null for a new one not yet saved. */
 		profile: TextProfile | null;
@@ -32,6 +33,8 @@
 		draft?: Draft | null;
 		elements: readonly TextElement[];
 		nameError?: string | null;
+		/** A line beside a read-only profile's name (the movie popup says whose it is). */
+		note?: string | null;
 	} = $props();
 
 	const uid = $props.id();
@@ -64,6 +67,7 @@
 			{/if}
 		{:else if profile}
 			<h3 class="title" data-testid="profile-title">{profile.name}</h3>
+			{#if note}<span class="note" data-testid="profile-note">{note}</span>{/if}
 			{#if profile.reliability}
 				<span class="note" data-testid="profile-reliability"
 					>Reliability: {percent(profile.reliability)}%</span

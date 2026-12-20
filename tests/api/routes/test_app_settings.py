@@ -290,3 +290,30 @@ async def test_the_poster_name_route_gives_an_example_and_the_recorded_count(
         "example_movie_file": "Heat (1995) [Bluray-1080p].mkv",
         "posters_recorded": 2,
     }
+
+
+async def test_the_poster_source_switches_and_mediux_s_check(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.library import notifications
+
+    info = await client.get("/api/settings/poster-sources")
+    assert info.status_code == 200
+    assert info.json() == {
+        "fanart_enabled": True,
+        "mediux_enabled": True,
+        "mediux": {"status": "unchecked", "detail": None, "checked_at": None},
+    }
+    saved = await client.put("/api/settings", json={"provider_fanart_enabled": False})
+    assert saved.json()["values"]["provider_fanart_enabled"] is False
+    assert (await client.get("/api/settings/poster-sources")).json()["fanart_enabled"] is False
+
+    async def down() -> tuple[str, str | None]:
+        return "unreachable", "No answer from Mediux within 5 s"
+
+    monkeypatch.setattr(notifications, "check_mediux", down)
+    checked = await client.post("/api/settings/poster-sources/mediux/check")
+    assert checked.status_code == 200
+    body = checked.json()["mediux"]
+    assert (body["status"], body["detail"]) == ("unreachable", "No answer from Mediux within 5 s")
+    assert body["checked_at"] is not None

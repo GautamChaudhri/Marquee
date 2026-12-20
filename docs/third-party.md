@@ -110,5 +110,15 @@ tools from the PostgreSQL project's apt repository (the PostgreSQL License).
   ask for attribution. Settings (System tab) carries TMDB's logo and the notice their terms ask
   for: "This product uses TMDB and the TMDB APIs but is not endorsed, certified, or
   otherwise approved by TMDB." Commercial use needs a commercial agreement with TMDB.
+- **fanart.tv.** When switched on and given the user's own project key (and optionally a
+  personal key), Marquee asks fanart.tv's API for each movie's English and textless posters
+  and downloads them. Their terms of use were not reachable for automated reading when this
+  was written; check them before using the service. The posters are the work of fanart.tv's
+  contributors.
+- **Mediux.** When switched on, Marquee asks Mediux's public API (no key) for each movie's
+  posters, once a run, naming itself in its `User-Agent`, and follows the rules Mediux
+  publishes for integrations: each poster's creator is shown wherever the poster is, ids are
+  stored and never addresses, nothing is polled (its health check asks only its
+  configuration), and a 429 waits as asked. The posters are the work of Mediux's creators.
 - **Radarr.** Marquee reads the movie list from the user's own Radarr (GPL-3.0) through its
   API key. It never writes to Radarr.

@@ -13,6 +13,7 @@
 	import { previewCaption, type Frame } from './rejected';
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBreakdown from './ScoreBreakdown.svelte';
+	import SourceLine from './SourceLine.svelte';
 
 	/** The review page's preview: the poster in the movie's folder (when there is one), a
 	 *  thin line, the previewed poster with the reader's boxes over it, and on the right its
@@ -146,6 +147,13 @@
 		<p class="sr-only" aria-live="polite" data-testid="preview-announce">
 			{candidate ? `${caption}${candidate.reason ? `: ${candidate.reason}` : ''}` : ''}
 		</p>
+		{#if candidate}
+			<SourceLine
+				provider={candidate.provider}
+				creator={candidate.creator}
+				testid="preview-source"
+			/>
+		{/if}
 		{#if candidate && ranked}
 			<div class="score" data-testid="preview-score">
 				<div class="big">

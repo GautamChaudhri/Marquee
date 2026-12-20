@@ -921,3 +921,46 @@ async def test_deployment_backup_image_route_serves_verified_backup_and_thumbnai
         await client.get(f"/api/deployments/{no_backup.id}/backup", headers=headers)
     ).status_code == 404
     assert (await client.get("/api/deployments/99999/backup", headers=headers)).status_code == 404
+
+
+async def test_a_run_says_each_candidate_s_source_and_mediux_s_creator(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    ids = await _run(db_session, runs_dir)
+    asset = "fc8b7510-6738-45b7-97bb-cfddd3612f70"
+    run = await db_session.get(PosterRun, ids["run"])
+    assert run is not None
+    run.providers = {
+        "tmdb": {"state": "asked", "reason": None, "found": 3, "downloaded": 2, "errors": 0},
+        "fanart": {"state": "skipped", "reason": "No project key", "found": 0},
+        "mediux": {"state": "asked", "found": 1, "downloaded": 1, "errors": 0},
+    }
+    db_session.add(
+        RunCandidate(
+            run_id=ids["run"],
+            source_file=f"mediux-{asset}.jpg",
+            provider="mediux",
+            provider_ref=asset,
+            provider_meta={"creator_username": "sexten", "width": 2000},
+            rejection_reason="text_heavy",
+        )
+    )
+    await db_session.commit()
+
+    body = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
+
+    by_file = {c["source_file"]: c for c in body["candidates"]}
+    assert (by_file["pick.jpg"]["provider"], by_file["pick.jpg"]["creator"]) == ("tmdb", None)
+    mediux = by_file[f"mediux-{asset}.jpg"]
+    assert (mediux["provider"], mediux["creator"]) == ("mediux", "sexten")
+    assert body["providers"]["fanart"] == {
+        "state": "skipped",
+        "reason": "No project key",
+        "found": 0,
+        "downloaded": 0,
+        "errors": 0,
+    }
+    evidence = await client.get(
+        f"/api/runs/{ids['run']}/candidates/{mediux['id']}/evidence", headers=headers
+    )
+    assert (evidence.json()["provider"], evidence.json()["creator"]) == ("mediux", "sexten")

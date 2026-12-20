@@ -8,9 +8,21 @@ and a name is unique without regard to case.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Identity, Index, Text, func, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,3 +55,27 @@ class TextProfileRow(TimestampMixin, Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
+
+class MovieTextSettings(Base):
+    """A movie's own text settings: the profile that overrides the active one for it (none:
+    it follows the active profile) and its additional allowed text. One row a movie at most,
+    and never a row with neither (``marquee.library.text_profiles``)."""
+
+    __tablename__ = "movie_text_settings"
+    __table_args__ = (
+        CheckConstraint("jsonb_typeof(extra_allowed) = 'array'", name="extra_allowed"),
+    )
+
+    movie_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("movies.id", ondelete="CASCADE"), primary_key=True
+    )
+    profile_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("text_profiles.id", ondelete="SET NULL"), index=True
+    )
+    extra_allowed: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

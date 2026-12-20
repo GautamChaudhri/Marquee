@@ -117,9 +117,8 @@ class OcrGateContext:
     """One movie's inputs for the text gate, resolved once per run.
 
     Carries TMDB's metadata (director, studios, tagline), the run's text profile, and the
-    text allowed for this movie beyond the profile (``extra_allowed``: always empty today;
-    the gate does not read it yet), so every pipeline path builds the
-    ``PosterTextFilter`` the same way.
+    movie's additional allowed text (``extra_allowed``: phrases always optional, under any
+    profile), so every pipeline path builds the ``PosterTextFilter`` the same way.
     """
 
     director: str | None = None

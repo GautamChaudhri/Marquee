@@ -65,6 +65,8 @@ export async function resetBackend(
 		/** A "Rerun all" batch of 60 runs: `running` (12 succeeded, one running, the rest
 		 *  queued; with `hold` it stays so), or `done` (59 succeeded, one failed). */
 		batch?: 'running' | 'done';
+		/** No run awaiting review can be re-sorted from its record: each needs a rerun. */
+		rerunRequired?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -74,6 +76,7 @@ export async function resetBackend(
 	if (options.deployedBy) params.set('deployedBy', options.deployedBy);
 	if (options.maintenance) params.set('maintenance', '1');
 	if (options.hold) params.set('hold', '1');
+	if (options.rerunRequired) params.set('rerunRequired', '1');
 	if (options.evaluations) params.set('evaluations', options.evaluations);
 	if (options.residual) params.set('residual', options.residual);
 	if (options.map) params.set('map', options.map);

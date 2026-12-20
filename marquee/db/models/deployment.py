@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -15,11 +16,12 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from marquee.db.base import Base
 from marquee.db.models.artwork import ARTWORK_POSTER, ORIGINS, SUBJECT_MOVIE
-from marquee.db.models.run import SHA256_CHECK
+from marquee.db.models.run import PROVIDER_CHECK, SHA256_CHECK
 
 ACTION_DEPLOY = "deploy"
 ACTION_RESTORE = "restore"
@@ -69,6 +71,8 @@ class Deployment(Base):
             f"(action = '{ACTION_RESTORE}') = (restores_deployment_id IS NOT NULL)",
             name="restores",
         ),
+        CheckConstraint(PROVIDER_CHECK, name="provider"),
+        CheckConstraint("jsonb_typeof(provider_meta) = 'object'", name="provider_meta"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -89,6 +93,13 @@ class Deployment(Base):
         BigInteger, ForeignKey("run_candidates.id", ondelete="SET NULL")
     )
     source_file: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(Text)
+    """Where the written poster came from (with ``provider_ref`` and ``provider_meta``, the
+    creator credit among it), kept after its run is gone. None for a restore."""
+    provider_ref: Mapped[str | None] = mapped_column(Text)
+    provider_meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     # A job writes at most one row, however often it runs.
     job_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("jobs.id", ondelete="SET NULL"), unique=True

@@ -32,6 +32,7 @@
 	import PreviewCard from '#lib/features/review/PreviewCard.svelte';
 	import RankPanel from '#lib/features/review/RankPanel.svelte';
 	import RejectedSections from '#lib/features/review/RejectedSections.svelte';
+	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import {
 		initialPreview,
 		sectionsOf,
@@ -50,7 +51,14 @@
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import {
+		providerLabel,
+		reportLine,
+		sourceCounts,
+		type ProviderReport
+	} from '#lib/features/review/source.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -87,7 +95,22 @@
 		previewId === null ? undefined : cards.find((c) => c.variants.some((v) => v.id === previewId))
 	);
 	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
-	const sections = $derived(run ? sectionsOf(run) : []);
+	/** The source picked in the filter; null shows every source. */
+	let source = $state<string | null>(null);
+	const sources = $derived(run ? sourceCounts(run.candidates) : []);
+	/** The sources a run left out (not asked, or failed), each with why. */
+	const leftOut = $derived(
+		Object.entries((run?.providers ?? {}) as Record<string, ProviderReport>)
+			.filter(([, report]) => report.state !== 'asked')
+			.map(([name, report]) => reportLine(name, report))
+	);
+	const matches = (c: { provider?: string | null }) => source === null || c.provider === source;
+	const allSections = $derived(run ? sectionsOf(run) : []);
+	const sections = $derived(
+		allSections
+			.map((section) => ({ ...section, candidates: section.candidates.filter(matches) }))
+			.filter((section) => section.candidates.length > 0)
+	);
 	/** The Ranked tab's count: its designs, which are its cards (a stack counts once). */
 	const rankedTotal = $derived(cards.length);
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
@@ -195,6 +218,8 @@
 
 	let rerunBusy = $state(false);
 	let rerunError = $state<string | null>(null);
+	/** Whether the movie's text profile popup is open (the shortcuts wait meanwhile). */
+	let textOpen = $state(false);
 
 	/** Queue a run of this movie (or find the one already queued or running) and go back to
 	 *  the review list, which leaves the movie out until its run finishes. */
@@ -450,7 +475,7 @@
 
 	function onKeydown(e: KeyboardEvent) {
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
-		if (opened !== null || closeup !== null || confirming !== null) return;
+		if (opened !== null || closeup !== null || confirming !== null || textOpen) return;
 		if (isInteractiveTarget(e.target)) return;
 		if (e.key === '?') {
 			e.preventDefault();
@@ -507,6 +532,20 @@
 				title="Keyboard shortcuts (?)"
 				data-testid="shortcuts-toggle">?</Button
 			>
+			<span class="text-entry">
+				{#key run.movie_id}
+					<MovieTextSettings
+						mode="button"
+						movieId={run.movie_id}
+						movieTitle={movie?.title ?? 'Movie'}
+						bind:open={textOpen}
+						onResorted={() => {
+							void loadRun(runId);
+							void loadEvents(runId);
+						}}
+					/>
+				{/key}
+			</span>
 			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
 				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
 				Rerun this movie
@@ -604,6 +643,29 @@
 		</div>
 	{/if}
 
+	{#if sources.length > 1 || leftOut.length > 0}
+		<div class="sources" data-testid="source-filter">
+			{#if sources.length > 1}
+				<div class="chips" role="group" aria-label="Source">
+					<Chip on={source === null} onclick={() => (source = null)} testid="source-all"
+						>All sources</Chip
+					>
+					{#each sources as item (item.provider)}
+						<Chip
+							on={source === item.provider}
+							count={item.count}
+							onclick={() => (source = source === item.provider ? null : item.provider)}
+							testid="source-{item.provider}">{providerLabel(item.provider)}</Chip
+						>
+					{/each}
+				</div>
+			{/if}
+			{#each leftOut as line (line)}
+				<p class="note" data-testid="source-left-out">{line}</p>
+			{/each}
+		</div>
+	{/if}
+
 	<div class="tabs">
 		<Tabs
 			tabs={[
@@ -644,7 +706,10 @@
 		<section class="block">
 			{#if readOnly}
 				{#if cards.length > 0}
-					<CandidateGrid candidates={run.candidates} onSelect={(id) => preview(id)} />
+					<CandidateGrid
+						candidates={run.candidates.filter(matches)}
+						onSelect={(id) => preview(id)}
+					/>
 				{:else}
 					<p class="note">No ranked posters.</p>
 				{/if}
@@ -658,6 +723,7 @@
 					disabled={sending !== null}
 					saved={rankingSaved}
 					previewed={previewId}
+					{source}
 					onUse={useThis}
 					onPreview={(id) => preview(id, true)}
 					onSave={() => (rankingSaved = true)}
@@ -681,7 +747,11 @@
 				onSelect={(id, clicked) => preview(id, clicked)}
 			/>
 		{:else}
-			<Notice message="No rejected posters." />
+			<Notice
+				message={source === null
+					? 'No rejected posters.'
+					: `No rejected posters from ${providerLabel(source)}.`}
+			/>
 		{/if}
 	</div>
 {/if}
@@ -753,10 +823,39 @@
 	.top :global(.btn) {
 		flex: none;
 	}
+	/* On a narrow screen the buttons wrap; "Rerun this movie" keeps the top right and the
+	   others move to a line below it. */
 	.top-actions {
 		display: flex;
+		flex-wrap: wrap-reverse;
+		justify-content: flex-end;
 		align-items: center;
 		gap: 8px;
+		min-width: 0;
+	}
+	.text-entry {
+		display: inline-flex;
+		min-width: 0;
+		max-width: 100%;
+	}
+	/* Narrow: the text profile button takes a line of its own, the page's full width, below
+	   "← Review", "?", and "Rerun this movie". */
+	@media (max-width: 640px) {
+		.top {
+			flex-wrap: wrap;
+			row-gap: 8px;
+		}
+		.top-actions {
+			display: contents;
+		}
+		.back {
+			margin-right: auto;
+		}
+		.text-entry {
+			order: 1;
+			flex-basis: 100%;
+			justify-content: flex-end;
+		}
 	}
 	.shortcuts {
 		display: flex;
@@ -781,6 +880,7 @@
 	}
 	.back {
 		display: inline-block;
+		white-space: nowrap;
 		color: var(--muted);
 		font-size: 13px;
 	}
@@ -795,6 +895,17 @@
 		flex-direction: column;
 		gap: 8px;
 		margin-bottom: 16px;
+	}
+	.sources {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		margin-top: 22px;
+	}
+	.chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
 	}
 	.tabs {
 		margin: 22px 0 6px;

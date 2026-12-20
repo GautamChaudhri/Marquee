@@ -7,7 +7,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, status
 from fastapi.responses import Response
@@ -61,6 +61,13 @@ async def list_movies(
         bool | None,
         Query(description="Only movies with (true) or without (false) a run awaiting review"),
     ] = None,
+    text_settings: Annotated[
+        Literal["custom"] | None,
+        Query(
+            description="custom: only movies with text settings of their own (an override "
+            "profile or additional allowed text)"
+        ),
+    ] = None,
     include_unavailable: Annotated[
         bool, Query(description="Also list movies Radarr wants but has no file for")
     ] = False,
@@ -83,6 +90,7 @@ async def list_movies(
         origin=origin,
         has_run=has_run,
         needs_review=awaiting_review,
+        own_text=True if text_settings == "custom" else None,
         include_unavailable=include_unavailable,
         sort=sort,
         order=order,

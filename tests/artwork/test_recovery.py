@@ -24,6 +24,7 @@ from marquee.config import settings
 from marquee.db import engine as db_engine_module
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Artwork, Deployment, Movie, Notification, PosterRun, RunCandidate
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import queue
 from marquee.jobs.handlers import poster_write
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
@@ -190,11 +191,12 @@ async def test_deploy_stores_backup_rerun_replaces_it_and_radarr_wipe_is_restore
         deploy.Write(
             movie=movie,
             new=PICK_TWO,
+            source=SourceRef("mediux-two.jpg", "mediux", "asset-2", {"creator_username": "sexten"}),
             new_origin="marquee",
             action="deploy",
             initiated_by="policy",
             job_id=None,
-            source_file="two.jpg",
+            source_file="mediux-two.jpg",
         ),
     )
     assert second.outcome == "written"
@@ -225,7 +227,12 @@ async def test_deploy_stores_backup_rerun_replaces_it_and_radarr_wipe_is_restore
     assert (newest.action, newest.initiated_by, newest.source_file) == (
         "recover",
         "policy",
-        "two.jpg",
+        "mediux-two.jpg",
+    )
+    assert (newest.provider, newest.provider_ref, newest.provider_meta) == (
+        "mediux",
+        "asset-2",
+        {"creator_username": "sexten"},
     )
     # Policy ownership is preserved after recovery so DEPLOY_POLICY=missing still recognises it.
     assert poster_write.policy_owns(art, newest, backup.sha256_of(PICK_TWO))

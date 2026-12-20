@@ -11,7 +11,8 @@ import type {
 	ConnectionTestResult,
 	DeployPolicy,
 	RetentionPreview,
-	ScheduleName
+	ScheduleName,
+	SourceCheck
 } from '#lib/api/types.ts';
 import { formatBytes } from '#lib/format.ts';
 
@@ -55,6 +56,14 @@ export function statusView(status: ConnectionStatus | 'checking'): { label: stri
 	}
 }
 
+/** Mediux's last check as its card shows it (it has no key, so no key states). */
+export function sourceStatusView(status: SourceCheck['status'] | 'checking'): {
+	label: string;
+	tone: Tone;
+} {
+	return statusView(status);
+}
+
 export function folderWord(state: 'readable' | 'not_readable' | 'not_mapped'): string {
 	return state === 'readable'
 		? 'Readable'
@@ -65,7 +74,26 @@ export function folderWord(state: 'readable' | 'not_readable' | 'not_mapped'): s
 
 /** What the secret is called on a kind's card. */
 export function secretLabel(kind: ConnectionKind): string {
+	if (kind === 'fanart') return 'Project key';
 	return kind === 'radarr' ? 'API key' : 'Read access token';
+}
+
+/** fanart.tv's optional personal key at rest: "Set, ends in 7c8d" or "Not set". */
+export function personalKeyLine(
+	connection: Pick<Connection, 'personal_key_set' | 'personal_key_hint'>
+): string {
+	if (!connection.personal_key_set) return 'Not set';
+	return connection.personal_key_hint ? `Set, ends in ${connection.personal_key_hint}` : 'Set';
+}
+
+/** The personal key field's placeholder: which one is stored, or that it is optional. */
+export function personalPlaceholder(
+	connection: Pick<Connection, 'personal_key_set' | 'personal_key_hint'>
+): string {
+	if (!connection.personal_key_set) return 'Optional';
+	return connection.personal_key_hint
+		? `Unchanged, ends in ${connection.personal_key_hint}`
+		: 'Unchanged';
 }
 
 /** The key field's placeholder in the edit form, which tells which key is stored:
@@ -90,12 +118,22 @@ export interface ConnectionForm {
 	name: string;
 	address: string;
 	key: string;
+	/** fanart.tv only: a new personal key; empty keeps the stored one. */
+	personal?: string;
+	/** fanart.tv only: remove the stored personal key. */
+	dropPersonal?: boolean;
 }
 
 /** A fingerprint of the form's values, to match a passed test with the values it tested.
  *  Held in memory only, and it holds the typed key, so it is never stored or shown. */
 export function formFingerprint(form: ConnectionForm): string {
-	return JSON.stringify([form.name.trim(), form.address.trim(), form.key]);
+	return JSON.stringify([
+		form.name.trim(),
+		form.address.trim(),
+		form.key,
+		form.personal ?? '',
+		form.dropPersonal ?? false
+	]);
 }
 
 /** Save is allowed only when a test passed for exactly the values now in the form. */
@@ -136,6 +174,8 @@ export function keyRequired(
 export function isDirty(form: ConnectionForm, connection: Connection): boolean {
 	return (
 		form.key !== '' ||
+		(form.personal ?? '') !== '' ||
+		(form.dropPersonal ?? false) ||
 		form.name.trim() !== connection.name ||
 		(connection.kind === 'radarr' && form.address.trim() !== (connection.address ?? ''))
 	);

@@ -30,6 +30,10 @@ class AppSettingsValues(BaseModel):
         description="The poster's file name without its extension: text with at most one "
         f"{TOKEN} token (the movie file's name without its extension); {EXTENSION} is added"
     )
+    provider_fanart_enabled: bool = Field(
+        description="Runs ask fanart.tv for posters too (with its project key set)"
+    )
+    provider_mediux_enabled: bool = Field(description="Runs ask Mediux for posters too")
     sync_interval_minutes: int = Field(description="0: the scheduled sync is off")
     poster_recovery_interval_hours: int = Field(
         description="0: the scheduled poster restoration scan is off"
@@ -52,6 +56,8 @@ class AppSettingsUpdate(BaseModel):
         max_length=MAX_PATTERN,
         description="Checked like the page checks it; a refused pattern answers 422 with why",
     )
+    provider_fanart_enabled: StrictBool | None = None
+    provider_mediux_enabled: StrictBool | None = None
     sync_interval_minutes: StrictInt | None = Field(
         default=None, **_bounds("sync_interval_minutes")
     )
@@ -76,6 +82,25 @@ class PosterNameInfo(BaseModel):
         "no present movie has a file"
     )
     posters_recorded: int = Field(description="Posters the library sync has recorded")
+
+
+class SourceCheck(BaseModel):
+    """The last check of a poster source that has no stored connection (Mediux)."""
+
+    status: Literal["unchecked", "connected", "unreachable", "error"]
+    detail: str | None = Field(description="Why the check failed, in words")
+    checked_at: datetime | None
+
+
+class PosterSourcesInfo(BaseModel):
+    """What the Settings page shows about the poster sources beside TMDB."""
+
+    fanart_enabled: bool
+    mediux_enabled: bool
+    mediux: SourceCheck = Field(
+        description="Mediux's last check (its GET /config), by the worker every 15 minutes "
+        "while it is on, or from this page"
+    )
 
 
 class ScheduleState(BaseModel):

@@ -14,7 +14,14 @@
 	import TextProfilePopup from './TextProfilePopup.svelte';
 	import { activeOf } from './textProfiles.ts';
 
-	let { labelled = false }: { labelled?: boolean } = $props();
+	let {
+		labelled = false,
+		onApplied
+	}: {
+		labelled?: boolean;
+		/** Called after the active profile was applied to movies awaiting review. */
+		onApplied?: () => void;
+	} = $props();
 
 	let list = $state<TextProfileList | null>(null);
 	let error = $state<string | null>(null);
@@ -51,7 +58,12 @@
 
 {#if open}
 	{#if list}
-		<TextProfilePopup {list} onList={(next) => (list = next)} onClose={() => (open = false)} />
+		<TextProfilePopup
+			{list}
+			onList={(next) => (list = next)}
+			onClose={() => (open = false)}
+			{onApplied}
+		/>
 	{:else}
 		<Modal label="Text profile" maxWidth="860px" onClose={() => (open = false)}>
 			<ModalHead label="Text profile" onClose={() => (open = false)} />

@@ -71,12 +71,29 @@ def test_a_cut_off_jpeg_is_refused_even_where_the_engine_tolerates_one(
     assert ImageFile.LOAD_TRUNCATED_IMAGES is True
 
 
+def _tmdb(name: str) -> deploy.SourceRef:
+    return deploy.SourceRef(name)
+
+
 def test_the_original_is_asked_for_as_a_jpg() -> None:
-    assert deploy.original_url("abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
-    assert deploy.original_url("abc.png") == "https://image.tmdb.org/t/p/original/abc.jpg"
+    assert deploy.original_url(_tmdb("abc.jpg")) == "https://image.tmdb.org/t/p/original/abc.jpg"
+    assert deploy.original_url(_tmdb("abc.png")) == "https://image.tmdb.org/t/p/original/abc.jpg"
     for bad in ("../abc.jpg", "a/b.jpg", ""):
         with pytest.raises(deploy.DeployError):
-            deploy.original_url(bad)
+            deploy.original_url(_tmdb(bad))
+
+
+def test_each_source_has_its_own_original() -> None:
+    asset = "9741aab5-1a4a-4639-b5de-daf546869938"
+    mediux = deploy.SourceRef(
+        f"mediux-{asset}.jpg", "mediux", asset, {"extension": "png", "width": 2000}
+    )
+    assert deploy.original_url(mediux) == f"https://img.mediux.io/assets/original/{asset}.png"
+    path = "/fanart/movies/562/movieposter/die-hard-1.jpg"
+    fanart = deploy.SourceRef("fanart-1.jpg", "fanart", "1", {"path": path})
+    assert deploy.original_url(fanart) == f"https://assets.fanart.tv{path}"
+    with pytest.raises(deploy.DeployError):
+        deploy.original_url(deploy.SourceRef("fanart-1.jpg", "fanart", "1", {}))
 
 
 def _client(
@@ -95,7 +112,7 @@ def _client(
 
 async def test_fetch_original_returns_a_checked_jpeg() -> None:
     client = _client(NEW)
-    assert await deploy.fetch_original("x.png", client) == NEW
+    assert await deploy.fetch_original(_tmdb("x.png"), client) == NEW
     assert client.seen == ["https://image.tmdb.org/t/p/original/x.jpg"]  # type: ignore[attr-defined]
 
 
@@ -103,7 +120,7 @@ async def test_fetch_original_returns_a_checked_jpeg() -> None:
     ("content", "content_type", "message"),
     [
         (b"<html></html>", "text/html", "not a poster"),
-        (_png(), "image/png", "not a JPEG"),
+        (b"GIF89a" + b"\0" * 64, "image/gif", "do not decode"),
         (jpeg(300, 300), "image/jpeg", "300x300"),
     ],
 )
@@ -111,12 +128,12 @@ async def test_fetch_original_refuses_what_is_not_a_usable_jpeg(
     content: bytes, content_type: str, message: str
 ) -> None:
     with pytest.raises(deploy.NotAJpegError, match=message):
-        await deploy.fetch_original("x.jpg", _client(content, content_type))
+        await deploy.fetch_original(_tmdb("x.jpg"), _client(content, content_type))
 
 
 async def test_a_network_failure_is_left_to_the_retry_rule() -> None:
     with pytest.raises(httpx.HTTPStatusError) as raised:
-        await deploy.fetch_original("x.jpg", _client(b"", status=503))
+        await deploy.fetch_original(_tmdb("x.jpg"), _client(b"", status=503))
     assert not isinstance(raised.value, deploy.DeployError)
 
 

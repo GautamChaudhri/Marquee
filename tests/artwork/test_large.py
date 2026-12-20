@@ -12,6 +12,7 @@ from PIL import Image, ImageFile
 
 from marquee.artwork import large
 from marquee.config import settings
+from marquee.integrations.sources.candidate import SourceRef
 
 RUN = "00000007-alpha"
 
@@ -32,6 +33,10 @@ def runs_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
     (settings.runs_dir / RUN).mkdir(parents=True)
     return settings.runs_dir
+
+
+def _refs(*names: str) -> list[SourceRef]:
+    return [SourceRef(name) for name in names]
 
 
 def _client(files: dict[str, tuple[int, bytes, str]]) -> httpx.AsyncClient:
@@ -94,7 +99,7 @@ async def test_fetching_keeps_one_copy_per_ranked_poster() -> None:
         }
     )
 
-    result = await large.fetch_large(RUN, ["a.jpg", "b.png", "a.jpg"], client=client)
+    result = await large.fetch_large(RUN, _refs("a.jpg", "b.png", "a.jpg"), client=client)
 
     assert result.saved == ["a.jpg", "b.png"] and result.failed == {}
     assert client.seen == [  # type: ignore[attr-defined]
@@ -113,7 +118,7 @@ async def test_a_copy_already_kept_is_not_fetched_again() -> None:
     kept.write_bytes(b"kept")
     client = _client({"b.jpg": (200, _image(1000, 1500), "image/jpeg")})
 
-    result = await large.fetch_large(RUN, ["a.jpg", "b.jpg"], client=client)
+    result = await large.fetch_large(RUN, _refs("a.jpg", "b.jpg"), client=client)
 
     assert sorted(result.saved) == ["a.jpg", "b.jpg"]
     assert client.seen == ["https://image.tmdb.org/t/p/original/b.jpg"]  # type: ignore[attr-defined]
@@ -131,14 +136,21 @@ async def test_one_posters_failure_leaves_the_others() -> None:
     )
 
     result = await large.fetch_large(
-        RUN, ["good.jpg", "page.jpg", "png.jpg", "down.jpg", "gone.jpg", "a/b.jpg"], client=client
+        RUN,
+        _refs("good.jpg", "page.jpg", "png.jpg", "down.jpg", "gone.jpg", "a/b.jpg"),
+        client=client,
     )
 
-    assert result.saved == ["good.jpg"]
-    assert set(result.failed) == {"page.jpg", "png.jpg", "down.jpg", "gone.jpg", "a/b.jpg"}
-    assert large.available(RUN) == {"good.jpg"}
-    # Nothing half written is left beside the copy.
-    assert [p.name for p in (settings.runs_dir / RUN / "large").iterdir()] == ["good.jpg"]
+    # A PNG is made into a JPEG copy (Mediux originals may be PNG); what is not an image,
+    # not there, or not a file name is left out.
+    assert sorted(result.saved) == ["good.jpg", "png.jpg"]
+    assert set(result.failed) == {"page.jpg", "down.jpg", "gone.jpg", "a/b.jpg"}
+    assert large.available(RUN) == {"good.jpg", "png.jpg"}
+    # Nothing half written is left beside the copies.
+    assert sorted(p.name for p in (settings.runs_dir / RUN / "large").iterdir()) == [
+        "good.jpg",
+        "png.jpg",
+    ]
 
 
 async def test_what_is_not_fetched_in_time_is_left_out() -> None:
@@ -146,7 +158,7 @@ async def test_what_is_not_fetched_in_time_is_left_out() -> None:
         raise httpx.ReadTimeout("slow", request=request)
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(slow))
-    result = await large.fetch_large(RUN, ["a.jpg"], client=client, time_limit_s=0.5)
+    result = await large.fetch_large(RUN, _refs("a.jpg"), client=client, time_limit_s=0.5)
     assert result.saved == [] and "a.jpg" in result.failed
 
 
@@ -160,3 +172,48 @@ def test_a_run_without_copies_has_none_available(runs_dir: Path) -> None:
     (folder / "notes.txt").write_bytes(b"x")
     (folder / "linked.jpg").symlink_to(folder / "real.jpg")
     assert large.available(RUN) == {"real.jpg"}
+
+
+ASSET = "fc8b7510-6738-45b7-97bb-cfddd3612f70"
+NARROW = "47ce41fd-8e30-48e0-9a1d-aa20bc3f11b3"
+
+
+async def test_fanart_and_narrow_mediux_copies_come_from_what_the_run_fetched(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "sources" / "00000001"
+    cache.mkdir(parents=True)
+    (cache / "fanart-7.jpg").write_bytes(_image(1000, 1426))
+    (cache / f"mediux-{NARROW}.jpg").write_bytes(_image(1000, 1500))
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(
+            200, content=_image(2000, 3000, "PNG"), headers={"content-type": "image/png"}
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    sources = [
+        SourceRef("fanart-7.jpg", "fanart", "7", {"path": "/fanart/movies/1/movieposter/x.jpg"}),
+        SourceRef(
+            f"mediux-{NARROW}.jpg",
+            "mediux",
+            NARROW,
+            {"extension": "jpg", "width": 1000, "working": "jpg"},
+        ),
+        SourceRef(
+            f"mediux-{ASSET}.jpg",
+            "mediux",
+            ASSET,
+            {"extension": "png", "width": 2000, "working": "jpg"},
+        ),
+    ]
+    result = await large.fetch_large(RUN, sources, client=client, source_cache=cache)
+
+    assert sorted(result.saved) == sorted(s.source_file for s in sources)
+    # Only the wide Mediux poster is downloaded, at its original.
+    assert seen == [f"https://img.mediux.io/assets/original/{ASSET}.png"]
+    folder = settings.runs_dir / RUN / "large"
+    assert _size((folder / "fanart-7.jpg").read_bytes()) == (1000, 1426, "JPEG")
+    assert _size((folder / f"mediux-{ASSET}.jpg").read_bytes()) == (1500, 2250, "JPEG")

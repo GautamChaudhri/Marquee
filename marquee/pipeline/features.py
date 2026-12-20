@@ -29,7 +29,7 @@ import numpy as np
 from PIL import Image
 
 from marquee.config.pipeline import PipelineSettings, pipeline_settings
-from marquee.integrations.tmdb.client import PosterCandidate
+from marquee.integrations.sources.candidate import PosterCandidate
 from marquee.ml.aesthetic import AestheticPredictor
 from marquee.ml.colorfulness import title_colorfulness
 from marquee.ml.dino import DinoImageEncoder, dino_active, preprocess_dino

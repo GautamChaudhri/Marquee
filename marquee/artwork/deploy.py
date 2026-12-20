@@ -7,10 +7,14 @@ Every write follows the same steps (house rules, "Writing media files"):
    (:mod:`marquee.library.poster_name`), is confined to the movie roots through
    :mod:`marquee.fs.boundary` (no symbolic links). A movie whose poster cannot be named is
    refused before anything is read or written.
-2. The new bytes arrive validated: a JPEG fetched from TMDB for a deploy
-   (:func:`fetch_original`), a verified backup for a restore, or nothing for a restore of "no
+2. The new bytes arrive validated: for a deploy, the candidate's original fetched from its
+   source (:func:`fetch_original`) and capped at 1500 pixels wide (:data:`marquee.integrations.sources.renditions.DEPLOY_MAX_WIDTH`)
+   (:func:`deploy_bytes`: a JPEG no wider is written untouched, a wider one or a PNG or WebP
+   becomes a JPEG); a verified backup for a restore; or nothing for a restore of "no
    poster".
-3. If the target already holds exactly the new bytes, nothing is written.
+3. If the target already holds exactly the new bytes, nothing is written. For a deploy the
+   fetched original counts too: a folder that already holds exactly it (a hand pick that is
+   the source's own file) is left as it is.
 4. Whatever is in the way is backed up (:mod:`marquee.artwork.backup`) and the backup
    verified.
 5. What the write is about to do (the new hash and the previous poster's hash, origin, and
@@ -39,9 +43,9 @@ import stat
 import threading
 import warnings
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -67,9 +71,15 @@ from marquee.fs.boundary import (
     FilesystemBoundaryError,
     boundary_for_roots,
 )
-from marquee.fs.download_guard import ensure_image_response
+from marquee.fs.download_guard import DownloadRejectedError, ensure_image_response
 from marquee.fs.paths import PathMapper
-from marquee.integrations.tmdb.client import IMAGE_BASE_URL
+from marquee.integrations.sources.candidate import SourceRef
+from marquee.integrations.sources.http import get_image
+from marquee.integrations.sources.renditions import (
+    RenditionError,
+    cap_width,
+)
+from marquee.integrations.sources.urls import SourceAddressError, source_url
 from marquee.library import app_settings, poster_name
 from marquee.library.sync import SYNC_LOCK_KEY, stat_poster
 
@@ -87,7 +97,8 @@ class DeployError(Exception):
 
 
 class NotAJpegError(DeployError):
-    """What TMDB sent is not a JPEG of a usable size; retrying will not change that."""
+    """What the source sent is not a poster of a usable size; retrying will not change
+    that."""
 
 
 class VerificationError(DeployError):
@@ -103,14 +114,12 @@ class RefusedTargetError(DeployError):
 # ── The new bytes of a deploy ─────────────────────────────────────────────
 
 
-def original_url(source_file: str) -> str:
-    """TMDB's original-size URL for a candidate, always asking for a ``.jpg``."""
-    name = PurePosixPath(source_file).name
-    if not name or name != source_file:
-        raise DeployError(f"{source_file!r} is not a TMDB file name")
-    if PurePosixPath(name).suffix.lower() != ".jpg":
-        name = f"{PurePosixPath(name).stem}.jpg"
-    return f"{IMAGE_BASE_URL}/original/{name}"
+def original_url(source: SourceRef) -> str:
+    """The address of a candidate's original file at its source."""
+    try:
+        return source_url(source.provider, source.ref, source.provider_meta, "original")
+    except SourceAddressError as exc:
+        raise DeployError(str(exc)) from exc
 
 
 @contextlib.contextmanager
@@ -134,55 +143,80 @@ def validate_jpeg(data: bytes) -> tuple[int, int]:
     """Decode ``data`` fully and return its size; raise :class:`NotAJpegError` unless it is a
     JPEG between :data:`MIN_SIDE` and :data:`MAX_SIDE` pixels on each side. Blocking."""
     with strict_decoding():
-        return _validate_jpeg(data)
+        return _validate(data, ("JPEG",))
 
 
-def _validate_jpeg(data: bytes) -> tuple[int, int]:
+ORIGINAL_FORMATS = ("JPEG", "PNG", "WEBP")
+"""What a source's original may be: TMDB and fanart.tv send JPEGs, Mediux also PNG and WebP."""
+
+
+def validate_original(data: bytes) -> tuple[int, int]:
+    """:func:`validate_jpeg` for a fetched original, which may also be a PNG or WebP."""
+    with strict_decoding():
+        return _validate(data, ORIGINAL_FORMATS)
+
+
+def _validate(data: bytes, formats: tuple[str, ...]) -> tuple[int, int]:
     try:
         with Image.open(io.BytesIO(data)) as probe:
             probe.verify()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
-                if image.format != "JPEG":
+                if image.format not in formats:
                     raise NotAJpegError(
-                        f"TMDB sent a {image.format or 'unknown'} image, not a JPEG"
+                        f"the source sent a {image.format or 'unknown'} image, not a "
+                        f"{' or '.join(formats)}"
                     )
                 width, height = image.size
                 if min(width, height) < MIN_SIDE or max(width, height) > MAX_SIDE:
                     raise NotAJpegError(
-                        f"TMDB sent a {width}x{height} image; a poster must be {MIN_SIDE} to "
-                        f"{MAX_SIDE} px on each side"
+                        f"the source sent a {width}x{height} image; a poster must be "
+                        f"{MIN_SIDE} to {MAX_SIDE} px on each side"
                     )
                 image.load()
     except NotAJpegError:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise NotAJpegError(f"TMDB sent bytes that do not decode as an image: {exc}") from exc
+        raise NotAJpegError(f"the source sent bytes that do not decode as an image: {exc}") from exc
     return width, height
 
 
-async def fetch_original(source_file: str, client: httpx.AsyncClient | None = None) -> bytes:
-    """The candidate's original-size JPEG from TMDB, decoded and checked off the event loop.
+async def fetch_original(source: SourceRef, client: httpx.AsyncClient | None = None) -> bytes:
+    """The candidate's original from its source, decoded and checked off the event loop.
 
-    A network failure is left to the job's retry rule; bytes that are not a usable JPEG raise
-    :class:`NotAJpegError`. No image is ever converted.
+    A network failure is left to the job's retry rule; bytes that are not a usable poster
+    raise :class:`NotAJpegError`. Nothing is converted here (see :func:`deploy_bytes`).
     """
-    url = original_url(source_file)
+    url = original_url(source)
     own = client is None
     client = client or httpx.AsyncClient(timeout=FETCH_TIMEOUT_S)
     try:
-        response = await client.get(url)
-        response.raise_for_status()
+        response = await get_image(client, url)
+        ensure_image_response(response)
+        data = response.content
+    except DownloadRejectedError as exc:
+        raise NotAJpegError(
+            f"the source's answer for {source.source_file} is not a poster: {exc}"
+        ) from exc
     finally:
         if own:
             await client.aclose()
+    await asyncio.to_thread(validate_original, data)
+    return data
+
+
+def deploy_bytes(original: bytes) -> bytes:
+    """What a deploy writes from a fetched original: the original itself when it is a JPEG
+    at most 1500 pixels wide (:data:`marquee.integrations.sources.renditions.DEPLOY_MAX_WIDTH`), otherwise a JPEG of it at most that wide
+    (Lanczos, quality 95). The same original always gives the same bytes. Blocking."""
     try:
-        ensure_image_response(response)
-    except ValueError as exc:
-        raise NotAJpegError(f"TMDB's answer for {source_file} is not a poster: {exc}") from exc
-    await asyncio.to_thread(validate_jpeg, response.content)
-    return response.content
+        with strict_decoding():
+            data = cap_width(original)
+    except RenditionError as exc:
+        raise NotAJpegError(str(exc)) from exc
+    validate_jpeg(data)
+    return data
 
 
 # ── The target ────────────────────────────────────────────────────────────
@@ -381,6 +415,11 @@ class Write:
     candidate_id: int | None = None
     source_file: str | None = None
     restores_deployment_id: int | None = None
+    source: SourceRef | None = None
+    """Where a deployed poster came from, recorded on its deployments row."""
+    original: bytes | None = None
+    """The original a deploy fetched, when ``new`` was made from it: a folder that already
+    holds exactly these bytes is left as it is, as if they were ``new``."""
 
 
 @dataclass(frozen=True)
@@ -494,6 +533,14 @@ async def write_poster(
     name = target_name(movie, pattern)
     target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
+    if (
+        write.original is not None
+        and current is not None
+        and current.sha256 == backup.sha256_of(write.original)
+    ):
+        # The folder holds exactly the fetched original (a hand pick that is the source's own
+        # file): that counts as the new poster, so nothing is written.
+        write = replace(write, new=write.original)
     new_sha = backup.sha256_of(write.new) if write.new is not None else None
     current_sha = current.sha256 if current is not None else None
     backup_file: str | None = None
@@ -671,6 +718,9 @@ async def _record(
         run_id=write.run_id,
         candidate_id=write.candidate_id,
         source_file=write.source_file,
+        provider=write.source.provider if write.source is not None else None,
+        provider_ref=write.source.ref if write.source is not None else None,
+        provider_meta=dict(write.source.provider_meta) if write.source is not None else {},
         job_id=write.job_id,
         file_name=target.file_name,
         new_sha256=new_sha,

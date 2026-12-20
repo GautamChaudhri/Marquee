@@ -627,3 +627,36 @@ def test_the_health_check_runs_the_cuda_checks_in_the_child(
     result = gpu.health_check({}, threading.Event(), lambda *args: progress.append(args))
     assert result["results"] == rows
     assert progress == [(None, None, "checking")]
+
+
+def test_the_child_builds_the_sources_the_worker_switched_on() -> None:
+    import asyncio
+
+    from marquee.integrations.fanart import FanartClient
+    from marquee.integrations.mediux import MediuxClient
+    from marquee.integrations.sources.base import SkippedSource
+
+    sources = gpu.poster_sources(
+        {
+            "sources": {
+                "fanart": {"enabled": True, "api_key": "k-123456", "client_key": None},
+                "mediux": {"enabled": False, "reason": "Off in Settings"},
+            }
+        }
+    )
+    try:
+        assert isinstance(sources[0], FanartClient)
+        assert isinstance(sources[1], SkippedSource) and sources[1].reason == "Off in Settings"
+    finally:
+        for source in sources:
+            asyncio.run(source.close())
+    none = gpu.poster_sources({})
+    assert [type(s) for s in none] == [SkippedSource, SkippedSource]
+    on = gpu.poster_sources({"sources": {"mediux": {"enabled": True}}})
+    assert isinstance(on[1], MediuxClient)
+    asyncio.run(on[1].close())
+    with pytest.raises(gpu.PermanentJobError):
+        gpu.poster_sources({"sources": "nope"})
+    with pytest.raises(gpu.PermanentJobError):
+        gpu._source_cache({"source_cache": "../x"})
+    assert gpu._source_cache({}) is None

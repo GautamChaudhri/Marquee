@@ -27,3 +27,26 @@ export function digestFeed(events: JobEvent[], shownIds: Iterable<number>): Feed
 	}
 	return { reread: [...reread].sort((a, b) => a - b), listChanged };
 }
+
+/** How many times a read of the worker and its rows is taken again when the two answers
+ *  tell different moments, before the newest is shown anyway. */
+export const MOMENT_RETRIES = 2;
+
+/** The jobs whose row and the worker's answer tell different moments: a job the worker runs
+ *  whose shown row is not running, or a running row the worker does not run. The worker and
+ *  the rows are separate answers, and a job can start or end between them; the page reads
+ *  these again (with the worker) before it shows either, so the panel, the badge, and the
+ *  rows always tell one moment. A batch is never among the worker's running jobs, so batch
+ *  rows are left out; so are jobs not shown. */
+export function momentGaps(
+	active: { id: number }[],
+	rows: Iterable<{ id: number; state: string; job_class: string }>
+): number[] {
+	const running = new Set(active.map((job) => job.id));
+	const gaps = new Set<number>();
+	for (const row of rows) {
+		if (row.job_class === 'batch') continue;
+		if (running.has(row.id) !== (row.state === 'running')) gaps.add(row.id);
+	}
+	return [...gaps].sort((a, b) => a - b);
+}

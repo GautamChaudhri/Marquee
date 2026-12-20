@@ -2,7 +2,8 @@
 
 **AI poster selection for self-hosted Radarr movie libraries.**
 
-Marquee fetches every poster TMDB has for a title, removes the ones that can never be right,
+Marquee fetches every poster TMDB has for a title (and, when switched on, fanart.tv's and
+Mediux's), removes the ones that can never be right,
 ranks the rest against a taste profile learned from posters you chose yourself, writes the
 winner into the media folder, and learns from how you re-rank or override its choice.
 
@@ -42,7 +43,10 @@ one job, choosing the poster.
 Gates are absolute and identical for every title; ranking is relative to the survivors of one
 title. The cheapest signals run first:
 
-1. Fetch candidate metadata from TMDB and gate on resolution before downloading anything.
+1. Fetch candidate metadata from TMDB, and from fanart.tv and Mediux when they are switched
+   on (Settings, Connections), into one pool; gate on resolution before downloading anything.
+   TMDB's posters are read at its 500 px size; Marquee makes its own 500 px copy of the
+   others. A source other than TMDB that fails is left out of that run, which says why.
 2. Drop byte-identical duplicates (SHA-256).
 3. Style features with CLIP: taste similarity, aesthetic score, zero-shot style axes. Style gate.
 4. OCR text gate: by default the title must be present and nothing else (taglines, credits,
@@ -524,11 +528,14 @@ its file and the sync has fetched its TMDB details.
 
 `marquee deploy <run id>` writes the run's pick into the movie's folder under the poster
 file name (below); `--candidate N` deploys another candidate of the run instead. The worker
-fetches TMDB's original-size file of the candidate (it must be a JPEG, and it is never
-converted), backs up the poster already there to `data/backups/posters/`, writes the new file under a temporary name
-and renames it into place, reads it back to check it, stores a copy of the deployed poster
-under `data/backups/deployed/<movie_id>/` (replaced whenever a new poster is deployed, and
-cleared if you restore a library poster or no poster), and records the write.
+fetches the candidate's original from its source (TMDB, fanart.tv, or Mediux). A JPEG at
+most 1500 px wide is written as it is; a wider one, or a PNG or WebP, is written as a JPEG
+scaled to 1500 px wide (quality 95). A folder that already holds exactly the fetched
+original is left alone. It backs up the poster already there to `data/backups/posters/`,
+writes the new file under a temporary name and renames it into place, reads it back to check
+it, stores a copy of the deployed poster under `data/backups/deployed/<movie_id>/` (replaced
+whenever a new poster is deployed, and cleared if you restore a library poster or no poster),
+and records the write.
 `marquee deployments verify` checks, reading only, that each movie's newest deployment is
 still what is in its folder (or reports it replaced since, gone, or unreadable when the share
 does not answer), and that every backup a deployment names exists and holds the poster it
@@ -798,3 +805,8 @@ exception) beneath them.
 Movie details and posters come from [TMDB](https://www.themoviedb.org/). This product uses
 TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. The
 web app's Settings page (System tab) shows TMDB's logo with this notice, as TMDB's terms ask.
+
+Posters can also come from [fanart.tv](https://fanart.tv) (with a project key, and
+optionally a personal key, entered on the Settings page) and from
+[Mediux](https://mediux.io) (no key). Their posters are made by their communities; a Mediux
+poster is shown everywhere with its creator's name, as Mediux asks of integrations.
