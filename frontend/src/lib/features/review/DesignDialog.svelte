@@ -175,6 +175,7 @@
 						<SourceLine
 							provider={variant.provider}
 							creator={variant.creator}
+							wrap
 							testid="variant-source"
 						/>
 					</li>

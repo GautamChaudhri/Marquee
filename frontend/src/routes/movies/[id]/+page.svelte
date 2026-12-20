@@ -199,7 +199,12 @@
 			{/if}
 			{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
 			{#if writer?.provider}
-				<SourceLine provider={writer.provider} creator={writer.creator} testid="poster-source" />
+				<SourceLine
+					provider={writer.provider}
+					creator={writer.creator}
+					label="Poster source"
+					testid="poster-source"
+				/>
 			{/if}
 		</div>
 		<div class="facts">
