@@ -81,7 +81,7 @@ test('Automation: leaving the tab with edits not saved asks first', async ({ pag
 	expect(await receivedBodies('/api/settings')).toEqual([]);
 });
 
-test('Automation: "Run now" lives only on Retention, asks first, and follows the job to its end', async ({
+test('Automation: "Run now" lives on Poster restoration and Retention, and follows each job to its end', async ({
 	page
 }) => {
 	await resetBackend({ hold: true });
@@ -91,6 +91,20 @@ test('Automation: "Run now" lives only on Retention, asks first, and follows the
 	await expect(page.getByTestId('schedule-library_sync-run')).toHaveCount(0);
 	await expect(page.getByTestId('schedule-db_backup-run')).toHaveCount(0);
 
+	// Poster restoration runs directly without a destructive dialog and preserves its due time.
+	const beforeRecovery = await page.getByTestId('schedule-poster_recovery-next').textContent();
+	await expect(page.getByTestId('schedule-poster_recovery-interval')).toHaveValue('24');
+	await page.getByTestId('schedule-poster_recovery-run').click();
+	await expect(page.getByTestId('schedule-poster_recovery-run')).toBeDisabled();
+	await expect(page.getByTestId('schedule-poster_recovery-last')).toContainText('queued');
+	await releaseJobs();
+	await expect(page.getByText('Poster restoration: Done')).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByTestId('schedule-poster_recovery-run')).toBeEnabled();
+	await expect(page.getByTestId('schedule-poster_recovery-last')).toContainText('succeeded');
+	await expect(page.getByTestId('schedule-poster_recovery-next')).toHaveText(beforeRecovery ?? '');
+
+	await resetBackend({ hold: true });
+	await page.goto('/settings?tab=automation');
 	const before = await page.getByTestId('schedule-retention-next').textContent();
 	await page.getByTestId('schedule-retention-run').click();
 	const dialog = page.getByRole('dialog', { name: 'Run retention now?' });
@@ -139,6 +153,8 @@ test('Backups and storage: dumps, the kept number, the retention preview, and Cl
 	await expect(page.getByTestId('preview-total')).toHaveText('Deletes: 216 items · Frees: 32.4 MB');
 	await expect(page.getByTestId('preview')).toContainText('Finished jobs: 4, Thumbnails: 212');
 
+	await expect(page.getByTestId('storage-poster-backups')).toBeVisible();
+	await expect(page.getByTestId('storage-deployed-backups')).toBeVisible();
 	await expect(page.getByTestId('storage-thumbnails')).toHaveText('5.7 MB');
 	await expect(page.getByTestId('storage-other-caches')).toBeVisible();
 	await page.getByTestId('clear-thumbnails').click();

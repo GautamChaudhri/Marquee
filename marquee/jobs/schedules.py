@@ -66,6 +66,7 @@ def _builtin(name: str, **kwargs: Any) -> Schedule:
 
 SCHEDULES: tuple[Schedule, ...] = (
     _builtin("library_sync"),
+    _builtin("poster_recovery"),
     _builtin("db_backup"),
     # Never at once: an updated installation deletes nothing before its owner has looked.
     _builtin("retention", first_due="after_one_interval"),

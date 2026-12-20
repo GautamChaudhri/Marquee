@@ -114,6 +114,10 @@ class StorageInfo(BaseModel):
     poster_backups: int = Field(
         default=0, description="backups/posters/: every poster a write replaced"
     )
+    deployed_backups: int = Field(
+        default=0,
+        description="backups/deployed/: each movie's last deployed poster, for restoration",
+    )
     db_dumps: int = Field(default=0, description="backups/db/: the database dumps")
     measured_at: datetime
 

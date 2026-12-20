@@ -74,6 +74,7 @@ def measure_storage(data_dir: Path) -> StorageInfo:
         models=folder_size(data_dir / "models"),
         thumbnails=folder_size(data_dir / "cache" / "thumbs"),
         poster_backups=folder_size(data_dir / "backups" / "posters"),
+        deployed_backups=folder_size(data_dir / "backups" / "deployed"),
         db_dumps=folder_size(data_dir / "backups" / "db"),
         measured_at=datetime.now(UTC),
     )

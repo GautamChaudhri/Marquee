@@ -162,8 +162,9 @@ build setup`. The web container runs as Node's own user and touches none of your
   -v`:** `-v` deletes the database volume, and with it every run, answer, and exemplar.
 - To update, see "Updating and going back" below.
 - Everything Marquee keeps on disk is in the data folder: models, the taste profile and the
-  exemplars' images, every run, a backup of every poster it replaced, and the database
-  dumps. The database itself lives in the Docker volume `<project>_db-data`.
+  exemplars' images, every run, a backup of every poster it replaced and of every poster
+  currently deployed, and the database dumps. The database itself lives in the Docker volume
+  `<project>_db-data`.
 - Only one worker runs at a time. A second one, in a container or on the host, finds the
   first one's lock and exits.
 - The web app is published on `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT` (every address, port 3000,
@@ -337,7 +338,7 @@ backup job failed; `marquee doctor` reports its age too.
 
 **What to copy off the machine.** The dumps hold the database; the files the database
 refers to are beside them in the data folder: the exemplars' images and the taste profiles
-(`ml/`), every poster backup (`backups/posters/`), and the runs. To be able to rebuild this
+(`ml/`), every poster backup (`backups/posters/` and `backups/deployed/`), and the runs. To be able to rebuild this
 installation elsewhere, copy the whole data folder off the machine, `backups/` and `ml/`
 at least. A dump alone brings back the records, not those files. Marquee does not copy or
 encrypt anything off the machine for you.
@@ -410,15 +411,19 @@ flags a failed pass.
   rebuild's staging folder, a blind run's profile, and temporary files.
 - **Old copies of taste profiles and residuals** beyond the active one and the newest 20
   (the seed profile's copy is kept too); their records stay.
+- **Deployed poster backups of retired movies** (`backups/deployed/<movie_id>/`) once a movie
+  has been retired from Radarr for more than 30 days (or orphan backup folders untouched for
+  more than 30 days).
 
-Never deleted: poster backups, deployments, your answers, exemplars and their images,
+Never deleted: rollback poster backups (`backups/posters/`), deployments, your answers, exemplars and their images,
 evaluations and their results, the seed posters, the models, the GPU kernel cache, the
 database dumps (beyond the counts above), anything outside the data folder, and anything in
 it not named above. Retention refuses to run if the data folder and the movie library
 overlap. Apart from retention, Marquee also deletes on its own: each movie's older blind
 evaluation run when a new evaluation runs it, profile copies beyond the newest five when a
 rebuild publishes one (the seed's and the active one stay), residual files beyond the newest
-five, and what a deploy fetched once its write is recorded.
+five, a movie's previous deployed-poster backup when a new poster is deployed or when you
+restore a library poster, and what a deploy fetched once its write is recorded.
 
 ## Development setup (on the host)
 
@@ -520,14 +525,25 @@ its file and the sync has fetched its TMDB details.
 `marquee deploy <run id>` writes the run's pick into the movie's folder under the poster
 file name (below); `--candidate N` deploys another candidate of the run instead. The worker
 fetches TMDB's original-size file of the candidate (it must be a JPEG, and it is never
-converted), backs up the poster already there to `data/backups/`, writes the new file under a temporary name
-and renames it into place, reads it back to check it, and records the write.
+converted), backs up the poster already there to `data/backups/posters/`, writes the new file under a temporary name
+and renames it into place, reads it back to check it, stores a copy of the deployed poster
+under `data/backups/deployed/<movie_id>/` (replaced whenever a new poster is deployed, and
+cleared if you restore a library poster or no poster), and records the write.
 `marquee deployments verify` checks, reading only, that each movie's newest deployment is
 still what is in its folder (or reports it replaced since, gone, or unreadable when the share
 does not answer), and that every backup a deployment names exists and holds the poster it
 should; it exits 1 when a backup is missing or damaged, since that is the way back. A poster
-you replaced is not a fault (the sync hands it back to you), and nothing is written back by
-itself. `marquee deployments list` shows every write and what a restore of it would put back, and
+you replaced is not a fault (the sync hands it back to you), and `verify` never writes
+anything back itself.
+`marquee deployments recover` (and the scheduled `poster_recovery` job, run on startup and
+every `POSTER_RECOVERY_INTERVAL_HOURS`, default 24; 0 turns it off; "Run now" on Settings →
+Automation queues it immediately) scans active movies whose active deployment is a Marquee
+poster: it backfills `data/backups/deployed/` from disk for deployments that still match on
+disk, and restores the deployed poster automatically when the expected poster file is missing
+(for example, after Radarr upgrades a movie and recreates its folder), recording a `recover`
+deployment. It never overwrites an existing poster file you or another tool put there, and
+stops cleanly if a movie root appears unmounted (`--dry-run` reports what would be backed up
+or restored without writing). `marquee deployments list` shows every write and what a restore of it would put back, and
 `marquee restore <deployment id>` restores any of them, not only the newest: it backs up what
 is there now and puts back exactly what was in the folder before that deployment, or removes
 the poster if there was none. Deploys and restores are jobs too, one at a time, and never
@@ -588,7 +604,7 @@ is how alike a candidate must be to your poster to count as it when no TMDB file
 
 Two settings decide what happens without you asking; both are on the Settings page's
 Automation tab, which saves them in the database. The `.env` lines below are starting
-values, and a value saved on the page wins, with no restart (the same holds for the three
+values, and a value saved on the page wins, with no restart (the same holds for the four
 schedule intervals, the scheduled dumps kept, and the retention days). `DEPLOY_POLICY`
 (default `off`) makes a
 finished run deploy its pick by itself: `missing` only where the folder has no poster, or
@@ -631,7 +647,8 @@ the sync looks for, and a deploy writes, the new name. A deployment made under t
 can no longer be restored, and the page asks before the change.
 
 `marquee worker` runs the job queue. It queues a library sync by itself every
-`SYNC_INTERVAL_MINUTES` (default 360; 0 turns it off), a database dump every
+`SYNC_INTERVAL_MINUTES` (default 360; 0 turns it off), a poster restoration scan every
+`POSTER_RECOVERY_INTERVAL_HOURS` (default 24; 0 turns it off), a database dump every
 `DB_BACKUP_INTERVAL_HOURS` and a retention pass every `RETENTION_INTERVAL_HOURS` (see
 "Backups and restore" and "What Marquee deletes by itself"), retries a sync whose share or
 Radarr did not answer in time, runs GPU jobs in a child process that

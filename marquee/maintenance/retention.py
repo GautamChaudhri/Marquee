@@ -40,8 +40,11 @@ default):
   residual artifacts in ``ml/residuals/``, beyond the active one and the newest 20; their
   rows stay. The seed profile's copy is kept too (a rebuild keeps it), and so is an artifact
   a pending record names.
+- **deployed_backups**: a folder in ``backups/deployed/<movie id>/`` whose movie was retired
+  in Radarr more than ``DEPLOYED_BACKUP_DAYS`` (30) days ago, or that names no movie in the
+  database and has been untouched for 30 days.
 
-Never deleted: poster backups (``backups/posters/``), deployments, preference events,
+Never deleted: rollback poster backups (``backups/posters/``), deployments, preference events,
 exemplars and their images, evaluations and their results, ``ml/seed/``, the models, the
 kernel cache, the taste maps (``cache/taste-map/``: the map job keeps its own two) and what
 numba compiled for them (``cache/numba/``), database dumps (the backup job and a restore keep their own counts), anything
@@ -73,7 +76,15 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from marquee.artwork import large, runs
 from marquee.config import settings
-from marquee.db.models import Job, JobEvent, JobSchedule, Notification, PosterRun, RunCandidate
+from marquee.db.models import (
+    Job,
+    JobEvent,
+    JobSchedule,
+    Movie,
+    Notification,
+    PosterRun,
+    RunCandidate,
+)
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.residual import ResidualTraining
@@ -95,6 +106,7 @@ RULES = (
     "leftovers",
     "profiles",
     "residuals",
+    "deployed_backups",
     "notifications",
 )
 FINISHED = ("succeeded", "failed", "cancelled")
@@ -102,6 +114,7 @@ RUN_FOLDER_DAYS = 7
 RUN_SLIM_DAYS = 30
 THUMBNAIL_DAYS = 30
 NOTIFICATION_DAYS = 30
+DEPLOYED_BACKUP_DAYS = 30
 SENT_STATES = ("sent", "failed", "dropped")
 LEFTOVER_HOURS = 24
 KEEP_COPIES = 20
@@ -728,6 +741,63 @@ async def _kept_copies(session: AsyncSession) -> tuple[set[str], set[str]]:
     return profiles, residuals
 
 
+# ── Deployed poster backups of retired movies ────────────────────────────
+
+
+async def _deployed_backup_movies(
+    session: AsyncSession, cutoff: datetime
+) -> tuple[set[int], set[int]]:
+    """``(kept_movie_ids, retired_past_grace_ids)`` for deployed poster backups.
+
+    A present movie, or one retired within the grace period (``cutoff``), keeps its backup;
+    a movie retired before ``cutoff`` loses its deployed backup.
+    """
+    rows = (
+        await session.execute(
+            select(Movie.id, Movie.is_present, Movie.retired_at, Movie.updated_at)
+        )
+    ).all()
+    kept_ids: set[int] = set()
+    expired_ids: set[int] = set()
+    for movie_id, is_present, retired_at, updated_at in rows:
+        ended_at = retired_at or updated_at
+        if is_present or (ended_at is not None and ended_at >= cutoff):
+            kept_ids.add(int(movie_id))
+        else:
+            expired_ids.add(int(movie_id))
+    return kept_ids, expired_ids
+
+
+def _deployed_backups(
+    data: Path,
+    kept_ids: set[int],
+    expired_ids: set[int],
+    orphan_before: float,
+    kept: list[str],
+) -> list[Item]:
+    folder = settings.deployed_backups_dir
+    items: list[Item] = []
+    if not folder.is_dir() or folder.is_symlink():
+        return items
+    for entry in sorted(os.scandir(folder), key=lambda e: e.name):
+        path = Path(entry.path)
+        if entry.is_symlink():
+            kept.append(f"deployed_backups: {_relative(data, path)} is a link; left alone")
+            continue
+        if not entry.is_dir(follow_symlinks=False) or not entry.name.isdigit():
+            continue
+        movie_id = int(entry.name)
+        if movie_id in kept_ids:
+            continue
+        if movie_id in expired_ids:
+            items.append(Item("deployed_backups", _relative(data, path), _size(path)))
+            continue
+        last = _last_change(path)
+        if last is not None and last < orphan_before:
+            items.append(Item("deployed_backups", _relative(data, path), _size(path)))
+    return items
+
+
 # ── The pass ──────────────────────────────────────────────────────────────
 
 
@@ -763,6 +833,16 @@ async def plan(session: AsyncSession, *, now: datetime | None = None) -> Report:
     profiles, residuals = await _kept_copies(session)
     report.items += _copies("profiles", settings.profiles_dir, profiles, data)
     report.items += _copies("residuals", settings.residuals_dir, residuals, data)
+    deployed_cutoff = now - timedelta(days=DEPLOYED_BACKUP_DAYS)
+    kept_movies, expired_movies = await _deployed_backup_movies(session, deployed_cutoff)
+    report.items += await asyncio.to_thread(
+        _deployed_backups,
+        data,
+        kept_movies,
+        expired_movies,
+        deployed_cutoff.timestamp(),
+        report.kept,
+    )
     await session.commit()
     return report
 
@@ -809,6 +889,8 @@ async def run(
     names_with_rows = set(await session.scalars(select(PosterRun.run_folder)))
     owners = await _owners(session)
     keep = dict(zip(("profiles", "residuals"), await _kept_copies(session), strict=True))
+    deployed_cutoff = now - timedelta(days=DEPLOYED_BACKUP_DAYS)
+    kept_movies, expired_movies = await _deployed_backup_movies(session, deployed_cutoff)
     await session.commit()
     ages = {
         "run_folders": timedelta(days=RUN_FOLDER_DAYS),
@@ -817,7 +899,15 @@ async def run(
         "leftovers": timedelta(hours=LEFTOVER_HOURS),
     }
     boundary = boundary_for_roots({_ROOT: data}, access="read_write", purpose="retention")
-    for rule in ("run_folders", "thumbnails", "embeddings", "leftovers", "profiles", "residuals"):
+    for rule in (
+        "run_folders",
+        "thumbnails",
+        "embeddings",
+        "leftovers",
+        "profiles",
+        "residuals",
+        "deployed_backups",
+    ):
         for item in by_rule[rule]:
             path = data / item.name
             if rule in ages:
@@ -830,6 +920,16 @@ async def run(
                 continue
             if rule in keep and path.name in keep[rule]:
                 continue
+            if rule == "deployed_backups":
+                if not path.name.isdigit():
+                    continue
+                movie_id = int(path.name)
+                if movie_id in kept_movies:
+                    continue
+                if movie_id not in expired_movies:
+                    last = await asyncio.to_thread(_last_change, path)
+                    if last is None or last >= deployed_cutoff.timestamp():
+                        continue
             try:
                 gone = await asyncio.to_thread(_delete_path, boundary, data, item)
             except (OSError, FilesystemBoundaryError) as exc:

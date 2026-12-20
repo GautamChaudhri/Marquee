@@ -280,6 +280,15 @@ export function resultLine(
 					: typeof r.outcome === 'string'
 						? (WRITE_OUTCOMES[r.outcome] ?? '')
 						: '';
+			case 'poster_recovery': {
+				const checked = num(r.checked);
+				const restored = num(r.restored);
+				if (checked === null || restored === null) return '';
+				const backfilled = num(r.backfilled) ?? 0;
+				return backfilled > 0
+					? `Restored: ${restored} · Backed up: ${backfilled}`
+					: `Restored: ${restored} · Checked: ${checked}`;
+			}
 			case 'taste_rebuild': {
 				const movies = num(r.movies);
 				return movies === null ? '' : `Posters: ${movies}`;

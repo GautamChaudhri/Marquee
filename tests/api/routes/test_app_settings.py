@@ -63,9 +63,10 @@ async def test_get_answers_the_values_in_effect_and_the_schedules(
     assert body["values"]["deploy_policy"] == "missing"
     assert body["values"]["retention_interval_hours"] == 0
     by_name = {item["name"]: item for item in body["schedules"]}
-    assert list(by_name) == ["library_sync", "db_backup", "retention"]
+    assert list(by_name) == ["library_sync", "poster_recovery", "db_backup", "retention"]
     assert by_name["library_sync"]["next_due_at"] is not None
     assert by_name["library_sync"]["last_job"] is None
+    assert by_name["poster_recovery"]["setting"] == "poster_recovery_interval_hours"
     assert by_name["retention"]["next_due_at"] is None  # off: no next time
     assert by_name["db_backup"]["last_job"]["state"] == "succeeded"
     assert by_name["db_backup"]["setting"] == "db_backup_interval_hours"
@@ -88,6 +89,8 @@ async def test_put_saves_a_subset_and_answers_what_get_answers(
     [
         {"db_backup_keep": 0},
         {"retention_days": 30, "sync_interval_minutes": 99999},
+        {"poster_recovery_interval_hours": 721},
+        {"poster_recovery_interval_hours": -1},
         {"deploy_policy": "sometimes"},
         {"run_new_movies": "yes"},
         {"sync_interval_minutes": True},

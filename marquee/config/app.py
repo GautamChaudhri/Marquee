@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     # The dumps go to <data>/backups/db; the newest DB_BACKUP_KEEP scheduled ones are kept.
     DB_BACKUP_INTERVAL_HOURS: int = Field(default=24, ge=0)
     DB_BACKUP_KEEP: int = Field(default=14, ge=1)
+    # How often the worker scans movie folders to back up deployed posters and restore any
+    # that disappeared (for example after a Radarr upgrade replaced the folder), in hours;
+    # 0 turns the schedule off.
+    POSTER_RECOVERY_INTERVAL_HOURS: int = Field(default=24, ge=0)
     # How often the worker deletes what the retention rules say has gone stale, in hours; 0
     # turns it off. The first time the schedule is seen it waits one whole interval.
     RETENTION_INTERVAL_HOURS: int = Field(default=24, ge=0)
@@ -265,6 +269,11 @@ class Settings(BaseSettings):
     def db_backups_dir(self) -> Path:
         """Database dumps: ``marquee-<UTC time>-<revision>.dump`` and ``pre-restore-*.dump``."""
         return self.backups_dir / "db"
+
+    @property
+    def deployed_backups_dir(self) -> Path:
+        """Each movie's last deployed poster: ``deployed/<movie id>/<sha256>.jpg``."""
+        return self.backups_dir / "deployed"
 
     @property
     def deploy_staging_dir(self) -> Path:

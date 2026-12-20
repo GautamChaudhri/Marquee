@@ -220,6 +220,12 @@ describe('results', () => {
 		expect(ok('poster_deploy', { outcome: 'already_in_place' })).toBe('Already in place');
 		expect(ok('poster_restore', { outcome: 'written' })).toBe('Restored');
 		expect(ok('poster_restore', { outcome: 'removed' })).toBe('Restored');
+		expect(ok('poster_recovery', { checked: 59, restored: 2, backfilled: 0 })).toBe(
+			'Restored: 2 · Checked: 59'
+		);
+		expect(ok('poster_recovery', { checked: 59, restored: 1, backfilled: 14 })).toBe(
+			'Restored: 1 · Backed up: 14'
+		);
 		expect(ok('taste_rebuild', { movies: 148 })).toBe('Posters: 148');
 		expect(ok('taste_map', { rows: 148 })).toBe('Posters: 148');
 	});

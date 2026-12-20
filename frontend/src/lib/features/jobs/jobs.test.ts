@@ -74,6 +74,8 @@ describe('jobs', () => {
 	it('name the kinds', () => {
 		expect(kindLabel('library_sync')).toBe('Library sync');
 		expect(kindLabel('poster_restore')).toBe('Restore');
+		expect(kindLabel('poster_recovery')).toBe('Poster restoration');
+		expect(KIND_NAMES).toContain('poster_recovery');
 		expect(kindLabel('poster_run_masked')).toBe('Blind run');
 		expect(KIND_NAMES).toContain('poster_run_masked');
 		expect(kindLabel('db_backup')).toBe('Database backup');

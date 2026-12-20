@@ -322,7 +322,7 @@ class DeploymentItem(BaseModel):
 
     id: int
     movie_id: int
-    action: Literal["deploy", "restore"]
+    action: Literal["deploy", "restore", "recover"]
     initiated_by: Literal["policy", "owner"]
     run_id: int | None
     candidate_id: int | None

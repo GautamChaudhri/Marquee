@@ -165,6 +165,7 @@ export const AUTOMATION_KEYS = [
 	'run_new_movies',
 	'poster_file_name',
 	'sync_interval_minutes',
+	'poster_recovery_interval_hours',
 	'db_backup_interval_hours',
 	'retention_interval_hours'
 ] as const satisfies readonly (keyof AppSettings)[];
@@ -195,14 +196,16 @@ export const POLICY_LINES: Record<DeployPolicy, string> = {
 
 export const SCHEDULE_LABELS: Record<ScheduleName, string> = {
 	library_sync: 'Library sync',
+	poster_recovery: 'Poster restoration',
 	db_backup: 'Database backup',
 	retention: 'Retention'
 };
 
 /** Each schedule's interval presets, in its setting's unit: minutes for the sync, hours for
- *  the other two. 0 is off. */
+ *  the other three. 0 is off. */
 export const INTERVAL_PRESETS: Record<ScheduleName, readonly number[]> = {
 	library_sync: [0, 60, 180, 360, 720, 1440],
+	poster_recovery: [0, 6, 12, 24, 48, 168],
 	db_backup: [0, 12, 24, 48, 168],
 	retention: [0, 24, 168]
 };
@@ -369,6 +372,7 @@ export const RETENTION_RULES: Record<string, string> = {
 	leftovers: 'Leftover files',
 	profiles: 'Old profile copies',
 	residuals: 'Old residual files',
+	deployed_backups: 'Retired movie backups',
 	notifications: 'Old notifications'
 };
 

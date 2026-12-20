@@ -38,7 +38,8 @@ marquee/
                    notification_settings.py), and notification outbox/watchers (notifications.py)
   artwork/         what Marquee chooses and writes: the run record (runs.py), poster backups
                    (backup.py), the one path that writes a poster into a movie folder,
-                   for a deploy and for a restore (deploy.py), large copies for review
+                   for a deploy, a restore, and a recovery (deploy.py), automatic restoration
+                   and backfill of deployed posters (recovery.py), large copies for review
                    (large.py), structured rejection/ranking evidence (evidence.py), and the
                    small copies of library posters, backups, and exemplar images the web app
                    shows (thumbnails.py)
@@ -113,8 +114,8 @@ repository root; `.env.example` lists every setting):
   (`RADARR_MOVIE_ROOTS`), the starting values of the Radarr and TMDB details (see
   [Connections](#connections)), the API's key, host, and port, and the
   worker's knobs (`SYNC_INTERVAL_MINUTES`, `GPU_IDLE_SECONDS`, `GPU_CHILD_MAX_RSS_MB`,
-  `DB_BACKUP_INTERVAL_HOURS`, `DB_BACKUP_KEEP`, `RETENTION_INTERVAL_HOURS`,
-  `RETENTION_DAYS`), of which seven are only starting values (see
+  `POSTER_RECOVERY_INTERVAL_HOURS`, `DB_BACKUP_INTERVAL_HOURS`, `DB_BACKUP_KEEP`,
+  `RETENTION_INTERVAL_HOURS`, `RETENTION_DAYS`), of which eight are only starting values (see
   [Settings the page edits](#settings-the-page-edits)). Secrets
   are pydantic `SecretStr` values and never print; `secret_values()` lists them so error text
   can be scrubbed, together with every connection secret the process has read from the
@@ -167,6 +168,7 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee deployments list [--movie-id N] [--json]` | The newest 50 deployments, with what a restore of each would put back |
 | `marquee restore <deployment id>` | Queues a restore of any deployment of a movie: it puts back what was in the folder before it |
 | `marquee deployments verify [--json]` | Read-only: for each movie's newest deployment, whether the file it wrote (by the name it recorded) still holds what it recorded, was replaced since, is gone, or cannot be read; for every backup a deployment names, whether it exists with its recorded hash. Compares hashes, never times. Exits 1 when a backup is missing or damaged |
+| `marquee deployments recover [--dry-run] [--json]` | Scans present movies with a file whose active poster is Marquee's: backfills missing deployed backups from intact files on disk, and restores missing deployed posters from their backups without overwriting existing files |
 | `marquee db backup` | Dumps the database now, in this process (no worker or job), to `backups/db/manual-<UTC time>-<revision>.dump`; never deleted by Marquee |
 | `marquee db backups [--json]` | Every dump in `backups/db/`, newest first |
 | `marquee db restore <file> --yes` | Replaces the database's contents with a dump (see [Database dumps](#database-dumps)) |
@@ -285,12 +287,12 @@ Radarr's address and API key and TMDB's read access token live in the database, 
 
 ## Settings the page edits
 
-Eight settings can be changed on the Settings page and take effect without a restart: the
+Nine settings can be changed on the Settings page and take effect without a restart: the
 deploy policy (`DEPLOY_POLICY`), new-movie runs (`RUN_NEW_MOVIES`), the poster file name
-(no environment variable; see [The poster file name](#the-poster-file-name)), the three schedule
-intervals (`SYNC_INTERVAL_MINUTES`, `DB_BACKUP_INTERVAL_HOURS`,
-`RETENTION_INTERVAL_HOURS`), the scheduled dumps kept (`DB_BACKUP_KEEP`), and the retention
-days (`RETENTION_DAYS`). A value the page saved lives in the `app_settings` table (migration
+(no environment variable; see [The poster file name](#the-poster-file-name)), the four schedule
+intervals (`SYNC_INTERVAL_MINUTES`, `POSTER_RECOVERY_INTERVAL_HOURS`,
+`DB_BACKUP_INTERVAL_HOURS`, `RETENTION_INTERVAL_HOURS`), the scheduled dumps kept
+(`DB_BACKUP_KEEP`), and the retention days (`RETENTION_DAYS`). A value the page saved lives in the `app_settings` table (migration
 `0010`: `key`, `value` as JSON, `updated_at`) and wins; with none saved, the environment's
 value or the code's default applies, so the `.env` lines are starting values. Unlike
 connections nothing is imported: the table holds only what the page saved.
@@ -607,6 +609,7 @@ kind's timeout.
 | `poster_run_masked` | gpu | 2 | 10 min | The same run against the active profile without the movie's own exemplars (`{"movie_id", "evaluation_id"}`), recorded as masked, and the evaluation's result for the movie (see [Blind evaluation](#blind-evaluation)). Its own dedupe key (`poster_run_masked:<movie id>`), so it and a normal run never swallow each other |
 | `poster_deploy` | media_write | 3 | 5 min | Writes a candidate's original into the movie folder (`{"candidate_id", "initiated_by", "movie_id"}`, and `event_id` when feedback asked for it); see [Writing a poster](#writing-a-poster). No dedupe key: the newest write request for a movie wins |
 | `poster_restore` | media_write | 3 | 5 min | Puts back what was in the folder before a deployment, any deployment of the movie (`{"deployment_id", "movie_id"}`); the newest write request wins here too |
+| `poster_recovery` | media_write | 3 | 30 min | Scans movie folders for active Marquee deployments, backfills missing deployed backups from intact posters on disk, and restores any missing posters from `backups/deployed/` (`action='recover'`). Never overwrites an existing file. One active job (`poster_recovery`) |
 | `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. Its result: the file's name, size, SHA-256, schema revision, seconds, and what was deleted. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
 | `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
@@ -1316,6 +1319,7 @@ checking each item again just before it goes.
 | thumbnails, embeddings | A file in `cache/thumbs/` untouched for 30 days; in `cache/embeddings/`, for `RETENTION_DAYS` |
 | leftovers | Anything in `cache/deploys/`, `cache/blind-profiles/`, `cache/taste-build/`, a dump's or restore's temporary file in `backups/db/`, and a `.part` file in `ml/profiles/` or `ml/residuals/`, untouched for 24 hours and owned by no queued or running job (by the job id in its name where there is one, else by kind). A residual's `.pending-<sha256>.json` goes only once a `residual_trainings` row records that artifact; until then the next rebuild reads it, so it is kept and the report says so |
 | profiles, residuals | A copy in `ml/profiles/` or `ml/residuals/` that is not the active one, not among the newest 20 rows, and (profiles) not the seed's, or (residuals) not named by a pending record. Rows stay |
+| deployed_backups | A folder in `backups/deployed/<movie id>/` whose movie was retired in Radarr more than 30 days ago, or that names no movie in the database and has been untouched for 30 days |
 | notifications | Notification outbox rows finished (sent, failed, or dropped) more than 30 days ago |
 
 A pass runs `runs` before `run_copies` and `run_slim`, so a run that goes whole is listed once.
@@ -1666,9 +1670,11 @@ data/
               gated/, ...) exist only while a run runs
   secrets/    connections.key: the key that encrypts the stored connection secrets (mode 700
               and 600; never listed by retention)
-  backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced, and db/: the
-              database dumps (marquee-<UTC time>-<revision>.dump from the schedule,
-              manual-... from `marquee db backup`, pre-restore-<UTC time>.dump from a restore)
+  backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced,
+              deployed/<movie id>/<sha256>.jpg: each movie's last deployed poster for
+              automatic restoration, and db/: the database dumps
+              (marquee-<UTC time>-<revision>.dump from the schedule, manual-... from
+              `marquee db backup`, pre-restore-<UTC time>.dump from a restore)
 ```
 
 PaddleX keeps its OCR weights wherever `PADDLE_PDX_CACHE_HOME` points. `marquee.ml.hardware`

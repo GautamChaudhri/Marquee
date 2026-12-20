@@ -241,11 +241,28 @@ async def test_run_now_of_an_unknown_kind_is_refused(session: AsyncSession) -> N
         await schedules.run_now(session, _stored(kind="nope"), REGISTRY)
 
 
+def test_the_poster_recovery_schedule_follows_the_setting_and_fires_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = next(s for s in schedules.SCHEDULES if s.name == "poster_recovery")
+    monkeypatch.setattr(settings, "POSTER_RECOVERY_INTERVAL_HOURS", 12)
+
+    assert (rec.kind, rec.interval(), rec.first_due) == (
+        "poster_recovery",
+        timedelta(hours=12),
+        "now",
+    )
+    monkeypatch.setattr(settings, "POSTER_RECOVERY_INTERVAL_HOURS", 0)
+    assert rec.interval() == timedelta(0)
+
+
 def test_the_builtin_schedules_read_the_store() -> None:
     assert [(s.name, s.setting) for s in schedules.SCHEDULES] == [
         ("library_sync", "sync_interval_minutes"),
+        ("poster_recovery", "poster_recovery_interval_hours"),
         ("db_backup", "db_backup_interval_hours"),
         ("retention", "retention_interval_hours"),
     ]
-    assert schedules.by_name("retention") is schedules.SCHEDULES[2]
+    assert schedules.by_name("retention") is schedules.SCHEDULES[3]
+    assert schedules.by_name("poster_recovery") is schedules.SCHEDULES[1]
     assert schedules.by_name("nope") is None

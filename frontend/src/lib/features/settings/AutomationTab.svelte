@@ -82,6 +82,14 @@
 		SCHEDULE_LABELS.retention,
 		() => void refreshSchedules()
 	);
+	const posterRecovery = new JobAction(
+		() =>
+			call(
+				api.POST('/api/schedules/{name}/run', { params: { path: { name: 'poster_recovery' } } })
+			),
+		SCHEDULE_LABELS.poster_recovery,
+		() => void refreshSchedules()
+	);
 
 	function apply(info: AppSettingsInfo) {
 		stored = info.values;
@@ -184,14 +192,19 @@
 	onMount(() => {
 		void load();
 	});
-	onDestroy(() => retention.stop());
+	onDestroy(() => {
+		retention.stop();
+		posterRecovery.stop();
+	});
 
 	function intervalKey(name: ScheduleName) {
 		return name === 'library_sync'
 			? 'sync_interval_minutes'
-			: name === 'db_backup'
-				? 'db_backup_interval_hours'
-				: 'retention_interval_hours';
+			: name === 'poster_recovery'
+				? 'poster_recovery_interval_hours'
+				: name === 'db_backup'
+					? 'db_backup_interval_hours'
+					: 'retention_interval_hours';
 	}
 </script>
 
@@ -320,6 +333,8 @@
 						<span class="st-note last" data-testid="schedule-{schedule.name}-last">
 							{#if schedule.name === 'retention' && retention.job && !['succeeded', 'failed', 'cancelled'].includes(retention.job.state)}
 								Last: <StateBadge state={retention.job.state} />
+							{:else if schedule.name === 'poster_recovery' && posterRecovery.job && !['succeeded', 'failed', 'cancelled'].includes(posterRecovery.job.state)}
+								Last: <StateBadge state={posterRecovery.job.state} />
 							{:else if schedule.last_job}
 								Last: <StateBadge state={schedule.last_job.state} />
 								{formatWhen(schedule.last_job.finished_at ?? schedule.last_job.created_at)}
@@ -339,7 +354,13 @@
 								<option value={option.value}>{option.label}</option>
 							{/each}
 						</select>
-						{#if schedule.name === 'retention'}
+						{#if schedule.name === 'poster_recovery'}
+							<Button
+								busy={posterRecovery.active}
+								onclick={() => void posterRecovery.start()}
+								data-testid="schedule-{schedule.name}-run">Run now</Button
+							>
+						{:else if schedule.name === 'retention'}
 							<Button
 								busy={retention.active}
 								onclick={() => (confirmRetention = true)}

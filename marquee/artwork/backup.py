@@ -1,9 +1,13 @@
-"""Content-addressed backups of posters a write replaced: ``posters/<movie id>/<sha256>.jpg``.
+"""Content-addressed poster backups under ``DATA_DIR/backups``:
 
-The backups directory is ``DATA_DIR/backups``; a backup's name relative to it is what the
-``deployments`` table stores, never a path. A backup is named by the SHA-256 of its bytes,
-so storing the same poster twice keeps one file, and reading one back can prove it is the
-poster that was there. Every function here is blocking: call it off the event loop.
+- ``posters/<movie id>/<sha256>.jpg``: posters a write replaced (rollback history, named by
+  ``deployments.backup_file``).
+- ``deployed/<movie id>/<sha256>.jpg``: each movie's last Marquee-deployed poster (at most
+  one active file per movie, replaced on a new deploy and cleared when rolled back to a
+  library poster or no poster), used to restore missing posters after a folder replacement.
+
+Every backup is named by the SHA-256 of its bytes and verified on read and write. Every
+function here is blocking: call it off the event loop.
 """
 
 from __future__ import annotations
@@ -19,8 +23,10 @@ from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, bou
 
 ROOT = "backups"
 POSTERS = "posters"
+DEPLOYED = "deployed"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _KEY = re.compile(r"posters/[1-9][0-9]*/[0-9a-f]{64}\.jpg")
+_DEPLOYED_KEY = re.compile(r"deployed/[1-9][0-9]*/[0-9a-f]{64}\.jpg")
 
 
 class BackupError(Exception):
@@ -36,6 +42,13 @@ def backup_key(movie_id: int, sha256: str) -> str:
     if movie_id < 1 or not _SHA256.fullmatch(sha256):
         raise BackupError(f"no backup name for movie {movie_id} and hash {sha256!r}")
     return f"{POSTERS}/{movie_id}/{sha256}.jpg"
+
+
+def deployed_key(movie_id: int, sha256: str) -> str:
+    """The deployed-poster backup's name relative to the backups directory."""
+    if movie_id < 1 or not _SHA256.fullmatch(sha256):
+        raise BackupError(f"no deployed backup name for movie {movie_id} and hash {sha256!r}")
+    return f"{DEPLOYED}/{movie_id}/{sha256}.jpg"
 
 
 def _boundary(backups_dir: Path) -> FilesystemBoundary:
@@ -142,6 +155,132 @@ def summary(backups_dir: Path | None = None) -> tuple[int, int]:
     base = (backups_dir or settings.backups_dir) / POSTERS
     count = size = 0
     if base.is_dir():
+        for path in base.rglob("*.jpg"):
+            if path.is_file() and not path.is_symlink():
+                count += 1
+                size += path.stat().st_size
+    return count, size
+
+
+# ── Deployed-poster backups (one active backup per movie) ─────────────────
+
+
+def _prune_other_deployed(
+    boundary: FilesystemBoundary, base: Path, movie_id: int, keep_name: str | None
+) -> None:
+    """Delete any regular ``.jpg`` file in ``deployed/<movie_id>/`` other than ``keep_name``."""
+    movie_dir = base / DEPLOYED / str(movie_id)
+    if movie_dir.is_symlink() or not movie_dir.is_dir():
+        return
+    for entry in os.scandir(movie_dir):
+        if entry.name == keep_name or entry.name.startswith(".deployed-"):
+            continue
+        if not entry.name.endswith(".jpg"):
+            continue
+        try:
+            info = os.lstat(entry.path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        rel = f"{DEPLOYED}/{movie_id}/{entry.name}"
+        boundary.delete_file(boundary.from_key(ROOT, rel), missing_ok=True)
+
+
+def store_deployed(data: bytes, movie_id: int, backups_dir: Path | None = None) -> str:
+    """Keep ``data`` as the active deployed-poster backup of ``movie_id``, replacing any
+    earlier deployed backup for that movie once the new file is written and verified."""
+    base = backups_dir or settings.backups_dir
+    digest = sha256_of(data)
+    key = deployed_key(movie_id, digest)
+    boundary = _boundary(base)
+    if _exists(base, key):
+        verify_deployed(key, digest, base)
+        _prune_other_deployed(boundary, base, movie_id, f"{digest}.jpg")
+        return key
+    folder = boundary.create_directory(
+        boundary.from_key(ROOT, f"{DEPLOYED}/{movie_id}"), mode=0o700, parents=True
+    )
+    staged, fd = boundary.temporary_file(folder, prefix=".deployed-")
+    try:
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view) :]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        boundary.atomic_replace(staged, boundary.from_key(ROOT, key))
+    except BaseException:
+        boundary.delete_file(staged, missing_ok=True)
+        raise
+    verify_deployed(key, digest, base)
+    _prune_other_deployed(boundary, base, movie_id, f"{digest}.jpg")
+    return key
+
+
+def verify_deployed(key: str, sha256: str, backups_dir: Path | None = None) -> bytes:
+    """Read a deployed-poster backup and prove its bytes hash to ``sha256``."""
+    base = backups_dir or settings.backups_dir
+    if not _DEPLOYED_KEY.fullmatch(key):
+        raise BackupError(f"{key!r} is not a deployed backup's name")
+    data = _read(_boundary(base), base, key)
+    if data is None:
+        raise BackupError(f"deployed backup {key} is missing")
+    actual = sha256_of(data)
+    if actual != sha256 or not key.endswith(f"/{sha256}.jpg"):
+        raise BackupError(f"deployed backup {key} holds bytes with hash {actual}, not {sha256}")
+    return data
+
+
+def read_deployed(movie_id: int, sha256: str, backups_dir: Path | None = None) -> bytes | None:
+    """Read and hash-verify ``movie_id``'s deployed backup for ``sha256``, or ``None`` when
+    absent. Creates no folder; raises :class:`BackupError` when present and damaged or a link."""
+    base = backups_dir or settings.backups_dir
+    key = deployed_key(movie_id, sha256)
+    if not base.is_dir():
+        return None
+    boundary = boundary_for_roots({ROOT: base}, access="read", purpose="backups")
+    data = _read(boundary, base, key)
+    if data is None:
+        return None
+    actual = sha256_of(data)
+    if actual != sha256:
+        raise BackupError(f"deployed backup {key} holds bytes with hash {actual}, not {sha256}")
+    return data
+
+
+def exists_deployed(movie_id: int, sha256: str, backups_dir: Path | None = None) -> bool:
+    """Whether a verified deployed backup of this poster is kept."""
+    try:
+        return read_deployed(movie_id, sha256, backups_dir) is not None
+    except BackupError:
+        return False
+
+
+def clear_deployed(movie_id: int, backups_dir: Path | None = None) -> None:
+    """Remove any deployed-poster backup kept for ``movie_id`` (for example after a manual
+    restore back to the owner's library poster or no poster). Creates nothing when absent."""
+    if movie_id < 1:
+        raise BackupError(f"no deployed backup folder for movie {movie_id}")
+    base = backups_dir or settings.backups_dir
+    movie_dir = base / DEPLOYED / str(movie_id)
+    if not base.is_dir() or movie_dir.is_symlink() or not movie_dir.is_dir():
+        return
+    boundary = _boundary(base)
+    _prune_other_deployed(boundary, base, movie_id, keep_name=None)
+    try:
+        if not any(os.scandir(movie_dir)):
+            boundary.cleanup_directory(boundary.from_key(ROOT, f"{DEPLOYED}/{movie_id}"))
+    except (OSError, FilesystemBoundaryError):
+        pass
+
+
+def deployed_summary(backups_dir: Path | None = None) -> tuple[int, int]:
+    """How many deployed-poster backups are kept, and their total size in bytes."""
+    base = (backups_dir or settings.backups_dir) / DEPLOYED
+    count = size = 0
+    if base.is_dir() and not base.is_symlink():
         for path in base.rglob("*.jpg"):
             if path.is_file() and not path.is_symlink():
                 count += 1

@@ -48,6 +48,7 @@ def test_the_eight_settings_and_their_bounds() -> None:
         "run_new_movies",
         "poster_file_name",
         "sync_interval_minutes",
+        "poster_recovery_interval_hours",
         "db_backup_interval_hours",
         "db_backup_keep",
         "retention_interval_hours",
@@ -58,6 +59,7 @@ def test_the_eight_settings_and_their_bounds() -> None:
     }
     assert bounds == {
         "sync_interval_minutes": (0, 10080),
+        "poster_recovery_interval_hours": (0, 720),
         "db_backup_interval_hours": (0, 720),
         "db_backup_keep": (1, 365),
         "retention_interval_hours": (0, 720),
@@ -65,6 +67,7 @@ def test_the_eight_settings_and_their_bounds() -> None:
     }
     assert app_settings.INTERVAL_OF_SCHEDULE == {
         "library_sync": "sync_interval_minutes",
+        "poster_recovery": "poster_recovery_interval_hours",
         "db_backup": "db_backup_interval_hours",
         "retention": "retention_interval_hours",
     }

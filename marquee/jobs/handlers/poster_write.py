@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from marquee.artwork import backup, deploy
+from marquee.artwork import backup, deploy, recovery
 from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import (
@@ -50,11 +50,12 @@ from marquee.db.models.deployment import INITIATED_BY_OWNER, INITIATED_BY_POLICY
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.fs.paths import PathMappingError
 from marquee.jobs import queue
-from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
 from marquee.library import app_settings
 
 POSTER_RESTORE_KIND = "poster_restore"
+POSTER_RECOVERY_KIND = "poster_recovery"
 WRITE_KINDS = ("poster_deploy", POSTER_RESTORE_KIND)
 SUPERSEDING_STATES = ("queued", "running", "succeeded")
 WRITE_LOCK_CLASS = int.from_bytes(b"mqwr", "big")
@@ -372,6 +373,32 @@ POSTER_RESTORE = JobKind(
     handler=poster_restore,
     max_attempts=3,
     timeout_s=5 * 60,
+)
+
+
+async def poster_recovery(ctx: JobContext) -> dict[str, Any]:
+    """Scan movie folders, backfill missing deployed backups from intact posters on disk,
+    and restore any missing Marquee-deployed posters from their backups."""
+    engine = create_engine()
+    sessions = create_session_factory(engine)
+    try:
+        report = await recovery.recover_posters(sessions, cancel=ctx.cancel, progress=ctx.progress)
+    except recovery.RecoveryPathError as exc:
+        raise PermanentJobError(str(exc)) from exc
+    except recovery.RecoveryUnavailableError as exc:
+        raise JobError(str(exc)) from exc
+    finally:
+        await engine.dispose()
+    return report.to_result()
+
+
+POSTER_RECOVERY = JobKind(
+    POSTER_RECOVERY_KIND,
+    "media_write",
+    handler=poster_recovery,
+    max_attempts=3,
+    timeout_s=30 * 60,
+    dedupe_key=POSTER_RECOVERY_KIND,
 )
 
 

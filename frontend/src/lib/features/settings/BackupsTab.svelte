@@ -135,6 +135,7 @@
 					{ key: 'models', label: 'Models', bytes: storage.models },
 					{ key: 'taste', label: 'Taste data', bytes: storage.ml },
 					{ key: 'poster-backups', label: 'Poster backups', bytes: storage.poster_backups },
+					{ key: 'deployed-backups', label: 'Deployed backups', bytes: storage.deployed_backups },
 					{ key: 'dumps', label: 'Database dumps', bytes: storage.db_dumps }
 				]
 			: []

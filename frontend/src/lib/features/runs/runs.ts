@@ -44,7 +44,9 @@ export function deploymentSummary(
 			? d.new_sha256
 				? `Restored: before deployment ${d.restores_deployment_id}`
 				: `Removed: before deployment ${d.restores_deployment_id}`
-			: 'Deployed: Marquee pick';
+			: d.action === 'recover'
+				? 'Restored missing poster'
+				: 'Deployed: Marquee pick';
 	const by = d.initiated_by === 'policy' ? ' · Deploy policy' : '';
 	return `${wrote}${by}`;
 }

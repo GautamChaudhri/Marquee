@@ -54,11 +54,13 @@ from marquee.config import settings
 from marquee.db.models import (
     ARTWORK_POSTER,
     ORIGIN_LIBRARY,
+    ORIGIN_MARQUEE,
     SUBJECT_MOVIE,
     Artwork,
     Deployment,
     Movie,
 )
+from marquee.db.models.deployment import ACTION_DEPLOY, ACTION_RECOVER
 from marquee.fs.boundary import (
     ClassifiedPath,
     FilesystemBoundary,
@@ -439,7 +441,7 @@ async def already_deployed(
         name = await current_name(session, movie)
     if (
         newest is None
-        or newest.action != "deploy"
+        or newest.action not in (ACTION_DEPLOY, ACTION_RECOVER)
         or newest.candidate_id != candidate_id
         or newest.file_name != name
         or row is None
@@ -448,7 +450,21 @@ async def already_deployed(
         return None
     target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
-    return newest if current is not None and current.sha256 == newest.new_sha256 else None
+    if current is None or current.sha256 != newest.new_sha256:
+        return None
+    if row.origin == ORIGIN_MARQUEE:
+        await asyncio.to_thread(backup.store_deployed, current.data, movie.id)
+    return newest
+
+
+def _sync_deployed_backup(movie_id: int, data: bytes | None, origin: str | None) -> None:
+    """Keep the movie's active deployed-poster backup in step with what Marquee just left in
+    its folder: store/replace it for a Marquee poster, clear it when rolled back to the
+    owner's poster or no poster."""
+    if data is not None and origin == ORIGIN_MARQUEE:
+        backup.store_deployed(data, movie_id)
+    else:
+        backup.clear_deployed(movie_id)
 
 
 def recorded(deployment: Deployment, outcome: str, note: str) -> WriteResult:
@@ -495,6 +511,9 @@ async def write_poster(
             and newest.action == write.action
             and newest.restores_deployment_id == write.restores_deployment_id
         ):
+            await asyncio.to_thread(
+                _sync_deployed_backup, movie.id, write.new, row.origin if row is not None else None
+            )
             await asyncio.to_thread(remove_intent, write.job_id)
             return recorded(newest, "already_deployed", "the poster was already deployed")
         intent = (
@@ -575,6 +594,7 @@ async def write_poster(
             )
         outcome = "written" if write.new is not None else "removed"
 
+    await asyncio.to_thread(_sync_deployed_backup, movie.id, write.new, new_origin)
     async with sessions() as session:  # step 7
         deployment = await _record(
             session, write, target, new_sha, new_origin, previous_sha, previous_origin, backup_file

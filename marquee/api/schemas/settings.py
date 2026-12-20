@@ -31,6 +31,9 @@ class AppSettingsValues(BaseModel):
         f"{TOKEN} token (the movie file's name without its extension); {EXTENSION} is added"
     )
     sync_interval_minutes: int = Field(description="0: the scheduled sync is off")
+    poster_recovery_interval_hours: int = Field(
+        description="0: the scheduled poster restoration scan is off"
+    )
     db_backup_interval_hours: int = Field(description="0: the scheduled dump is off")
     db_backup_keep: int = Field(description="Scheduled dumps kept")
     retention_interval_hours: int = Field(description="0: retention is off")
@@ -51,6 +54,9 @@ class AppSettingsUpdate(BaseModel):
     )
     sync_interval_minutes: StrictInt | None = Field(
         default=None, **_bounds("sync_interval_minutes")
+    )
+    poster_recovery_interval_hours: StrictInt | None = Field(
+        default=None, **_bounds("poster_recovery_interval_hours")
     )
     db_backup_interval_hours: StrictInt | None = Field(
         default=None, **_bounds("db_backup_interval_hours")
@@ -73,7 +79,7 @@ class PosterNameInfo(BaseModel):
 
 
 class ScheduleState(BaseModel):
-    name: Literal["library_sync", "db_backup", "retention"]
+    name: Literal["library_sync", "poster_recovery", "db_backup", "retention"]
     setting: str = Field(description="The setting that holds its interval")
     interval: int = Field(description="In the setting's unit (minutes or hours); 0: off")
     next_due_at: datetime | None = Field(description="Null while the schedule is off")

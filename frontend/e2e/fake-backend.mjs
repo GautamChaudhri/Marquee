@@ -259,6 +259,7 @@ function initialState() {
 		engineQueued: null,
 		scheduleDue: {
 			library_sync: iso(NOW + 2 * 3_600_000),
+			poster_recovery: iso(NOW + 6 * 3_600_000),
 			db_backup: iso(NOW + 10 * 3_600_000),
 			retention: iso(NOW + 10 * 3_600_000)
 		},
@@ -298,6 +299,7 @@ const DEFAULT_SETTINGS = {
 	run_new_movies: false,
 	poster_file_name: 'poster',
 	sync_interval_minutes: 360,
+	poster_recovery_interval_hours: 24,
 	db_backup_interval_hours: 24,
 	db_backup_keep: 14,
 	retention_interval_hours: 24,
@@ -592,6 +594,7 @@ function estimateFor(weights) {
 
 const SETTING_BOUNDS = {
 	sync_interval_minutes: [0, 10080],
+	poster_recovery_interval_hours: [0, 720],
 	db_backup_interval_hours: [0, 720],
 	db_backup_keep: [1, 365],
 	retention_interval_hours: [0, 720],
@@ -599,6 +602,7 @@ const SETTING_BOUNDS = {
 };
 const SCHEDULE_SETTING = {
 	library_sync: ['sync_interval_minutes', 60_000],
+	poster_recovery: ['poster_recovery_interval_hours', 3_600_000],
 	db_backup: ['db_backup_interval_hours', 3_600_000],
 	retention: ['retention_interval_hours', 3_600_000]
 };
@@ -873,6 +877,7 @@ function routeSettings(req, res, path, method) {
 			'leftovers',
 			'profiles',
 			'residuals',
+			'deployed_backups',
 			'notifications'
 		].map((rule) => ({ rule, count: 0, bytes: 0, rows: 0 }));
 		rules[0] = { rule: 'jobs', count: 4, bytes: 0, rows: 9 };
@@ -2344,6 +2349,7 @@ function systemInfo() {
 			models: 572_000_000,
 			thumbnails: state.thumbBytes,
 			poster_backups: 48_000_000,
+			deployed_backups: 12_000_000,
 			db_dumps: 21_000_000,
 			measured_at: iso(NOW)
 		}
@@ -2365,6 +2371,7 @@ const CLASSES = {
 	library_sync: 'network',
 	poster_run: 'gpu',
 	poster_restore: 'media_write',
+	poster_recovery: 'media_write',
 	poster_deploy: 'media_write',
 	taste_rebuild: 'gpu',
 	poster_run_masked: 'gpu',

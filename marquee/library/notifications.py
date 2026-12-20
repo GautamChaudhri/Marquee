@@ -189,6 +189,10 @@ def failed_write(label: str, restore: bool, reason: str) -> Text:
     return Text(TONE_PROBLEM, f"Poster not {verb}: {label}", f"Reason: {reason}")
 
 
+def failed_recovery(reason: str) -> Text:
+    return Text(TONE_PROBLEM, "Poster restoration failed", f"Reason: {reason}")
+
+
 def failed_backup(last_good: datetime | None) -> Text:
     return Text(
         TONE_PROBLEM,
@@ -512,6 +516,13 @@ async def _job_finished(session: AsyncSession, job: Job) -> None:
             and job.result.get("outcome") == "written"
         ):
             await _policy_written(session, job)
+    elif kind == "poster_recovery" and state == "failed":
+        await record(
+            session,
+            switches.EVENT_FAILED_WRITE,
+            f"failed_write:job:{job.id}",
+            failed_recovery(reason_of(job.error)),
+        )
     elif kind == "db_backup" and state == "failed":
         await record(
             session,
@@ -571,7 +582,13 @@ async def _guarded(session: AsyncSession, work: Callable[[], Awaitable[None]]) -
 
 async def on_job_finished(session: AsyncSession, job: Job) -> None:
     """A job reached a final state (inside the transaction that ended it)."""
-    if job.kind in ("poster_run", "poster_deploy", "poster_restore", "db_backup"):
+    if job.kind in (
+        "poster_run",
+        "poster_deploy",
+        "poster_restore",
+        "poster_recovery",
+        "db_backup",
+    ):
         await _guarded(session, lambda: _job_finished(session, job))
 
 

@@ -1,6 +1,6 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Eight settings (the deploy policy, new-movie runs, the poster file name, the three schedule
+Nine settings (the deploy policy, new-movie runs, the poster file name, the four schedule
 intervals, the dumps kept, and the retention days) are read here and nowhere else. A value
 the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
 value or the code's default applies, so an installation that never opened the page behaves
@@ -75,6 +75,15 @@ SPECS: dict[str, Spec] = {
             high=10080,
             unit=_MINUTE,
             schedule="library_sync",
+        ),
+        Spec(
+            "poster_recovery_interval_hours",
+            "POSTER_RECOVERY_INTERVAL_HOURS",
+            "int",
+            low=0,
+            high=720,
+            unit=_HOUR,
+            schedule="poster_recovery",
         ),
         Spec(
             "db_backup_interval_hours",

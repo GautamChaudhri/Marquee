@@ -174,6 +174,7 @@ describe('the Automation and Backups tabs', () => {
 		run_new_movies: false,
 		poster_file_name: 'poster',
 		sync_interval_minutes: 360,
+		poster_recovery_interval_hours: 24,
 		db_backup_interval_hours: 24,
 		db_backup_keep: 14,
 		retention_interval_hours: 24,
@@ -213,6 +214,7 @@ describe('the Automation and Backups tabs', () => {
 		expect(intervalLabel('library_sync', 0)).toBe('Off');
 		expect(intervalLabel('library_sync', 60)).toBe('Every 1 h');
 		expect(intervalLabel('library_sync', 90)).toBe('Every 90 min');
+		expect(intervalLabel('poster_recovery', 24)).toBe('Every 24 h');
 		expect(intervalLabel('db_backup', 24)).toBe('Every 24 h');
 		expect(intervalLabel('db_backup', 48)).toBe('Every 2 days');
 		expect(intervalLabel('retention', 168)).toBe('Every 7 days');
@@ -241,11 +243,12 @@ describe('the Automation and Backups tabs', () => {
 		const rules = [
 			{ rule: 'jobs', count: 4, bytes: 0, rows: 9 },
 			{ rule: 'thumbnails', count: 2, bytes: 2048, rows: 0 },
+			{ rule: 'deployed_backups', count: 1, bytes: 1024, rows: 0 },
 			{ rule: 'runs', count: 0, bytes: 0, rows: 0 }
 		];
-		expect(previewSummary({ days: 90, rules, count: 6, bytes: 2048, kept: 0 })).toEqual({
-			total: 'Deletes: 6 items · Frees: 2.0 KB',
-			rules: ['Finished jobs: 4', 'Thumbnails: 2']
+		expect(previewSummary({ days: 90, rules, count: 7, bytes: 3072, kept: 0 })).toEqual({
+			total: 'Deletes: 7 items · Frees: 3.0 KB',
+			rules: ['Finished jobs: 4', 'Thumbnails: 2', 'Retired movie backups: 1']
 		});
 		expect(previewSummary({ days: 90, rules: [], count: 0, bytes: 0, kept: 0 }).total).toBe(
 			'Nothing to delete'

@@ -75,6 +75,10 @@ describe('runs', () => {
 		expect(deploymentSummary({ ...deploy, initiated_by: 'policy' })).toBe(
 			'Deployed: Marquee pick · Deploy policy'
 		);
+		expect(deploymentSummary({ ...deploy, action: 'recover' })).toBe('Restored missing poster');
+		expect(deploymentSummary({ ...deploy, action: 'recover', initiated_by: 'policy' })).toBe(
+			'Restored missing poster · Deploy policy'
+		);
 		expect(deploymentSummary({ ...deploy, action: 'restore', restores_deployment_id: 4 })).toBe(
 			'Restored: before deployment 4'
 		);

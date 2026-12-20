@@ -1007,3 +1007,85 @@ async def test_a_saved_retention_days_value_is_followed(
     report = await _plan(sessions)
     assert _names(report, "jobs") == [f"job {ten_days}"]
     assert report.days == 7
+
+
+async def test_deployed_backups_of_movies_retired_over_thirty_days_go_while_rollback_backups_stay(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        present = await _movie(session, 1)
+        grace = await _movie(session, 2)
+        expired = await _movie(session, 3)
+        await session.execute(
+            Movie.__table__.update()
+            .where(Movie.id == grace)
+            .values(is_present=False, retired_at=NOW - timedelta(days=20))
+        )
+        await session.execute(
+            Movie.__table__.update()
+            .where(Movie.id == expired)
+            .values(is_present=False, retired_at=NOW - timedelta(days=31))
+        )
+        await session.commit()
+
+    present_dir = _folder(
+        data / "backups" / "deployed" / str(present), OLD, {f"{SHA}.jpg": b"keep1"}
+    )
+    grace_dir = _folder(data / "backups" / "deployed" / str(grace), OLD, {f"{SHA}.jpg": b"keep2"})
+    expired_dir = _folder(
+        data / "backups" / "deployed" / str(expired), RECENT, {f"{SHA}.jpg": b"gone1"}
+    )
+    orphan_old = _folder(
+        data / "backups" / "deployed" / "999", NOW - timedelta(days=31), {f"{SHA}.jpg": b"gone2"}
+    )
+    orphan_fresh = _folder(
+        data / "backups" / "deployed" / "998", NOW - timedelta(days=5), {f"{SHA}.jpg": b"keep3"}
+    )
+    rollback = _file(data / "backups" / "posters" / str(expired) / f"{SHA}.jpg", OLD, b"rollback")
+    (data / "backups" / "deployed" / "a-link").symlink_to(data.parent)
+
+    planned = await _plan(sessions)
+    report = await _run(sessions)
+
+    expected = sorted([f"backups/deployed/{expired}", "backups/deployed/999"])
+    assert _names(planned, "deployed_backups") == expected
+    assert _names(report, "deployed_backups") == expected
+    assert not expired_dir.exists() and not orphan_old.exists()
+    assert present_dir.exists() and grace_dir.exists() and orphan_fresh.exists()
+    # Rollback backups in backups/posters/ are never deleted, even for retired movies.
+    assert rollback.exists()
+    assert any("backups/deployed/a-link is a link" in note for note in report.kept)
+
+
+async def test_unretiring_a_movie_before_retention_deletes_saves_its_deployed_backup(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    async with sessions() as session:
+        returned = await _movie(session, 1)
+        await session.execute(
+            Movie.__table__.update()
+            .where(Movie.id == returned)
+            .values(is_present=False, retired_at=NOW - timedelta(days=40))
+        )
+        await session.commit()
+    folder = _folder(data / "backups" / "deployed" / str(returned), OLD, {f"{SHA}.jpg": b"saved"})
+
+    planned = await _plan(sessions)
+    assert _names(planned, "deployed_backups") == [f"backups/deployed/{returned}"]
+
+    # A library sync brings the movie back in Radarr: run() re-checks and keeps it.
+    async with sessions() as session:
+        await session.execute(
+            Movie.__table__.update()
+            .where(Movie.id == returned)
+            .values(is_present=True, retired_at=None)
+        )
+        await session.commit()
+        boundary = retention.boundary_for_roots(
+            {"data": data}, access="read_write", purpose="retention"
+        )
+        kept_movies, expired_movies = await retention._deployed_backup_movies(
+            session, NOW - timedelta(days=retention.DEPLOYED_BACKUP_DAYS)
+        )
+    assert returned in kept_movies and returned not in expired_movies
+    assert folder.exists() and boundary is not None

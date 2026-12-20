@@ -4458,6 +4458,19 @@
             ],
             "title": "Sync Interval Minutes"
           },
+          "poster_recovery_interval_hours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 720.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Recovery Interval Hours"
+          },
           "db_backup_interval_hours": {
             "anyOf": [
               {
@@ -4541,6 +4554,11 @@
             "title": "Sync Interval Minutes",
             "description": "0: the scheduled sync is off"
           },
+          "poster_recovery_interval_hours": {
+            "type": "integer",
+            "title": "Poster Recovery Interval Hours",
+            "description": "0: the scheduled poster restoration scan is off"
+          },
           "db_backup_interval_hours": {
             "type": "integer",
             "title": "Db Backup Interval Hours",
@@ -4568,6 +4586,7 @@
           "run_new_movies",
           "poster_file_name",
           "sync_interval_minutes",
+          "poster_recovery_interval_hours",
           "db_backup_interval_hours",
           "db_backup_keep",
           "retention_interval_hours",
@@ -5541,7 +5560,8 @@
             "type": "string",
             "enum": [
               "deploy",
-              "restore"
+              "restore",
+              "recover"
             ],
             "title": "Action"
           },
@@ -11053,6 +11073,7 @@
             "type": "string",
             "enum": [
               "library_sync",
+              "poster_recovery",
               "db_backup",
               "retention"
             ],
@@ -11245,6 +11266,12 @@
             "type": "integer",
             "title": "Poster Backups",
             "description": "backups/posters/: every poster a write replaced",
+            "default": 0
+          },
+          "deployed_backups": {
+            "type": "integer",
+            "title": "Deployed Backups",
+            "description": "backups/deployed/: each movie's last deployed poster, for restoration",
             "default": 0
           },
           "db_dumps": {

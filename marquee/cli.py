@@ -216,6 +216,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "missing or damaged.",
     )
     deployments_verify.add_argument("--json", action="store_true", help="print it as JSON")
+    deployments_recover = deployments_commands.add_parser(
+        "recover",
+        help="back up intact deployed posters and restore any missing ones",
+        description="For each present movie with a file whose active poster is Marquee's, "
+        "backfill its deployed backup from disk when intact, and restore any missing poster "
+        "from its backup (never overwriting an existing poster file).",
+    )
+    deployments_recover.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would be restored or backed up; write nothing",
+    )
+    deployments_recover.add_argument("--json", action="store_true", help="print it as JSON")
     restore_cmd = commands.add_parser(
         "restore",
         help="put back what a deployment replaced, as a job",
@@ -827,6 +840,7 @@ _RULE_LABELS = {
     "leftovers": "leftovers and temporary files",
     "profiles": "old taste profile copies",
     "residuals": "old residual artifacts",
+    "deployed_backups": "deployed poster backups of movies retired over 30 days ago",
     "notifications": "notifications sent over 30 days ago",
 }
 
@@ -1185,15 +1199,49 @@ def _print_verify(report: Any) -> None:
         print("A backup is missing or damaged: the poster it holds cannot be put back.")
 
 
+def _print_recovery(report: Any) -> None:
+    verb = "would restore" if report.dry_run else "restored"
+    backed = "would backfill" if report.dry_run else "backfilled"
+    print(
+        f"checked   {report.checked} deployed movie(s): {report.intact} intact "
+        f"({backed} {report.backfilled}), {verb} {report.restored}, "
+        f"{report.replaced} replaced on disk, {report.missing_backup} missing backup"
+    )
+    if (
+        report.missing_folder
+        or report.stale_movie_file
+        or report.unnamed
+        or report.active_write
+        or report.unreadable
+    ):
+        print(
+            f"skipped   {report.missing_folder} missing folder, "
+            f"{report.stale_movie_file} stale movie file, {report.unnamed} unnamed, "
+            f"{report.active_write} active write, {report.unreadable} unreadable"
+        )
+    for item in report.items:
+        if item.outcome == "intact":
+            continue
+        note = f"  ({item.note})" if item.note else ""
+        print(
+            f"  movie {item.movie_id:>5}  {item.outcome:<16}  {item.sha256[:12]}  "
+            f"{item.title}{note}"
+        )
+    print(f"took      {report.seconds:.1f} s")
+    if report.dry_run:
+        print("dry run   nothing was written")
+
+
 async def _artwork_async(args: argparse.Namespace) -> int:
-    from marquee.artwork import deploy, runs, verify
+    from marquee.artwork import deploy, recovery, runs, verify
     from marquee.db.engine import create_engine, create_session_factory
     from marquee.jobs.handlers import poster_run, poster_write
 
     status = 0
     engine = create_engine()
+    sessions = create_session_factory(engine)
     try:
-        async with create_session_factory(engine)() as session:
+        async with sessions() as session:
             if args.command == "runs" and args.runs_command == "list":
                 page = await runs.list_runs(
                     session,
@@ -1247,6 +1295,13 @@ async def _artwork_async(args: argparse.Namespace) -> int:
                 else:
                     _print_verify(report)
                 status = 0 if report.ok else 1
+            elif args.command == "deployments" and args.deployments_command == "recover":
+                await session.commit()
+                rec = await recovery.recover_posters(sessions, dry_run=args.dry_run)
+                if args.json:
+                    print(json.dumps(rec.to_dict(), indent=2))
+                else:
+                    _print_recovery(rec)
             elif args.command == "deployments":
                 page = await deploy.list_deployments(
                     session, movie_id=args.movie_id, page_size=JOBS_SHOWN
@@ -1258,7 +1313,7 @@ async def _artwork_async(args: argparse.Namespace) -> int:
             elif args.command == "restore":
                 job, created = await poster_write.enqueue_restore(session, args.deployment_id)
                 print(_queued_line(job, created))
-    except poster_write.WriteRefusedError as exc:
+    except (poster_write.WriteRefusedError, recovery.RecoveryError) as exc:
         raise _CommandError(str(exc)) from exc
     finally:
         await engine.dispose()

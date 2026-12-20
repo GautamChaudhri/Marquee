@@ -76,3 +76,57 @@ def test_summary_counts_kept_backups(tmp_path: Path) -> None:
     backup.store(b"one", 1, tmp_path)
     backup.store(b"three", 2, tmp_path)
     assert backup.summary(tmp_path) == (2, len(b"one") + len(b"three"))
+
+
+def test_deployed_backup_stores_verifies_and_replaces_previous_for_movie(tmp_path: Path) -> None:
+    first_sha = backup.sha256_of(b"first deployed")
+    second_sha = backup.sha256_of(b"second deployed")
+
+    first_key = backup.store_deployed(b"first deployed", 12, tmp_path)
+    assert first_key == f"deployed/12/{first_sha}.jpg"
+    assert backup.exists_deployed(12, first_sha, tmp_path)
+    assert backup.read_deployed(12, first_sha, tmp_path) == b"first deployed"
+    assert backup.deployed_summary(tmp_path) == (1, len(b"first deployed"))
+    assert backup.summary(tmp_path) == (0, 0)  # isolated from rollback backups
+
+    second_key = backup.store_deployed(b"second deployed", 12, tmp_path)
+    assert second_key == f"deployed/12/{second_sha}.jpg"
+    assert backup.exists_deployed(12, second_sha, tmp_path)
+    assert not backup.exists_deployed(12, first_sha, tmp_path)
+    assert [p.name for p in (tmp_path / "deployed" / "12").iterdir()] == [f"{second_sha}.jpg"]
+    assert backup.deployed_summary(tmp_path) == (1, len(b"second deployed"))
+
+
+def test_clear_deployed_removes_movie_backup_and_leaves_others(tmp_path: Path) -> None:
+    absent = tmp_path / "backups"
+    backup.clear_deployed(99, absent)  # creates nothing when absent
+    assert not absent.exists()
+
+    backup.store_deployed(b"movie 1", 1, tmp_path)
+    backup.store_deployed(b"movie 2", 2, tmp_path)
+    backup.store(b"rollback 1", 1, tmp_path)
+
+    backup.clear_deployed(1, tmp_path)
+
+    assert not (tmp_path / "deployed" / "1").exists()
+    assert backup.exists_deployed(2, backup.sha256_of(b"movie 2"), tmp_path)
+    assert backup.exists(1, backup.sha256_of(b"rollback 1"), tmp_path)
+
+
+def test_tampered_or_symlinked_deployed_backup_is_refused(tmp_path: Path) -> None:
+    sha = backup.sha256_of(b"expected")
+    key = backup.deployed_key(4, sha)
+    (tmp_path / key).parent.mkdir(parents=True)
+    (tmp_path / key).write_bytes(b"corrupted")
+
+    with pytest.raises(backup.BackupError, match="holds bytes with hash"):
+        backup.read_deployed(4, sha, tmp_path)
+    assert not backup.exists_deployed(4, sha, tmp_path)
+
+    (tmp_path / key).unlink()
+    outside = tmp_path / "outside.jpg"
+    outside.write_bytes(b"expected")
+    (tmp_path / key).symlink_to(outside)
+    with pytest.raises(backup.BackupError):
+        backup.read_deployed(4, sha, tmp_path)
+    assert not backup.exists_deployed(4, sha, tmp_path)
