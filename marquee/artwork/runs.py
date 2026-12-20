@@ -55,6 +55,10 @@ from marquee.library.queries import awaiting_review
 logger = logging.getLogger(__name__)
 
 RUN_ARCHIVE = "pipeline_run.json"
+
+WRITE_LOCK_CLASS = int.from_bytes(b"mqwr", "big")
+"""pg_advisory_xact_lock class for one movie's writes (with the movie's id): a poster
+write and a re-sort of its run take it, so the two never interleave."""
 """The archive's name, as ``marquee.pipeline.single_run`` writes it (not imported: the engine
 would load with it)."""
 STAGE_FOLDERS = (
@@ -579,9 +583,16 @@ async def _running(session: AsyncSession, run_id: int) -> PosterRun:
 
 
 async def complete(
-    session: AsyncSession, run_id: int, result: ChildResult, folder: RunFolder
+    session: AsyncSession,
+    run_id: int,
+    result: ChildResult,
+    folder: RunFolder,
+    *,
+    text_policy: dict[str, Any] | None = None,
 ) -> PosterRun:
-    """Store the run's candidates, mark the pick, and finish the run; one transaction."""
+    """Store the run's candidates, mark the pick, and finish the run; one transaction.
+    ``text_policy`` is the policy the run ran with (``library.text_profiles.policy_payload``),
+    which a re-sort compares the movie's policy now against."""
     run = await _running(session, run_id)
     names = [c.source_file for c in folder.candidates]
     if result.pick_file is not None and result.pick_file not in names:
@@ -621,6 +632,7 @@ async def complete(
     run.ranked_count = sum(1 for c in folder.candidates if c.rank is not None)
     run.error = None
     run.finished_at = datetime.now(UTC)
+    run.text_policy = text_policy
     await session.commit()
     return run
 

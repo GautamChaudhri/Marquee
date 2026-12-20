@@ -4,9 +4,11 @@ A profile is a name and one rule per element (``marquee.pipeline.text_profiles``
 built in and never change: Title only (active on a new installation) and Textless. The rest
 are the owner's, made on the Review page or the Engine tab. Exactly one is active.
 
-:func:`resolve` is the one place that decides which profile a run uses. It is given the
-movie's id so a later per-movie override can be read here; today it answers the active
-profile, with no additional allowed text, for every movie.
+A movie may have text settings of its own (``movie_text_settings``): a profile that
+overrides the active one for it, and additional allowed text, phrases allowed on its posters
+under any profile and never required. :func:`resolve` is the one place that decides a
+movie's policy: its override profile if it has one, else the active profile, plus its
+additional text. Every run goes through it.
 
 How a policy reaches a run: the job payload's ``engine.text`` is :func:`policy_payload`'s
 ``{"profile": {key, name, builtin, rules}, "extra_allowed": []}``. Queued jobs and every
@@ -25,11 +27,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from marquee.db.models.text_profile import NAME_MAX, TextProfileRow
+from marquee.db.models.text_profile import NAME_MAX, MovieTextSettings, TextProfileRow
 from marquee.library.app_settings import SAVE_LOCK
 from marquee.pipeline.text_profiles import (
     BUILTINS,
@@ -164,18 +168,162 @@ async def get(session: AsyncSession, profile_id: int) -> StoredProfile:
     return _stored(await _row(session, profile_id))
 
 
-async def resolve(session: AsyncSession, movie_id: int | None = None) -> TextPolicy:
-    """The text policy for a run of ``movie_id`` (``None``: an evaluation or a rebuild, which
-    run for no one movie). The one place a run's profile is chosen: today the active
-    profile, with no additional allowed text, for every movie. With no active row (a
-    database not yet migrated cannot get here), Title only."""
-    del movie_id  # A per-movie override is read here once it exists.
+async def stored_by_key(session: AsyncSession, key: str) -> StoredProfile | None:
+    row = (
+        await session.execute(select(TextProfileRow).where(TextProfileRow.key == key))
+    ).scalar_one_or_none()
+    return _stored(row) if row is not None else None
+
+
+async def active_stored(session: AsyncSession) -> StoredProfile:
+    """The active profile as stored."""
     row = (
         await session.execute(select(TextProfileRow).where(TextProfileRow.is_active))
     ).scalar_one_or_none()
     if row is None:
-        return DEFAULT_POLICY
-    return TextPolicy(_profile(row))
+        raise TextProfileNotFoundError("no text profile is active")
+    return _stored(row)
+
+
+async def active_profile(session: AsyncSession) -> TextProfile:
+    return await _active(session)
+
+
+def overriding_movies() -> Any:
+    """A select of the ids of the movies that override the active profile."""
+    return select(MovieTextSettings.movie_id).where(MovieTextSettings.profile_id.is_not(None))
+
+
+async def _active(session: AsyncSession) -> TextProfile:
+    row = (
+        await session.execute(select(TextProfileRow).where(TextProfileRow.is_active))
+    ).scalar_one_or_none()
+    return _profile(row) if row is not None else TITLE_ONLY_PROFILE
+
+
+async def resolve(session: AsyncSession, movie_id: int | None = None) -> TextPolicy:
+    """The text policy for a run of ``movie_id``: the movie's override profile if it has
+    one, else the active profile, plus the movie's additional allowed text. ``None`` (a
+    rebuild, which runs for no one movie) is the active profile alone. With no active row (a
+    database not yet migrated cannot get here), Title only."""
+    if movie_id is None:
+        return TextPolicy(await _active(session))
+    return (await policies(session, [movie_id]))[movie_id]
+
+
+async def policies(session: AsyncSession, movie_ids: Sequence[int]) -> dict[int, TextPolicy]:
+    """:func:`resolve` for many movies at once (a blind evaluation's, the Review page's)."""
+    active = await _active(session)
+    if not movie_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(MovieTextSettings, TextProfileRow)
+            .outerjoin(TextProfileRow, TextProfileRow.id == MovieTextSettings.profile_id)
+            .where(MovieTextSettings.movie_id.in_(list(movie_ids)))
+        )
+    ).all()
+    own = {
+        settings_row.movie_id: TextPolicy(
+            _profile(profile_row) if profile_row is not None else active,
+            tuple(settings_row.extra_allowed or ()),
+        )
+        for settings_row, profile_row in rows
+    }
+    return {movie_id: own.get(movie_id, TextPolicy(active)) for movie_id in movie_ids}
+
+
+# ── A movie's own settings ────────────────────────────────────────────────
+
+PHRASES_MAX = 10
+PHRASE_MAX = 80
+
+
+def checked_phrases(value: Any) -> list[str]:
+    """Additional allowed text as kept: each phrase trimmed, 1 to 80 characters, at most 10,
+    none twice (case ignored). Raises :class:`TextProfileError` otherwise."""
+    if not isinstance(value, list | tuple):
+        raise TextProfileError("extra_allowed: a list of phrases")
+    kept: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise TextProfileError("extra_allowed: a list of phrases")
+        phrase = item.strip()
+        if not phrase:
+            raise TextProfileError("extra_allowed: enter text")
+        if len(phrase) > PHRASE_MAX:
+            raise TextProfileError(f"extra_allowed: at most {PHRASE_MAX} characters")
+        if phrase.casefold() in seen:
+            raise TextProfileError("extra_allowed: already listed")
+        seen.add(phrase.casefold())
+        kept.append(phrase)
+    if len(kept) > PHRASES_MAX:
+        raise TextProfileError(f"extra_allowed: at most {PHRASES_MAX} phrases")
+    return kept
+
+
+@dataclass(frozen=True)
+class MovieText:
+    """A movie's own text settings: its override profile's id (None: it follows the active
+    profile) and its additional allowed text."""
+
+    profile_id: int | None
+    extra_allowed: tuple[str, ...]
+
+    @property
+    def own(self) -> bool:
+        return self.profile_id is not None or bool(self.extra_allowed)
+
+
+async def movie_text(session: AsyncSession, movie_id: int) -> MovieText:
+    row = await session.get(MovieTextSettings, movie_id)
+    if row is None:
+        return MovieText(None, ())
+    return MovieText(row.profile_id, tuple(row.extra_allowed or ()))
+
+
+async def save_movie_text(
+    session: AsyncSession, movie_id: int, *, profile_id: int | None, extra_allowed: Any
+) -> MovieText:
+    """Store a movie's override profile (None: follow the active one) and its additional
+    text, both at once. With neither, the row is deleted. It commits."""
+    phrases = checked_phrases(extra_allowed)
+    if profile_id is not None:
+        await _row(session, profile_id)
+    if profile_id is None and not phrases:
+        await session.execute(
+            sql_delete(MovieTextSettings).where(MovieTextSettings.movie_id == movie_id)
+        )
+    else:
+        await session.execute(
+            insert(MovieTextSettings)
+            .values(movie_id=movie_id, profile_id=profile_id, extra_allowed=phrases)
+            .on_conflict_do_update(
+                index_elements=[MovieTextSettings.movie_id],
+                set_={"profile_id": profile_id, "extra_allowed": phrases, "updated_at": func.now()},
+            )
+        )
+    await session.commit()
+    logger.info("TEXT | movie %d text settings saved", movie_id)
+    return MovieText(profile_id, tuple(phrases))
+
+
+async def override_counts(session: AsyncSession) -> dict[int, int]:
+    """How many movies override with each profile, by the profile's id."""
+    rows = await session.execute(
+        select(MovieTextSettings.profile_id, func.count())
+        .where(MovieTextSettings.profile_id.is_not(None))
+        .group_by(MovieTextSettings.profile_id)
+    )
+    return {int(profile_id): int(count) for profile_id, count in rows}
+
+
+def has_own_text() -> Any:
+    """A condition on ``movies.id``: the movie has text settings of its own."""
+    from marquee.db.models import Movie
+
+    return Movie.id.in_(select(MovieTextSettings.movie_id))
 
 
 # ── Writing ───────────────────────────────────────────────────────────────
@@ -257,6 +405,15 @@ async def delete(session: AsyncSession, profile_id: int) -> None:
         raise TextProfileConflictError("the active profile cannot be deleted")
     key = row.key
     await session.delete(row)
+    await session.flush()
+    # Movies that overrode with it follow the active profile again; a row left with no
+    # profile and no text is not kept.
+    await session.execute(
+        sql_delete(MovieTextSettings).where(
+            MovieTextSettings.profile_id.is_(None),
+            func.jsonb_array_length(MovieTextSettings.extra_allowed) == 0,
+        )
+    )
     await session.commit()
     logger.info("TEXT | deleted profile %s", key)
 

@@ -150,8 +150,17 @@ class RunDetail(RunItem):
         "ranked candidates are not among them"
     )
     text_profile: str | None = Field(
-        description="The text profile the run's text gate used, by name, from its archive; "
+        description="The text profile the run is sorted with, by name, from its archive; "
         "null when the archive is gone or no candidate reached the reader"
+    )
+    extra_allowed: list[str] = Field(
+        default_factory=list,
+        description="The movie's additional allowed text the run is sorted with",
+    )
+    policy_changed: bool = Field(
+        default=False,
+        description="The movie's text policy now differs from the one the run is sorted with "
+        "(never for a run made before re-sorts, whose policy is not recorded)",
     )
 
     @classmethod
@@ -165,6 +174,8 @@ class RunDetail(RunItem):
         parts: dict[str, list[ScorePart]] | None = None,
         large: frozenset[int] = frozenset(),
         text_profile: str | None = None,
+        extra_allowed: list[str] | None = None,
+        policy_changed: bool = False,
     ) -> Self:
         """``parts`` is by TMDB file name; ``large`` holds the ids of the candidates whose
         large copy is in the run's folder."""
@@ -184,6 +195,8 @@ class RunDetail(RunItem):
             reviewed=reviewed,
             candidates=items,
             text_profile=text_profile,
+            extra_allowed=list(extra_allowed or []),
+            policy_changed=policy_changed,
             groups=[
                 GroupItem.model_validate(group)
                 for group in evidence.group_counts(item.group for item in items)

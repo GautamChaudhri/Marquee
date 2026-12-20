@@ -15,7 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from marquee.db.models import ARTWORK_POSTER, Artwork, Movie, PosterRun, PreferenceEvent
+from marquee.db.models import (
+    ARTWORK_POSTER,
+    Artwork,
+    Movie,
+    MovieTextSettings,
+    PosterRun,
+    PreferenceEvent,
+)
 from marquee.db.models.run import RUN_COMPLETED, in_product_loop
 from marquee.db.models.taste import ACTION_REVOKE
 
@@ -31,6 +38,8 @@ class MovieWithPoster:
     latest_run_id: int | None = None
     awaiting_review: bool = False
     """The movie is in the Review list (:func:`awaiting_review`, less the movies being run)."""
+    own_text: bool = False
+    """The movie has text settings of its own: an override profile or additional text."""
 
 
 @dataclass(frozen=True)
@@ -126,9 +135,14 @@ def _order(sort: MovieSort, order: SortOrder | None = None) -> tuple[ColumnEleme
     return (Movie.sort_title, Movie.id)
 
 
+def _own_text() -> ColumnElement[bool]:
+    """The movie has text settings of its own (``movie_text_settings`` keeps only those)."""
+    return exists(select(MovieTextSettings.movie_id).where(MovieTextSettings.movie_id == Movie.id))
+
+
 def _with_poster(
     being_run: Collection[int] = (),
-) -> Select[tuple[Movie, Artwork, int | None, bool]]:
+) -> Select[tuple[Movie, Artwork, int | None, bool, bool]]:
     latest_run = (
         select(func.max(PosterRun.id))
         .where(PosterRun.movie_id == Movie.id, in_product_loop())
@@ -139,6 +153,7 @@ def _with_poster(
         Artwork,
         latest_run.label("latest_run_id"),
         awaiting_review(being_run).label("awaiting_review"),
+        _own_text().label("own_text"),
     ).outerjoin(Artwork, _poster_join())
 
 
@@ -152,6 +167,7 @@ async def list_movies(
     origin: PosterOrigin | None = None,
     has_run: bool | None = None,
     needs_review: bool | None = None,
+    own_text: bool | None = None,
     include_unavailable: bool = False,
     sort: MovieSort = "title",
     order: SortOrder | None = None,
@@ -175,6 +191,8 @@ async def list_movies(
     if needs_review is not None:
         cond = awaiting_review(being_run)
         conditions.append(cond if needs_review else ~cond)
+    if own_text is not None:
+        conditions.append(_own_text() if own_text else ~_own_text())
 
     total = await session.scalar(select(func.count()).select_from(Movie).where(*conditions))
     rows = await session.execute(
@@ -187,8 +205,8 @@ async def list_movies(
     return MoviePage(
         total=total or 0,
         items=[
-            MovieWithPoster(movie, poster, latest, bool(waiting))
-            for movie, poster, latest, waiting in rows
+            MovieWithPoster(movie, poster, latest, bool(waiting), bool(own))
+            for movie, poster, latest, waiting, own in rows
         ],
     )
 
@@ -202,7 +220,7 @@ async def get_movie(
             _with_poster(being_run).where(Movie.id == movie_id, Movie.is_present.is_(True))
         )
     ).first()
-    return MovieWithPoster(row[0], row[1], row[2], bool(row[3])) if row else None
+    return MovieWithPoster(row[0], row[1], row[2], bool(row[3]), bool(row[4])) if row else None
 
 
 async def posters_of(session: AsyncSession, movie_ids: Collection[int]) -> dict[int, Artwork]:

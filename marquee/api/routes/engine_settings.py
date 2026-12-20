@@ -41,8 +41,8 @@ def _figures(found: estimate.Figures) -> EngineFigures:
 
 async def _info(session: AsyncSession) -> EngineSettingsInfo:
     values = await engine_settings.read_all(session)
-    current = await engine_settings.payload(session)
     newest = await evaluation.latest_succeeded(session)
+    current = await engine_settings.current_for(session, newest.engine if newest else None)
     found = None
     measured = False
     if newest is not None:

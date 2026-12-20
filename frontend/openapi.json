@@ -197,6 +197,25 @@
             "description": "Only movies with (true) or without (false) a run awaiting review"
           },
           {
+            "name": "text_settings",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "custom",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "custom: only movies with text settings of their own (an override profile or additional allowed text)",
+              "title": "Text Settings"
+            },
+            "description": "custom: only movies with text settings of their own (an override profile or additional allowed text)"
+          },
+          {
             "name": "include_unavailable",
             "in": "query",
             "required": false,
@@ -1716,6 +1735,63 @@
           },
           "409": {
             "description": "The candidate cannot be deployed (run not completed, never downloaded, no pick)"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/resort": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Resort Run",
+        "description": "Re-sort a run awaiting review with its movie's text policy now, from what the run\nrecorded: no reader, no GPU. 409 with the reason when it cannot be.",
+        "operationId": "resort_run_api_runs__run_id__resort_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Resorted"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run"
+          },
+          "409": {
+            "description": "The run cannot be re-sorted; the detail says why"
           },
           "422": {
             "description": "Validation Error",
@@ -4027,6 +4103,176 @@
             }
           }
         }
+      }
+    },
+    "/api/movies/{movie_id}/text-settings": {
+      "get": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Get Movie Text Settings",
+        "description": "The movie's override profile (or none) and additional text, the profile its runs use,\nthe active profile, and where its run awaiting review stands. 404 for an unknown movie.",
+        "operationId": "get_movie_text_settings_api_movies__movie_id__text_settings_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "movie_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Movie Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieTextSettingsInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Put Movie Text Settings",
+        "description": "Save both settings. When the movie's run awaiting review can be re-sorted it is, at\nonce; when it cannot, the save still stands and ``result`` says ``rerun_required``.\nNothing is run. 404 for an unknown movie; 422 for a bad phrase or an unknown profile.",
+        "operationId": "put_movie_text_settings_api_movies__movie_id__text_settings_put",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "movie_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Movie Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovieTextSettingsUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieTextSettingsSaved"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/review/text-profile": {
+      "get": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Get Review Text Profile",
+        "description": "The active profile, and how many movies awaiting review with no override have a run\nthat is not sorted with their policy now.",
+        "operationId": "get_review_text_profile_api_review_text_profile_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewTextProfile"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/review/text-profile/apply": {
+      "post": {
+        "tags": [
+          "text-profiles"
+        ],
+        "summary": "Post Review Text Profile Apply",
+        "description": "Apply the active profile to those movies: each run that can be re-sorted is, at once;\nthe rest are queued as one batch of runs. Movies with an override are never touched.",
+        "operationId": "post_review_text_profile_apply_api_review_text_profile_apply_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewApplied"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
       }
     },
     "/api/notifications": {
@@ -9404,6 +9650,12 @@
             "type": "boolean",
             "title": "Awaiting Review",
             "description": "The movie is in the Review list: its newest completed run has no standing answer, and no run of it is queued or running"
+          },
+          "has_text_settings": {
+            "type": "boolean",
+            "title": "Has Text Settings",
+            "description": "The movie has text settings of its own: an override profile or additional allowed text",
+            "default": false
           }
         },
         "type": "object",
@@ -9459,6 +9711,179 @@
           "items"
         ],
         "title": "MovieList"
+      },
+      "MovieTextSettingsInfo": {
+        "properties": {
+          "movie_id": {
+            "type": "integer",
+            "title": "Movie Id"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id",
+            "description": "The profile that overrides the active one for this movie; null: none"
+          },
+          "extra_allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra Allowed",
+            "description": "Additional allowed text, always optional"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/TextProfileEntry",
+            "description": "The profile the movie's runs use"
+          },
+          "active": {
+            "$ref": "#/components/schemas/TextProfileEntry",
+            "description": "The active profile"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextSettingsRun"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movie_id",
+          "profile_id",
+          "extra_allowed",
+          "effective",
+          "active",
+          "run"
+        ],
+        "title": "MovieTextSettingsInfo"
+      },
+      "MovieTextSettingsSaved": {
+        "properties": {
+          "movie_id": {
+            "type": "integer",
+            "title": "Movie Id"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id",
+            "description": "The profile that overrides the active one for this movie; null: none"
+          },
+          "extra_allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra Allowed",
+            "description": "Additional allowed text, always optional"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/TextProfileEntry",
+            "description": "The profile the movie's runs use"
+          },
+          "active": {
+            "$ref": "#/components/schemas/TextProfileEntry",
+            "description": "The active profile"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TextSettingsRun"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "resorted",
+              "rerun_required",
+              "nothing"
+            ],
+            "title": "Result",
+            "description": "What the save did to the movie's run awaiting review"
+          },
+          "ranked_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranked Before"
+          },
+          "ranked_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranked After"
+          },
+          "large_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Job Id",
+            "description": "The job fetching large copies of newly ranked posters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movie_id",
+          "profile_id",
+          "extra_allowed",
+          "effective",
+          "active",
+          "run",
+          "result"
+        ],
+        "title": "MovieTextSettingsSaved"
+      },
+      "MovieTextSettingsUpdate": {
+        "properties": {
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Id"
+          },
+          "extra_allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra Allowed"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "profile_id",
+          "extra_allowed"
+        ],
+        "title": "MovieTextSettingsUpdate",
+        "description": "Both settings at once. Each phrase is 1 to 80 characters after trimming, at most 10,\nnone twice (case ignored)."
       },
       "NotificationAddress": {
         "properties": {
@@ -10039,6 +10464,24 @@
         ],
         "title": "ProfileItem"
       },
+      "ProfileRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ProfileRef"
+      },
       "Ready": {
         "properties": {
           "status": {
@@ -10384,6 +10827,40 @@
         ],
         "title": "ResidualTrainingItem"
       },
+      "Resorted": {
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "ranked_before": {
+            "type": "integer",
+            "title": "Ranked Before"
+          },
+          "ranked_after": {
+            "type": "integer",
+            "title": "Ranked After"
+          },
+          "large_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Large Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "ranked_before",
+          "ranked_after"
+        ],
+        "title": "Resorted"
+      },
       "RetentionInfo": {
         "properties": {
           "interval_hours": {
@@ -10521,6 +10998,55 @@
           "rows"
         ],
         "title": "RetentionRuleTotal"
+      },
+      "ReviewApplied": {
+        "properties": {
+          "resorted": {
+            "type": "integer",
+            "title": "Resorted"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "description": "Movies whose runs could not be re-sorted, queued to run"
+          },
+          "batch_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resorted",
+          "queued"
+        ],
+        "title": "ReviewApplied"
+      },
+      "ReviewTextProfile": {
+        "properties": {
+          "active": {
+            "$ref": "#/components/schemas/ProfileRef"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Movies awaiting review with no override whose run is not sorted with their policy now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active",
+          "count"
+        ],
+        "title": "ReviewTextProfile",
+        "description": "What changing the active profile could apply to."
       },
       "RevokeRequest": {
         "properties": {
@@ -10772,7 +11298,21 @@
               }
             ],
             "title": "Text Profile",
-            "description": "The text profile the run's text gate used, by name, from its archive; null when the archive is gone or no candidate reached the reader"
+            "description": "The text profile the run is sorted with, by name, from its archive; null when the archive is gone or no candidate reached the reader"
+          },
+          "extra_allowed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extra Allowed",
+            "description": "The movie's additional allowed text the run is sorted with"
+          },
+          "policy_changed": {
+            "type": "boolean",
+            "title": "Policy Changed",
+            "description": "The movie's text policy now differs from the one the run is sorted with (never for a run made before re-sorts, whose policy is not recorded)",
+            "default": false
           }
         },
         "type": "object",
@@ -11655,6 +12195,12 @@
               }
             ],
             "description": "The profile's own measured figure"
+          },
+          "movies": {
+            "type": "integer",
+            "title": "Movies",
+            "description": "Movies that override with this profile",
+            "default": 0
           }
         },
         "type": "object",
@@ -11946,6 +12492,61 @@
         "type": "object",
         "title": "TextRulesInput",
         "description": "Rules for any of the elements; an element left out is not allowed. Other text takes\n``optional`` or ``not_allowed`` only."
+      },
+      "TextSettingsRun": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "current",
+              "stale",
+              "rerun_required"
+            ],
+            "title": "State",
+            "description": "none: no run awaiting review; current: sorted with this policy; stale: sorted with another and can be re-sorted; rerun_required: sorted with another and cannot be (reason says why)"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "sorted_with": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sorted With",
+            "description": "The name of the profile the run is sorted with"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "TextSettingsRun",
+        "description": "The movie's run awaiting review against its text policy now."
       },
       "ThumbnailWidth": {
         "type": "integer",

@@ -24,7 +24,8 @@ const TITLE_ONLY: TextProfile = {
 	builtin: true,
 	active: true,
 	rules: titleOnlyRules(),
-	reliability: null
+	reliability: null,
+	movies: 0
 };
 const TEXTLESS: TextProfile = {
 	...TITLE_ONLY,
@@ -42,7 +43,8 @@ const STUDIO: TextProfile = {
 	builtin: false,
 	active: false,
 	rules: { ...titleOnlyRules(), studio: 'optional' },
-	reliability: null
+	reliability: null,
+	movies: 0
 };
 const ALL = [TITLE_ONLY, TEXTLESS, STUDIO];
 

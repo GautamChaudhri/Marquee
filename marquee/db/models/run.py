@@ -97,6 +97,12 @@ class PosterRun(TimestampMixin, Base):
     )
     """The residual training whose artifact ranked the run, when ``scorer_name`` is
     ``residual``."""
+    text_policy: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    """The text policy the run is sorted with (``library.text_profiles.policy_payload``):
+    the one it ran with, or the one a re-sort applied. None for a run made before re-sorts
+    existed, which therefore cannot be re-sorted."""
+    resorted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When the run was last re-sorted (``marquee.artwork.resort``); None if never."""
 
     def __repr__(self) -> str:
         return f"<PosterRun id={self.id} movie_id={self.movie_id} state={self.state!r}>"

@@ -56,6 +56,7 @@ class TextProfileEntry(BaseModel):
     active: bool
     rules: TextRules
     reliability: Reliability | None = Field(description="The profile's own measured figure")
+    movies: int = Field(default=0, description="Movies that override with this profile")
 
 
 class TextElement(BaseModel):
@@ -85,3 +86,78 @@ class TextProfileUpdate(BaseModel):
 
     name: str | None = None
     rules: TextRulesInput | None = None
+
+
+class ProfileRef(BaseModel):
+    id: int
+    name: str
+
+
+class TextSettingsRun(BaseModel):
+    """The movie's run awaiting review against its text policy now."""
+
+    state: Literal["none", "current", "stale", "rerun_required"] = Field(
+        description="none: no run awaiting review; current: sorted with this policy; stale: "
+        "sorted with another and can be re-sorted; rerun_required: sorted with another and "
+        "cannot be (reason says why)"
+    )
+    run_id: int | None = None
+    sorted_with: str | None = Field(
+        default=None, description="The name of the profile the run is sorted with"
+    )
+    reason: str | None = None
+
+
+class MovieTextSettingsInfo(BaseModel):
+    movie_id: int
+    profile_id: int | None = Field(
+        description="The profile that overrides the active one for this movie; null: none"
+    )
+    extra_allowed: list[str] = Field(description="Additional allowed text, always optional")
+    effective: TextProfileEntry = Field(description="The profile the movie's runs use")
+    active: TextProfileEntry = Field(description="The active profile")
+    run: TextSettingsRun
+
+
+class MovieTextSettingsUpdate(BaseModel):
+    """Both settings at once. Each phrase is 1 to 80 characters after trimming, at most 10,
+    none twice (case ignored)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile_id: int | None
+    extra_allowed: list[str]
+
+
+class MovieTextSettingsSaved(MovieTextSettingsInfo):
+    result: Literal["resorted", "rerun_required", "nothing"] = Field(
+        description="What the save did to the movie's run awaiting review"
+    )
+    ranked_before: int | None = None
+    ranked_after: int | None = None
+    large_job_id: int | None = Field(
+        default=None, description="The job fetching large copies of newly ranked posters"
+    )
+
+
+class Resorted(BaseModel):
+    run_id: int
+    ranked_before: int
+    ranked_after: int
+    large_job_id: int | None = None
+
+
+class ReviewTextProfile(BaseModel):
+    """What changing the active profile could apply to."""
+
+    active: ProfileRef
+    count: int = Field(
+        description="Movies awaiting review with no override whose run is not sorted with "
+        "their policy now"
+    )
+
+
+class ReviewApplied(BaseModel):
+    resorted: int
+    queued: int = Field(description="Movies whose runs could not be re-sorted, queued to run")
+    batch_job_id: int | None = None

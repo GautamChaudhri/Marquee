@@ -44,7 +44,7 @@ from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import connections, engine_settings
+from marquee.library import connections, engine_settings, text_profiles
 from marquee.taste import evaluation, exemplars, rebuild, residuals
 
 logger = logging.getLogger(__name__)
@@ -234,7 +234,7 @@ async def engine_of(
     if evaluation_id is not None:
         row = await session.get(Evaluation, evaluation_id)
         if row is not None and row.engine is not None:
-            return row.engine
+            return engine_settings.for_movie(row.engine, movie_id)
     return await engine_settings.payload(session, movie_id)
 
 
@@ -283,6 +283,9 @@ async def _run(
         # The engine values for this run, read for each run so a save on the Settings page
         # reaches the next one; the child sets them for this job alone.
         payload["engine"] = await engine_of(session, ctx.payload, movie.id)
+        text_policy = text_profiles.policy_payload(
+            text_profiles.policy_from_payload(payload["engine"].get("text"))
+        )
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,
@@ -298,7 +301,7 @@ async def _run(
         result = runs.ChildResult.from_dict(await ctx.gpu(CHILD_FUNCTION, payload))
         read = await asyncio.to_thread(runs.read_run_folder, runs.run_dir(folder))
         async with sessions() as session:
-            await runs.complete(session, run_id, result, read)
+            await runs.complete(session, run_id, result, read, text_policy=text_policy)
             pick = await runs.pick_of(session, run_id)
             pick_id = pick.id if pick is not None else None
     except BaseException as exc:
@@ -490,7 +493,9 @@ async def enqueue_evaluation(
             )
     if not found:
         raise EvaluationRefusedError("no movie can be evaluated")
-    engine = await engine_settings.payload(session)
+    # Each movie's text policy as the evaluation begins, so settings changed while it runs
+    # cannot mix into it.
+    engine = await engine_settings.evaluation_payload(session, list(found))
     # What its runs will rank with: the active residual only when it is bound to the active
     # profile and to these values' weights (changed weights leave it dormant).
     ranks_with = await residuals.ranking(session, engine)

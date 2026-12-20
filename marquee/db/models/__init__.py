@@ -20,7 +20,7 @@ from marquee.db.models.notification import Notification, NotificationTarget, Not
 from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.run import PosterRun, RunCandidate
 from marquee.db.models.taste import Exemplar, PreferenceEvent, TasteProfile
-from marquee.db.models.text_profile import TextProfileRow
+from marquee.db.models.text_profile import MovieTextSettings, TextProfileRow
 
 __all__ = [
     "ARTWORK_POSTER",
@@ -39,6 +39,7 @@ __all__ = [
     "JobEvent",
     "JobSchedule",
     "Movie",
+    "MovieTextSettings",
     "Notification",
     "NotificationTarget",
     "NotificationWatch",

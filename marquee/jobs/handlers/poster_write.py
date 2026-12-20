@@ -33,6 +33,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.artwork import backup, deploy
+from marquee.artwork.runs import WRITE_LOCK_CLASS
 from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import (
@@ -57,7 +58,6 @@ from marquee.library import app_settings
 POSTER_RESTORE_KIND = "poster_restore"
 WRITE_KINDS = ("poster_deploy", POSTER_RESTORE_KIND)
 SUPERSEDING_STATES = ("queued", "running", "succeeded")
-WRITE_LOCK_CLASS = int.from_bytes(b"mqwr", "big")
 """With the movie's id, the transaction lock that queues one write request of a movie at a
 time (the two-key advisory lock space, apart from the worker's and the sync's keys)."""
 
