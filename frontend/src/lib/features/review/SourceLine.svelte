@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { providerLabel } from './source.ts';
 
+	/** Spaced in the text itself, so it reads as two facts aloud and when copied. */
+	const SEPARATOR = ' · ';
+
 	/** Where a poster came from, on one line: "Source: Mediux · Creator: name". The creator
 	 *  is named wherever a Mediux poster is shown (Mediux's rule for integrations). */
 	let {
@@ -11,7 +14,7 @@
 </script>
 
 <p class="source" data-testid={testid} data-provider={provider ?? 'tmdb'}>
-	Source: {providerLabel(provider)}{#if creator}<span class="sep">{' · '}</span>Creator:
+	Source: {providerLabel(provider)}{#if creator}<span class="sep">{SEPARATOR}</span>Creator:
 		<span class="creator">{creator}</span>{/if}
 </p>
 
