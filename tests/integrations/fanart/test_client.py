@@ -76,8 +76,49 @@ async def test_the_keys_go_as_query_parameters_and_a_known_movie_lists_posters()
         await client.close()
     assert len(posters) == 2
     assert seen[0].url.path == "/v3.2/movies/562"
-    assert seen[0].url.params["api_key"] == "project-key-1234"
-    assert seen[0].url.params["client_key"] == "personal-key-5678"
+    assert seen[0].headers["api-key"] == "project-key-1234"
+    assert seen[0].headers["client-key"] == "personal-key-5678"
+
+
+async def test_no_request_address_holds_either_key() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.startswith("/v3.2/"):
+            return httpx.Response(200, json=ANSWER)
+        return httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})
+
+    client = _client(handler, personal="personal-key-5678")
+    try:
+        posters = await client.list_posters(562)
+        await client.download(posters[0])
+    finally:
+        await client.close()
+    assert len(seen) == 2
+    for request in seen:
+        assert "project-key-1234" not in str(request.url)
+        assert "personal-key-5678" not in str(request.url)
+        assert not request.url.query
+    # The image host is not fanart.tv's API: the keys are not sent there at all.
+    assert "api-key" not in seen[1].headers
+    assert "client-key" not in seen[1].headers
+
+
+async def test_without_a_personal_key_only_the_project_key_is_sent() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=ANSWER)
+
+    client = _client(handler)
+    try:
+        await client.list_posters(562)
+    finally:
+        await client.close()
+    assert seen[0].headers["api-key"] == "project-key-1234"
+    assert "client-key" not in seen[0].headers
 
 
 async def test_an_unknown_movie_is_no_posters() -> None:

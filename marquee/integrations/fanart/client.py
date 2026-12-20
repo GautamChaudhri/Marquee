@@ -1,8 +1,9 @@
 """The fanart.tv client: a movie's posters, and the download of one.
 
 ``GET https://webservice.fanart.tv/v3.2/movies/{tmdb id}`` with the project key
-(``api_key``, required) and the owner's personal key (``client_key``, optional), both as
-query parameters. A movie it has no art for answers 404: that is no posters, not a
+(``api-key`` header, required) and the owner's personal key (``client-key`` header,
+optional). The keys travel as headers, never in the address, so no address an error or a
+log carries holds them. A movie it has no art for answers 404: that is no posters, not a
 failure. Posters (``movieposter``) are JPEGs of 1000x1426; each entry's fields are strings:
 ``id``, ``url``, ``lang``, ``likes``, ``width``, ``height`` (and ``added`` on some). Only
 English (``en``) and textless (``00``) posters are kept, as TMDB's ``en,null``.
@@ -126,9 +127,9 @@ class FanartClient:
         transport: httpx.AsyncBaseTransport | None = None,
         retries: int = 2,
     ) -> None:
-        self._params = {"api_key": project_key}
+        self._key_headers = {"api-key": project_key}
         if personal_key:
-            self._params["client_key"] = personal_key
+            self._key_headers["client-key"] = personal_key
         self._base_url = base_url
         self._retries = retries
         self._client = httpx.AsyncClient(
@@ -142,9 +143,8 @@ class FanartClient:
         response = await get(
             self._client,
             f"{self._base_url}/movies/{int(tmdb_id)}",
-            params=self._params,
             retries=self._retries,
-            headers={"Accept": "application/json"},
+            headers={"Accept": "application/json", **self._key_headers},
         )
         if response.status_code == 404:
             return []
