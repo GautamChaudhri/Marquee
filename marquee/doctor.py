@@ -18,7 +18,6 @@ import contextlib
 import contextvars
 import json
 import os
-import re
 import sys
 import threading
 from collections.abc import Callable
@@ -31,6 +30,8 @@ import httpx
 
 from marquee.config import pipeline_settings, settings
 from marquee.config.app import ENV_FILE
+from marquee.fs.mounts import mount_read_only as _mount_read_only
+from marquee.fs.mounts import write_blocker
 from marquee.maintenance.health import (  # the checks that touch CUDA live there
     CheckResult,
     Status,
@@ -50,7 +51,6 @@ NETWORK_TIMEOUT_S = 5.0
 # Media roots live on a network share that mounts on demand; the first listing can be
 # slow, and a dead share can hang. Give up and say so rather than wait forever.
 MEDIA_LIST_TIMEOUT_S = 15.0
-MOUNTINFO = Path("/proc/self/mountinfo")
 
 _run_cache: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "_doctor_run_cache", default=None
@@ -459,50 +459,10 @@ def _subdirectories(path: Path) -> list[Path]:
         )
 
 
-def _unescape_mount_path(field: str) -> str:
-    """mountinfo writes a space, tab, newline, or backslash in a path as an octal escape."""
-    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), field)
-
-
-def _mount_read_only(path: Path, mountinfo: Path = MOUNTINFO) -> bool | None:
-    """Whether the mount ``path`` is on is read-only, from this process's mount table; ``None``
-    when the table cannot say. Reads the table only: nothing is written to find out."""
-    try:
-        lines = mountinfo.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    target = os.path.realpath(path)
-    found: tuple[str, bool] | None = None
-    for line in lines:
-        fields = line.split(" ")
-        if "-" not in fields[6:] or len(fields) < 10:
-            continue
-        mount_point = _unescape_mount_path(fields[4])
-        inside = (
-            mount_point == "/"
-            or target == mount_point
-            or target.startswith(mount_point.rstrip("/") + "/")
-        )
-        if not inside:
-            continue
-        separator = fields.index("-", 6)
-        options = set(fields[5].split(","))
-        if len(fields) > separator + 3:
-            options |= set(fields[separator + 3].split(","))
-        # The deepest mount holds the path; of two at the same point, the later one is on top.
-        if found is None or len(mount_point) >= len(found[0]):
-            found = (mount_point, "ro" in options)
-    return None if found is None else found[1]
-
-
 def _write_blocker(root: Path) -> str | None:
-    """Why this process could not write in ``root``, judged without writing: first the
-    mount's options, then the folder's permission bits. ``None`` when it could."""
-    if _mount_read_only(root):
-        return "mounted read-only"
-    if not os.access(root, os.W_OK | os.X_OK):
-        return f"its permission bits do not let user {os.geteuid()} write"
-    return None
+    """:func:`marquee.fs.mounts.write_blocker`, through this module's mount reader (which the
+    tests replace)."""
+    return write_blocker(root, read_only=lambda path: _mount_read_only(path))
 
 
 def _describe_root(root: Path, role: Role = "all") -> tuple[Status, str]:
