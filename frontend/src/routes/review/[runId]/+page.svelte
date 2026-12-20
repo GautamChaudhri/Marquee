@@ -32,6 +32,7 @@
 	import PreviewCard from '#lib/features/review/PreviewCard.svelte';
 	import RankPanel from '#lib/features/review/RankPanel.svelte';
 	import RejectedSections from '#lib/features/review/RejectedSections.svelte';
+	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import {
 		initialPreview,
 		sectionsOf,
@@ -195,6 +196,8 @@
 
 	let rerunBusy = $state(false);
 	let rerunError = $state<string | null>(null);
+	/** Whether the movie's text profile popup is open (the shortcuts wait meanwhile). */
+	let textOpen = $state(false);
 
 	/** Queue a run of this movie (or find the one already queued or running) and go back to
 	 *  the review list, which leaves the movie out until its run finishes. */
@@ -450,7 +453,7 @@
 
 	function onKeydown(e: KeyboardEvent) {
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
-		if (opened !== null || closeup !== null || confirming !== null) return;
+		if (opened !== null || closeup !== null || confirming !== null || textOpen) return;
 		if (isInteractiveTarget(e.target)) return;
 		if (e.key === '?') {
 			e.preventDefault();
@@ -507,6 +510,18 @@
 				title="Keyboard shortcuts (?)"
 				data-testid="shortcuts-toggle">?</Button
 			>
+			{#key run.movie_id}
+				<MovieTextSettings
+					mode="button"
+					movieId={run.movie_id}
+					movieTitle={movie?.title ?? 'Movie'}
+					bind:open={textOpen}
+					onResorted={() => {
+						void loadRun(runId);
+						void loadEvents(runId);
+					}}
+				/>
+			{/key}
 			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
 				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
 				Rerun this movie
@@ -753,10 +768,15 @@
 	.top :global(.btn) {
 		flex: none;
 	}
+	/* On a narrow screen the buttons wrap; "Rerun this movie" keeps the top right and the
+	   others move to a line below it. */
 	.top-actions {
 		display: flex;
+		flex-wrap: wrap-reverse;
+		justify-content: flex-end;
 		align-items: center;
 		gap: 8px;
+		min-width: 0;
 	}
 	.shortcuts {
 		display: flex;

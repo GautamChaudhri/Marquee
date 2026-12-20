@@ -273,6 +273,18 @@
 				<option value="no">Not awaiting</option>
 			</select>
 		</label>
+		<label class="field">
+			Text settings
+			<select
+				class="control"
+				value={filters.text}
+				onchange={(e) => apply({ text: e.currentTarget.value as LibraryFilters['text'] })}
+				data-testid="filter-text"
+			>
+				<option value="any">Any</option>
+				<option value="custom">Custom</option>
+			</select>
+		</label>
 		<div class="sort-group">
 			<label class="field">
 				Sort

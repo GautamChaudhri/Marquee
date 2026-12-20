@@ -5,6 +5,8 @@ export type Sort = 'title' | 'year' | 'added';
 export type SortOrder = 'asc' | 'desc';
 export type Tri = 'any' | 'yes' | 'no';
 export type Origin = 'any' | 'library' | 'marquee';
+/** Text settings: any movie, or only those with their own (an override profile or text). */
+export type TextSettings = 'any' | 'custom';
 
 export interface LibraryFilters {
 	q: string;
@@ -12,6 +14,7 @@ export interface LibraryFilters {
 	origin: Origin;
 	run: Tri;
 	review: Tri;
+	text: TextSettings;
 	unavailable: boolean;
 	sort: Sort;
 	order: SortOrder | null;
@@ -23,6 +26,7 @@ export const DEFAULT_FILTERS: LibraryFilters = {
 	origin: 'any',
 	run: 'any',
 	review: 'any',
+	text: 'any',
 	unavailable: false,
 	sort: 'title',
 	order: null
@@ -58,6 +62,7 @@ export function filtersFromParams(params: Pick<URLSearchParams, 'get'>): Library
 		origin: oneOf(params.get('origin'), ['any', 'library', 'marquee'], 'any'),
 		run: oneOf(params.get('run'), ['any', 'yes', 'no'], 'any'),
 		review: oneOf(params.get('review'), ['any', 'yes', 'no'], 'any'),
+		text: oneOf(params.get('text'), ['any', 'custom'], 'any'),
 		unavailable: rawUnavailable === '1' || rawUnavailable === 'true',
 		sort,
 		order
@@ -69,7 +74,7 @@ export function paramsFromFilters(filters: LibraryFilters): URLSearchParams {
 	const params = new URLSearchParams();
 	const q = filters.q.trim();
 	if (q) params.set('q', q);
-	for (const name of ['poster', 'origin', 'run', 'review', 'sort'] as const) {
+	for (const name of ['poster', 'origin', 'run', 'review', 'text', 'sort'] as const) {
 		if (filters[name] !== DEFAULT_FILTERS[name]) params.set(name, filters[name]);
 	}
 	if (filters.unavailable) params.set('unavailable', '1');
@@ -106,6 +111,7 @@ export function movieQuery(filters: LibraryFilters, page: number, pageSize = PAG
 		...(filters.origin !== 'any' ? { origin: filters.origin } : {}),
 		...(tri(filters.run) !== undefined ? { has_run: tri(filters.run) } : {}),
 		...(tri(filters.review) !== undefined ? { awaiting_review: tri(filters.review) } : {}),
+		...(filters.text === 'custom' ? { text_settings: 'custom' as const } : {}),
 		...(filters.unavailable ? { include_unavailable: true } : {})
 	};
 }

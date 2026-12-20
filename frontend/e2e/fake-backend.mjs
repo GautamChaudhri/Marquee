@@ -249,6 +249,12 @@ function initialState() {
 		// The text profiles: the two built-ins, Title only active, and any made in a test.
 		textProfiles: builtInTextProfiles(),
 		textProfileSeq: 2,
+		// Each movie's own text settings ({profile_id, extra_allowed}), the policy each run is
+		// sorted with ({profile_id, extra}; Title only with no text when not set), and whether
+		// a run can be re-sorted from its record (`?rerunRequired=1` says none can).
+		movieText: {},
+		runPolicy: {},
+		rerunRequired: false,
 		// The Notifications tab: the switches and the two destinations.
 		notifyEvents: { ...DEFAULT_NOTIFY_EVENTS },
 		notifyTargets: { webhook: null },
@@ -731,7 +737,10 @@ function textProfileList() {
 		.filter((p) => !p.builtin)
 		.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id - b.id);
 	return {
-		profiles: structuredClone([...built, ...custom]),
+		profiles: structuredClone([...built, ...custom]).map((p) => ({
+			...p,
+			movies: Object.values(state.movieText).filter((t) => t.profile_id === p.id).length
+		})),
 		elements: TEXT_ELEMENTS.map(([key, reliability]) => ({
 			key,
 			rules: key === 'other' ? ['optional', 'not_allowed'] : [...TEXT_RULES],
@@ -765,6 +774,8 @@ function textProfileRefusal(body, id, { needName }) {
 }
 
 function routeTextProfiles(req, res, path, method) {
+	const own = routeMovieText(req, res, path, method);
+	if (own !== null) return own;
 	if (path === '/api/text-profiles' && method === 'GET') return send(res, 200, textProfileList());
 	if (path === '/api/text-profiles' && method === 'POST') {
 		const refusal = textProfileRefusal(req.body, null, { needName: true });
@@ -803,7 +814,185 @@ function routeTextProfiles(req, res, path, method) {
 		if (profile.builtin) return send(res, 409, { detail: 'a built-in profile cannot be deleted' });
 		if (profile.active) return send(res, 409, { detail: 'the active profile cannot be deleted' });
 		state.textProfiles = state.textProfiles.filter((p) => p !== profile);
+		// Movies that overrode with it return to the active profile.
+		for (const [movieId, own] of Object.entries(state.movieText)) {
+			if (own.profile_id !== profile.id) continue;
+			own.profile_id = null;
+			if (own.extra_allowed.length === 0) delete state.movieText[movieId];
+		}
 		return send(res, 204, null);
+	}
+	return null;
+}
+
+// ── A movie's own text settings and the instant re-sort ─────────────────────────────
+
+function activeTextProfile() {
+	return state.textProfiles.find((p) => p.active);
+}
+
+function hasOwnText(movieId) {
+	const own = state.movieText[movieId];
+	return !!own && (own.profile_id !== null || own.extra_allowed.length > 0);
+}
+
+/** What a movie's runs are sorted with now: its override or the active profile, and its text. */
+function effectiveTextPolicy(movieId) {
+	const own = state.movieText[movieId];
+	return {
+		profile_id: own?.profile_id ?? activeTextProfile().id,
+		extra: [...(own?.extra_allowed ?? [])]
+	};
+}
+
+function runPolicyOf(runId) {
+	return state.runPolicy[runId] ?? { profile_id: 1, extra: [] };
+}
+
+function sameTextPolicy(a, b) {
+	const words = (p) =>
+		p.extra
+			.map((w) => w.toLowerCase())
+			.sort()
+			.join('\n');
+	return a.profile_id === b.profile_id && words(a) === words(b);
+}
+
+function profileEntry(id) {
+	const entry = textProfileList().profiles.find((p) => p.id === id);
+	return entry ?? null;
+}
+
+/** The movie's run awaiting review, as the server describes it beside the settings. */
+function textRunState(movieId) {
+	const pending = pendingReviews().find((p) => p.movie_id === movieId);
+	if (!pending) return { state: 'none', run_id: null, sorted_with: null, reason: null };
+	const policy = runPolicyOf(pending.run_id);
+	const sortedWith = profileEntry(policy.profile_id)?.name ?? 'a deleted profile';
+	if (sameTextPolicy(policy, effectiveTextPolicy(movieId)))
+		return { state: 'current', run_id: pending.run_id, sorted_with: sortedWith, reason: null };
+	if (state.rerunRequired)
+		return {
+			state: 'rerun_required',
+			run_id: pending.run_id,
+			sorted_with: sortedWith,
+			reason: 'the run was made before re-sorting existed'
+		};
+	return { state: 'stale', run_id: pending.run_id, sorted_with: sortedWith, reason: null };
+}
+
+function movieTextInfo(movieId) {
+	const own = state.movieText[movieId];
+	const policy = effectiveTextPolicy(movieId);
+	return {
+		movie_id: movieId,
+		profile_id: own?.profile_id ?? null,
+		extra_allowed: [...(own?.extra_allowed ?? [])],
+		effective: profileEntry(policy.profile_id),
+		active: profileEntry(activeTextProfile().id),
+		run: textRunState(movieId)
+	};
+}
+
+/** Re-sort a run with its movie's policy now; the line under the run's title follows. */
+function resortRun(run) {
+	const policy = effectiveTextPolicy(run.movie_id);
+	state.runPolicy[run.id] = policy;
+	run.text_profile = profileEntry(policy.profile_id)?.name ?? null;
+	run.resorted_at = iso(NOW);
+	return {
+		run_id: run.id,
+		ranked_before: run.ranked_count,
+		ranked_after: run.ranked_count,
+		large_job_id: null
+	};
+}
+
+/** The server's checks on a save: a known profile, and at most 10 phrases of 1 to 80
+ *  characters, no two the same without regard to case. */
+function movieTextRefusal(body) {
+	if (body === null || typeof body !== 'object') return 'a body';
+	const extra = Object.keys(body).filter((k) => k !== 'profile_id' && k !== 'extra_allowed');
+	if (extra.length) return `${extra[0]}: extra inputs are not permitted`;
+	if (body.profile_id !== null && !state.textProfiles.some((p) => p.id === body.profile_id))
+		return 'profile_id: no such profile';
+	if (!Array.isArray(body.extra_allowed)) return 'extra_allowed: a list of phrases';
+	const seen = new Set();
+	for (const raw of body.extra_allowed) {
+		const phrase = String(raw).trim();
+		if (!phrase) return 'extra_allowed: enter text';
+		if (phrase.length > 80) return 'extra_allowed: at most 80 characters';
+		if (seen.has(phrase.toLowerCase())) return 'extra_allowed: already listed';
+		seen.add(phrase.toLowerCase());
+	}
+	if (seen.size > 10) return 'extra_allowed: at most 10 phrases';
+	return null;
+}
+
+/** The movies awaiting review that follow the active profile and whose run is sorted with
+ *  another policy. */
+function reviewToApply() {
+	return pendingReviews().filter(
+		(p) =>
+			(state.movieText[p.movie_id]?.profile_id ?? null) === null &&
+			!sameTextPolicy(runPolicyOf(p.run_id), effectiveTextPolicy(p.movie_id))
+	);
+}
+
+function routeMovieText(req, res, path, method) {
+	let m;
+	if ((m = path.match(/^\/api\/movies\/(\d+)\/text-settings$/))) {
+		const movieId = Number(m[1]);
+		if (!state.movies.some((movie) => movie.id === movieId))
+			return send(res, 404, { detail: `no movie ${movieId}` });
+		if (method === 'GET') return send(res, 200, movieTextInfo(movieId));
+		if (method !== 'PUT') return null;
+		const refusal = movieTextRefusal(req.body);
+		if (refusal) return send(res, 422, { detail: refusal });
+		const phrases = req.body.extra_allowed.map((p) => String(p).trim());
+		if (req.body.profile_id === null && phrases.length === 0) delete state.movieText[movieId];
+		else state.movieText[movieId] = { profile_id: req.body.profile_id, extra_allowed: phrases };
+		const before = textRunState(movieId);
+		let result = 'nothing';
+		let counts = null;
+		if (before.state === 'stale') {
+			counts = resortRun(state.runs[before.run_id]);
+			result = 'resorted';
+		} else if (before.state === 'rerun_required') result = 'rerun_required';
+		return send(res, 200, {
+			...movieTextInfo(movieId),
+			result,
+			ranked_before: counts?.ranked_before ?? null,
+			ranked_after: counts?.ranked_after ?? null
+		});
+	}
+	if ((m = path.match(/^\/api\/runs\/(\d+)\/resort$/)) && method === 'POST') {
+		const run = state.runs[Number(m[1])];
+		if (!run) return send(res, 404, { detail: 'run not found' });
+		const pending = pendingReviews().find((p) => p.run_id === run.id);
+		if (!pending) return send(res, 409, { detail: 'the run is not awaiting review' });
+		if (state.rerunRequired)
+			return send(res, 409, { detail: 'the run was made before re-sorting existed' });
+		return send(res, 200, resortRun(run));
+	}
+	if (path === '/api/review/text-profile' && method === 'GET') {
+		const active = activeTextProfile();
+		return send(res, 200, {
+			active: { id: active.id, name: active.name },
+			count: reviewToApply().length
+		});
+	}
+	if (path === '/api/review/text-profile/apply' && method === 'POST') {
+		let resorted = 0;
+		let queued = 0;
+		for (const p of reviewToApply()) {
+			if (state.rerunRequired) queued += 1;
+			else {
+				resortRun(state.runs[p.run_id]);
+				resorted += 1;
+			}
+		}
+		return send(res, 200, { resorted, queued, batch_job_id: null });
 	}
 	return null;
 }
@@ -1825,7 +2014,11 @@ function beingRunAgain() {
 
 /** The movie as the API gives it: `awaiting_review` is whether the review list holds it. */
 function withReview(movie, waiting = new Set(pendingReviews().map((p) => p.movie_id))) {
-	return { ...movie, awaiting_review: waiting.has(movie.id) };
+	return {
+		...movie,
+		awaiting_review: waiting.has(movie.id),
+		has_text_settings: hasOwnText(movie.id)
+	};
 }
 
 /** The movies a batch of runs would cover, by scope, as `artwork/runs.py` decides. Moon (4)
@@ -1891,9 +2084,12 @@ function pendingReviews() {
 }
 
 function publicRun(run) {
+	const policy = runPolicyOf(run.id);
 	return {
 		text_profile: run.candidates.length > 0 ? 'Title Only' : null,
 		...run,
+		extra_allowed: [...policy.extra],
+		policy_changed: !run.masked && !sameTextPolicy(policy, effectiveTextPolicy(run.movie_id)),
 		reviewed: standing(run.id),
 		groups: groupsOf(run.candidates)
 	};
@@ -2641,6 +2837,7 @@ function listMovies(query) {
 	const awaitingReview = query.get('awaiting_review');
 	if (awaitingReview !== null)
 		items = items.filter((m) => waiting.has(m.id) === (awaitingReview === 'true'));
+	if (query.get('text_settings') === 'custom') items = items.filter((m) => hasOwnText(m.id));
 	const sort = query.get('sort') ?? 'title';
 	const order = query.get('order') ?? (sort === 'title' ? 'asc' : 'desc');
 	const dir = order === 'desc' ? -1 : 1;
@@ -3080,6 +3277,7 @@ createServer((req, res) => {
 		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
 		state.production = url.searchParams.get('production') === '1';
 		state.holdJobs = url.searchParams.get('hold') === '1';
+		state.rerunRequired = url.searchParams.get('rerunRequired') === '1';
 		// The Activity page: the worker's state, its GPU, two more issues, and a batch.
 		state.worker = url.searchParams.get('worker') ?? 'standby';
 		state.gpu = url.searchParams.get('gpu') ?? 'asleep';

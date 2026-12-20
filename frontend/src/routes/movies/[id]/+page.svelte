@@ -7,6 +7,7 @@
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
+	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
@@ -201,6 +202,14 @@
 					<dt>Studios</dt>
 					<dd>{movie.production_companies.join(', ')}</dd>
 				{/if}
+				{#key movie.id}
+					<MovieTextSettings
+						mode="rows"
+						movieId={movie.id}
+						movieTitle={movie.title}
+						onResorted={() => void loadRun(movie?.latest_run_id ?? null)}
+					/>
+				{/key}
 				<dt>File</dt>
 				<dd>{movie.has_file ? formatBytes(movie.file_size_bytes) : 'None'}</dd>
 				<dt>Added</dt>

@@ -4,7 +4,7 @@
 	 *  active profile. A change applies at once, to runs started after it. */
 	import { untrack } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { TextProfile, TextProfileList } from '#lib/api/types.ts';
+	import type { ReviewTextProfile, TextProfile, TextProfileList } from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -12,6 +12,7 @@
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import './popup.css';
 	import ProfileRules from './ProfileRules.svelte';
 	import {
 		activeOf,
@@ -23,6 +24,7 @@
 		footerActions,
 		nameError as checkName,
 		newDraft,
+		sameRules,
 		updateOf,
 		type Draft
 	} from './textProfiles.ts';
@@ -30,12 +32,15 @@
 	let {
 		list,
 		onList,
-		onClose
+		onClose,
+		onApplied
 	}: {
 		list: TextProfileList;
 		/** Called with the list as it stands after any change. */
 		onList: (list: TextProfileList) => void;
 		onClose: () => void;
+		/** Called after the active profile was applied to movies awaiting review. */
+		onApplied?: () => void;
 	} = $props();
 
 	// It opens on the active profile, as the list stood when it opened.
@@ -51,6 +56,9 @@
 	/** What to do once unsaved changes are discarded. */
 	let pending = $state<(() => void) | null>(null);
 	let deleting = $state(false);
+	/** The question asked once the active profile changed: apply it to the movies awaiting
+	 *  review that follow it. Null when not asked (or nothing to apply it to). */
+	let applying = $state<ReviewTextProfile | null>(null);
 
 	const selected = $derived(list.profiles.find((p) => p.id === selectedId) ?? null);
 	const dirty = $derived(!!draft && changed(draft, selected));
@@ -104,6 +112,27 @@
 		if (next) show(next);
 	}
 
+	/** After the active profile changed: ask whether to apply it to movies awaiting review,
+	 *  when there are any it would change. */
+	async function askApply() {
+		const result = await call(api.GET('/api/review/text-profile'));
+		if (result.ok && result.data.count > 0) applying = result.data;
+	}
+
+	async function apply() {
+		busy = true;
+		const result = await call(api.POST('/api/review/text-profile/apply'));
+		busy = false;
+		applying = null;
+		if (!result.ok) {
+			toast(`Not applied: ${result.message}`, 'bad');
+			return;
+		}
+		const { resorted, queued } = result.data;
+		toast(`Re-sorted: ${resorted} · Queued to run: ${queued}`, 'good');
+		onApplied?.();
+	}
+
 	async function save() {
 		if (!draft) return;
 		const problem = checkName(draft, list.profiles);
@@ -112,6 +141,9 @@
 			errorFor = draft.name;
 			return;
 		}
+		// Saving the active profile's rules changes what the active profile means.
+		const activeRules =
+			!!selected?.active && draft.id !== null && !sameRules(draft.rules, selected.rules);
 		busy = true;
 		failure = null;
 		const result =
@@ -142,6 +174,7 @@
 		}
 		await reload(result.data.id);
 		toast('Saved', 'good');
+		if (activeRules) await askApply();
 	}
 
 	async function activate() {
@@ -163,6 +196,7 @@
 		if (now) {
 			show(now);
 			toast(`Active text profile: ${now.name}`, 'good');
+			await askApply();
 		}
 	}
 
@@ -189,33 +223,33 @@
 
 <Modal label="Text profile" maxWidth="860px" onClose={() => leave(onClose)} testid="text-profiles">
 	<ModalHead label="Text profile" onClose={() => leave(onClose)} />
-	<div class="body">
-		<nav class="side" aria-label="Profiles">
-			<div class="list" data-testid="profile-list">
-				<div class="group">
-					<h3 class="group-head">Built-in</h3>
+	<div class="tp-body">
+		<nav class="tp-side" aria-label="Profiles">
+			<div class="tp-list" data-testid="profile-list">
+				<div class="tp-group">
+					<h3 class="tp-group-head">Built-in</h3>
 					{#each builtin as profile (profile.id)}
 						{@render item(profile)}
 					{/each}
 				</div>
 				{#if custom.length > 0 || selectedId === null}
-					<div class="group">
-						<h3 class="group-head">Custom</h3>
+					<div class="tp-group">
+						<h3 class="tp-group-head">Custom</h3>
 						{#each custom as profile (profile.id)}
 							{@render item(profile)}
 						{/each}
 						{#if selectedId === null && draft}
-							<button type="button" class="item on" aria-current="true" data-testid="draft-item">
-								<span class="item-name">{draft.name.trim() || 'New profile'}</span>
+							<button type="button" class="tp-item on" aria-current="true" data-testid="draft-item">
+								<span class="tp-item-name">{draft.name.trim() || 'New profile'}</span>
 							</button>
 						{/if}
 					</div>
 				{/if}
 			</div>
-			<div class="new">
+			<div class="tp-new">
 				<button
 					type="button"
-					class="new-btn"
+					class="tp-new-btn"
 					onclick={() => leave(() => startNew(newDraft()))}
 					data-testid="new-profile"
 				>
@@ -224,17 +258,17 @@
 			</div>
 		</nav>
 
-		<div class="detail">
+		<div class="tp-detail">
 			<ProfileRules profile={selected} bind:draft elements={list.elements} nameError={shownError} />
 			{#if failure}
-				<div class="failure"><Notice tone="bad" message="Not saved: {failure}" /></div>
+				<div class="tp-failure"><Notice tone="bad" message="Not saved: {failure}" /></div>
 			{/if}
 		</div>
 	</div>
 
-	<footer class="foot">
-		<span class="applies">Applies to: New runs</span>
-		<span class="buttons">
+	<footer class="tp-foot">
+		<span class="tp-applies">Applies to: New runs</span>
+		<span class="tp-buttons">
 			{#if actions.delete}
 				<Button onclick={() => (deleting = true)} disabled={busy} data-testid="delete-profile">
 					<Icon name="trash" size={14} />Delete
@@ -265,14 +299,14 @@
 {#snippet item(profile: TextProfile)}
 	<button
 		type="button"
-		class="item"
+		class="tp-item"
 		class:on={profile.id === selectedId}
 		aria-current={profile.id === selectedId ? 'true' : undefined}
 		onclick={() => profile.id !== selectedId && leave(() => show(profile))}
 		data-testid="profile-item-{profile.key}"
 	>
-		<span class="item-name">{profile.name}</span>
-		{#if profile.active}<span class="active" data-testid="active-badge">Active</span>{/if}
+		<span class="tp-item-name">{profile.name}</span>
+		{#if profile.active}<span class="tp-active" data-testid="active-badge">Active</span>{/if}
 	</button>
 {/snippet}
 
@@ -294,174 +328,28 @@
 	{busy}
 	onConfirm={remove}
 	onCancel={() => (deleting = false)}
-/>
+>
+	{#if selected && selected.movies > 0}
+		<p class="ask-line" data-testid="delete-overrides">
+			Movies overriding with it: {selected.movies}
+		</p>
+	{/if}
+</ConfirmDialog>
 
-<style>
-	.body {
-		flex: 1;
-		min-height: 0;
-		display: grid;
-		grid-template-columns: 196px minmax(0, 1fr);
-	}
-	.side {
-		min-height: 0;
-		display: flex;
-		flex-direction: column;
-		border-right: 1px solid var(--line);
-		background: var(--ink);
-	}
-	.list {
-		flex: 1;
-		min-height: 0;
-		overflow-y: auto;
-		padding: 6px 10px 10px;
-	}
-	.group-head {
-		margin: 0;
-		padding: 12px 10px 5px;
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--muted);
-	}
-	.item {
-		width: 100%;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		min-height: 34px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		color: var(--muted);
-		font: inherit;
-		font-size: 13.5px;
-		text-align: left;
-		cursor: pointer;
-	}
-	.item:hover {
-		color: var(--text);
-	}
-	.item.on {
-		background: var(--panel2);
-		color: var(--text);
-	}
-	.item:focus-visible,
-	.new-btn:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: -2px;
-	}
-	.item-name {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.active {
-		flex: none;
-		padding: 1px 8px;
-		border-radius: 999px;
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-size: 11.5px;
-	}
-	.new {
-		flex: none;
-		padding: 10px;
-		border-top: 1px solid var(--line);
-	}
-	.new-btn {
-		width: 100%;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		min-height: 32px;
-		border: 1px dashed var(--line2);
-		border-radius: var(--radius-sm);
-		background: none;
-		color: var(--text);
-		font: inherit;
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.new-btn:hover {
-		border-color: var(--muted);
-	}
-	.detail {
-		min-height: 0;
-		overflow-y: auto;
-		padding: 18px 22px;
-	}
-	.failure {
-		margin-top: 12px;
-	}
-	.foot {
-		flex: none;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px;
-		padding: 12px 22px;
-		border-top: 1px solid var(--line);
-	}
-	.applies {
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.buttons {
-		margin-left: auto;
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-
-	/* A phone: the profiles become one row above the rules, scrolled sideways. */
-	@media (max-width: 640px) {
-		.body {
-			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: auto minmax(0, 1fr);
-		}
-		.side {
-			flex-direction: row;
-			align-items: center;
-			border-right: 0;
-			border-bottom: 1px solid var(--line);
-		}
-		.list {
-			display: flex;
-			gap: 4px;
-			overflow-x: auto;
-			overflow-y: hidden;
-			padding: 8px 10px;
-		}
-		.group {
-			display: flex;
-			gap: 4px;
-		}
-		.group-head {
-			display: none;
-		}
-		.item {
-			width: auto;
-			flex: none;
-		}
-		.new {
-			border-top: 0;
-			border-left: 1px solid var(--line);
-			padding: 8px 10px;
-		}
-		.new-btn {
-			width: 34px;
-			padding: 0;
-			font-size: 0;
-		}
-		.detail {
-			padding: 16px;
-		}
-		.foot {
-			padding: 12px 16px;
-		}
-	}
-</style>
+<ConfirmDialog
+	open={applying !== null}
+	title="Apply to movies awaiting review"
+	confirmLabel="Apply to {applying?.count ?? 0} movies"
+	cancelLabel="New runs only"
+	{busy}
+	onConfirm={apply}
+	onCancel={() => (applying = null)}
+>
+	{#if applying}
+		<div data-testid="apply-ask">
+			<p class="ask-line">Active profile: {applying.active.name}</p>
+			<p class="ask-line">Movies awaiting review with no override: {applying.count}</p>
+			<p class="ask-note">Movies with an override keep their profile.</p>
+		</div>
+	{/if}
+</ConfirmDialog>

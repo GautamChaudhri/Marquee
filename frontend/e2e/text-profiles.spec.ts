@@ -53,6 +53,11 @@ test('Text profile: Textless shows its reliability and can be set active', async
 	await expect(ruleOf(popup, 'title')).toContainText('Not allowed');
 	await popup.getByTestId('activate-profile').click();
 	await expect(page.getByText('Active text profile: Textless')).toBeVisible();
+	// The movies awaiting review follow the active profile: it asks whether they take it now.
+	await page
+		.getByRole('dialog', { name: 'Apply to movies awaiting review' })
+		.getByRole('button', { name: 'New runs only' })
+		.click();
 	await expect(popup.getByTestId('profile-item-textless')).toContainText('Active');
 	await expect(popup.getByTestId('activate-profile')).toHaveCount(0);
 	await page.keyboard.press('Escape');
@@ -100,6 +105,10 @@ test('Text profile: a new profile needs a free name, then saves and can be set a
 	await expect(name).toHaveValue('Title and rating');
 	await popup.getByTestId('activate-profile').click();
 	await expect(page.getByText('Active text profile: Title and rating')).toBeVisible();
+	await page
+		.getByRole('dialog', { name: 'Apply to movies awaiting review' })
+		.getByRole('button', { name: 'New runs only' })
+		.click();
 	await popup.getByRole('button', { name: 'Close' }).click();
 	await expect(page.getByTestId('text-profile-button')).toHaveText(
 		'Text profile: Title and rating'

@@ -101,7 +101,7 @@
 
 <div class="top">
 	<div class="lead">
-		<TextProfileButton labelled />
+		<TextProfileButton labelled onApplied={() => void load(true)} />
 		<p class="intro">Each answer trains the taste profile.</p>
 	</div>
 	{#if items && items.length > 0}
