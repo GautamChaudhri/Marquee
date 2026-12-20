@@ -32,7 +32,7 @@ import math
 import re
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,7 +44,20 @@ from marquee.cancellation import JobCancelledError
 from marquee.config import settings
 from marquee.config.pipeline import pipeline_settings
 from marquee.fs.download_guard import ensure_image_response
-from marquee.integrations.tmdb.client import PosterCandidate, TMDBClient
+from marquee.integrations.sources.base import (
+    STATE_FAILED,
+    STATE_SKIPPED,
+    PosterSource,
+    ProviderReport,
+    SourceSkippedError,
+)
+from marquee.integrations.sources.candidate import (
+    PROVIDER_TMDB,
+    PosterCandidate,
+    ledger_fields,
+)
+from marquee.integrations.sources.renditions import working_copy
+from marquee.integrations.tmdb.client import TMDBClient
 from marquee.pipeline.deduper import DedupRemoval, PosterDeduper
 from marquee.pipeline.features import FeatureExtractor, file_sha256, load_cached_embedding
 from marquee.pipeline.gate import PosterGate
@@ -465,6 +478,8 @@ def build_run_payload(
     subject: dict[str, object] | None = None,
     review_survivors: list[CandidateScore] | None = None,
     review_order_algorithm: str = NEUTRAL_REVIEW_ORDER,
+    candidate_map: dict[str, PosterCandidate] | None = None,
+    providers: dict[str, dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """The full ``pipeline_run.json`` payload (also archived per run_id).
 
@@ -476,10 +491,19 @@ def build_run_payload(
     from, so it is populated on every run regardless of scoring mode.
     ``review_order_algorithm`` names the order they arrived in, because a consumer
     that trusts a neutral ordering must be able to tell a ranked one apart.
+
+    With ``candidate_map``, each ledger row also says where its candidate came from
+    (``provider``, ``provider_ref``, ``provider_meta``); ``providers`` is each source's
+    part in the run (asked or skipped and why, found, downloaded, errors).
     """
     from marquee.ml.taste_store import compute_taste_profile_hash  # noqa: PLC0415
 
-    diagnostics = [records[name].to_dict() for name in sorted(records)]
+    diagnostics = [
+        records[name].to_dict()
+        if candidate_map is None
+        else {**records[name].to_dict(), **ledger_fields(candidate_map.get(name))}
+        for name in sorted(records)
+    ]
     survivors = review_survivors or []
     ordered_survivors: list[dict[str, object]] = []
     for position, record in enumerate(survivors):
@@ -536,6 +560,8 @@ def build_run_payload(
         },
         "media_type": media_type,
     }
+    if providers is not None:
+        payload["providers"] = providers
     if subject is not None:
         payload["subject"] = subject
     return payload
@@ -599,6 +625,35 @@ async def _download_poster(
         return "error", str(exc)
 
 
+async def _download_from_source(
+    source: PosterSource,
+    poster: PosterCandidate,
+    destination: Path,
+    source_cache: Path | None,
+) -> tuple[str, str | None]:
+    """Fetch a fanart.tv or Mediux poster and write the 500 px working copy the engine reads.
+
+    What the source sent is kept in ``source_cache`` under the run's file name, so the large
+    copy and the ranked output need no second download; the working copy is the same bytes
+    on every run from the same fetched bytes.
+    """
+    if destination.exists():
+        return "skipped", None
+    try:
+        async with _DOWNLOAD_SEMAPHORE:
+            response = await source.download(poster)
+        ensure_image_response(response)
+        data = response.content
+        if source_cache is not None:
+            source_cache.mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread((source_cache / destination.name).write_bytes, data)
+        copy = await asyncio.to_thread(working_copy, data)
+        destination.write_bytes(copy)
+        return "downloaded", None
+    except Exception as exc:
+        return "error", str(exc)
+
+
 # ---------------------------------------------------------------------------
 # Fetch (async edge)
 # ---------------------------------------------------------------------------
@@ -612,6 +667,7 @@ class FetchOutcome:
     all_files: list[Path]
     primary_name: str | None
     counts: dict[str, int]
+    providers: dict[str, dict[str, object]] = field(default_factory=dict)
 
 
 async def fetch_candidates(
@@ -658,6 +714,47 @@ async def fetch_candidates(
     return candidates, primary_name
 
 
+async def fetch_optional_sources(
+    sources: Sequence[PosterSource],
+    movie: SubjectRef,
+    *,
+    taken: set[str],
+) -> tuple[list[tuple[PosterSource, PosterCandidate]], dict[str, ProviderReport]]:
+    """Ask each optional source for the movie's posters, no downloads.
+
+    A source that cannot be asked (off, no key) or fails (an error, a bad answer, a limit)
+    is left out of this run: its report says why, and the run goes on with the rest. A
+    candidate whose file name is already ``taken`` is dropped.
+    """
+    found: list[tuple[PosterSource, PosterCandidate]] = []
+    reports: dict[str, ProviderReport] = {}
+    for source in sources:
+        report = ProviderReport()
+        reports[source.name] = report
+        if movie.tmdb_id is None:
+            report.state, report.reason = STATE_SKIPPED, "No TMDB id"
+            continue
+        try:
+            posters = await source.list_posters(movie.tmdb_id)
+        except SourceSkippedError as exc:
+            report.state, report.reason = STATE_SKIPPED, str(exc)
+            logger.info("FETCH | %s skipped: %s", source.name, exc)
+            continue
+        except Exception as exc:  # noqa: BLE001 - an optional source never fails the run
+            report.state, report.reason = STATE_FAILED, (str(exc) or type(exc).__name__)[:200]
+            logger.warning("FETCH | %s left out of this run: %s", source.name, exc)
+            continue
+        for poster in posters:
+            name = _candidate_filename(poster)
+            if name in taken:
+                continue
+            taken.add(name)
+            found.append((source, poster))
+            report.found += 1
+        logger.info("FETCH | %s: %d poster(s)", source.name, report.found)
+    return found, reports
+
+
 async def fetch_and_download(
     *,
     tmdb: TMDBClient,
@@ -667,13 +764,32 @@ async def fetch_and_download(
     progress: ProgressCallback | None = None,
     media_type: str = "movie",
     season_number: int | None = None,
+    sources: Sequence[PosterSource] = (),
+    source_cache: Path | None = None,
 ) -> FetchOutcome:
     """Stage 1: fetch candidate metadata, gate by resolution (no download),
-    then download every survivor at the configured size."""
+    then download every survivor at the configured size.
+
+    TMDB is required: its failure fails the run, as it always has. Each optional source in
+    ``sources`` adds its posters to the same pool; from here on the engine does not know
+    where a poster came from. Their fetched files are kept in ``source_cache``.
+    """
     stage_started = _stage_start("fetch", progress=progress)
     candidates, primary_name = await fetch_candidates(
         tmdb, movie, media_type=media_type, season_number=season_number
     )
+    tmdb_report = ProviderReport(found=len(candidates))
+    taken = {_candidate_filename(candidate) for candidate in candidates}
+    extra, reports = (
+        await fetch_optional_sources(sources, movie, taken=taken)
+        if media_type == "movie" and sources
+        else ([], {})
+    )
+    source_of: dict[str, PosterSource] = {}
+    for source, poster in extra:
+        candidates.append(poster)
+        source_of[_candidate_filename(poster)] = source
+    reports = {PROVIDER_TMDB: tmdb_report, **reports}
 
     # Build candidate_map, records, and resolution_by_name for ALL
     # candidates (gated candidates stay in the map so downstream stages
@@ -724,17 +840,28 @@ async def fetch_and_download(
                     originals_dir / _candidate_filename(candidate),
                     client,
                 )
+                if _candidate_filename(candidate) not in source_of
+                else _download_from_source(
+                    source_of[_candidate_filename(candidate)],
+                    candidate,
+                    originals_dir / _candidate_filename(candidate),
+                    source_cache,
+                )
                 for candidate in downloadable
             ]
         )
     for candidate, (status, error) in zip(downloadable, results, strict=True):
         filename = _candidate_filename(candidate)
+        report = reports.get(candidate.provider, tmdb_report)
         if status == "downloaded":
             downloaded += 1
+            report.downloaded += 1
         elif status == "skipped":
             skipped += 1
+            report.downloaded += 1
         else:
             download_errors += 1
+            report.note_error(f"{filename}: {error}")
             records[filename].rejection_reason = f"download_error: {error}"
             logger.error("FETCH ERROR | file=%s | error=%s", filename, error)
 
@@ -759,6 +886,7 @@ async def fetch_and_download(
             "errors": download_errors,
             "metadata_gated": metadata_gated,
         },
+        providers={name: report.to_dict() for name, report in reports.items()},
     )
 
 
@@ -1260,6 +1388,7 @@ async def place_outputs(
     out_dir: Path,
     timings: dict[str, float],
     progress: ProgressCallback | None = None,
+    source_cache: Path | None = None,
 ) -> OutputResult:
     """Stage 7: ranked placement + best-effort full-resolution re-download."""
     stage_started = _stage_start("output", total=len(ranked), progress=progress)
@@ -1267,6 +1396,7 @@ async def place_outputs(
         ranked,
         candidate_map=candidate_map,
         ranked_dir=out_dir / "ranked",
+        source_cache=source_cache,
     )
     for record in ranked[:5]:
         logger.info(

@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from marquee.integrations.sources.candidate import PosterCandidate
+from marquee.integrations.sources.urls import TMDB_IMAGE_BASE
+
 from .exceptions import (
     TMDBAuthenticationError,
     TMDBConnectionError,
@@ -18,29 +21,7 @@ from .exceptions import (
     TMDBResponseError,
 )
 
-IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
-
-
-# ---------------------------------------------------------------------------
-# PosterCandidate
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class PosterCandidate:
-    """A single poster option returned by TMDB images endpoints."""
-
-    file_path: str  # e.g. "/gnb54uIjX2M81c6RWPM4uQwulMt.jpg"
-    width: int
-    height: int
-    aspect_ratio: float
-    language: str | None  # iso_639_1 — None means language-neutral (text-free)
-    vote_average: float
-    vote_count: int
-
-    def url(self, size: str = "original") -> str:
-        """Build the full CDN URL for this poster at the given size."""
-        return f"{IMAGE_BASE_URL}/{size}{self.file_path}"
+IMAGE_BASE_URL = TMDB_IMAGE_BASE
 
 
 @dataclass
