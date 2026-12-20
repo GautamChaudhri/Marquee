@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from marquee import doctor
+from marquee.db import migrate
 from marquee.doctor import CheckResult
 from marquee.library import app_settings
 from marquee.maintenance import health
@@ -360,7 +361,7 @@ def test_database_passes_at_the_newest_schema(
     _point_settings_at(monkeypatch, database_url)
     result = doctor.check_database()
     assert result.status == "PASS"
-    assert "schema at 0019 (newest)" in result.detail
+    assert f"schema at {migrate.head_revision()} (newest)" in result.detail
 
 
 @pytest.mark.db
@@ -370,7 +371,7 @@ def test_database_warns_when_not_migrated(
     _point_settings_at(monkeypatch, empty_database_url)
     result = doctor.check_database()
     assert result.status == "WARN"
-    assert "schema at no revision, newest is 0019" in result.detail
+    assert f"schema at no revision, newest is {migrate.head_revision()}" in result.detail
     assert "marquee db upgrade" in result.detail
 
 
