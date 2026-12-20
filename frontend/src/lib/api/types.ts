@@ -59,6 +59,7 @@ export type PosterNameInfo = Schemas['PosterNameInfo'];
 export type ScheduleState = Schemas['ScheduleState'];
 export type ScheduleName = ScheduleState['name'];
 export type DeployPolicy = AppSettings['deploy_policy'];
+export type LogLevel = AppSettings['log_level'];
 export type BackupDump = Schemas['BackupDump'];
 export type RetentionPreview = Schemas['RetentionPreview'];
 export type ThumbnailsCleared = Schemas['ThumbnailsCleared'];

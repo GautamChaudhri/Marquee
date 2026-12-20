@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import time
@@ -24,6 +25,7 @@ from marquee.jobs import batch, queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.jobs.schedules import Schedule
 from marquee.jobs.worker import Worker, WorkerAlreadyRunningError, WorkerLostLockError, serve
+from marquee.library import app_settings
 
 pytestmark = pytest.mark.db
 
@@ -109,6 +111,7 @@ CHATTY_THREAD = JobKind("chatty_thread", "network", handler=chatty_thread)
 COUNTED = JobKind("counted", "network", handler=counted)
 GPU_ECHO = JobKind("gpu_echo", "gpu", gpu_function="gpu_fakes:echo")
 GPU_EXIT = JobKind("gpu_exit", "gpu", gpu_function="gpu_fakes:exit_now")
+GPU_LOG_LEVELS = JobKind("gpu_log_levels", "gpu", gpu_function="gpu_fakes:log_levels")
 
 
 async def gpu_handler(ctx: JobContext) -> dict:
@@ -144,6 +147,7 @@ KINDS = {
         COUNTED,
         GPU_ECHO,
         GPU_EXIT,
+        GPU_LOG_LEVELS,
         GPU_HANDLER,
         GPU_HANDLER_CANCELLED,
         NETWORK_CALLS_GPU,
@@ -665,10 +669,10 @@ async def test_a_grown_gpu_child_is_replaced_after_its_job(
         worker.gpu.kill()
     assert (one.result["pid"] != two.result["pid"]) is replaced
     assert (two.result["calls"] == 1) is replaced
-    lines = [r.getMessage() for r in caplog.records if "GPU_CHILD_MAX_RSS_MB" in r.getMessage()]
+    lines = [r.getMessage() for r in caplog.records if "over the memory limit" in r.getMessage()]
     if replaced:
         assert lines and f"child process {one.result['pid']} holds" in lines[0]
-        assert lines[0].endswith("over GPU_CHILD_MAX_RSS_MB (1); replacing it")
+        assert lines[0].endswith("over the memory limit (1 MiB); replacing it")
     else:
         assert not lines
 
@@ -790,3 +794,110 @@ async def test_the_gpu_row_follows_the_child_through_start_idle_stop_and_death(
         await asyncio.wait_for(running, 20)
         worker.gpu.kill()
     assert await _gpu_rows(sessions) == [False]
+
+
+async def _save(sessions: async_sessionmaker[AsyncSession], **values: Any) -> None:
+    async with sessions() as session:
+        await app_settings.save(session, values)
+
+
+async def test_the_memory_limit_saved_on_the_page_applies_without_a_restart(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no fixed limit the worker reads the page's when a GPU job ends: a save between
+    two jobs applies to the second."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    await _save(sessions, gpu_child_max_rss_mb=0)
+    worker = _worker(database_url)
+    running = asyncio.create_task(worker.run())
+    try:
+        first = await _wait_for(sessions, await _enqueue(sessions, GPU_ECHO, {}), "succeeded")
+        second = await _wait_for(sessions, await _enqueue(sessions, GPU_ECHO, {}), "succeeded")
+        assert first.result["pid"] == second.result["pid"]
+        await _save(sessions, gpu_child_max_rss_mb=1)
+        third = await _wait_for(sessions, await _enqueue(sessions, GPU_ECHO, {}), "succeeded")
+        fourth = await _wait_for(sessions, await _enqueue(sessions, GPU_ECHO, {}), "succeeded")
+        assert third.result["pid"] == second.result["pid"]
+        assert fourth.result["pid"] != third.result["pid"]
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()
+
+
+async def test_the_idle_timeout_saved_on_the_page_applies_without_a_restart(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """0 stops the child as soon as it is idle, at the worker's next pass."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    await _save(sessions, gpu_idle_seconds=3600)
+    worker = _worker(database_url, gpu_idle_s=None)
+    running = asyncio.create_task(worker.run())
+    try:
+        await _wait_for(sessions, await _enqueue(sessions, GPU_ECHO, {}), "succeeded")
+        await asyncio.sleep(1.0)
+        assert worker.gpu.alive
+        await _save(sessions, gpu_idle_seconds=0)
+        deadline = time.monotonic() + 10
+        while worker.gpu.alive and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        assert not worker.gpu.alive
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()
+
+
+async def test_the_log_level_saved_on_the_page_reaches_the_worker_and_its_child(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    root = logging.getLogger()
+    before = (root.level, [handler.level for handler in root.handlers])
+    worker = _worker(database_url, manage_logging=True)
+    running = asyncio.create_task(worker.run())
+    try:
+        await _save(sessions, log_level="debug")
+        job = await _wait_for(
+            sessions, await _enqueue(sessions, GPU_LOG_LEVELS, {}), "succeeded", "failed"
+        )
+        assert job.result == {"console": "DEBUG", "marquee": "DEBUG"}, job.error
+        assert root.level == logging.DEBUG
+        await _save(sessions, log_level="error")
+        job = await _wait_for(sessions, await _enqueue(sessions, GPU_LOG_LEVELS, {}), "succeeded")
+        assert job.result == {"console": "ERROR", "marquee": "INFO"}
+        assert root.level == logging.ERROR
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()
+        root.setLevel(before[0])
+        for handler, level in zip(root.handlers, before[1], strict=False):
+            handler.setLevel(level)
+
+
+async def test_a_worker_left_to_its_own_logging_sends_the_child_info(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A test's worker (or any built without ``manage_logging``) does not touch logging."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    await _save(sessions, log_level="debug")
+    level = logging.getLogger().level
+    worker = _worker(database_url)
+    running = asyncio.create_task(worker.run())
+    try:
+        job = await _wait_for(sessions, await _enqueue(sessions, GPU_LOG_LEVELS, {}), "succeeded")
+        assert job.result == {"console": "WARNING", "marquee": "INFO"}
+        assert logging.getLogger().level == level
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()

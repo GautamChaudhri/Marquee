@@ -45,11 +45,13 @@ async def run_single_subject(
     score_text_rejected: bool = True,
     sources: Sequence[PosterSource] = (),
     source_cache: Path | None = None,
+    keep_ocr_trace: bool = False,
 ) -> PosterPipelineOutput:
     """Run ``subject`` inside ``run_dir`` (created here; it must not exist yet).
 
     ``tmdb_token`` is the caller's TMDB token; without one the pipeline reads the setting.
-    ``sources`` and ``source_cache`` pass through to the orchestrator unchanged.
+    ``sources``, ``source_cache`` and ``keep_ocr_trace`` pass through to the orchestrator
+    unchanged.
     """
     run_dir.mkdir(parents=True, exist_ok=False)
     # The run log is attached first so it also records the extractor's preflight
@@ -74,6 +76,7 @@ async def run_single_subject(
             score_text_rejected=score_text_rejected,
             sources=sources,
             source_cache=source_cache,
+            keep_ocr_trace=keep_ocr_trace,
         )
         runner.write_run_json(run_dir / RUN_ARCHIVE, output.payload)
     finally:

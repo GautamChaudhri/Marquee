@@ -301,16 +301,18 @@ def _reports_added_text_rules(diagnostics: dict | None) -> bool:
     )
 
 
-def _attach_ocr_diagnostics(record: CandidateScore, result: OCRCandidateResult) -> None:
+def _attach_ocr_diagnostics(
+    record: CandidateScore, result: OCRCandidateResult, *, keep_trace: bool = False
+) -> None:
     """Persist what OCR actually read onto the record so the diagnostics live in
     the immutable per-run archive instead of only the volatile pipeline.log.
 
     Used by the ``run_sync_stages`` engine so the OCR diagnostics live in the
     immutable per-run archive, not only the volatile pipeline.log.
 
-    The full structured trace (``result.diagnostics``) is only persisted on
-    DEBUG runs — it is several KB per poster and only the OCR-label tooling
-    (a DEBUG-gated dev surface) consumes it, so production archives stay lean.
+    The full structured trace (``result.diagnostics``) is only persisted with
+    ``keep_trace`` (the Settings page's run diagnostics, which the caller passes in) — it is
+    several KB per poster and only the OCR-label tooling consumes it, so archives stay lean.
     """
     record.ocr_detected_text = result.detected_text
     record.ocr_title_bbox = _ocr_bbox_to_list(result.title_bbox)
@@ -330,7 +332,7 @@ def _attach_ocr_diagnostics(record: CandidateScore, result: OCRCandidateResult) 
         if isinstance(profile, dict)
         else None
     )
-    record.ocr_trace = result.diagnostics if settings.DEBUG else None
+    record.ocr_trace = result.diagnostics if keep_trace else None
 
 
 def _stage_done(
@@ -999,8 +1001,12 @@ def run_sync_stages(
     residual_context: ResidualRuntimeContext | None = None,
     personalization_mode: str = "personalized",
     score_text_rejected: bool = True,
+    keep_ocr_trace: bool = False,
 ) -> SyncOutcome:
     """All CPU/GPU-bound stages, run off the event loop via asyncio.to_thread.
+
+    ``keep_ocr_trace`` keeps each candidate's full text-reading trace in the record; it
+    changes no decision.
 
     The run also writes the record a re-sort reads (``resort.json.gz``, see
     :mod:`marquee.pipeline.resort`). With ``score_text_rejected`` (a run of the product
@@ -1177,7 +1183,7 @@ def run_sync_stages(
         # Durably capture what OCR actually read — for every candidate that
         # reached this stage, accepted or rejected — so the diagnostics live in
         # the immutable per-run archive instead of only the volatile log.
-        _attach_ocr_diagnostics(record, result)
+        _attach_ocr_diagnostics(record, result, keep_trace=keep_ocr_trace)
         logger.info(
             "OCR | file=%s | accepted=%s | reason=%s | text=%r | title_bbox=%s | residual_boxes=%d",
             result.image_path.name,

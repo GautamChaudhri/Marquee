@@ -81,6 +81,26 @@ _ERROR_ONLY = ("asyncpg", "psycopg", "sqlalchemy.engine", "watchfiles")
 # ---------------------------------------------------------------------------
 
 
+def level_number(level: str) -> int:
+    """A level's number from its name in any case; an unknown name is INFO."""
+    found = logging.getLevelName(level.strip().upper())
+    return found if isinstance(found, int) else logging.INFO
+
+
+def set_level(level: str) -> None:
+    """Change the level of the logging :func:`setup_logging` set up, in place: the root
+    logger and its handlers. The loggers held quieter stay as they are. What the Settings
+    page's log level does in a running process."""
+    number = level_number(level)
+    root = logging.getLogger()
+    if root.level == number:
+        return
+    root.setLevel(number)
+    for handler in root.handlers:
+        handler.setLevel(number)
+    logging.getLogger(__name__).info("LOGGING | level %s", logging.getLevelName(number))
+
+
 def setup_logging(level: str = "INFO", fmt: str = "text") -> None:
     """Configure the root logger with the chosen format and level.
 
@@ -92,7 +112,7 @@ def setup_logging(level: str = "INFO", fmt: str = "text") -> None:
     logging.Formatter.converter = time.gmtime
 
     root = logging.getLogger()
-    root.setLevel(getattr(logging, level.upper(), logging.INFO))
+    root.setLevel(level_number(level))
 
     # Remove any existing handlers (idempotent)
     root.handlers.clear()

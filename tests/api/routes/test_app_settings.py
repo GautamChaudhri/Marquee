@@ -95,7 +95,11 @@ async def test_put_saves_a_subset_and_answers_what_get_answers(
         {"run_new_movies": "yes"},
         {"sync_interval_minutes": True},
         {"retention_days": None},
-        {"gpu_idle_seconds": 60},
+        {"gpu_idle_time": 60},
+        {"gpu_idle_seconds": 86401},
+        {"gpu_child_max_rss_mb": -1},
+        {"log_level": "INFO"},
+        {"run_diagnostics": 1},
     ],
 )
 async def test_a_bad_value_refuses_the_whole_save(
@@ -317,3 +321,52 @@ async def test_the_poster_source_switches_and_mediux_s_check(
     body = checked.json()["mediux"]
     assert (body["status"], body["detail"]) == ("unreachable", "No answer from Mediux within 5 s")
     assert body["checked_at"] is not None
+
+
+async def test_the_general_tab_values_are_saved_like_the_others(
+    client: AsyncClient, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "LOG_LEVEL", "WARNING")
+    monkeypatch.setattr(settings, "GPU_IDLE_SECONDS", 300)
+    before = (await client.get("/api/settings")).json()["values"]
+    assert before["log_level"] == "warning" and before["gpu_idle_seconds"] == 300
+    assert before["run_diagnostics"] is False and before["gpu_child_max_rss_mb"] == 4096
+    body = {"log_level": "debug", "run_diagnostics": True, "gpu_idle_seconds": 0}
+    response = await client.put("/api/settings", json=body)
+    assert response.status_code == 200
+    values = response.json()["values"]
+    assert {key: values[key] for key in body} == body
+    assert await _stored(db_engine) == body
+
+
+async def test_a_saved_log_level_applies_to_the_served_api_at_once(
+    api_key: str, database_url: str, db_engine: AsyncEngine
+) -> None:
+    """The served API (``manage_logging``) sets its level at start and on a save; the
+    in-process test client leaves the test's logging alone."""
+    import logging
+
+    from httpx import ASGITransport
+
+    from marquee.api.app import create_app
+
+    root = logging.getLogger()
+    before = (root.level, [handler.level for handler in root.handlers])
+    async with create_session_factory(db_engine)() as session:
+        session.add(AppSetting(key="log_level", value="error"))
+        await session.commit()
+    app = create_app(database_url=database_url, manage_logging=True)
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as served,
+        ):
+            assert root.level == logging.ERROR
+            served.headers["X-Api-Key"] = api_key
+            response = await served.put("/api/settings", json={"log_level": "debug"})
+            assert response.status_code == 200
+            assert root.level == logging.DEBUG
+    finally:
+        root.setLevel(before[0])
+        for handler, level in zip(root.handlers, before[1], strict=False):
+            handler.setLevel(level)

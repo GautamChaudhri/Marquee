@@ -1,8 +1,9 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Eleven settings (the deploy policy, new-movie runs, the poster file name, the two
-poster-source switches, the four schedule intervals, the dumps kept, and the retention days)
-are read here and nowhere else. A value
+Fifteen settings (the deploy policy, new-movie runs, the poster file name, the two
+poster-source switches, the four schedule intervals, the dumps kept, the retention days, the
+log level, run diagnostics, and the GPU process's idle timeout and memory limit) are read
+here and nowhere else. A value
 the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
 value or the code's default applies, so an installation that never opened the page behaves
 as before. The poster file name has no environment variable: with nothing saved it is
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 SAVE_LOCK = 0x4D51_1000
 
 DEPLOY_POLICIES = ("off", "missing", "all")
+LOG_LEVELS = ("error", "warning", "info", "debug")
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,8 @@ class Spec:
     schedule: str | None = None
     """For an interval: the name of the schedule it drives."""
     default: Any = None
-    """The value with nothing saved, for a setting with no environment variable."""
+    """The value with nothing saved, for a setting with no environment variable; for a
+    choice, also what an environment value that is none of the choices falls back to."""
 
 
 _MINUTE = timedelta(minutes=1)
@@ -109,6 +112,15 @@ SPECS: dict[str, Spec] = {
             schedule="retention",
         ),
         Spec("retention_days", "RETENTION_DAYS", "int", low=1, high=3650),
+        # The environment's LOG_LEVEL in any case; an unknown one is info.
+        Spec("log_level", "LOG_LEVEL", "choice", choices=LOG_LEVELS, default="info"),
+        # Runs keep the full text-reading trace of each candidate in their archive.
+        Spec("run_diagnostics", "DEBUG", "bool"),
+        # The worker stops the GPU process after this long without a GPU job; 0: as soon
+        # as it is idle (at the worker's next pass, within a few seconds of the job's end).
+        Spec("gpu_idle_seconds", "GPU_IDLE_SECONDS", "int", low=0, high=86400),
+        # Replace the GPU process after a GPU job once it holds more than this; 0: no limit.
+        Spec("gpu_child_max_rss_mb", "GPU_CHILD_MAX_RSS_MB", "int", low=0, high=65536),
     )
 }
 KEYS: tuple[str, ...] = tuple(SPECS)
@@ -153,7 +165,14 @@ def validate(key: str, value: Any) -> Any:
 def fallback(key: str) -> Any:
     """The value with nothing saved: the environment's, or the code's default."""
     spec = SPECS[key]
-    return spec.default if spec.env is None else getattr(settings, spec.env)
+    if spec.env is None:
+        return spec.default
+    value = getattr(settings, spec.env)
+    if spec.kind == "choice":
+        value = str(value).strip().lower()
+        if value not in spec.choices:
+            return spec.default
+    return value
 
 
 def fallbacks() -> dict[str, Any]:

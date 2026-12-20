@@ -42,7 +42,7 @@ async def _due(session: AsyncSession, name: str) -> datetime | None:
     return found
 
 
-def test_the_eight_settings_and_their_bounds() -> None:
+def test_the_settings_and_their_bounds() -> None:
     assert app_settings.KEYS == (
         "deploy_policy",
         "run_new_movies",
@@ -55,6 +55,10 @@ def test_the_eight_settings_and_their_bounds() -> None:
         "db_backup_keep",
         "retention_interval_hours",
         "retention_days",
+        "log_level",
+        "run_diagnostics",
+        "gpu_idle_seconds",
+        "gpu_child_max_rss_mb",
     )
     bounds = {
         key: (spec.low, spec.high) for key, spec in app_settings.SPECS.items() if spec.kind == "int"
@@ -66,6 +70,8 @@ def test_the_eight_settings_and_their_bounds() -> None:
         "db_backup_keep": (1, 365),
         "retention_interval_hours": (0, 720),
         "retention_days": (1, 3650),
+        "gpu_idle_seconds": (0, 86400),
+        "gpu_child_max_rss_mb": (0, 65536),
     }
     assert app_settings.INTERVAL_OF_SCHEDULE == {
         "library_sync": "sync_interval_minutes",
@@ -87,7 +93,13 @@ def test_the_eight_settings_and_their_bounds() -> None:
         ("sync_interval_minutes", 6.5),
         ("db_backup_keep", 0),
         ("retention_days", 3651),
-        ("gpu_idle_seconds", 10),
+        ("gpu_idle_time", 10),
+        ("gpu_idle_seconds", -1),
+        ("gpu_idle_seconds", 86401),
+        ("gpu_child_max_rss_mb", 65537),
+        ("log_level", "INFO"),
+        ("log_level", "verbose"),
+        ("run_diagnostics", "true"),
         ("poster_file_name", ""),
         ("poster_file_name", 7),
         ("poster_file_name", "poster.jpg"),
@@ -100,7 +112,7 @@ def test_a_bad_value_or_an_unknown_key_is_refused(key: str, value: object) -> No
     assert raised.value.key == key
 
 
-def test_only_the_store_reads_the_seven_from_settings() -> None:
+def test_only_the_store_reads_its_settings_from_the_environment() -> None:
     """Every reader goes through the store, so a value saved on the page reaches it."""
     allowed = {PACKAGE / "library" / "app_settings.py"}
     found: list[str] = []
@@ -108,7 +120,12 @@ def test_only_the_store_reads_the_seven_from_settings() -> None:
         if path in allowed or (PACKAGE / "config") in path.parents:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Attribute) and node.attr in ENV_NAMES:
+            # logging.DEBUG is the standard library's level, not the DEBUG setting.
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr in ENV_NAMES
+                and not (isinstance(node.value, ast.Name) and node.value.id == "logging")
+            ):
                 found.append(f"{path.relative_to(PACKAGE)}:{node.lineno} {node.attr}")
     assert found == []
 
@@ -123,6 +140,41 @@ async def test_nothing_saved_falls_back_to_the_environment(
     assert values["deploy_policy"] == "missing" and values["retention_days"] == 30
     assert await app_settings.read(session, "db_backup_keep") == settings.DB_BACKUP_KEEP
     assert await _rows(session) == {}
+
+
+@pytest.mark.parametrize(
+    ("environment", "level"),
+    [("INFO", "info"), ("debug", "debug"), (" Warning ", "warning"), ("loud", "info")],
+)
+def test_the_log_level_falls_back_to_log_level_in_any_case(
+    monkeypatch: pytest.MonkeyPatch, environment: str, level: str
+) -> None:
+    monkeypatch.setattr(settings, "LOG_LEVEL", environment)
+    assert app_settings.fallback("log_level") == level
+
+
+def test_the_phase_one_settings_fall_back_to_their_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "GPU_IDLE_SECONDS", 42)
+    monkeypatch.setattr(settings, "GPU_CHILD_MAX_RSS_MB", 0)
+    assert app_settings.fallback("run_diagnostics") is True
+    assert app_settings.fallback("gpu_idle_seconds") == 42
+    assert app_settings.fallback("gpu_child_max_rss_mb") == 0
+
+
+@pytest.mark.db
+async def test_a_saved_log_level_and_gpu_limits_win(session: AsyncSession) -> None:
+    values = await app_settings.save(
+        session, {"log_level": "debug", "gpu_idle_seconds": 0, "run_diagnostics": True}
+    )
+    assert (values["log_level"], values["gpu_idle_seconds"], values["run_diagnostics"]) == (
+        "debug",
+        0,
+        True,
+    )
+    assert await app_settings.read(session, "log_level") == "debug"
 
 
 @pytest.mark.db

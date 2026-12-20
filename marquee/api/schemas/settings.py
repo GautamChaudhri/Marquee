@@ -14,6 +14,7 @@ from marquee.library.app_settings import SPECS
 from marquee.library.poster_name import EXTENSION, MAX_PATTERN, TOKEN
 
 DeployPolicy = Literal["off", "missing", "all"]
+LogLevel = Literal["error", "warning", "info", "debug"]
 
 
 def _bounds(key: str) -> dict[str, int]:
@@ -42,6 +43,19 @@ class AppSettingsValues(BaseModel):
     db_backup_keep: int = Field(description="Scheduled dumps kept")
     retention_interval_hours: int = Field(description="0: retention is off")
     retention_days: int = Field(description="Finished jobs and masked runs older go")
+    log_level: LogLevel = Field(
+        description="The API at once, the worker by its next job, the GPU process with it"
+    )
+    run_diagnostics: bool = Field(
+        description="Runs keep the full text-reading trace of each candidate"
+    )
+    gpu_idle_seconds: int = Field(
+        description="The worker stops the GPU process after this long without a GPU job; 0: "
+        "as soon as it is idle"
+    )
+    gpu_child_max_rss_mb: int = Field(
+        description="The GPU process is replaced after a job once it holds more; 0: no limit"
+    )
 
 
 class AppSettingsUpdate(BaseModel):
@@ -72,6 +86,10 @@ class AppSettingsUpdate(BaseModel):
         default=None, **_bounds("retention_interval_hours")
     )
     retention_days: StrictInt | None = Field(default=None, **_bounds("retention_days"))
+    log_level: LogLevel | None = None
+    run_diagnostics: StrictBool | None = None
+    gpu_idle_seconds: StrictInt | None = Field(default=None, **_bounds("gpu_idle_seconds"))
+    gpu_child_max_rss_mb: StrictInt | None = Field(default=None, **_bounds("gpu_child_max_rss_mb"))
 
 
 class PosterNameInfo(BaseModel):

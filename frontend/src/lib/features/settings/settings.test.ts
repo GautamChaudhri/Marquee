@@ -4,6 +4,10 @@ import {
 	AUTOMATION_KEYS,
 	BACKUP_KEYS,
 	changes,
+	durationWords,
+	GENERAL_KEYS,
+	idleLine,
+	memoryLine,
 	clearedLine,
 	intervalLabel,
 	intervalOptions,
@@ -53,13 +57,14 @@ function radarr(overrides: Partial<Connection> = {}): Connection {
 }
 
 describe('the tab in the address', () => {
-	it('opens a known tab and falls back to Connections', () => {
+	it('opens a known tab and falls back to General', () => {
 		expect(tabFromParam('system')).toBe('system');
 		expect(tabFromParam('connections')).toBe('connections');
-		expect(tabFromParam(null)).toBe('connections');
+		expect(tabFromParam('general')).toBe('general');
+		expect(tabFromParam(null)).toBe('general');
 		expect(tabFromParam('engine')).toBe('engine');
-		expect(tabFromParam('advanced')).toBe('connections');
-		expect(tabFromParam('SYSTEM')).toBe('connections');
+		expect(tabFromParam('advanced')).toBe('general');
+		expect(tabFromParam('SYSTEM')).toBe('general');
 	});
 });
 
@@ -182,13 +187,18 @@ describe('the Automation and Backups tabs', () => {
 		db_backup_interval_hours: 24,
 		db_backup_keep: 14,
 		retention_interval_hours: 24,
-		retention_days: 90
+		retention_days: 90,
+		log_level: 'info',
+		run_diagnostics: false,
+		gpu_idle_seconds: 300,
+		gpu_child_max_rss_mb: 4096
 	};
 
 	it('opens each new tab from the address', () => {
 		expect(tabFromParam('automation')).toBe('automation');
 		expect(tabFromParam('backups')).toBe('backups');
 		expect(TABS.map((tab) => tab.label)).toEqual([
+			'General',
 			'Connections',
 			'Automation',
 			'Engine',
@@ -349,5 +359,39 @@ describe('fanart.tv and Mediux on the Connections tab', () => {
 		expect(isDirty({ ...form, personal: 'abc' }, stored)).toBe(true);
 		expect(isDirty({ ...form, dropPersonal: true }, stored)).toBe(true);
 		expect(formFingerprint(form)).not.toBe(formFingerprint({ ...form, dropPersonal: true }));
+	});
+});
+
+describe('the General tab', () => {
+	it('says what an idle timeout of 0 does, else the time', () => {
+		expect(idleLine(0)).toBe('Stops after each GPU job, within a few seconds.');
+		expect(idleLine(300)).toBe('Stops after 5 min without a GPU job, freeing its GPU memory.');
+		expect(idleLine(45)).toContain('45 s');
+		expect(idleLine(7200)).toContain('2 h');
+	});
+
+	it('says 0 is no memory limit', () => {
+		expect(memoryLine(0)).toMatch(/^No limit/);
+		expect(memoryLine(4096)).toBe('Replaced after a GPU job once it holds more than this.');
+	});
+
+	it('gives durations in the largest whole unit', () => {
+		expect(durationWords(90)).toBe('90 s');
+		expect(durationWords(5400)).toBe('90 min');
+		expect(durationWords(86400)).toBe('24 h');
+	});
+
+	it('checks both GPU numbers against the server bounds', () => {
+		expect(validNumber('gpu_idle_seconds', 0)).toBe(true);
+		expect(validNumber('gpu_idle_seconds', 86401)).toBe(false);
+		expect(validNumber('gpu_idle_seconds', 1.5)).toBe(false);
+		expect(validNumber('gpu_child_max_rss_mb', 65536)).toBe(true);
+		expect(validNumber('gpu_child_max_rss_mb', null)).toBe(false);
+	});
+
+	it('sends only the General keys that changed', () => {
+		const stored = { log_level: 'info', run_diagnostics: false, gpu_idle_seconds: 300 };
+		const form = { ...stored, log_level: 'debug', deploy_policy: 'all' };
+		expect(changes(stored as never, form as never, GENERAL_KEYS)).toEqual({ log_level: 'debug' });
 	});
 });

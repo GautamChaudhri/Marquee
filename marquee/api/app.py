@@ -22,7 +22,8 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee import __version__
 from marquee.api.auth import require_api_key
@@ -51,7 +52,9 @@ from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
+from marquee.library import app_settings as app_settings_store
 from marquee.library import notifications
+from marquee.logging import set_level
 
 request_log = logging.getLogger("marquee.api.requests")
 
@@ -62,16 +65,31 @@ async def _worker_present(session: AsyncSession) -> tuple[bool, int]:
     return status.running, status.queued
 
 
+async def _apply_stored_log_level(sessions: async_sessionmaker[AsyncSession]) -> None:
+    try:
+        async with sessions() as session:
+            level = await app_settings_store.read(session, "log_level")
+            await session.commit()
+    except (SQLAlchemyError, OSError) as exc:
+        logging.getLogger(__name__).warning("API | log level not read: %s", type(exc).__name__)
+        return
+    set_level(level)
+
+
 def create_app(
     *,
     database_url: str | None = None,
     wrong_keys: WrongKeyLimiter | None = None,
     background: bool = False,
+    manage_logging: bool | None = None,
 ) -> FastAPI:
     """The API, on ``database_url`` or the configured database.
 
     ``wrong_keys`` counts requests with a missing or wrong key; each app has its own.
+    ``manage_logging`` (default: as ``background``, so the served API) sets the process's
+    log level to the Settings page's at start and whenever a save changes it.
     """
+    manage_logging = background if manage_logging is None else manage_logging
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -79,6 +97,8 @@ def create_app(
         app.state.engine = engine
         app.state.sessions = create_session_factory(engine)
         app.state.head_revision = migrate.head_revision()
+        if manage_logging:
+            await _apply_stored_log_level(app.state.sessions)
         # The served API sends notifications too, and watches the worker: a stopped worker
         # cannot say so itself.
         tasks = (
@@ -105,6 +125,7 @@ def create_app(
         openapi_url="/openapi.json" if development else None,
     )
     app.state.wrong_keys = wrong_keys if wrong_keys is not None else WrongKeyLimiter()
+    app.state.manage_logging = manage_logging
 
     @app.middleware("http")
     async def log_request(

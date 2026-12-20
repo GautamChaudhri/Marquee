@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from marquee.logging import JsonFormatter, UtcFormatter, setup_logging
+from marquee.logging import JsonFormatter, UtcFormatter, level_number, set_level, setup_logging
 
 # 2026-11-26 01:02:03.456 UTC
 WHEN = 1795654923.456
@@ -94,3 +94,30 @@ def test_the_second_httpx_and_alembic_plugins_stay_quiet() -> None:
     logging.getLogger("alembic.runtime.migration").info("Running upgrade 0006 -> 0007")
     logging.getLogger("httpx2").warning("a real problem")
     assert seen == ["Running upgrade 0006 -> 0007", "a real problem"]
+
+
+@pytest.mark.parametrize(
+    ("name", "number"),
+    [
+        ("debug", logging.DEBUG),
+        ("Warning", logging.WARNING),
+        ("ERROR", logging.ERROR),
+        ("loud", logging.INFO),
+        ("", logging.INFO),
+    ],
+)
+def test_a_level_by_name_in_any_case(name: str, number: int) -> None:
+    assert level_number(name) == number
+
+
+def test_set_level_changes_the_level_in_place() -> None:
+    """What a save of the log level does in a running process: same handler, new level;
+    the loggers held quieter stay quiet."""
+    setup_logging("INFO")
+    (handler,) = logging.getLogger().handlers
+    set_level("debug")
+    assert logging.getLogger().handlers == [handler]
+    assert logging.getLogger().level == handler.level == logging.DEBUG
+    assert logging.getLogger("httpx").level == logging.WARNING
+    set_level("error")
+    assert logging.getLogger().level == handler.level == logging.ERROR

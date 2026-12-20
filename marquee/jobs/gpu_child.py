@@ -15,7 +15,9 @@ The child leads a process group of its own, which its OCR workers join. So:
 - the worker stops the child after ``GPU_IDLE_SECONDS`` without a job, which frees the GPU's
   memory, and whenever it stops itself.
 
-Messages, parent to child: ``("run", function, payload)`` or ``("stop",)``. Child to
+Messages, parent to child: ``("run", function, payload, log_level)`` or ``("stop",)``; the
+child sets its logging from ``log_level`` (the Settings page's) before the job
+(:func:`child_log_levels`). Child to
 parent: any number of ``("progress", current, total, message)``, then one of
 ``("result", value)``, ``("cancelled", message)``, or ``("error", message, permanent)``.
 
@@ -89,6 +91,9 @@ class GpuChild:
         self._cancel: Any = None
         self._busy = False
         self._idle_since = time.monotonic()
+        self.log_level = "info"
+        """The Settings page's log level, which the worker sets before each job; the child
+        follows it from that job on."""
         self.on_change: Callable[[bool], None] | None = None
         """Called with ``True`` when a child starts and ``False`` when it is gone, whatever
         ended it. It may be called from a thread other than the event loop's."""
@@ -144,7 +149,7 @@ class GpuChild:
         self._busy = True
         try:
             self._cancel.clear()
-            self._conn.send(("run", function, payload))
+            self._conn.send(("run", function, payload, self.log_level))
             message = await self._outcome(cancel, progress)
         except asyncio.CancelledError:
             self.kill()
@@ -237,7 +242,7 @@ def _child_main(conn: Connection, cancel: Any, parent_pid: int) -> None:
     # Ctrl-C reaches the worker, which stops the child itself.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     threading.Thread(target=_watch_parent, args=(parent_pid,), daemon=True).start()
-    _child_logging()
+    _child_logging("info")
     send_lock = threading.Lock()
 
     def send(message: tuple) -> None:
@@ -256,7 +261,8 @@ def _child_main(conn: Connection, cancel: Any, parent_pid: int) -> None:
             break
         if request[0] == "stop":
             break
-        _, function, payload = request
+        _, function, payload, log_level = request
+        _apply_child_level(log_level)
         send(_run_one(function, payload, cancel, progress))
     conn.close()
 
@@ -269,14 +275,34 @@ def _watch_parent(parent_pid: int) -> None:
         time.sleep(PARENT_CHECK_S)
 
 
-def _child_logging() -> None:
+def child_log_levels(level: str) -> tuple[int, int]:
+    """The child's console level and its ``marquee`` loggers' level for the page's log
+    level. The console shows warnings at Info and Warning (the pipeline's INFO lines belong
+    in its run log, as they do for ``marquee run``), errors only at Error, and everything at
+    Debug; Marquee's own loggers record INFO, or DEBUG at Debug, so the run log keeps its
+    lines whatever the console shows."""
+    from marquee.logging import level_number
+
+    number = level_number(level)
+    if number <= logging.DEBUG:
+        return logging.DEBUG, logging.DEBUG
+    return max(number, logging.WARNING), logging.INFO
+
+
+def _child_logging(level: str) -> None:
     from marquee.logging import setup_logging
 
-    # The console shows warnings; the pipeline's run log still records INFO lines, as it
-    # does for `marquee run`.
     setup_logging(level="WARNING")
-    logging.getLogger("marquee").setLevel(logging.INFO)
+    _apply_child_level(level)
     logging.captureWarnings(True)
+
+
+def _apply_child_level(level: str) -> None:
+    from marquee.logging import set_level
+
+    console, own = child_log_levels(level)
+    set_level(logging.getLevelName(console))
+    logging.getLogger("marquee").setLevel(own)
 
 
 _loop: asyncio.AbstractEventLoop | None = None

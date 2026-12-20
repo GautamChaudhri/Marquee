@@ -258,8 +258,12 @@ async def run_poster_pipeline(
     score_text_rejected: bool = True,
     sources: Sequence[PosterSource] = (),
     source_cache: Path | None = None,
+    keep_ocr_trace: bool = False,
 ) -> PosterPipelineOutput:
     """Run the real pipeline for one subject inside ``out_dir`` and summarize it.
+
+    ``keep_ocr_trace`` (the Settings page's run diagnostics) keeps each candidate's full
+    text-reading trace in the archive; it changes no decision.
 
     ``tmdb_token`` is the caller's TMDB token (the worker reads it from the database); when
     it is not given, the setting is read as before. ``sources`` are the optional poster
@@ -374,6 +378,7 @@ async def run_poster_pipeline(
             residual_context=residual_context,
             personalization_mode=personalization_mode,
             score_text_rejected=score_text_rejected,
+            keep_ocr_trace=keep_ocr_trace,
         )
 
         if sync.ranked and personalization_mode == "personalized":

@@ -157,3 +157,14 @@ def worker_with_sleepers(report: Any) -> None:
         await child.run("gpu_fakes:start_sleepers", {}, Never(), progress)
 
     asyncio.run(main())
+
+
+def log_levels(payload: dict, cancel: Any, progress: Any) -> dict:
+    """The child's logging as the job finds it: the console's level and Marquee's."""
+    import logging
+
+    root = logging.getLogger()
+    return {
+        "console": logging.getLevelName(root.handlers[0].level),
+        "marquee": logging.getLevelName(logging.getLogger("marquee").level),
+    }

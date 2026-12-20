@@ -10,6 +10,7 @@ import type {
 	ConnectionStatus,
 	ConnectionTestResult,
 	DeployPolicy,
+	LogLevel,
 	RetentionPreview,
 	ScheduleName,
 	SourceCheck
@@ -17,6 +18,7 @@ import type {
 import { formatBytes } from '#lib/format.ts';
 
 export const TABS = [
+	{ key: 'general', label: 'General' },
 	{ key: 'connections', label: 'Connections' },
 	{ key: 'automation', label: 'Automation' },
 	{ key: 'engine', label: 'Engine' },
@@ -25,7 +27,7 @@ export const TABS = [
 	{ key: 'system', label: 'System' }
 ] as const;
 export type SettingsTab = (typeof TABS)[number]['key'];
-export const DEFAULT_TAB: SettingsTab = 'connections';
+export const DEFAULT_TAB: SettingsTab = 'general';
 
 /** The tab a `?tab=` value names; anything else is the default. */
 export function tabFromParam(value: string | null): SettingsTab {
@@ -209,17 +211,58 @@ export const AUTOMATION_KEYS = [
 	'db_backup_interval_hours',
 	'retention_interval_hours'
 ] as const satisfies readonly (keyof AppSettings)[];
+export const GENERAL_KEYS = [
+	'log_level',
+	'run_diagnostics',
+	'gpu_idle_seconds',
+	'gpu_child_max_rss_mb'
+] as const satisfies readonly (keyof AppSettings)[];
 export const BACKUP_KEYS = [
 	'db_backup_keep',
 	'retention_days'
 ] as const satisfies readonly (keyof AppSettings)[];
 export type SettingKey = keyof AppSettings;
 
-/** The bounds of the two numbers typed on the page (the server holds the same ones). */
+/** The bounds of the numbers typed on the page (the server holds the same ones). */
 export const NUMBER_BOUNDS = {
 	db_backup_keep: { min: 1, max: 365 },
-	retention_days: { min: 1, max: 3650 }
+	retention_days: { min: 1, max: 3650 },
+	gpu_idle_seconds: { min: 0, max: 86400 },
+	gpu_child_max_rss_mb: { min: 0, max: 65536 }
 } as const;
+
+export const LOG_LEVELS: readonly { value: LogLevel; label: string }[] = [
+	{ value: 'error', label: 'Error' },
+	{ value: 'warning', label: 'Warning' },
+	{ value: 'info', label: 'Info' },
+	{ value: 'debug', label: 'Debug' }
+];
+/** What each level writes, one line under the choice. */
+export const LOG_LEVEL_LINES: Record<LogLevel, string> = {
+	error: 'Writes failures only.',
+	warning: 'Writes failures and warnings.',
+	info: 'Writes what each job and request did.',
+	debug: 'Writes everything, including each step of a run. The log grows quickly.'
+};
+
+/** The idle timeout in words: what 0 does, else the time. */
+export function idleLine(seconds: number): string {
+	if (seconds === 0) return 'Stops after each GPU job, within a few seconds.';
+	return `Stops after ${durationWords(seconds)} without a GPU job, freeing its GPU memory.`;
+}
+
+/** The memory limit in words: 0 is no limit. */
+export function memoryLine(mib: number): string {
+	if (mib === 0) return 'No limit: the process is kept however much memory it holds.';
+	return 'Replaced after a GPU job once it holds more than this.';
+}
+
+/** 300 → "5 min", 90 → "90 s", 7200 → "2 h", 5400 → "90 min". */
+export function durationWords(seconds: number): string {
+	if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+	if (seconds % 60 === 0) return `${seconds / 60} min`;
+	return `${seconds} s`;
+}
 
 export const POLICIES: readonly DeployPolicy[] = ['off', 'missing', 'all'];
 export const POLICY_LABELS: Record<DeployPolicy, string> = {

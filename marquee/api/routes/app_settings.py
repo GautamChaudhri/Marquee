@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,7 @@ from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
 from marquee.jobs import schedules
 from marquee.jobs.registry import default_registry
 from marquee.library import app_settings, notifications
+from marquee.logging import set_level
 from marquee.maintenance import dumps, retention, storage
 
 router = APIRouter(tags=["settings"])
@@ -83,17 +84,23 @@ async def get_settings(session: Session) -> AppSettingsInfo:
 
 
 @router.put("/settings", responses={422: {"description": "A value is out of bounds"}})
-async def put_settings(session: Session, body: AppSettingsUpdate) -> AppSettingsInfo:
+async def put_settings(
+    session: Session, body: AppSettingsUpdate, request: Request
+) -> AppSettingsInfo:
     """Save any subset of the values, all or nothing; answers what ``GET`` answers. A
     schedule turned on from off is next due one interval from now. A changed poster file
     name renames nothing: from then on the sync looks for, and a deploy writes, the new
-    name."""
+    name. A changed log level applies to this process at once and to the worker by its next
+    job."""
+    changes = body.model_dump(exclude_unset=True)
     try:
-        values = await app_settings.save(session, body.model_dump(exclude_unset=True))
+        values = await app_settings.save(session, changes)
     except app_settings.SettingError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
+    if "log_level" in changes and request.app.state.manage_logging:
+        set_level(values["log_level"])
     return await _info(session, values)
 
 

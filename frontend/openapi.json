@@ -3528,7 +3528,7 @@
           "settings"
         ],
         "summary": "Put Settings",
-        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname.",
+        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob.",
         "operationId": "put_settings_api_settings_put",
         "requestBody": {
           "content": {
@@ -4850,6 +4850,60 @@
               }
             ],
             "title": "Retention Days"
+          },
+          "log_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "error",
+                  "warning",
+                  "info",
+                  "debug"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Level"
+          },
+          "run_diagnostics": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Diagnostics"
+          },
+          "gpu_idle_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 86400.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Idle Seconds"
+          },
+          "gpu_child_max_rss_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Child Max Rss Mb"
           }
         },
         "additionalProperties": false,
@@ -4916,6 +4970,32 @@
             "type": "integer",
             "title": "Retention Days",
             "description": "Finished jobs and masked runs older go"
+          },
+          "log_level": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning",
+              "info",
+              "debug"
+            ],
+            "title": "Log Level",
+            "description": "The API at once, the worker by its next job, the GPU process with it"
+          },
+          "run_diagnostics": {
+            "type": "boolean",
+            "title": "Run Diagnostics",
+            "description": "Runs keep the full text-reading trace of each candidate"
+          },
+          "gpu_idle_seconds": {
+            "type": "integer",
+            "title": "Gpu Idle Seconds",
+            "description": "The worker stops the GPU process after this long without a GPU job; 0: as soon as it is idle"
+          },
+          "gpu_child_max_rss_mb": {
+            "type": "integer",
+            "title": "Gpu Child Max Rss Mb",
+            "description": "The GPU process is replaced after a job once it holds more; 0: no limit"
           }
         },
         "type": "object",
@@ -4930,7 +5010,11 @@
           "db_backup_interval_hours",
           "db_backup_keep",
           "retention_interval_hours",
-          "retention_days"
+          "retention_days",
+          "log_level",
+          "run_diagnostics",
+          "gpu_idle_seconds",
+          "gpu_child_max_rss_mb"
         ],
         "title": "AppSettingsValues",
         "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."

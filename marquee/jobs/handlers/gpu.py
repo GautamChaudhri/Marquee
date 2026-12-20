@@ -347,6 +347,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                     source_cache=source_cache,
                     # A masked run keeps its readings but measures only what it ranks.
                     score_text_rejected=mask is None,
+                    # The Settings page's run diagnostics, read by the worker for this run.
+                    keep_ocr_trace=payload.get("run_diagnostics") is True,
                 )
             finally:
                 for source in sources:

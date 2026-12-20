@@ -104,7 +104,7 @@ for (const width of [390, 1440]) {
 		await expect(page.getByTestId('recent-feedback')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 
-		await page.goto('/settings');
+		await page.goto('/settings?tab=connections');
 		await expect(page.getByTestId('radarr-folders')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 		await page.getByTestId('radarr-edit').click();

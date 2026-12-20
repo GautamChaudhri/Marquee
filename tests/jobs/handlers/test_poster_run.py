@@ -216,6 +216,8 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
             "mediux": {"enabled": True},
         },
         "source_cache": f"{int(result['run_folder'][:8]):08d}",
+        # Run diagnostics are off unless the General tab or DEBUG turns them on.
+        "run_diagnostics": False,
     }
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)

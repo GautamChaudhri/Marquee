@@ -48,7 +48,13 @@ from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import connections, engine_settings, poster_sources, text_profiles
+from marquee.library import (
+    app_settings,
+    connections,
+    engine_settings,
+    poster_sources,
+    text_profiles,
+)
 from marquee.taste import evaluation, exemplars, rebuild, residuals
 
 logger = logging.getLogger(__name__)
@@ -318,6 +324,8 @@ async def _run(
             else await poster_sources.switches(session)
         )
         payload["sources"] = await poster_sources.run_payload(session, on)
+        # Whether the run keeps the full text-reading trace (Settings, General, Logging).
+        payload["run_diagnostics"] = await app_settings.read(session, "run_diagnostics")
         payload["source_cache"] = source_cache_name(run_id)
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",

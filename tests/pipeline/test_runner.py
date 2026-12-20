@@ -339,3 +339,23 @@ def test_the_ledger_rows_say_where_each_candidate_came_from() -> None:
     )
     assert "provider" not in plain["diagnostic_ledger"]["candidates"][0]
     assert "providers" not in plain
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_the_full_trace_is_kept_only_when_the_caller_asks(keep: bool) -> None:
+    """Run diagnostics arrive from the job (the Settings page's switch); the trace changes
+    no decision, only what the record keeps."""
+    trace = {"detected_boxes": [], "profile": {"id": "title_only", "name": "Title only"}}
+    record = CandidateScore(image_path=Path("a.jpg"), orig_filename="a.jpg")
+    _attach_ocr_diagnostics(record, _ocr_result(accepted=True, diagnostics=trace), keep_trace=keep)
+    assert record.ocr_trace == (trace if keep else None)
+    assert record.ocr_text_profile == {"id": "title_only", "name": "Title only"}
+
+
+def test_the_trace_no_longer_follows_the_debug_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from marquee.config import settings
+
+    monkeypatch.setattr(settings, "DEBUG", True)
+    record = CandidateScore(image_path=Path("a.jpg"), orig_filename="a.jpg")
+    _attach_ocr_diagnostics(record, _ocr_result(accepted=True, diagnostics={"x": 1}))
+    assert record.ocr_trace is None

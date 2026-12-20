@@ -44,7 +44,8 @@
 		{ href: '/taste', label: 'Taste', icon: 'taste', active: route.startsWith('/taste') },
 		{ href: '/activity', label: 'Activity', icon: 'activity', active: route === '/activity' },
 		{
-			href: '/settings',
+			// With a connection failing, the entry opens the tab that shows it.
+			href: $connectionsAttention ? '/settings?tab=connections' : '/settings',
 			label: 'Settings',
 			icon: 'settings',
 			active: route === '/settings',

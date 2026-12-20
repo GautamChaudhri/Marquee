@@ -13,11 +13,16 @@ gone with it, so the worker stops.
 
 Each pass of the loop queues what the schedules say is due, claims jobs while their class
 has a free slot and runs each as a task, passes cancel requests on to running jobs, and
-stops the GPU child once it has waited ``GPU_IDLE_SECONDS`` for a job. Each job works in
+stops the GPU child once it has waited the idle timeout for a job. Each job works in
 database sessions of its own; no session is shared between tasks.
 
-When a GPU job ends and the child holds more than ``GPU_CHILD_MAX_RSS_MB`` of resident
-memory, the worker stops it the same way, and the next GPU job starts a new one.
+When a GPU job ends and the child holds more than the memory limit of resident memory, the
+worker stops it the same way, and the next GPU job starts a new one. Both limits are the
+Settings page's (``gpu_idle_seconds``, ``gpu_child_max_rss_mb``), read each time the worker
+uses them, so a save applies without a restart.
+
+Before each job the worker reads the page's log level and sets its own logging to it; the
+GPU child follows with its next job (:class:`marquee.jobs.gpu_child.GpuChild`).
 
 The worker records whether the child is up in the one-row ``worker_gpu`` table: when it
 starts (not up), and whenever the child starts or is gone (an idle stop, a replacement, a
@@ -63,7 +68,8 @@ from marquee.jobs.registry import (
     free_classes,
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
-from marquee.library import notifications
+from marquee.library import app_settings, notifications
+from marquee.logging import set_level
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +177,7 @@ class Worker:
         gpu_idle_s: float | None = None,
         gpu_max_rss_mb: int | None = None,
         services: bool = False,
+        manage_logging: bool = False,
     ) -> None:
         self._registry = default_registry() if registry is None else registry
         self._url = database_url or settings.database_url
@@ -180,12 +187,13 @@ class Worker:
         # The notification sender and the connection check, beside the queue; not in a
         # drain.
         self._services = services and not drain
+        # The served worker follows the page's log level; a test leaves its logging alone.
+        self._manage_logging = manage_logging
         self._poll_s = poll_s
         self._stop_grace_s = stop_grace_s
-        self._gpu_idle_s = settings.GPU_IDLE_SECONDS if gpu_idle_s is None else gpu_idle_s
-        self._gpu_max_rss_mb = (
-            settings.GPU_CHILD_MAX_RSS_MB if gpu_max_rss_mb is None else gpu_max_rss_mb
-        )
+        # Fixed limits for a test; otherwise the Settings page's, read when used.
+        self._gpu_idle_s = gpu_idle_s
+        self._gpu_max_rss_mb = gpu_max_rss_mb
         self._running: dict[int, _Running] = {}
         self._stopping = False
         self._wake: asyncio.Event | None = None
@@ -337,42 +345,81 @@ class Worker:
                 entry.asked_to_cancel = True
                 entry.cancel.set()
 
+    async def _setting(self, key: str) -> Any:
+        assert self._sessions is not None
+        async with self._sessions() as session:
+            value = await app_settings.read(session, key)
+            await session.commit()
+        return value
+
+    async def _apply_log_level(self) -> None:
+        """Set this process's logging, and the GPU child's from its next job, to the page's
+        log level. A database that does not answer leaves both as they are."""
+        if not self._manage_logging:
+            return
+        try:
+            level = await self._setting("log_level")
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("WORKER | log level not read: %s", scrub(describe_error(exc)))
+            return
+        set_level(level)
+        self.gpu.log_level = level
+
     async def _stop_idle_gpu(self) -> None:
         assert self._gpu_lock is not None
         idle = self.gpu.idle_seconds()
-        if idle is None or idle < self._gpu_idle_s or self._gpu_lock.locked():
+        if idle is None or self._gpu_lock.locked():
+            return
+        limit = (
+            self._gpu_idle_s
+            if self._gpu_idle_s is not None
+            else await self._setting("gpu_idle_seconds")
+        )
+        if idle < limit:
             return
         async with self._gpu_lock:
             logger.info("GPU | idle for %.0f s; stopping the child", idle)
             await asyncio.to_thread(self.gpu.stop)
 
     async def _replace_grown_gpu(self) -> None:
-        """After a GPU job: stop the child if it has grown past ``GPU_CHILD_MAX_RSS_MB``.
+        """After a GPU job: stop the child if it has grown past the memory limit.
 
         It runs while the finished job still holds the gpu class's one slot, so no other
         GPU job can be in the child; the next one starts a new child.
         """
         assert self._gpu_lock is not None
         pid = self.gpu.pid
-        if self._gpu_max_rss_mb <= 0 or pid is None or self.gpu.idle_seconds() is None:
+        if pid is None or self.gpu.idle_seconds() is None:
+            return
+        try:
+            limit_mb = (
+                self._gpu_max_rss_mb
+                if self._gpu_max_rss_mb is not None
+                else await self._setting("gpu_child_max_rss_mb")
+            )
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("GPU | memory limit not read: %s", scrub(describe_error(exc)))
+            return
+        if limit_mb <= 0:
             return
         rss = await asyncio.to_thread(host_metrics.process_rss_bytes, pid)
-        if rss is None or rss <= self._gpu_max_rss_mb * 1024 * 1024:
+        if rss is None or rss <= limit_mb * 1024 * 1024:
             return
         async with self._gpu_lock:
             if self.gpu.pid != pid or self.gpu.idle_seconds() is None:
                 return
             logger.info(
-                "GPU | child process %d holds %.0f MiB, over GPU_CHILD_MAX_RSS_MB (%d); "
+                "GPU | child process %d holds %.0f MiB, over the memory limit (%d MiB); "
                 "replacing it",
                 pid,
                 rss / (1024 * 1024),
-                self._gpu_max_rss_mb,
+                limit_mb,
             )
             await asyncio.to_thread(self.gpu.stop)
 
     async def _run_job(self, job: Job, entry: _Running) -> None:
         kind = self._registry.get(job.kind)
+        await self._apply_log_level()
         progress = _Progress(lambda value: self._record_progress(job.id, value))
         started = time.monotonic()
         timeout = asyncio.timeout(kind.timeout_s if kind else None)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import multiprocessing
 import os
 import signal
@@ -16,7 +17,13 @@ import psutil
 import pytest
 
 from marquee.cancellation import JobCancelledError
-from marquee.jobs.gpu_child import GpuChild, GpuJobError, GpuProcessDiedError, describe_error
+from marquee.jobs.gpu_child import (
+    GpuChild,
+    GpuJobError,
+    GpuProcessDiedError,
+    child_log_levels,
+    describe_error,
+)
 from marquee.jobs.registry import PermanentJobError
 
 FAKES = Path(__file__).resolve().parent
@@ -228,3 +235,28 @@ def test_describe_error() -> None:
     assert describe_error(RuntimeError()) == "RuntimeError"
     assert describe_error(GpuProcessDiedError("the GPU process died")) == "the GPU process died"
     assert len(describe_error(ValueError("x" * 2000))) == 500
+
+
+@pytest.mark.parametrize(
+    ("level", "console", "own"),
+    [
+        ("error", "ERROR", "INFO"),
+        ("warning", "WARNING", "INFO"),
+        ("info", "WARNING", "INFO"),
+        ("debug", "DEBUG", "DEBUG"),
+        ("nonsense", "WARNING", "INFO"),
+    ],
+)
+def test_the_childs_levels_for_each_log_level(level: str, console: str, own: str) -> None:
+    """The console keeps to warnings unless the page asks for errors only or for debug;
+    Marquee's own loggers always record INFO for the run log."""
+    numbers = child_log_levels(level)
+    assert (logging.getLevelName(numbers[0]), logging.getLevelName(numbers[1])) == (console, own)
+
+
+async def test_the_child_follows_the_log_level_from_its_next_job(child: GpuChild) -> None:
+    assert await _run(child, "log_levels") == {"console": "WARNING", "marquee": "INFO"}
+    child.log_level = "debug"
+    assert await _run(child, "log_levels") == {"console": "DEBUG", "marquee": "DEBUG"}
+    child.log_level = "error"
+    assert await _run(child, "log_levels") == {"console": "ERROR", "marquee": "INFO"}

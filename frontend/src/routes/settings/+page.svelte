@@ -1,6 +1,6 @@
 <script lang="ts">
-	/** Settings: connections to outside services, what runs by itself, the engine's values,
-	 *  backups and storage,
+	/** Settings: this installation's own behaviour (logging, the GPU process), connections
+	 *  to outside services, what runs by itself, the engine's values, backups and storage,
 	 *  and what this installation is. The tab is
 	 *  in the address (`?tab=`), so a link opens it; edits not saved are asked about before a
 	 *  tab change or leaving the page loses them. */
@@ -10,6 +10,7 @@
 	import BackupsTab from '#lib/features/settings/BackupsTab.svelte';
 	import ConnectionsTab from '#lib/features/settings/ConnectionsTab.svelte';
 	import EngineTab from '#lib/features/settings/EngineTab.svelte';
+	import GeneralTab from '#lib/features/settings/GeneralTab.svelte';
 	import NotificationsTab from '#lib/features/settings/NotificationsTab.svelte';
 	import { TABS, tabFromParam, type SettingsTab } from '#lib/features/settings/settings.ts';
 	import SystemTab from '#lib/features/settings/SystemTab.svelte';
@@ -71,7 +72,9 @@
 	aria-labelledby="settings-tab-{active}"
 	data-testid="settings-{active}"
 >
-	{#if active === 'connections'}
+	{#if active === 'general'}
+		<GeneralTab bind:dirty />
+	{:else if active === 'connections'}
 		<ConnectionsTab bind:dirty />
 	{:else if active === 'automation'}
 		<AutomationTab bind:dirty />

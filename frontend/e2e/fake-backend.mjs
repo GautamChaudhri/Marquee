@@ -311,7 +311,11 @@ const DEFAULT_SETTINGS = {
 	db_backup_interval_hours: 24,
 	db_backup_keep: 14,
 	retention_interval_hours: 24,
-	retention_days: 90
+	retention_days: 90,
+	log_level: 'info',
+	run_diagnostics: false,
+	gpu_idle_seconds: 300,
+	gpu_child_max_rss_mb: 4096
 };
 const DEFAULT_NOTIFY_EVENTS = {
 	failed_run: true,
@@ -606,7 +610,9 @@ const SETTING_BOUNDS = {
 	db_backup_interval_hours: [0, 720],
 	db_backup_keep: [1, 365],
 	retention_interval_hours: [0, 720],
-	retention_days: [1, 3650]
+	retention_days: [1, 3650],
+	gpu_idle_seconds: [0, 86400],
+	gpu_child_max_rss_mb: [0, 65536]
 };
 const SCHEDULE_SETTING = {
 	library_sync: ['sync_interval_minutes', 60_000],
@@ -687,8 +693,10 @@ function settingsRefusal(body) {
 		if (!(key in DEFAULT_SETTINGS)) return `${key}: extra inputs are not permitted`;
 		if (key === 'deploy_policy' && !['off', 'missing', 'all'].includes(value))
 			return 'deploy_policy: one of off, missing, all';
-		if (key === 'run_new_movies' && typeof value !== 'boolean')
-			return 'run_new_movies: true or false';
+		if (['run_new_movies', 'run_diagnostics'].includes(key) && typeof value !== 'boolean')
+			return `${key}: true or false`;
+		if (key === 'log_level' && !['error', 'warning', 'info', 'debug'].includes(value))
+			return 'log_level: one of error, warning, info, debug';
 		if (key === 'poster_file_name' && posterNameProblem(value))
 			return `poster_file_name: ${posterNameProblem(value)}`;
 		const bounds = SETTING_BOUNDS[key];

@@ -344,7 +344,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run the job queue",
         description="Run queued jobs until stopped; SIGTERM or Ctrl-C stops it gracefully, "
         "putting unfinished jobs back in the queue. Only one worker runs at a time. GPU jobs "
-        "run in a child process, stopped after GPU_IDLE_SECONDS without a job.",
+        "run in a child process, stopped after the GPU idle timeout (Settings) without a job.",
     )
     worker_mode = worker.add_mutually_exclusive_group()
     worker_mode.add_argument(
@@ -539,12 +539,20 @@ def _sync(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _stored_log_level() -> str:
+    """The Settings page's log level, read once at start (the environment's LOG_LEVEL, or
+    info, while the database does not answer)."""
+    from marquee.library import app_settings
+
+    return asyncio.run(app_settings.read_all_with_own_engine())["log_level"]
+
+
 def _api(args: argparse.Namespace) -> int:
     from marquee.api.app import serve
     from marquee.config import settings
     from marquee.logging import setup_logging
 
-    setup_logging(level=settings.LOG_LEVEL)
+    setup_logging(level=_stored_log_level())
     if settings.API_KEY is None:
         print(
             "marquee api: API_KEY is not set; every /api request will answer 503", file=sys.stderr
@@ -578,7 +586,6 @@ def _worker(args: argparse.Namespace) -> int:
     import psycopg
     from sqlalchemy.exc import SQLAlchemyError
 
-    from marquee.config import settings
     from marquee.jobs.worker import (
         Worker,
         WorkerAlreadyRunningError,
@@ -589,9 +596,9 @@ def _worker(args: argparse.Namespace) -> int:
 
     if args.health:
         return _worker_health()
-    setup_logging(level=settings.LOG_LEVEL)
+    setup_logging(level=_stored_log_level())
     try:
-        asyncio.run(serve(Worker(drain=args.drain, services=True)))
+        asyncio.run(serve(Worker(drain=args.drain, services=True, manage_logging=True)))
     except (WorkerAlreadyRunningError, WorkerLostLockError) as exc:
         return _fail("worker", str(exc))
     except (SQLAlchemyError, psycopg.Error, OSError) as exc:
