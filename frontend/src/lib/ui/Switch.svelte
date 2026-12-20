@@ -3,8 +3,17 @@
 	let {
 		checked = $bindable(false),
 		label,
-		testid
-	}: { checked?: boolean; label: string; testid?: string } = $props();
+		testid,
+		disabled = false,
+		onchange
+	}: {
+		checked?: boolean;
+		label: string;
+		testid?: string;
+		disabled?: boolean;
+		/** Called with the new value after a press. */
+		onchange?: (checked: boolean) => void;
+	} = $props();
 </script>
 
 <button
@@ -14,7 +23,11 @@
 	class:on={checked}
 	aria-checked={checked}
 	data-testid={testid}
-	onclick={() => (checked = !checked)}
+	{disabled}
+	onclick={() => {
+		checked = !checked;
+		onchange?.(checked);
+	}}
 >
 	<span class="track" aria-hidden="true"><span class="knob"></span></span>
 	<span class="label">{label}</span>

@@ -1,16 +1,20 @@
 <script lang="ts">
 	/** The Settings page's Connections tab: one card per kind of outside service. Opening it
 	 *  checks every stored connection again; Radarr's card also shows the library's counts and
-	 *  the last sync, and starts a sync. */
+	 *  the last sync, and starts a sync. fanart.tv and Mediux are poster sources beside TMDB:
+	 *  each card holds the switch that lets runs ask it, saved when pressed. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { Connection, SystemInfo } from '#lib/api/types.ts';
+	import type { Connection, PosterSources, SystemInfo } from '#lib/api/types.ts';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import { formatWhen } from '#lib/format.ts';
 	import { markConnections } from '#lib/stores/connections.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import { toast } from '#lib/stores/toast.ts';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
 	import ConnectionCard from './ConnectionCard.svelte';
+	import MediuxCard from './MediuxCard.svelte';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -18,7 +22,39 @@
 	let system = $state<SystemInfo | null>(null);
 	let error = $state<string | null>(null);
 	let checking = $state<Set<number>>(new Set());
-	let dirtyByKind = $state<Record<string, boolean>>({ radarr: false, tmdb: false });
+	let dirtyByKind = $state<Record<string, boolean>>({ radarr: false, tmdb: false, fanart: false });
+	let sources = $state<PosterSources | null>(null);
+	let sourcesSaving = $state(false);
+	let mediuxChecking = $state(false);
+
+	async function readSources() {
+		const result = await call(api.GET('/api/settings/poster-sources'));
+		if (result.ok) sources = result.data;
+	}
+
+	/** Turn a poster source on or off for the next runs; saved at once. */
+	async function setSource(which: 'fanart' | 'mediux', on: boolean) {
+		sourcesSaving = true;
+		const body =
+			which === 'fanart' ? { provider_fanart_enabled: on } : { provider_mediux_enabled: on };
+		const result = await call(api.PUT('/api/settings', { body }));
+		sourcesSaving = false;
+		if (!result.ok) {
+			error = result.message;
+			await readSources();
+			return;
+		}
+		await readSources();
+		toast(`${which === 'fanart' ? 'fanart.tv' : 'Mediux'}: ${on ? 'On' : 'Off'} for new runs`);
+	}
+
+	async function checkMediux() {
+		mediuxChecking = true;
+		const result = await call(api.POST('/api/settings/poster-sources/mediux/check'));
+		mediuxChecking = false;
+		if (result.ok) sources = result.data;
+		else error = result.message;
+	}
 
 	$effect(() => {
 		dirty = Object.values(dirtyByKind).some(Boolean);
@@ -71,6 +107,7 @@
 		items = result.data.items;
 		markConnections(items);
 		void readSystem();
+		void readSources();
 		await Promise.all(items.map(check));
 	}
 
@@ -128,6 +165,17 @@
 								…
 							{/if}
 						</dd>
+					{:else if item.kind === 'fanart' && sources}
+						<dt>Used in runs</dt>
+						<dd>
+							<Switch
+								checked={sources.fanart_enabled}
+								label={sources.fanart_enabled ? 'On' : 'Off'}
+								disabled={sourcesSaving}
+								onchange={(on) => setSource('fanart', on)}
+								testid="fanart-switch"
+							/>
+						</dd>
 					{/if}
 				{/snippet}
 				{#snippet actions()}
@@ -143,14 +191,24 @@
 				{/snippet}
 			</ConnectionCard>
 		{/each}
+		{#if sources}
+			<MediuxCard
+				{sources}
+				checking={mediuxChecking}
+				saving={sourcesSaving}
+				onCheck={checkMediux}
+				onSwitch={(on) => setSource('mediux', on)}
+			/>
+		{/if}
 	</div>
 {/if}
 
 <style>
-	/* Side by side when each card has room for its edit form, else one above the other. */
+	/* Two side by side when each has room for its edit form (Radarr and TMDB, then the two
+	   poster sources), else one above the other. */
 	.cards {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(460px, calc(50% - 7px))), 1fr));
 		align-items: start;
 		gap: 14px;
 	}

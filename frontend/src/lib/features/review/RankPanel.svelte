@@ -47,6 +47,7 @@
 		canUse = true,
 		saved = false,
 		previewed = null,
+		source = null,
 		onUse,
 		onPreview,
 		onSave,
@@ -58,6 +59,9 @@
 		ranking: Ranking;
 		/** The design open in the popup, by its card's key. */
 		opened?: string | null;
+		/** A source picked in the page's filter: designs with no poster from it are dimmed
+		 *  (they keep their place, so the order stays whole). */
+		source?: string | null;
 		/** An answer is being sent. */
 		disabled?: boolean;
 		/** The run can be answered: the popup offers "Use this poster". */
@@ -204,6 +208,7 @@
 						first={i === 0}
 						last={i === orderItems.length - 1}
 						selected={card.variants.some((v) => v.id === previewed)}
+						dimmed={source !== null && !card.variants.some((v) => v.provider === source)}
 						disabled={locked}
 						onUp={() => apply(moveUp(ranking, card.key))}
 						onDown={() => apply(moveDown(ranking, card.key))}
@@ -242,6 +247,7 @@
 						position={i + 1}
 						hated
 						selected={card.variants.some((v) => v.id === previewed)}
+						dimmed={source !== null && !card.variants.some((v) => v.provider === source)}
 						disabled={locked}
 						onUp={() => {}}
 						onDown={() => {}}

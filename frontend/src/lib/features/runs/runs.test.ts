@@ -13,6 +13,8 @@ function candidate(id: number, rank: number | null): Candidate {
 	return {
 		id,
 		source_file: `${id}.jpg`,
+		provider: 'tmdb',
+		creator: null,
 		sha256: null,
 		stage_reached: null,
 		gate_decision: null,

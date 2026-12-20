@@ -4,10 +4,12 @@
 	import CountDot from '#lib/ui/CountDot.svelte';
 	import { answerable, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
+	import SourceLine from './SourceLine.svelte';
 
-	/** One design in the owner's order or in the hate pile. Every card has the same four rows,
+	/** One design in the owner's order or in the hate pile. Every card has the same five rows,
 	 *  so every card is the same height: the poster, the design's place and score, what the
-	 *  score is made of, and the buttons that move, hate, or bring it back.
+	 *  score is made of, where the shown poster came from (and who made it), and the buttons
+	 *  that move, hate, or bring it back.
 	 *
 	 *  The poster puts a lone poster in the page's preview, where it is chosen, or opens a
 	 *  design with variants in a popup. The card in the preview is marked. Dragging uses the
@@ -18,6 +20,7 @@
 		position,
 		hated = false,
 		selected = false,
+		dimmed = false,
 		first = false,
 		last = false,
 		disabled = false,
@@ -34,6 +37,8 @@
 		hated?: boolean;
 		/** One of its posters is in the page's preview. */
 		selected?: boolean;
+		/** None of its posters is from the source picked in the page's filter. */
+		dimmed?: boolean;
 		first?: boolean;
 		last?: boolean;
 		disabled?: boolean;
@@ -56,6 +61,8 @@
 	class:pick={variant.is_pick}
 	class:hated
 	class:selected
+	class:dimmed
+	data-dimmed={dimmed || undefined}
 	aria-current={selected || undefined}
 	aria-label={hated ? `Hated design ${position}` : `Design ${position}`}
 	data-testid="review-card"
@@ -102,6 +109,7 @@
 		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>
 	<ScoreBar parts={variant.score_parts} />
+	<SourceLine provider={variant.provider} creator={variant.creator} />
 	<div class="buttons">
 		{#if hated}
 			<button class="wide" onclick={onBringBack} {disabled} aria-label="Bring back {name}"
@@ -144,6 +152,9 @@
 		border-radius: var(--radius);
 		border: 1px solid var(--line);
 		background: var(--panel);
+	}
+	.card.dimmed {
+		opacity: 0.35;
 	}
 	.card.pick {
 		border-color: var(--gold-deep);
