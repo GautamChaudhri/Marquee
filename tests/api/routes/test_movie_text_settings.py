@@ -369,3 +369,28 @@ async def test_a_new_active_profile_counts_and_applies_to_movies_that_follow_it(
     kinds = await _jobs(db_engine)
     assert "poster_deploy" not in kinds and kinds.count("poster_run") == 1
     del old_run
+
+
+async def test_applying_goes_on_past_a_run_that_cannot_be_resorted(
+    signed_in: AsyncClient, db_engine: AsyncEngine, fake_run, data: Path
+) -> None:
+    """A refused re-sort rolls the session back; the movies after it in the list are still
+    re-sorted or queued (the owner's library, 2026-12-20: 23 older runs listed before and
+    between three newer ones, and the request failed)."""
+    first_old = await _movie_with_run(db_engine, fake_run, 1, recorded=False)
+    follows = await _movie_with_run(db_engine, fake_run, 2)
+    second_old = await _movie_with_run(db_engine, fake_run, 3, recorded=False)
+    also_follows = await _movie_with_run(db_engine, fake_run, 4)
+    textless = await _id_of(db_engine, "textless")
+    await signed_in.post(f"/api/text-profiles/{textless}/activate")
+    assert (await signed_in.get("/api/review/text-profile")).json()["count"] == 4
+
+    answer = await signed_in.post("/api/review/text-profile/apply")
+    assert answer.status_code == 200
+    applied = answer.json()
+    assert (applied["resorted"], applied["queued"]) == (2, 2)
+    for ids in (follows, also_follows):
+        assert (await _rows(db_engine, ids["run"]))["d_textless.png"].rank == 1
+    assert (await _jobs(db_engine)).count("poster_run") == 2
+    assert (await signed_in.get("/api/review/text-profile")).json()["count"] == 0
+    del first_old, second_old
