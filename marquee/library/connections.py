@@ -1,8 +1,10 @@
 """Connections to outside services: where their details live, how they are tested, saved,
 and read.
 
-Radarr's address and API key and TMDB's read access token are kept in the ``connections``
-table, the secret encrypted (:mod:`marquee.fs.secrets`). The environment's
+Radarr's address and API key, TMDB's read access token, and fanart.tv's project key (and
+its optional personal key) are kept in the ``connections`` table, the secrets encrypted
+(:mod:`marquee.fs.secrets`). fanart.tv has no environment variable: it is entered on the
+Settings page only. The environment's
 ``RADARR_URL``, ``RADARR_API_KEY``, and ``TMDB_READ_ACCESS_TOKEN`` are starting values
 only: the first resolve of a kind with no row copies them in (:func:`ensure_imported`), and
 from then on the row is what is read. Every reader goes through :func:`resolve_radarr` or
@@ -34,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import remember_secret, settings
 from marquee.db.models.connection import (
+    KIND_FANART,
     KIND_RADARR,
     KIND_TMDB,
     KINDS,
@@ -57,8 +60,8 @@ logger = logging.getLogger(__name__)
 
 # How many connections of a kind the code allows. The table allows more; raising one of
 # these (and the page's "Later" line) is how a second Radarr would start.
-MAX_PER_KIND: dict[str, int] = {KIND_RADARR: 1, KIND_TMDB: 1}
-DEFAULT_NAMES: dict[str, str] = {KIND_RADARR: "Radarr", KIND_TMDB: "TMDB"}
+MAX_PER_KIND: dict[str, int] = {KIND_RADARR: 1, KIND_TMDB: 1, KIND_FANART: 1}
+DEFAULT_NAMES: dict[str, str] = {KIND_RADARR: "Radarr", KIND_TMDB: "TMDB", KIND_FANART: "fanart.tv"}
 NAME_MAX = 60
 SECRET_MAX = 512
 ADDRESS_MAX = 2000
@@ -66,6 +69,8 @@ TEST_TIMEOUT_S = 5.0
 ROOT_FOLDERS_TIMEOUT_S = 30.0
 FOLDER_TIMEOUT_S = 10.0
 TMDB_CHECK_URL = "https://api.themoviedb.org/3/authentication"
+FANART_CHECK_TMDB_ID = 603
+"""The movie fanart.tv's key test asks for (The Matrix: fanart.tv knows it)."""
 # pg_advisory_xact_lock keys for the one-time import, one per kind.
 _IMPORT_LOCK_BASE = 0x4D51_0900
 
@@ -357,12 +362,52 @@ async def try_tmdb(token: str, *, transport: httpx.AsyncBaseTransport | None = N
     return Outcome(STATUS_CONNECTED)
 
 
-async def try_connection(kind: str, address: str | None, secret: str) -> Outcome:
+async def try_fanart(
+    project_key: str,
+    personal_key: str | None = None,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> Outcome:
+    """Test fanart.tv's keys with one request for a movie it knows."""
+    from marquee.integrations.fanart import FanartClient, FanartKeyError  # noqa: PLC0415
+    from marquee.integrations.sources.base import SourceFailedError  # noqa: PLC0415
+
+    remember_secret(project_key)
+    if personal_key:
+        remember_secret(personal_key)
+    client = FanartClient(
+        project_key, personal_key, timeout=TEST_TIMEOUT_S, transport=transport, retries=0
+    )
+    try:
+        await client.list_posters(FANART_CHECK_TMDB_ID)
+    except FanartKeyError as exc:
+        return Outcome(STATUS_KEY_REFUSED, _scrub(str(exc)))
+    except httpx.TimeoutException:
+        return Outcome(STATUS_UNREACHABLE, "No answer from fanart.tv within 5 s")
+    except httpx.HTTPError as exc:
+        return Outcome(STATUS_UNREACHABLE, f"No answer from fanart.tv ({type(exc).__name__})")
+    except SourceFailedError as exc:
+        return Outcome(STATUS_ERROR, _scrub(str(exc)))
+    finally:
+        await client.close()
+    return Outcome(STATUS_CONNECTED)
+
+
+async def try_connection(
+    kind: str, address: str | None, secret: str, *extra: str | None
+) -> Outcome:
     """Test ``kind`` with these values. Routes reach the outside world only through here."""
     if kind == KIND_RADARR:
         assert address is not None
         return await try_radarr(address, secret)
+    if kind == KIND_FANART:
+        return await try_fanart(secret, extra[0] if extra else None)
     return await try_tmdb(secret)
+
+
+def _extra_arg(kind: str, extra: str | None) -> tuple[str | None, ...]:
+    """fanart.tv's personal key, as :func:`try_connection` takes it (other kinds have none)."""
+    return (extra,) if kind == KIND_FANART else ()
 
 
 # ── Rows ──────────────────────────────────────────────────────────────────
@@ -377,6 +422,18 @@ def reveal(row: Connection) -> str:
     when it cannot be decrypted."""
     try:
         value = _cipher().decrypt(row.secret)
+    except SecretUnreadableError as exc:
+        raise UnreadableError(UNREADABLE_DETAIL) from exc
+    remember_secret(value)
+    return value
+
+
+def reveal_extra(row: Connection) -> str | None:
+    """The row's second secret (fanart.tv's personal key) in plain text, or None."""
+    if row.extra_secret is None:
+        return None
+    try:
+        value = _cipher().decrypt(row.extra_secret)
     except SecretUnreadableError as exc:
         raise UnreadableError(UNREADABLE_DETAIL) from exc
     remember_secret(value)
@@ -403,6 +460,8 @@ async def rows_of(session: AsyncSession, kind: str) -> list[Connection]:
 
 def _env_values(kind: str) -> tuple[str | None, str] | None:
     """The environment's starting values for ``kind``: (address, secret), or None."""
+    if kind == KIND_FANART:
+        return None
     if kind == KIND_RADARR:
         url, key = settings.RADARR_URL, settings.RADARR_API_KEY
         if not url or key is None or not key.get_secret_value().strip():
@@ -423,6 +482,8 @@ def _env_values(kind: str) -> tuple[str | None, str] | None:
 
 def env_lines_set(kind: str) -> bool:
     """Whether the environment holds any of ``kind``'s starting values (never which)."""
+    if kind == KIND_FANART:
+        return False
     if kind == KIND_RADARR:
         return bool(settings.RADARR_URL) or settings.RADARR_API_KEY is not None
     return settings.TMDB_READ_ACCESS_TOKEN is not None
@@ -495,6 +556,23 @@ async def resolve_tmdb_token(session: AsyncSession) -> str | None:
     return None if row is None else reveal(row)
 
 
+@dataclass(frozen=True)
+class FanartKeys:
+    project_key: str = field(repr=False)
+    personal_key: str | None = field(default=None, repr=False)
+
+
+async def resolve_fanart_keys(session: AsyncSession) -> FanartKeys | None:
+    """fanart.tv's keys, or None when they are not set.
+
+    :class:`UnreadableError` when one cannot be decrypted.
+    """
+    rows = await rows_of(session, KIND_FANART)
+    if not rows:
+        return None
+    return FanartKeys(reveal(rows[0]), reveal_extra(rows[0]))
+
+
 async def resolve_with_own_engine() -> tuple[RadarrDetails | None, str | None]:
     """Radarr's details and TMDB's token with an engine of its own, for a command (the
     doctor). A kind that is not set, or cannot be read, is None."""
@@ -547,7 +625,13 @@ async def check(session: AsyncSession, row: Connection) -> Connection:
         record(row, Outcome(STATUS_ERROR, UNREADABLE_DETAIL))
         await session.commit()
         return row
-    outcome = await try_connection(row.kind, row.address, secret)
+    try:
+        extra = reveal_extra(row)
+    except UnreadableError:
+        record(row, Outcome(STATUS_ERROR, UNREADABLE_DETAIL))
+        await session.commit()
+        return row
+    outcome = await try_connection(row.kind, row.address, secret, *_extra_arg(row.kind, extra))
     record(row, outcome)
     await session.commit()
     return row
@@ -556,13 +640,17 @@ async def check(session: AsyncSession, row: Connection) -> Connection:
 async def light_check(session: AsyncSession, row: Connection) -> Outcome:
     """The lightest check of a stored row: Radarr's status alone (its root folders are not
     read, so the stored folder list stays as the last full check left it), or TMDB's one
-    authenticated request. Writes the check fields like :func:`check` and commits."""
+    authenticated request, or fanart.tv's one request for a movie. Writes the check fields
+    like :func:`check` and commits."""
     try:
         secret = reveal(row)
+        extra = reveal_extra(row)
     except UnreadableError:
         outcome = Outcome(STATUS_ERROR, UNREADABLE_DETAIL)
     else:
-        if row.kind == KIND_RADARR:
+        if row.kind == KIND_FANART:
+            outcome = await try_fanart(secret, extra)
+        elif row.kind == KIND_RADARR:
             assert row.address is not None
             remember_secret(secret)
             client = RadarrClient(row.address, secret, timeout=httpx.Timeout(TEST_TIMEOUT_S))
@@ -593,15 +681,39 @@ class Draft:
     name: str
     address: str | None
     secret: str | None = field(repr=False)
+    extra_secret: str | None = field(default=None, repr=False)
+    """fanart.tv's personal key: None keeps the stored one, ``""`` removes it."""
 
 
-def draft(kind: str, *, name: str | None, address: str | None, secret: str | None) -> Draft:
+def draft(
+    kind: str,
+    *,
+    name: str | None,
+    address: str | None,
+    secret: str | None,
+    extra_secret: str | None = None,
+) -> Draft:
     """The typed values checked, or :class:`ConnectionDetailsError` with a plain reason."""
     if kind not in KINDS:
         raise ConnectionDetailsError("Unknown kind of connection")
     clean_address = normalize_address(address or "") if kind == KIND_RADARR else None
     clean_secret = check_secret(secret) if secret is not None and secret != "" else None
-    return Draft(kind, check_name(kind, name), clean_address, clean_secret)
+    clean_extra: str | None = None
+    if kind == KIND_FANART and extra_secret is not None:
+        clean_extra = check_secret(extra_secret) if extra_secret.strip() else ""
+    return Draft(kind, check_name(kind, name), clean_address, clean_secret, clean_extra)
+
+
+async def _extra_for(session: AsyncSession, typed: Draft, row_id: int | None) -> str | None:
+    """The personal key to test with: the typed one, none when cleared, else the stored."""
+    if typed.kind != KIND_FANART or typed.extra_secret == "":
+        return None
+    if typed.extra_secret is not None:
+        return typed.extra_secret
+    if row_id is None:
+        return None
+    row = await session.get(Connection, row_id)
+    return reveal_extra(row) if row is not None and row.kind == typed.kind else None
 
 
 async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) -> str:
@@ -619,7 +731,8 @@ async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) ->
 
 async def try_draft(session: AsyncSession, typed: Draft, row_id: int | None) -> Outcome:
     secret = await secret_for(session, typed, row_id)
-    return await try_connection(typed.kind, typed.address, secret)
+    extra = await _extra_for(session, typed, row_id)
+    return await try_connection(typed.kind, typed.address, secret, *_extra_arg(typed.kind, extra))
 
 
 async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None, Outcome]:
@@ -632,7 +745,10 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
     )
     if (count or 0) >= MAX_PER_KIND[typed.kind]:
         raise LimitError(f"Only one {DEFAULT_NAMES[typed.kind]} connection is supported for now")
-    outcome = await try_connection(typed.kind, typed.address, typed.secret)
+    extra = typed.extra_secret or None
+    outcome = await try_connection(
+        typed.kind, typed.address, typed.secret, *_extra_arg(typed.kind, extra)
+    )
     if not outcome.ok:
         return None, outcome
     row = Connection(
@@ -641,6 +757,8 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
         address=typed.address,
         secret=_cipher().encrypt(typed.secret),
         secret_hint=hint_of(typed.secret),
+        extra_secret=_cipher().encrypt(extra) if extra else None,
+        extra_secret_hint=hint_of(extra) if extra else "",
     )
     record(row, outcome)
     session.add(row)
@@ -657,7 +775,10 @@ async def update(
     if typed.secret is None:
         check_reuse(row.address, typed.address)
     secret = typed.secret if typed.secret is not None else reveal(row)
-    outcome = await try_connection(typed.kind, typed.address, secret)
+    extra = reveal_extra(row) if typed.extra_secret is None else typed.extra_secret or None
+    outcome = await try_connection(
+        typed.kind, typed.address, secret, *_extra_arg(typed.kind, extra)
+    )
     if not outcome.ok:
         return None, outcome
     row.name = typed.name
@@ -665,6 +786,9 @@ async def update(
     if typed.secret is not None:
         row.secret = _cipher().encrypt(typed.secret)
         row.secret_hint = hint_of(typed.secret)
+    if typed.extra_secret is not None:
+        row.extra_secret = _cipher().encrypt(extra) if extra else None
+        row.extra_secret_hint = hint_of(extra) if extra else ""
     record(row, outcome)
     await session.commit()
     logger.info("CONNECTIONS | %s %d saved", row.kind, row.id)

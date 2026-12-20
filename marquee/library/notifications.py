@@ -206,8 +206,11 @@ _CONNECTION_WORDS = {
 }
 
 
+_SERVICE_NAMES = {KIND_RADARR: "Radarr", "tmdb": "TMDB", "fanart": "fanart.tv", "mediux": "Mediux"}
+
+
 def connection_lost(kind: str, status: str, since: datetime) -> Text:
-    name = "Radarr" if kind == KIND_RADARR else "TMDB"
+    name = _SERVICE_NAMES.get(kind, kind)
     return Text(
         TONE_PROBLEM,
         f"{name}: {_CONNECTION_WORDS.get(status, 'Error')}",
@@ -216,7 +219,7 @@ def connection_lost(kind: str, status: str, since: datetime) -> Text:
 
 
 def connection_back(kind: str, since: datetime) -> Text:
-    name = "Radarr" if kind == KIND_RADARR else "TMDB"
+    name = _SERVICE_NAMES.get(kind, kind)
     return Text(TONE_RECOVERED, f"{name}: Connected", f"Since: {when(since)}")
 
 
@@ -710,13 +713,19 @@ async def _watch(session: AsyncSession, name: str) -> NotificationWatch:
 
 
 async def connection_checked(
-    session: AsyncSession, kind: str, status: str, now: datetime | None = None
+    session: AsyncSession,
+    kind: str,
+    status: str,
+    now: datetime | None = None,
+    detail: str | None = None,
 ) -> None:
-    """One check of a stored connection: two failures in a row open its problem (one
-    message), one success ends it (one message). Commits."""
+    """One check of a stored connection (or of Mediux, which has none): two failures in a
+    row open its problem (one message), one success ends it (one message). The last
+    outcome is kept with it. Commits."""
     now = now or datetime.now(UTC)
     watch = await _watch(session, f"connection:{kind}")
     value = dict(watch.value)
+    value.update(last_status=status, last_detail=detail, checked_at=now.isoformat())
     episode = int(value.get("episode", 0))
     if status == STATUS_CONNECTED:
         if value.get("open"):
@@ -766,6 +775,49 @@ async def check_connections(sessions: async_sessionmaker[AsyncSession]) -> None:
                 else outcome.status
             )
             await connection_checked(session, kind, status)
+    async with sessions() as session:
+        on = await app_settings.read(session, "provider_mediux_enabled")
+        await session.commit()
+    if on:
+        outcome = await check_mediux()
+        async with sessions() as session:
+            await connection_checked(session, "mediux", outcome[0], detail=outcome[1])
+
+
+async def check_mediux() -> tuple[str, str | None]:
+    """Mediux's check: its ``GET /config``, and nothing per title. ``(status, detail)``."""
+    import httpx  # noqa: PLC0415
+
+    from marquee.integrations.mediux import MediuxClient  # noqa: PLC0415
+    from marquee.integrations.sources.base import SourceFailedError  # noqa: PLC0415
+
+    client = MediuxClient(timeout=connections.TEST_TIMEOUT_S, retries=0, use_cached_config=False)
+    try:
+        await client.config()
+    except httpx.TimeoutException:
+        return STATUS_UNREACHABLE, "No answer from Mediux within 5 s"
+    except httpx.HTTPError as exc:
+        return STATUS_UNREACHABLE, f"No answer from Mediux ({type(exc).__name__})"
+    except SourceFailedError as exc:
+        return "error", str(exc)[:200]
+    finally:
+        await client.close()
+    return STATUS_CONNECTED, None
+
+
+async def last_check(session: AsyncSession, kind: str) -> dict[str, Any]:
+    """The last check a watch kept: ``status`` (``unchecked`` before any), ``detail``,
+    ``checked_at``. Reads only."""
+    row = await session.scalar(
+        select(NotificationWatch).where(NotificationWatch.name == f"connection:{kind}")
+    )
+    value = dict(row.value) if row is not None else {}
+    checked = value.get("checked_at")
+    return {
+        "status": value.get("last_status") or "unchecked",
+        "detail": value.get("last_detail"),
+        "checked_at": datetime.fromisoformat(checked) if isinstance(checked, str) else None,
+    }
 
 
 async def connections_loop(
