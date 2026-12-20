@@ -109,7 +109,7 @@
 		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>
 	<ScoreBar parts={variant.score_parts} />
-	<SourceLine provider={variant.provider} creator={variant.creator} />
+	<SourceLine provider={variant.provider} creator={variant.creator} stacked />
 	<div class="buttons">
 		{#if hated}
 			<button class="wide" onclick={onBringBack} {disabled} aria-label="Bring back {name}"
