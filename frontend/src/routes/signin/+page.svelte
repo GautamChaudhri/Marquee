@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import type { ActionData, PageData } from './$types';
+	import type { ActionData } from './$types';
 
-	let { data, form }: { data: PageData; form: ActionData } = $props();
+	let { form }: { form: ActionData } = $props();
 	let busy = $state(false);
 </script>
 
@@ -23,17 +23,11 @@
 		}}
 	>
 		<h1>Marquee</h1>
-		{#if !data.configured}
-			<p class="message bad" role="alert">
-				No API key configured. Set <code>MARQUEE_API_KEY</code> and restart the web server.
-			</p>
-		{:else}
-			<p class="hint">Enter the server API key.</p>
-			<label for="key">API key</label>
-			<input id="key" name="key" type="password" autocomplete="current-password" required />
-			{#if form?.message}<p class="message bad" role="alert">{form.message}</p>{/if}
-			<button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-		{/if}
+		<p class="hint">Enter the server API key.</p>
+		<label for="key">API key</label>
+		<input id="key" name="key" type="password" autocomplete="current-password" required />
+		{#if form?.message}<p class="message bad" role="alert">{form.message}</p>{/if}
+		<button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
 	</form>
 </main>
 
@@ -98,9 +92,5 @@
 	}
 	.bad {
 		color: var(--bad);
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12px;
 	}
 </style>

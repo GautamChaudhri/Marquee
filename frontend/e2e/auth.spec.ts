@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
-import { APP_URL, E2E_API_KEY } from '../playwright.config';
-import { lastBackendRequest, resetBackend, signIn } from './helpers';
+import { APP_URL, E2E_API_KEY, FAKE_URL } from '../playwright.config';
+import { failNext, lastBackendRequest, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async () => {
 	await resetBackend();
@@ -74,21 +74,88 @@ test('the session cookie is HttpOnly, SameSite=Strict, and lasts 30 days', async
 	expect(await page.evaluate(() => document.cookie)).not.toContain('marquee_session');
 });
 
-test('the proxy attaches the key; the browser never sends it', async ({ page }) => {
+test('the proxy presents the session; a credential the browser sends never passes', async ({
+	page
+}) => {
 	await signIn(page);
-	const answer = await page.evaluate(async () => {
-		const response = await fetch('/api/worker');
+	const answer = await page.evaluate(async (key) => {
+		const response = await fetch('/api/worker', {
+			headers: { authorization: `Bearer ${key}`, 'x-api-key': key }
+		});
 		return { status: response.status, body: await response.json() };
-	});
+	}, E2E_API_KEY);
 	expect(answer.status).toBe(200);
 	expect(answer.body.running).toBe(true);
 	expect(await lastBackendRequest('/api/worker')).toEqual({
 		method: 'GET',
 		path: '/api/worker',
-		key_matched: true,
+		credential: 'session',
 		cookie_forwarded: false,
-		authorization_forwarded: false
+		api_key_header: false
 	});
+});
+
+async function sessionCount(): Promise<number> {
+	return ((await (await fetch(`${FAKE_URL}/__fake/sessions`)).json()) as { count: number }).count;
+}
+
+async function sessionCookie(page: import('@playwright/test').Page) {
+	const cookies = await page.context().cookies();
+	return cookies.find((cookie) => cookie.name === 'marquee_session');
+}
+
+test('signing in holds a session the API made, never the key', async ({ page }) => {
+	const before = await sessionCount();
+	await signIn(page);
+	expect(await sessionCount()).toBe(before + 1);
+	const cookie = await sessionCookie(page);
+	expect(cookie?.value).toMatch(/^mqs_[A-Za-z0-9_-]{43}$/);
+	expect(cookie?.value).not.toContain(E2E_API_KEY);
+	// Nothing the page can read holds the key or the token.
+	const html = await page.content();
+	expect(html).not.toContain(E2E_API_KEY);
+	expect(html).not.toContain(cookie!.value);
+	const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+	expect(stored).not.toContain(E2E_API_KEY);
+	expect(stored).not.toContain(cookie!.value);
+});
+
+test('a cookie the API does not know goes to sign-in and is forgotten', async ({ page }) => {
+	await page.context().addCookies([
+		{
+			name: 'marquee_session',
+			value: 'mqs_' + 'Z'.repeat(43),
+			url: APP_URL,
+			httpOnly: true,
+			sameSite: 'Strict'
+		}
+	]);
+	await page.goto('/activity');
+	await expect(page).toHaveURL(/\/signin\?next=%2Factivity$/);
+	expect(await sessionCookie(page)).toBeUndefined();
+	expect(await lastBackendRequest('/api/auth/state')).toMatchObject({ credential: 'wrong' });
+});
+
+test('a cookie that cannot be a session never reaches the API', async ({ page }) => {
+	await page
+		.context()
+		.addCookies([
+			{ name: 'marquee_session', value: 'forged.cookie', url: APP_URL, sameSite: 'Strict' }
+		]);
+	await page.goto('/activity');
+	await expect(page).toHaveURL(/\/signin/);
+	expect(await lastBackendRequest('/api/auth/state')).toEqual({});
+});
+
+test('sign-in says when the API cannot be reached', async ({ page }) => {
+	await failNext('/api/auth/sessions', 503);
+	await page.goto('/signin');
+	await page.getByLabel('API key').fill(E2E_API_KEY);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page.getByRole('alert')).toHaveText(
+		'API unreachable. Try again once it is running.'
+	);
+	await expect(page).toHaveURL(/\/signin/);
 });
 
 test('a cross-origin change is refused with 403, signed in or not', async ({ page, request }) => {
@@ -108,10 +175,18 @@ test('a cross-origin change is refused with 403, signed in or not', async ({ pag
 	expect(ours.status()).toBe(202);
 });
 
-test('signing out ends the session', async ({ page }) => {
+test('signing out ends the session at the API, for good', async ({ page }) => {
 	await signIn(page);
+	const cookie = await sessionCookie(page);
+	const before = await sessionCount();
 	await page.getByRole('button', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/signin$/);
+	expect(await sessionCount()).toBe(before - 1);
 	const after = await page.request.get('/api/movies');
 	expect(after.status()).toBe(401);
+	// The old cookie, kept and sent again, opens nothing.
+	await page.context().addCookies([{ ...cookie! }]);
+	expect((await page.request.get('/api/movies')).status()).toBe(401);
+	await page.goto('/activity');
+	await expect(page).toHaveURL(/\/signin/);
 });

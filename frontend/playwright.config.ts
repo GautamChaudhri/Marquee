@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /** End-to-end tests: the built app (`npm run build` first) served by `node build`, pointed
- *  at the fake backend in e2e/fake-backend.mjs. The key below exists only for these tests. */
+ *  at the fake backend in e2e/fake-backend.mjs. The key below exists only for these tests and
+ *  only the fake backend holds it: the web server holds no key. */
 export const E2E_API_KEY = 'e2e-only-key-not-a-secret';
 const APP_PORT = Number(process.env.E2E_APP_PORT ?? 3198);
 const FAKE_PORT = Number(process.env.E2E_FAKE_PORT ?? 3199);
@@ -36,8 +37,7 @@ export default defineConfig({
 				HOST: '127.0.0.1',
 				PORT: String(APP_PORT),
 				ORIGIN: APP_URL,
-				MARQUEE_API_URL: FAKE_URL,
-				MARQUEE_API_KEY: E2E_API_KEY
+				MARQUEE_API_URL: FAKE_URL
 			},
 			reuseExistingServer: false,
 			timeout: 30_000

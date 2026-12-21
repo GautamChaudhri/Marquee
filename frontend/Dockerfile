@@ -5,9 +5,9 @@
 #   build    npm ci and `npm run build` (the API types are generated from openapi.json)
 #   runtime  the build output and the production dependencies, run as the image's `node` user
 #
-# No key or address is read at build time: the server reads MARQUEE_API_URL,
-# MARQUEE_API_KEY, ORIGIN, HOST, PORT, and BODY_SIZE_LIMIT from its environment when it
-# starts, so the image holds no secret.
+# No address is read at build time: the server reads MARQUEE_API_URL, ORIGIN, HOST, PORT,
+# and BODY_SIZE_LIMIT from its environment when it starts. It holds no key: sign-in asks the
+# API for a session, so neither the image nor the container holds a secret.
 #
 #   docker build -t marquee:web frontend
 

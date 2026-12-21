@@ -144,9 +144,9 @@ export async function failNext(path: string, status: number, method = 'POST'): P
 export async function lastBackendRequest(path: string): Promise<{
 	method?: string;
 	path?: string;
-	key_matched?: boolean;
+	credential?: 'none' | 'key' | 'session' | 'wrong';
 	cookie_forwarded?: boolean;
-	authorization_forwarded?: boolean;
+	api_key_header?: boolean;
 }> {
 	return (await fetch(`${FAKE_URL}/__fake/last?path=${encodeURIComponent(path)}`)).json();
 }

@@ -1,11 +1,21 @@
 import { isRedirect } from '@sveltejs/kit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_COOKIE, createSession, safeNext } from '#lib/server/session.ts';
+import { SESSION_COOKIE, safeNext } from '#lib/server/session.ts';
 
-const settings = vi.hoisted(() => ({ key: 'the-api-key' as string | null }));
-vi.mock('#lib/server/env.ts', () => ({
-	apiKey: () => settings.key,
-	apiUrl: () => 'http://backend.test:8000'
+// What the API says of each token; anything else is not a session it knows.
+const VALID = 'mqs_' + 'v'.repeat(43);
+const EXPIRED = 'mqs_' + 'e'.repeat(43);
+const api = vi.hoisted(() => ({
+	reachable: true,
+	asked: [] as string[]
+}));
+vi.mock('#lib/server/auth.ts', () => ({
+	checkSession: async (token: string | undefined) => {
+		if (!token) return 'invalid';
+		api.asked.push(token);
+		if (!api.reachable) return 'unreachable';
+		return token === VALID ? 'valid' : 'invalid';
+	}
 }));
 
 const { handle } = await import('./hooks.server');
@@ -19,28 +29,31 @@ function event(
 	const url = new URL(`${origin}${path}`);
 	return {
 		url,
+		locals: {} as App.Locals,
 		request: new Request(url, init),
-		cookies: { get: (name: string) => (name === SESSION_COOKIE ? cookie : undefined) }
+		cookies: {
+			get: (name: string) => (name === SESSION_COOKIE ? cookie : undefined),
+			delete: vi.fn()
+		}
 	};
 }
 
 async function run(path: string, init: RequestInit = {}, cookie?: string, origin?: string) {
 	const resolve = vi.fn().mockResolvedValue(new Response('page'));
+	const given = event(path, init, cookie, origin);
 	try {
-		const response = (await handle({
-			event: event(path, init, cookie, origin),
-			resolve
-		} as never)) as Response;
-		return { response, resolve, redirect: null };
+		const response = (await handle({ event: given, resolve } as never)) as Response;
+		return { response, resolve, redirect: null, event: given };
 	} catch (err) {
-		if (isRedirect(err)) return { response: null, resolve, redirect: err };
+		if (isRedirect(err)) return { response: null, resolve, redirect: err, event: given };
 		throw err;
 	}
 }
 
 describe('the hooks', () => {
 	beforeEach(() => {
-		settings.key = 'the-api-key';
+		api.reachable = true;
+		api.asked = [];
 	});
 
 	it('sends HSTS when the site is served over https, and only then', async () => {
@@ -88,8 +101,7 @@ describe('the hooks', () => {
 	});
 
 	it('answers /api without a session with 401, and with a bad or expired one too', async () => {
-		const stale = createSession('the-api-key', Date.now() - 31 * 86_400_000);
-		for (const cookie of [undefined, 'forged.cookie', stale, createSession('other', Date.now())]) {
+		for (const cookie of [undefined, 'forged.cookie', EXPIRED]) {
 			const { response, resolve } = await run('/api/movies', {}, cookie);
 			expect(response?.status).toBe(401);
 			expect(await response?.json()).toEqual({ detail: 'Sign in first.' });
@@ -97,16 +109,40 @@ describe('the hooks', () => {
 		}
 	});
 
-	it('lets a signed-in request through', async () => {
-		const cookie = createSession('the-api-key', Date.now());
+	it('forgets a cookie the API no longer knows when a page goes to sign-in', async () => {
+		const { redirect, event: given } = await run('/activity', {}, EXPIRED);
+		expect(redirect?.location).toBe('/signin?next=%2Factivity');
+		expect(given.cookies.delete).toHaveBeenCalledWith(
+			SESSION_COOKIE,
+			expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict' })
+		);
+		// No cookie: nothing to forget, and the API is not asked.
+		api.asked = [];
+		const none = await run('/activity');
+		expect(none.event.cookies.delete).not.toHaveBeenCalled();
+		expect(api.asked).toEqual([]);
+	});
+
+	it('lets a signed-in request through, with its session for the proxy', async () => {
 		for (const path of ['/', '/activity', '/api/worker']) {
-			const { resolve } = await run(path, {}, cookie);
+			const { resolve, event: given } = await run(path, {}, VALID);
 			expect(resolve).toHaveBeenCalledOnce();
+			expect(given.locals.sessionToken).toBe(VALID);
 		}
 	});
 
+	it('says the API is unreachable rather than signing anyone out', async () => {
+		api.reachable = false;
+		const page = await run('/activity', {}, VALID);
+		expect(page.response?.status).toBe(503);
+		expect(page.event.cookies.delete).not.toHaveBeenCalled();
+		const proxied = await run('/api/worker', {}, VALID);
+		expect(proxied.response?.status).toBe(502);
+		expect(await proxied.response?.json()).toEqual({ detail: 'API unreachable.' });
+	});
+
 	it('refuses a cross-origin change with 403, signed in or not', async () => {
-		const cookie = createSession('the-api-key', Date.now());
+		const cookie = VALID;
 		const attack = { method: 'POST', headers: { origin: 'http://attacker.test' } };
 		const api = await run('/api/sync', attack, cookie);
 		expect(api.response?.status).toBe(403);
@@ -121,11 +157,8 @@ describe('the hooks', () => {
 		expect(ours.resolve).toHaveBeenCalledOnce();
 	});
 
-	it('with no key configured serves only the sign-in page', async () => {
-		settings.key = null;
-		expect((await run('/signin')).resolve).toHaveBeenCalledOnce();
-		expect((await run('/activity')).redirect?.location).toBe('/signin');
-		const api = await run('/api/movies');
-		expect(api.response?.status).toBe(503);
+	it('serves the sign-in page without asking the API', async () => {
+		expect((await run('/signin', {}, VALID)).resolve).toHaveBeenCalledOnce();
+		expect(api.asked).toEqual([]);
 	});
 });

@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_REQUEST_BODY_BYTES, forward } from './proxy';
 
-const KEY = 'server-side-key';
+const TOKEN = 'mqs_' + 'a'.repeat(43);
 const API = 'http://backend.test:8000';
 
 function target(upstream: typeof fetch) {
-	return { apiUrl: API, apiKey: KEY, fetch: upstream };
+	return { apiUrl: API, credential: TOKEN, fetch: upstream };
 }
 
 function captured(upstream: ReturnType<typeof vi.fn>): { url: string; init: RequestInit } {
@@ -14,7 +14,7 @@ function captured(upstream: ReturnType<typeof vi.fn>): { url: string; init: Requ
 }
 
 describe('the proxy', () => {
-	it('forwards to /api on the backend with the key and without the browser cookies', async () => {
+	it('forwards to /api on the backend with the session and without the browser credentials', async () => {
 		const upstream = vi.fn().mockResolvedValue(Response.json({ ok: true }));
 		const request = new Request('http://localhost:3000/api/movies?page=2', {
 			headers: {
@@ -34,8 +34,8 @@ describe('the proxy', () => {
 		const { url, init } = captured(upstream);
 		expect(url).toBe(`${API}/api/movies?page=2`);
 		const sent = new Headers(init.headers);
-		expect(sent.get('x-api-key')).toBe(KEY);
-		for (const name of ['cookie', 'authorization', 'connection', 'keep-alive', 'x-hop', 'host']) {
+		expect(sent.get('authorization')).toBe(`Bearer ${TOKEN}`);
+		for (const name of ['cookie', 'x-api-key', 'connection', 'keep-alive', 'x-hop', 'host']) {
 			expect(sent.has(name)).toBe(false);
 		}
 		expect(sent.get('accept')).toBe('application/json');

@@ -1,7 +1,7 @@
 <script lang="ts">
-	/** The Settings page's General tab: what this installation writes to its log, and how
-	 *  long the GPU process lives. Edits wait for Save (one request with what changed); a
-	 *  saved value applies without a restart. */
+	/** The Settings page's General tab: the API key, what this installation writes to its
+	 *  log, and how long the GPU process lives. Edits wait for Save (one request with what
+	 *  changed); a saved value applies without a restart. The key card acts at once. */
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { AppSettings, AppSettingsInfo } from '#lib/api/types.ts';
@@ -10,6 +10,7 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
+	import ApiKeyCard from './ApiKeyCard.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		changes,
@@ -26,6 +27,7 @@
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
 	let stored = $state<AppSettings | null>(null);
+	let keyHint = $state('');
 	let form = $state<AppSettings | null>(null);
 	let error = $state<string | null>(null);
 	let saving = $state(false);
@@ -40,6 +42,7 @@
 	);
 
 	function apply(info: AppSettingsInfo) {
+		keyHint = info.api_key_hint;
 		stored = info.values;
 		form = { ...info.values };
 	}
@@ -80,6 +83,8 @@
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
+		<ApiKeyCard hint={keyHint} />
+
 		<section class="st-card" aria-labelledby="logging" data-testid="logging-card">
 			<div class="st-head"><h2 id="logging">Logging</h2></div>
 			<div class="st-row">

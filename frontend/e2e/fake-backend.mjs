@@ -1,11 +1,13 @@
 // A small stand-in for the Marquee API, for the end-to-end tests only. It answers the routes
-// the web app calls, in the shapes of frontend/openapi.json, and refuses any request whose
-// X-Api-Key is not the test key, as the real API does. Jobs created through it advance from
-// queued to running to succeeded on their own; the jobs it starts with stay as they are.
+// the web app calls, in the shapes of frontend/openapi.json, and refuses any request that
+// presents neither the test key nor a session made with it, as the real API does. Jobs
+// created through it advance from queued to running to succeeded on their own; the jobs it
+// starts with stay as they are.
 //
 // Test hooks under /__fake/ need no key: `health`, `last` (what the last /api request
-// carried: whether the key matched and whether a cookie came through, never a value), and
-// `reset`.
+// carried: which kind of credential and whether a cookie came through, never a value),
+// `sessions` (how many sessions are signed in), and `reset` (which also puts the test key
+// back after a regenerate; sessions survive it).
 import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
 import { fixtureImage, makePoints, mapAnswer, STALE } from './fake-map.mjs';
@@ -13,6 +15,75 @@ import { fixtureImage, makePoints, mapAnswer, STALE } from './fake-map.mjs';
 const PORT = Number(process.env.FAKE_API_PORT ?? 3199);
 const KEY = process.env.FAKE_API_KEY ?? '';
 if (!KEY) throw new Error('FAKE_API_KEY must be set');
+
+// The key in effect (a regenerate replaces it until the next reset) and the signed-in
+// sessions' tokens.
+let apiKey = KEY;
+const sessions = new Set();
+const TOKEN_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function randomToken(length = 43) {
+	let out = '';
+	for (let i = 0; i < length; i += 1) out += TOKEN_CHARS[Math.floor(Math.random() * 64)];
+	return out;
+}
+/** The credential a request presented, as the real API reads it. */
+function presented(req) {
+	const auth = req.headers['authorization'] ?? '';
+	if (auth.startsWith('Bearer ') && auth.slice(7).trim()) return auth.slice(7).trim();
+	const header = req.headers['x-api-key'];
+	return typeof header === 'string' && header.trim() ? header.trim() : null;
+}
+function credentialKind(value) {
+	if (value === null) return 'none';
+	if (value === apiKey) return 'key';
+	if (sessions.has(value)) return 'session';
+	return 'wrong';
+}
+const NO_STORE = { 'cache-control': 'no-store' };
+/** The sign-in routes; true when it answered. */
+function routeAuth(req, res, url, value) {
+	const path = url.pathname;
+	const kind = credentialKind(value);
+	if (path === '/api/auth/sessions' && req.method === 'POST') {
+		if (typeof req.body?.key !== 'string' || !req.body.key) {
+			send(res, 422, { detail: [{ loc: ['body', 'key'], msg: 'Field required' }] });
+		} else if (req.body.key !== apiKey) {
+			send(res, 401, { detail: 'invalid API key' });
+		} else {
+			const token = `mqs_${randomToken()}`;
+			sessions.add(token);
+			const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
+			send(res, 201, { token, expires_at: expires });
+		}
+		return true;
+	}
+	if (path === '/api/auth/state' && req.method === 'GET') {
+		send(res, 200, { required: true, valid: kind === 'key' || kind === 'session' });
+		return true;
+	}
+	if (!path.startsWith('/api/auth/')) return false;
+	if (kind !== 'key' && kind !== 'session') {
+		send(res, 401, { detail: 'missing or invalid API key' });
+		return true;
+	}
+	if (path === '/api/auth/sessions/current' && req.method === 'DELETE') {
+		sessions.delete(value);
+		send(res, 204, null);
+		return true;
+	}
+	if (path === '/api/auth/api-key' && req.method === 'GET') {
+		send(res, 200, { key: apiKey }, NO_STORE);
+		return true;
+	}
+	if (path === '/api/auth/api-key/regenerate' && req.method === 'POST') {
+		apiKey = `regenerated-${randomToken(32)}`;
+		for (const token of [...sessions]) if (token !== value) sessions.delete(token);
+		send(res, 200, { key: apiKey }, NO_STORE);
+		return true;
+	}
+	send(res, 404, { detail: 'Not Found' });
+	return true;
+}
 
 // A 2x3 grey PNG: the browser draws it scaled into each poster frame.
 const IMAGE = Buffer.from(
@@ -668,7 +739,7 @@ function settingsInfo() {
 			}
 		};
 	});
-	return { values: { ...state.appSettings }, schedules };
+	return { values: { ...state.appSettings }, schedules, api_key_hint: apiKey.slice(-4) };
 }
 
 /** The server's rule for a poster file name pattern (marquee/library/poster_name.py). */
@@ -3460,8 +3531,10 @@ createServer((req, res) => {
 	if (url.pathname === '/__fake/last') {
 		return send(res, 200, state.last[url.searchParams.get('path') ?? ''] ?? {});
 	}
+	if (url.pathname === '/__fake/sessions') return send(res, 200, { count: sessions.size });
 	if (url.pathname === '/__fake/reset' && req.method === 'POST') {
 		state = initialState();
+		apiKey = KEY;
 		if (url.searchParams.get('review') === 'none') {
 			for (const id of Object.keys(state.runs)) if (Number(id) !== 11) delete state.runs[id];
 			state.runs[11].state = 'running';
@@ -3574,15 +3647,20 @@ createServer((req, res) => {
 		return send(res, 200, { ok: true });
 	}
 	if (!url.pathname.startsWith('/api/')) return send(res, 404, { detail: 'Not Found' });
+	const credential = presented(req);
+	const kind = credentialKind(credential);
 	state.last[url.pathname] = {
 		method: req.method,
 		path: url.pathname,
-		key_matched: req.headers['x-api-key'] === KEY,
+		credential: kind,
 		cookie_forwarded: 'cookie' in req.headers,
-		authorization_forwarded: 'authorization' in req.headers
+		api_key_header: 'x-api-key' in req.headers
 	};
-	if (req.headers['x-api-key'] !== KEY)
-		return send(res, 401, { detail: 'a valid API key is required' });
+	const open =
+		(url.pathname === '/api/auth/sessions' && req.method === 'POST') ||
+		(url.pathname === '/api/auth/state' && req.method === 'GET');
+	if (!open && kind !== 'key' && kind !== 'session')
+		return send(res, 401, { detail: 'missing or invalid API key' });
 	const chunks = [];
 	req.on('data', (chunk) => chunks.push(chunk));
 	req.on('end', () => {
@@ -3601,6 +3679,7 @@ createServer((req, res) => {
 			delete state.failNext[failKey];
 			return send(res, failWith, { detail: 'the fake failed this request on purpose' });
 		}
+		if (routeAuth(req, res, url, credential)) return;
 		// Opt-in, for timing tests: answer /api/worker this much later than it was asked, so
 		// its moment can differ from the jobs read beside it (a job starts or ends between).
 		if (WORKER_DELAY_MS > 0 && url.pathname === '/api/worker')

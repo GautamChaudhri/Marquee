@@ -1,5 +1,6 @@
 /** The same-origin proxy: the browser calls `/api/*` on this server, which forwards the
- *  request to the backend with the API key attached, so the key never reaches the browser.
+ *  request to the backend with the browser's session token attached as
+ *  `Authorization: Bearer`, so the token never reaches page scripts (its cookie is HttpOnly).
  *
  *  It drops hop-by-hop headers, the browser's cookies, and any credential the browser sent;
  *  limits a request body to 1 MB; gives up after 45 s; and streams the answer back with its
@@ -41,7 +42,8 @@ const DROPPED_RESPONSE_HEADERS = [
 
 export interface ProxyTarget {
 	apiUrl: string;
-	apiKey: string;
+	/** The session token to present; never a credential the browser sent itself. */
+	credential: string;
 	fetch: typeof fetch;
 }
 
@@ -80,7 +82,7 @@ export async function forward(
 	}
 
 	const headers = withoutHopByHop(request.headers, DROPPED_REQUEST_HEADERS);
-	headers.set('x-api-key', target.apiKey);
+	headers.set('authorization', `Bearer ${target.credential}`);
 
 	const abort = new AbortController();
 	const init: RequestInit & { duplex?: 'half' } = {

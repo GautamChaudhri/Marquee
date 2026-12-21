@@ -170,11 +170,10 @@ jobs:
         run: docker build -t marquee:web frontend
 
       - name: Smoke test the web image
-        # It starts with a throwaway key and no API behind it, and its sign-in page answers.
+        # It starts with no API behind it (it holds no key), and its sign-in page answers.
         run: |
           docker run -d --name web -p 127.0.0.1:3000:3000 \
-            -e ORIGIN=http://127.0.0.1:3000 -e MARQUEE_API_URL=http://127.0.0.1:9 \
-            -e MARQUEE_API_KEY=ci-throwaway marquee:web
+            -e ORIGIN=http://127.0.0.1:3000 -e MARQUEE_API_URL=http://127.0.0.1:9 marquee:web
           code=000
           for attempt in $(seq 1 30); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/signin) || true

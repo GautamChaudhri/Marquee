@@ -9,14 +9,15 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *  - A request that changes something (anything but GET, HEAD, OPTIONS) must come from this
  *    site's own pages, or it is refused with 403.
  *  - Only the sign-in page is open. Every other page, and every `/api/*` request, needs a
- *    valid session cookie: a page without one goes to sign-in, `/api/*` answers 401.
- *  - With no API key configured, the sign-in page says so and nothing else is served.
+ *    session the API still knows (`#lib/server/auth.ts`): a page without one goes to sign-in
+ *    and forgets the cookie, `/api/*` answers 401. While the API does not answer, a page
+ *    answers 503 and `/api/*` 502.
  *
  *  Static assets (the built client files and `static/`) are served before this runs. */
-import { apiKey } from '#lib/server/env.ts';
+import { checkSession } from '#lib/server/auth.ts';
 import { securityHeaders } from '#lib/server/headers.ts';
 import { isSafeMethod, isSameOrigin } from '#lib/server/origin.ts';
-import { SESSION_COOKIE, verifySession } from '#lib/server/session.ts';
+import { SESSION_COOKIE } from '#lib/server/session.ts';
 
 const OPEN_PATHS = new Set(['/signin', '/signin/']);
 
@@ -50,23 +51,34 @@ export const handle: Handle = async ({ event, resolve }) => {
 		);
 	}
 	if (!OPEN_PATHS.has(pathname)) {
-		const key = apiKey();
-		if (!key) {
-			if (isApi(pathname)) {
-				return withSecurityHeaders(
-					refuse(pathname, 503, 'The web server has no API key configured.'),
-					event.url
-				);
-			}
-			redirect(303, '/signin');
+		const token = event.cookies.get(SESSION_COOKIE);
+		const state = token ? await checkSession(token) : 'invalid';
+		if (state === 'unreachable') {
+			return withSecurityHeaders(
+				isApi(pathname)
+					? refuse(pathname, 502, 'API unreachable.')
+					: refuse(pathname, 503, 'API unreachable. Reload this page once it is running.'),
+				event.url
+			);
 		}
-		if (!verifySession(event.cookies.get(SESSION_COOKIE), key, Date.now())) {
+		if (state === 'invalid') {
 			if (isApi(pathname)) {
 				return withSecurityHeaders(refuse(pathname, 401, 'Sign in first.'), event.url);
+			}
+			// A cookie the API no longer knows (signed out elsewhere, expired, or the key was
+			// regenerated) is forgotten, so this browser stops presenting it.
+			if (token) {
+				event.cookies.delete(SESSION_COOKIE, {
+					path: '/',
+					httpOnly: true,
+					sameSite: 'strict',
+					secure: event.url.protocol === 'https:'
+				});
 			}
 			const next = `${pathname}${event.url.search}`;
 			redirect(303, next === '/' ? '/signin' : `/signin?next=${encodeURIComponent(next)}`);
 		}
+		event.locals.sessionToken = token;
 	}
 	return withSecurityHeaders(await resolve(event), event.url);
 };
