@@ -293,13 +293,13 @@ def check_root_folders(root_folders: Any, mapper: PathMapper) -> int:
             local = mapper.to_local(remote)
         except PathMappingError as exc:
             raise SyncPathError(
-                f"Radarr's root folder {remote} is not under any movie root ({exc}). Set "
-                "RADARR_MOVIE_ROOTS to the folders in MOVIE_ROOTS as Radarr sees them"
+                f"Radarr's root folder {remote} is not under any library folder; "
+                f"{mapper.where_to_fix}"
             ) from exc
         if not local.is_dir():
             raise SyncPathError(
                 f"Radarr's root folder {remote} should be {local} here, which is not a folder "
-                "(is the share mounted?). Check MOVIE_ROOTS and RADARR_MOVIE_ROOTS"
+                f"(is the share mounted?); {mapper.where_to_fix}"
             )
     return len(root_folders)
 
@@ -660,7 +660,7 @@ async def sync_library(
     session_factory: async_sessionmaker[AsyncSession],
     radarr: RadarrSource,
     mapper: PathMapper,
-    movie_roots: Sequence[Path],
+    movie_roots: Sequence[Path] = (),
     tmdb: MovieDetailsSource | None = None,
     dry_run: bool = False,
     cancel: CancellationSignal | None = None,
@@ -689,7 +689,8 @@ async def sync_library(
     listing = await asyncio.to_thread(list_root_folders, root_folder_paths(root_folders, mapper))
     check_listing(listing, raw_movies, mapper)
     boundary = boundary_for_roots(
-        {f"movies{i}": Path(root) for i, root in enumerate(movie_roots)}, access="read"
+        {f"movies{i}": Path(root) for i, root in enumerate(movie_roots or mapper.local_roots)},
+        access="read",
     )
     raise_if_cancelled(cancel, _CANCELLED)
 
@@ -731,28 +732,26 @@ async def sync_from_settings(
     *, dry_run: bool = False, cancel: CancellationSignal | None = None
 ) -> SyncReport:
     """One sync with the configured database, the stored Radarr and TMDB details, and the
-    movie roots.
+    library folders that apply (:mod:`marquee.library.library_folders`).
 
     Radarr's details come from the connections table (:mod:`marquee.library.connections`),
     imported once from the environment. Every sync writes Radarr's check fields: before it
     starts, Radarr's status and root folders are read (a refused key or no answer is
     recorded and ends the sync), and a sync that loses Radarr part way records that too.
     """
-    from marquee.config import settings
     from marquee.db.engine import create_engine, create_session_factory
     from marquee.integrations.arr import RadarrClient
     from marquee.integrations.tmdb.client import TMDBClient
-    from marquee.library import connections
-
-    try:
-        mapper = PathMapper.from_settings(settings)
-    except PathMappingError as exc:
-        raise SyncPathError(str(exc)) from exc
+    from marquee.library import connections, library_folders
 
     engine = create_engine()
     sessions = create_session_factory(engine)
     try:
         async with sessions() as session:
+            try:
+                mapper = await library_folders.mapper(session)
+            except PathMappingError as exc:
+                raise SyncPathError(str(exc)) from exc
             try:
                 details = await connections.resolve_radarr(session)
                 token = await connections.resolve_tmdb_token(session)
@@ -777,7 +776,6 @@ async def sync_from_settings(
                     session_factory=sessions,
                     radarr=radarr,
                     mapper=mapper,
-                    movie_roots=settings.MOVIE_ROOTS,
                     tmdb=tmdb,
                     dry_run=dry_run,
                     cancel=cancel,

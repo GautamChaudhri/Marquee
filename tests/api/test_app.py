@@ -41,9 +41,11 @@ async def test_every_api_route_requires_the_key(
 
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    assert len(api_paths) == 65
+    # 68 paths and 80 operations: the library folders card added GET and PUT
+    # /api/library-folders, POST /api/library-folders/detect, and GET /api/filesystem.
+    assert len(api_paths) == 68
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 76
+    assert len(operations) == 80
     for method, path in operations:
         operation = schema["paths"][path][method]
         assert {name for req in operation["security"] for name in req} == {

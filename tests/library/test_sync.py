@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from marquee.cancellation import JobCancelledError
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Artwork, Movie
-from marquee.fs.paths import PathMapper, RootMapping
+from marquee.fs.paths import SOURCE_ENVIRONMENT, SOURCE_SETTINGS, PathMapper, RootMapping
 from marquee.integrations.arr.exceptions import ArrConnectionError
 from marquee.integrations.tmdb.client import MovieDetails
 from marquee.library import sync
@@ -229,8 +229,8 @@ def test_stat_poster_ignores_symbolic_links_and_missing_files(tmp_path: Path) ->
 # ── The path check (no database) ──────────────────────────────────────────
 
 
-def _mapper(local_root: Path) -> PathMapper:
-    return PathMapper([RootMapping(PurePosixPath(RADARR_ROOT), local_root)])
+def _mapper(local_root: Path, source: str = SOURCE_SETTINGS) -> PathMapper:
+    return PathMapper([RootMapping(PurePosixPath(RADARR_ROOT), local_root)], source=source)
 
 
 def _library(root: Path) -> Path:
@@ -246,16 +246,23 @@ def test_the_path_check_passes_when_every_root_folder_exists(tmp_path: Path) -> 
     assert check_root_folders(folders, _mapper(root)) == 2
 
 
-def test_the_path_check_names_a_missing_folder_and_the_settings(tmp_path: Path) -> None:
+def test_the_path_check_names_a_missing_folder_and_where_to_fix_it(tmp_path: Path) -> None:
     root = tmp_path / "movies"
     (root / "4K").mkdir(parents=True)
-    with pytest.raises(SyncPathError, match=r"1080p.*MOVIE_ROOTS and RADARR_MOVIE_ROOTS"):
+    # Folders saved on the Settings page: the message points at the page.
+    with pytest.raises(SyncPathError, match=r"1080p.*library folders on the Settings page"):
         check_root_folders([{"path": f"{RADARR_ROOT}/1080p"}], _mapper(root))
+    # Folders the environment sets: the message names its variables.
+    with pytest.raises(SyncPathError, match=r"1080p.*MOVIE_ROOTS and RADARR_MOVIE_ROOTS"):
+        check_root_folders([{"path": f"{RADARR_ROOT}/1080p"}], _mapper(root, SOURCE_ENVIRONMENT))
 
 
 def test_the_path_check_names_an_unmapped_folder(tmp_path: Path) -> None:
+    root = _library(tmp_path / "m")
+    with pytest.raises(SyncPathError, match=r"/elsewhere/movies .*Settings page"):
+        check_root_folders([{"path": "/elsewhere/movies"}], _mapper(root))
     with pytest.raises(SyncPathError, match=r"/elsewhere/movies .*RADARR_MOVIE_ROOTS"):
-        check_root_folders([{"path": "/elsewhere/movies"}], _mapper(_library(tmp_path / "m")))
+        check_root_folders([{"path": "/elsewhere/movies"}], _mapper(root, SOURCE_ENVIRONMENT))
 
 
 def test_the_path_check_needs_at_least_one_root_folder(tmp_path: Path) -> None:

@@ -3494,6 +3494,165 @@
         }
       }
     },
+    "/api/library-folders": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Library Folders",
+        "description": "The library folders that apply, and each root folder Radarr reports as seen here.",
+        "operationId": "get_library_folders_api_library_folders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFoldersInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Library Folders",
+        "description": "Save the page's pairs, all or nothing. Applies to the next request and the next job.",
+        "operationId": "put_library_folders_api_library_folders_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryFoldersUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFoldersInfo"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MOVIE_ROOTS in the environment sets the library folders"
+          },
+          "422": {
+            "description": "A pair is refused; the reason names its row"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/library-folders/detect": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Detect Library Folders",
+        "description": "Propose a folder here for each root folder Radarr reports that has none working.\nSaves nothing.",
+        "operationId": "detect_library_folders_api_library_folders_detect_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFoldersDetected"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/filesystem": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Filesystem",
+        "description": "The visible folders in ``path``, for the folder picker: never files, never hidden\nfolders, never the data folder's secrets.",
+        "operationId": "get_filesystem_api_filesystem_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "An absolute folder path",
+              "default": "/",
+              "title": "Path"
+            },
+            "description": "An absolute folder path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesystemListing"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -8424,6 +8583,83 @@
         ],
         "title": "FeedbackResult"
       },
+      "FilesystemChild": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path"
+        ],
+        "title": "FilesystemChild"
+      },
+      "FilesystemListing": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent",
+            "description": "The folder above; null at the filesystem root"
+          },
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/FilesystemChild"
+            },
+            "type": "array",
+            "title": "Children",
+            "description": "Visible folders only, never files"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "description": "More folders than the answer lists"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_absolute",
+                  "not_found",
+                  "not_a_folder",
+                  "permission_denied"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "parent",
+          "children",
+          "truncated",
+          "error"
+        ],
+        "title": "FilesystemListing"
+      },
       "Frame": {
         "properties": {
           "width": {
@@ -9260,6 +9496,216 @@
         ],
         "title": "LearnedCorrectionProgress"
       },
+      "LibraryFolderExample": {
+        "properties": {
+          "radarr": {
+            "type": "string",
+            "title": "Radarr",
+            "description": "A real movie's folder as Radarr sees it"
+          },
+          "local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local",
+            "description": "Its folder here; null when no pair covers it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radarr",
+          "local"
+        ],
+        "title": "LibraryFolderExample"
+      },
+      "LibraryFolderPair": {
+        "properties": {
+          "radarr": {
+            "type": "string",
+            "maxLength": 4096,
+            "title": "Radarr",
+            "description": "The folder as Radarr sees it (absolute POSIX path)"
+          },
+          "local": {
+            "type": "string",
+            "maxLength": 4096,
+            "title": "Local",
+            "description": "The same folder as this process sees it (absolute)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radarr",
+          "local"
+        ],
+        "title": "LibraryFolderPair"
+      },
+      "LibraryFolderProposal": {
+        "properties": {
+          "radarr": {
+            "type": "string",
+            "title": "Radarr"
+          },
+          "local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local",
+            "description": "The folder proposed here; null when none was found"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radarr",
+          "local"
+        ],
+        "title": "LibraryFolderProposal"
+      },
+      "LibraryFoldersDetected": {
+        "properties": {
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderProposal"
+            },
+            "type": "array",
+            "title": "Proposals",
+            "description": "One per root folder Radarr reports that has no working folder here"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "False when the time limit stopped the search early"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Why nothing could be proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposals",
+          "complete",
+          "note"
+        ],
+        "title": "LibraryFoldersDetected"
+      },
+      "LibraryFoldersInfo": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "environment",
+              "settings",
+              "none"
+            ],
+            "title": "Source",
+            "description": "environment: MOVIE_ROOTS sets them and the page is read-only; settings: saved on this page; none: not set"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderPair"
+            },
+            "type": "array",
+            "title": "Pairs"
+          },
+          "roots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LibraryRootFolder"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roots",
+            "description": "One per root folder Radarr reports; null when Radarr did not answer"
+          },
+          "radarr_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radarr Note",
+            "description": "Why the root folders are not known"
+          },
+          "unreported": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderPair"
+            },
+            "type": "array",
+            "title": "Unreported",
+            "description": "Saved pairs that cover no root folder Radarr reports"
+          },
+          "example": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryFolderExample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "in_container": {
+            "type": "boolean",
+            "title": "In Container",
+            "description": "True in the Compose stack (production)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "pairs",
+          "roots",
+          "radarr_note",
+          "unreported",
+          "example",
+          "in_container"
+        ],
+        "title": "LibraryFoldersInfo"
+      },
+      "LibraryFoldersUpdate": {
+        "properties": {
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderPair"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Pairs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pairs"
+        ],
+        "title": "LibraryFoldersUpdate"
+      },
       "LibraryInfo": {
         "properties": {
           "movies": {
@@ -9327,6 +9773,90 @@
           "preference_events"
         ],
         "title": "LibraryInfo"
+      },
+      "LibraryRootFolder": {
+        "properties": {
+          "radarr": {
+            "type": "string",
+            "title": "Radarr",
+            "description": "A root folder Radarr reports, as Radarr sees it"
+          },
+          "local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local",
+            "description": "Its folder here by the pairs that apply; null: none"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "found",
+              "not_set",
+              "not_found",
+              "not_a_folder",
+              "unreadable"
+            ],
+            "title": "State"
+          },
+          "movies_total": {
+            "type": "integer",
+            "title": "Movies Total",
+            "description": "Movies with a file under this root folder"
+          },
+          "movies_found": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movies Found",
+            "description": "Of those, how many have their folder here; null when not counted (no folder, or the count ran out of time)"
+          },
+          "writable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writable",
+            "description": "Whether the worker can write here, from its newest health check; null when not checked"
+          },
+          "writable_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writable Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "radarr",
+          "local",
+          "state",
+          "movies_total",
+          "movies_found",
+          "writable",
+          "writable_checked_at"
+        ],
+        "title": "LibraryRootFolder"
       },
       "Live": {
         "properties": {
@@ -12155,7 +12685,7 @@
             },
             "type": "array",
             "title": "Movie Roots",
-            "description": "The movie folders, as this process sees them"
+            "description": "The library folders that apply, as this process sees them (the environment's MOVIE_ROOTS when set, otherwise the ones saved on the Settings page)"
           },
           "data_dir": {
             "type": "string",
@@ -13202,6 +13732,7 @@
             "type": "string",
             "enum": [
               "connection",
+              "library_folders",
               "failed_job",
               "retry_waiting",
               "health_check",

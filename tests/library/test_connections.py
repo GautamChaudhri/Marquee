@@ -335,7 +335,9 @@ async def test_an_unreadable_secret_is_not_a_crash(
     checked = await connections.check(db_session, row)
     assert (checked.status, checked.detail) == ("error", "Key unreadable: enter it again")
 
-    async def connected(kind: str, address: str | None, secret: str) -> connections.Outcome:
+    async def connected(
+        kind: str, address: str | None, secret: str, *, mapper: object = None
+    ) -> connections.Outcome:
         return connections.Outcome("connected", None, "7.0.3", [])
 
     monkeypatch.setattr(connections, "try_connection", connected)
@@ -352,7 +354,9 @@ async def test_a_save_tests_first_and_refuses_a_failure(
     outcomes = [connections.Outcome("key_refused", "Radarr refused the API key (HTTP 401)")]
     tested: list[tuple] = []
 
-    async def fake(kind: str, address: str | None, secret: str) -> connections.Outcome:
+    async def fake(
+        kind: str, address: str | None, secret: str, *, mapper: object = None
+    ) -> connections.Outcome:
         tested.append((kind, address, secret))
         return outcomes[-1]
 

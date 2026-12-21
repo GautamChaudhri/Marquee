@@ -1,0 +1,492 @@
+"""What the Settings page's Library folders card shows, and its two helpers: proposing a
+local folder for each of Radarr's root folders, and listing folders for the folder picker.
+
+Everything here only looks: nothing is written to the library, and nothing is saved (the
+page saves through :func:`marquee.library.library_folders.save`). Every walk of the
+filesystem runs off the event loop and is time-boxed, because the library is usually a
+network share that can be slow or gone.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import os
+import time
+from collections import deque
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from marquee.config import settings
+from marquee.db.models import HealthCheck, Movie
+from marquee.fs.paths import PathMapper, PathMappingError, RootMapping
+from marquee.integrations.arr import RadarrClient
+from marquee.library import connections, library_folders
+from marquee.library.library_folders import Folders
+
+logger = logging.getLogger(__name__)
+
+RootState = Literal["found", "not_set", "not_found", "not_a_folder", "unreadable"]
+
+RADARR_TIMEOUT_S = 10.0
+COUNT_LIMIT_S = 5.0
+"""How long counting the movie folders found here may take, for all root folders."""
+DETECT_LIMIT_S = 5.0
+DETECT_DEPTH = 4
+DETECT_SAMPLE = 25
+DETECT_SHARE = 0.8
+DETECT_MAX_FOLDERS = 20_000
+"""At most this many folders are listed by one detection, however fast they answer."""
+BROWSE_MAX = 500
+
+SKIPPED_TOP = frozenset(
+    {
+        "proc",
+        "sys",
+        "dev",
+        "run",
+        "tmp",
+        "bin",
+        "boot",
+        "etc",
+        "lib",
+        "lib32",
+        "lib64",
+        "libx32",
+        "sbin",
+        "usr",
+        "var",
+        "snap",
+        "lost+found",
+    }
+)
+"""Folders directly under ``/`` that detection never walks: system folders and the
+kernel's."""
+
+HEALTH_ROW = "Library folders"
+"""The worker's health check row that holds each local folder's writability."""
+
+FilesystemError = Literal["not_absolute", "not_found", "not_a_folder", "permission_denied"]
+
+
+@dataclass
+class RootReport:
+    radarr: str
+    local: Path | None
+    state: RootState
+    movies_total: int
+    movies_found: int | None = None
+    """Movie folders found here; ``None`` when not counted (no folder, or time ran out)."""
+    writable: bool | None = None
+    writable_checked_at: datetime | None = None
+
+
+@dataclass
+class Report:
+    folders: Folders
+    roots: list[RootReport] | None
+    """One per root folder Radarr reports; ``None`` when Radarr did not answer."""
+    radarr_note: str | None
+    unreported: list[RootMapping] = field(default_factory=list)
+    example: tuple[str, Path | None] | None = None
+    in_container: bool = False
+
+
+# ── Radarr's root folders ──────────────────────────────────────────────────
+
+
+async def radarr_root_folders(session: AsyncSession) -> tuple[list[str] | None, str | None]:
+    """The root folders Radarr reports (its paths), asked with the stored details; or
+    ``None`` and a note saying why they are not known."""
+    try:
+        details = await connections.resolve_radarr(session)
+    except connections.UnreadableError:
+        return None, "Radarr's key cannot be read. Showing the saved folders only."
+    except connections.ConnectionDetailsError:
+        return None, "Radarr is not set. Showing the saved folders only."
+    client = RadarrClient(details.address, details.api_key)
+    await client.connect()
+    try:
+        raw = await client.get_root_folders(timeout=RADARR_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - the page says Radarr did not answer
+        logger.info("FOLDERS | Radarr's root folders not read: %s", type(exc).__name__)
+        return None, "Radarr did not answer. Showing the saved folders only."
+    finally:
+        await client.disconnect()
+    paths = [
+        entry["path"]
+        for entry in (raw if isinstance(raw, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"]
+    ]
+    return paths, None
+
+
+# ── The movies under each root ─────────────────────────────────────────────
+
+
+def _under(path: PurePosixPath, root: PurePosixPath) -> bool:
+    return path.parts[: len(root.parts)] == root.parts and len(path.parts) > len(root.parts)
+
+
+def movies_by_root(roots: Sequence[str], radarr_paths: Iterable[str]) -> dict[str, list[str]]:
+    """Each movie's Radarr path under the most specific root folder that holds it."""
+    parsed = sorted(
+        ((root, PurePosixPath(root)) for root in roots),
+        key=lambda item: len(item[1].parts),
+        reverse=True,
+    )
+    found: dict[str, list[str]] = {root: [] for root in roots}
+    for text in radarr_paths:
+        path = PurePosixPath(text)
+        for root, root_path in parsed:
+            if _under(path, root_path):
+                found[root].append(text)
+                break
+    return found
+
+
+async def _present_movie_paths(session: AsyncSession) -> list[str]:
+    """The Radarr paths of the movies that have a file, by title: the folders that should
+    be on disk."""
+    return list(
+        await session.scalars(
+            select(Movie.radarr_path)
+            .where(Movie.is_present.is_(True), Movie.has_file.is_(True))
+            .order_by(Movie.sort_title, Movie.id)
+        )
+    )
+
+
+# ── Looking at the folders ─────────────────────────────────────────────────
+
+
+def state_of(local: Path) -> RootState:
+    """What this process finds at ``local``, by looking only. Blocking."""
+    try:
+        if not local.exists():
+            return "not_found"
+        if not local.is_dir():
+            return "not_a_folder"
+        if not os.access(local, os.R_OK | os.X_OK):
+            return "unreadable"
+        with os.scandir(local) as entries:
+            next(entries, None)
+    except OSError:
+        return "unreadable"
+    return "found"
+
+
+def count_found(mapper: PathMapper, radarr_paths: Sequence[str], deadline: float) -> int | None:
+    """How many of these movies have their folder here; ``None`` when the deadline passed
+    first. Each parent folder is listed once. Blocking."""
+    listings: dict[Path, frozenset[str] | None] = {}
+    found = 0
+    for text in radarr_paths:
+        if time.monotonic() > deadline:
+            return None
+        try:
+            local = mapper.to_local(text)
+        except PathMappingError:
+            continue
+        parent = local.parent
+        if parent not in listings:
+            try:
+                with os.scandir(parent) as entries:
+                    listings[parent] = frozenset(entry.name for entry in entries if entry.is_dir())
+            except OSError:
+                listings[parent] = None
+        names = listings[parent]
+        if names is not None and local.name in names:
+            found += 1
+    return found
+
+
+def _look(
+    mapper: PathMapper | None, roots: Sequence[str], movies: dict[str, list[str]]
+) -> list[RootReport]:
+    """Each root folder's local path, state, and count. Blocking and time-boxed."""
+    deadline = time.monotonic() + COUNT_LIMIT_S
+    reports: list[RootReport] = []
+    for root in roots:
+        paths = movies.get(root, [])
+        local: Path | None = None
+        if mapper is not None:
+            try:
+                local = mapper.to_local(root)
+            except PathMappingError:
+                local = None
+        if local is None:
+            reports.append(RootReport(root, None, "not_set", len(paths)))
+            continue
+        state = state_of(local)
+        report = RootReport(root, local, state, len(paths))
+        if state == "found" and mapper is not None:
+            report.movies_found = count_found(mapper, paths, deadline)
+        reports.append(report)
+    return reports
+
+
+async def _writability(session: AsyncSession) -> tuple[dict[str, bool], datetime | None]:
+    """Each local folder's writability as the worker's newest health check found it."""
+    rows = await session.scalars(
+        select(HealthCheck)
+        .where(HealthCheck.gpu_results.is_not(None))
+        .order_by(HealthCheck.id.desc())
+        .limit(1)
+    )
+    row = rows.first()
+    if row is None:
+        return {}, None
+    for result in row.gpu_results or []:
+        if isinstance(result, dict) and result.get("name") == HEALTH_ROW:
+            folders = result.get("folders")
+            found = {
+                str(entry["local"]): entry.get("writable") is True
+                for entry in (folders if isinstance(folders, list) else [])
+                if isinstance(entry, dict) and isinstance(entry.get("local"), str)
+            }
+            return found, row.gpu_finished_at
+    return {}, None
+
+
+def _covers_any(pair: RootMapping, roots: Sequence[str]) -> bool:
+    return any(
+        PurePosixPath(root) == pair.remote or _under(PurePosixPath(root), pair.remote)
+        for root in roots
+    )
+
+
+async def report(session: AsyncSession) -> Report:
+    """Everything the card shows. Asks Radarr for its root folders and looks at each one
+    here, off the event loop and time-boxed."""
+    folders = await library_folders.resolve(session)
+    mapper = folders.mapper_or_none()
+    roots, note = await radarr_root_folders(session)
+    paths = await _present_movie_paths(session)
+    writable, checked_at = await _writability(session)
+    await session.commit()
+
+    found_roots: list[RootReport] | None = None
+    unreported: list[RootMapping] = []
+    if roots is not None:
+        movies = movies_by_root(roots, paths)
+        try:
+            found_roots = await asyncio.wait_for(
+                asyncio.to_thread(_look, mapper, roots, movies), COUNT_LIMIT_S + 5
+            )
+        except TimeoutError:
+            found_roots = [
+                RootReport(root, None, "unreadable", len(movies.get(root, []))) for root in roots
+            ]
+        for item in found_roots:
+            if item.local is not None and str(item.local) in writable:
+                item.writable = writable[str(item.local)]
+                item.writable_checked_at = checked_at
+        unreported = [pair for pair in folders.pairs if not _covers_any(pair, roots)]
+
+    example: tuple[str, Path | None] | None = None
+    if paths:
+        local: Path | None = None
+        if mapper is not None:
+            try:
+                local = mapper.to_local(paths[0])
+            except PathMappingError:
+                local = None
+        example = (paths[0], local)
+    return Report(
+        folders=folders,
+        roots=found_roots,
+        radarr_note=note,
+        unreported=unreported,
+        example=example,
+        in_container=settings.production,
+    )
+
+
+# ── Detecting a folder for each root ───────────────────────────────────────
+
+
+@dataclass
+class Detection:
+    proposals: dict[str, str | None]
+    """Each root folder looked for, and the local folder proposed (``None``: none found)."""
+    complete: bool
+    """False when the time limit or the folder cap stopped the search early."""
+
+
+def _sample(root: str, paths: Sequence[str]) -> list[PurePosixPath]:
+    """Up to :data:`DETECT_SAMPLE` movie folders under ``root``, relative to it, spread over
+    the whole list."""
+    root_path = PurePosixPath(root)
+    relative = [PurePosixPath(*PurePosixPath(p).parts[len(root_path.parts) :]) for p in paths]
+    if len(relative) <= DETECT_SAMPLE:
+        return relative
+    step = len(relative) / DETECT_SAMPLE
+    return [relative[int(i * step)] for i in range(DETECT_SAMPLE)]
+
+
+def _needed(sample: Sequence[PurePosixPath]) -> int:
+    return max(1, math.ceil(DETECT_SHARE * len(sample)))
+
+
+def _holds(folder: Path, sample: Sequence[PurePosixPath], names: frozenset[str]) -> bool:
+    """Whether ``folder`` holds at least :data:`DETECT_SHARE` of the sample. A cheap test on
+    the listing first; the full paths only when it passes."""
+    needed = _needed(sample)
+    if sum(1 for rel in sample if rel.parts[0] in names) < needed:
+        return False
+    hits = 0
+    for rel in sample:
+        try:
+            if (folder / Path(*rel.parts)).is_dir():
+                hits += 1
+        except OSError:
+            continue
+        if hits >= needed:
+            return True
+    return False
+
+
+def _visible_folders(folder: Path) -> list[tuple[str, Path]]:
+    with os.scandir(folder) as entries:
+        return [
+            (entry.name, Path(entry.path))
+            for entry in entries
+            if not entry.name.startswith(".") and entry.is_dir()
+        ]
+
+
+def detect_folders(
+    samples: dict[str, list[PurePosixPath]],
+    data_dir: Path,
+    start: Path = Path("/"),
+    limit_s: float = DETECT_LIMIT_S,
+) -> Detection:
+    """Propose a local folder for each root folder: the same path when it is a folder here
+    (and holds the sample), otherwise the shallowest folder holding most of the sample,
+    breadth-first from ``start``, at most :data:`DETECT_DEPTH` levels deep. Blocking."""
+    deadline = time.monotonic() + limit_s
+    proposals: dict[str, str | None] = dict.fromkeys(samples)
+    for root, sample in samples.items():
+        same = Path(root)
+        try:
+            if same.is_dir() and (not sample or _holds(same, sample, _names(same))):
+                proposals[root] = str(same)
+        except OSError:
+            continue
+    waiting = {root: sample for root, sample in samples.items() if proposals[root] is None}
+    waiting = {root: sample for root, sample in waiting.items() if sample}
+    data = _resolved(data_dir)
+    listed = 0
+    complete = True
+    queue: deque[tuple[Path, int]] = deque([(start, 0)])
+    while queue and waiting:
+        if time.monotonic() > deadline or listed >= DETECT_MAX_FOLDERS:
+            complete = False
+            break
+        folder, depth = queue.popleft()
+        try:
+            children = _visible_folders(folder)
+        except OSError:
+            continue
+        listed += 1
+        names = frozenset(name for name, _ in children)
+        for root in list(waiting):
+            if depth > 0 and _holds(folder, waiting[root], names):
+                proposals[root] = str(folder)
+                del waiting[root]
+        if depth >= DETECT_DEPTH:
+            continue
+        for name, child in sorted(children):
+            if depth == 0 and name in SKIPPED_TOP:
+                continue
+            if data is not None and _resolved(child) == data:
+                continue
+            queue.append((child, depth + 1))
+    return Detection(proposals, complete)
+
+
+def _names(folder: Path) -> frozenset[str]:
+    try:
+        return frozenset(name for name, _ in _visible_folders(folder))
+    except OSError:
+        return frozenset()
+
+
+def _resolved(path: Path) -> Path | None:
+    try:
+        return path.resolve()
+    except OSError:
+        return None
+
+
+async def detect(session: AsyncSession) -> tuple[Detection | None, str | None]:
+    """A proposal for each root folder Radarr reports that has no working folder here."""
+    current = await report(session)
+    if current.roots is None:
+        return None, current.radarr_note
+    open_roots = [item.radarr for item in current.roots if item.state != "found"]
+    if not open_roots:
+        return Detection({}, True), None
+    paths = await _present_movie_paths(session)
+    await session.commit()
+    movies = movies_by_root([item.radarr for item in current.roots], paths)
+    samples = {root: _sample(root, movies.get(root, [])) for root in open_roots}
+    detection = await asyncio.wait_for(
+        asyncio.to_thread(detect_folders, samples, settings.DATA_DIR), DETECT_LIMIT_S + 5
+    )
+    return detection, None
+
+
+# ── The folder picker ──────────────────────────────────────────────────────
+
+
+@dataclass
+class Listing:
+    path: str
+    parent: str | None
+    children: list[tuple[str, str]]
+    truncated: bool = False
+    error: FilesystemError | None = None
+
+
+def browse(text: str, data_dir: Path | None = None) -> Listing:
+    """The visible folders in ``text`` (never files), for the folder picker. A distinct
+    error for a path that is not there, is not a folder, or cannot be read. The data
+    folder's ``secrets`` is never listed. Blocking."""
+    data_dir = data_dir or settings.DATA_DIR
+    if "\0" in text or not text or not Path(text).is_absolute():
+        return Listing(text, None, [], error="not_absolute")
+    path = Path(text)
+    parent = None if path == Path(path.anchor) else str(path.parent)
+    try:
+        if not path.exists():
+            return Listing(text, parent, [], error="not_found")
+        if not path.is_dir():
+            return Listing(text, parent, [], error="not_a_folder")
+        children = _visible_folders(path)
+    except PermissionError:
+        return Listing(text, parent, [], error="permission_denied")
+    except FileNotFoundError:
+        return Listing(text, parent, [], error="not_found")
+    except NotADirectoryError:
+        return Listing(text, parent, [], error="not_a_folder")
+    except OSError:
+        return Listing(text, parent, [], error="permission_denied")
+    secrets = _resolved(data_dir / "secrets")
+    shown = sorted(
+        (
+            (name, str(child))
+            for name, child in children
+            if secrets is None or _resolved(child) != secrets
+        ),
+        key=lambda item: item[0].casefold(),
+    )
+    return Listing(text, parent, shown[:BROWSE_MAX], truncated=len(shown) > BROWSE_MAX)

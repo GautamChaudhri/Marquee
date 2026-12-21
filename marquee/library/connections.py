@@ -55,6 +55,7 @@ from marquee.integrations.arr import (
     ArrResponseError,
     RadarrClient,
 )
+from marquee.library import library_folders
 
 logger = logging.getLogger(__name__)
 
@@ -235,13 +236,6 @@ def folder_states(root_folders: Any, mapper: PathMapper | None) -> list[dict[str
     return states
 
 
-def _mapper() -> PathMapper | None:
-    try:
-        return PathMapper.from_settings(settings)
-    except PathMappingError:
-        return None
-
-
 async def _checked_folders(root_folders: Any, mapper: PathMapper | None) -> list[dict[str, str]]:
     try:
         return await asyncio.wait_for(
@@ -335,7 +329,7 @@ async def try_radarr(
     )
     await client.connect()
     try:
-        return await probe_radarr(client, mapper if mapper is not None else _mapper())
+        return await probe_radarr(client, mapper)
     finally:
         await client.disconnect()
 
@@ -394,15 +388,26 @@ async def try_fanart(
 
 
 async def try_connection(
-    kind: str, address: str | None, secret: str, *extra: str | None
+    kind: str,
+    address: str | None,
+    secret: str,
+    *extra: str | None,
+    mapper: PathMapper | None = None,
 ) -> Outcome:
-    """Test ``kind`` with these values. Routes reach the outside world only through here."""
+    """Test ``kind`` with these values. Routes reach the outside world only through here.
+    ``mapper`` (Radarr only) is the library folders that apply, to judge its root folders."""
     if kind == KIND_RADARR:
         assert address is not None
-        return await try_radarr(address, secret)
+        return await try_radarr(address, secret, mapper=mapper)
     if kind == KIND_FANART:
         return await try_fanart(secret, extra[0] if extra else None)
     return await try_tmdb(secret)
+
+
+async def _folders_for(session: AsyncSession, kind: str) -> PathMapper | None:
+    """The library folders that apply, for a test of Radarr (its root folders are judged
+    against them); ``None`` for another kind or when none are set."""
+    return await library_folders.mapper_or_none(session) if kind == KIND_RADARR else None
 
 
 def _extra_arg(kind: str, extra: str | None) -> tuple[str | None, ...]:
@@ -631,7 +636,13 @@ async def check(session: AsyncSession, row: Connection) -> Connection:
         record(row, Outcome(STATUS_ERROR, UNREADABLE_DETAIL))
         await session.commit()
         return row
-    outcome = await try_connection(row.kind, row.address, secret, *_extra_arg(row.kind, extra))
+    outcome = await try_connection(
+        row.kind,
+        row.address,
+        secret,
+        *_extra_arg(row.kind, extra),
+        mapper=await _folders_for(session, row.kind),
+    )
     record(row, outcome)
     await session.commit()
     return row
@@ -732,7 +743,13 @@ async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) ->
 async def try_draft(session: AsyncSession, typed: Draft, row_id: int | None) -> Outcome:
     secret = await secret_for(session, typed, row_id)
     extra = await _extra_for(session, typed, row_id)
-    return await try_connection(typed.kind, typed.address, secret, *_extra_arg(typed.kind, extra))
+    return await try_connection(
+        typed.kind,
+        typed.address,
+        secret,
+        *_extra_arg(typed.kind, extra),
+        mapper=await _folders_for(session, typed.kind),
+    )
 
 
 async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None, Outcome]:
@@ -747,7 +764,11 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
         raise LimitError(f"Only one {DEFAULT_NAMES[typed.kind]} connection is supported for now")
     extra = typed.extra_secret or None
     outcome = await try_connection(
-        typed.kind, typed.address, typed.secret, *_extra_arg(typed.kind, extra)
+        typed.kind,
+        typed.address,
+        typed.secret,
+        *_extra_arg(typed.kind, extra),
+        mapper=await _folders_for(session, typed.kind),
     )
     if not outcome.ok:
         return None, outcome
@@ -777,7 +798,11 @@ async def update(
     secret = typed.secret if typed.secret is not None else reveal(row)
     extra = reveal_extra(row) if typed.extra_secret is None else typed.extra_secret or None
     outcome = await try_connection(
-        typed.kind, typed.address, secret, *_extra_arg(typed.kind, extra)
+        typed.kind,
+        typed.address,
+        secret,
+        *_extra_arg(typed.kind, extra),
+        mapper=await _folders_for(session, typed.kind),
     )
     if not outcome.ok:
         return None, outcome

@@ -65,6 +65,7 @@ const CHECK_LINKS: Record<string, { href: string; label: string }> = {
 	TMDB: { href: '/settings?tab=connections', label: 'Connections' },
 	Radarr: { href: '/settings?tab=connections', label: 'Connections' },
 	'Path mapping': { href: '/settings?tab=connections', label: 'Connections' },
+	'Library folders': { href: '/settings?tab=connections', label: 'Connections' },
 	Worker: { href: '/activity', label: 'View in Activity' },
 	'Database dumps': { href: '/activity', label: 'View in Activity' }
 };

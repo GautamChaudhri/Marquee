@@ -31,6 +31,7 @@ from marquee.config import settings
 from marquee.db.models import Deployment, Movie
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.library import library_folders
 from marquee.library.sync import hash_poster
 
 PosterState = Literal["as_recorded", "replaced", "gone", "unreadable"]
@@ -129,7 +130,7 @@ def check_poster(movie: Movie, deployment: Deployment, mapper: PathMapper) -> Po
                     note=f"{deployment.file_name} is not a regular file",
                 )
             boundary = boundary_for_roots(
-                {f"movies{i}": m.local for i, m in enumerate(mapper.mappings)},
+                mapper.boundary_roots(),
                 access="read",
                 purpose="movie library",
             )
@@ -183,8 +184,8 @@ async def verify_deployments(
         movie.id: movie
         for movie in await session.scalars(select(Movie).where(Movie.id.in_(movie_ids)))
     }
+    mapper = mapper or await library_folders.mapper(session)
     await session.commit()
-    mapper = mapper or PathMapper.from_settings(settings)
     base = backups_dir or settings.backups_dir
     report = VerifyReport()
 

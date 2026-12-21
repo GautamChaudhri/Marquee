@@ -81,7 +81,6 @@ def check_python() -> CheckResult:
 # page), and the environment's lines are only their starting values.
 _OPTIONAL_SETTINGS = (
     "POSTGRES_PASSWORD",
-    "MOVIE_ROOTS",
     "API_KEY",
 )
 
@@ -490,10 +489,52 @@ def _describe_root(root: Path, role: Role = "all") -> tuple[Status, str]:
     return "WARN", f"{detail}; readable but not writable ({blocker})"
 
 
+def _stored_folders() -> tuple[Any, ...] | None:
+    """The library folders saved on the Settings page; ``None`` when the database cannot
+    say (the Database check says why)."""
+    import asyncio
+
+    from marquee.library.library_folders import stored_with_own_engine
+
+    try:
+        return asyncio.run(stored_with_own_engine())
+    except Exception:  # noqa: BLE001 - doctor reports, never raises
+        return None
+
+
+def _library_folders() -> Any:
+    """The library folders that apply (:mod:`marquee.library.library_folders`): the
+    environment's when ``MOVIE_ROOTS`` is set, otherwise the saved ones. ``None`` when only
+    the database could say and it does not answer. A mistake in the environment's pairs
+    raises :class:`~marquee.fs.paths.PathMappingError`."""
+    from marquee.fs.paths import SOURCE_ENVIRONMENT, SOURCE_SETTINGS, PathMapper
+    from marquee.library.library_folders import SOURCE_NONE, Folders
+
+    if settings.MOVIE_ROOTS:
+        return Folders(SOURCE_ENVIRONMENT, PathMapper.from_settings(settings).pairs)
+    stored = _cached("library_folders", _stored_folders)
+    if stored is None:
+        return None
+    return Folders(SOURCE_SETTINGS if stored else SOURCE_NONE, tuple(stored))
+
+
 def check_media_roots(role: Role = "all") -> CheckResult:
-    roots = settings.MOVIE_ROOTS
+    from marquee.fs.paths import NOT_SET, PathMappingError
+
+    if settings.MOVIE_ROOTS:
+        roots = list(settings.MOVIE_ROOTS)
+    else:
+        try:
+            folders = _library_folders()
+        except PathMappingError as exc:
+            return CheckResult("Media roots", "FAIL", _error_text(exc))
+        if folders is None:
+            return CheckResult(
+                "Media roots", "FAIL", "library folders not read: the database does not answer"
+            )
+        roots = list(folders.local_roots)
     if not roots:
-        return CheckResult("Media roots", "FAIL", "MOVIE_ROOTS is unset")
+        return CheckResult("Media roots", "FAIL", NOT_SET)
     statuses: list[Status] = []
     details: list[str] = []
     for root in roots:
@@ -598,8 +639,9 @@ def _radarr_root_folders(radarr: Any) -> object:
 
 
 def check_path_mapping() -> CheckResult:
-    """Every root folder Radarr reports must map, through RADARR_MOVIE_ROOTS, to a folder here."""
-    from marquee.fs.paths import PathMapper, PathMappingError
+    """Every root folder Radarr reports must map, through the library folders, to a folder
+    here."""
+    from marquee.fs.paths import NOT_SET, FoldersNotSetError, PathMappingError
     from marquee.library.sync import SyncPathError, check_root_folders
 
     name = "Path mapping"
@@ -607,7 +649,14 @@ def check_path_mapping() -> CheckResult:
     if radarr is None:
         return CheckResult(name, "WARN", "Radarr not configured")
     try:
-        mapper = PathMapper.from_settings(settings)
+        folders = _library_folders()
+        if folders is None:
+            return CheckResult(
+                name, "FAIL", "library folders not read: the database does not answer"
+            )
+        mapper = folders.mapper()
+    except FoldersNotSetError:
+        return CheckResult(name, "FAIL", NOT_SET)
     except PathMappingError as exc:
         return CheckResult(name, "FAIL", _error_text(exc))
     try:

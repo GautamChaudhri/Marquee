@@ -36,6 +36,7 @@ from marquee.api.routes import (
     health,
     jobs,
     library,
+    library_folders,
     runs,
     system,
     taste,
@@ -166,6 +167,7 @@ def create_app(
     api.include_router(taste_map.router)
     api.include_router(system.router)
     api.include_router(connections.router)
+    api.include_router(library_folders.router)
     api.include_router(app_settings.router)
     api.include_router(engine_settings.router)
     api.include_router(text_profiles.router)

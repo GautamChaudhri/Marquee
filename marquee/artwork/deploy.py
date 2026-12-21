@@ -80,7 +80,7 @@ from marquee.integrations.sources.renditions import (
     cap_width,
 )
 from marquee.integrations.sources.urls import SourceAddressError, source_url
-from marquee.library import app_settings, poster_name
+from marquee.library import app_settings, library_folders, poster_name
 from marquee.library.sync import SYNC_LOCK_KEY, stat_poster
 
 logger = logging.getLogger(__name__)
@@ -268,9 +268,10 @@ def restore_refusal(undone: Deployment, name: str) -> str | None:
     )
 
 
-def locate(radarr_path: str, title: str, file_name: str) -> Target:
-    """Step 1: the movie's folder, which must exist, and its confined poster ``file_name``."""
-    folder = PathMapper.from_settings().to_local(radarr_path)
+def locate(mapper: PathMapper, radarr_path: str, title: str, file_name: str) -> Target:
+    """Step 1: the movie's folder, which must exist, and its confined poster ``file_name``.
+    ``mapper`` holds the library folders that apply (:mod:`marquee.library.library_folders`)."""
+    folder = mapper.to_local(radarr_path)
     if folder.is_symlink() or not folder.is_dir():
         raise RefusedTargetError(
             f"the folder of {title} is missing or not a plain folder; Marquee never creates one"
@@ -279,9 +280,7 @@ def locate(radarr_path: str, title: str, file_name: str) -> Target:
     if poster_path.is_symlink():
         raise RefusedTargetError(f"{file_name} of {title} is a symbolic link; it is left alone")
     boundary = boundary_for_roots(
-        {f"movies{i}": Path(root) for i, root in enumerate(settings.MOVIE_ROOTS)},
-        access="read_write",
-        purpose="movie library",
+        mapper.boundary_roots(), access="read_write", purpose="movie library"
     )
     try:
         return Target(
@@ -478,6 +477,7 @@ async def already_deployed(
     async with sessions() as session:
         _, row, newest = await _rows(session, movie.id, None)
         name = await current_name(session, movie)
+        mapper = await library_folders.mapper(session)
     if (
         newest is None
         or newest.action not in (ACTION_DEPLOY, ACTION_RECOVER)
@@ -487,7 +487,7 @@ async def already_deployed(
         or row.sha256 != newest.new_sha256
     ):
         return None
-    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
+    target = await asyncio.to_thread(locate, mapper, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
     if current is None or current.sha256 != newest.new_sha256:
         return None
@@ -527,11 +527,13 @@ async def write_poster(
     async with sessions() as session:
         own, row, newest = await _rows(session, movie.id, write.job_id)
         pattern = await app_settings.read(session, "poster_file_name")
+        mapper = await library_folders.mapper(session) if own is None else None
     if own is not None:
         await asyncio.to_thread(remove_intent, write.job_id)
         return recorded(own, "already_recorded", "this job already made its write")
+    assert mapper is not None
     name = target_name(movie, pattern)
-    target = await asyncio.to_thread(locate, movie.radarr_path, movie.title, name)
+    target = await asyncio.to_thread(locate, mapper, movie.radarr_path, movie.title, name)
     current = await asyncio.to_thread(read_current, target)
     if (
         write.original is not None

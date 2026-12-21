@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from marquee import doctor
 from marquee.db import migrate
 from marquee.doctor import CheckResult
+from marquee.fs.paths import RootMapping
 from marquee.library import app_settings
 from marquee.maintenance import health
 
@@ -18,6 +19,8 @@ from marquee.maintenance import health
 def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     """No doctor test reads connections from a database unless it says which."""
     monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
+    # Nor library folders saved on the Settings page.
+    monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
     # Nor the Settings page's values: with nothing saved, the environment's apply.
     monkeypatch.setattr(doctor, "_saved_settings", app_settings.fallbacks)
 
@@ -54,11 +57,48 @@ def test_media_root_missing_or_empty_fails(tmp_path: Path) -> None:
 def test_media_roots_are_movie_roots_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [])
     result = doctor.check_media_roots()
-    assert (result.status, result.detail) == ("FAIL", "MOVIE_ROOTS is unset")
+    assert (result.status, result.detail) == ("FAIL", "Library folders are not set")
 
     _make_library(tmp_path)
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [tmp_path])
     assert "2 folders (1080p, 4K)" in doctor.check_media_roots().detail
+
+
+def test_media_roots_read_the_library_folders_saved_on_the_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _make_library(tmp_path)
+    monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [])
+    saved = (RootMapping(PurePosixPath("/data/movies"), tmp_path),)
+    monkeypatch.setattr(doctor, "_stored_folders", lambda: saved)
+    assert "2 folders (1080p, 4K)" in doctor.check_media_roots().detail
+    # The database not answering is said, not taken as "not set".
+    monkeypatch.setattr(doctor, "_stored_folders", lambda: None)
+    result = doctor.check_media_roots()
+    assert result.status == "FAIL" and "database does not answer" in result.detail
+
+
+def test_path_mapping_reads_the_library_folders_saved_on_the_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from marquee.library.connections import RadarrDetails
+
+    _make_library(tmp_path)
+    stored = RadarrDetails(1, "http://radarr.invalid:7878", "radarr-key")
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (stored, None))
+    monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [])
+    monkeypatch.setattr(doctor.settings, "RADARR_MOVIE_ROOTS", [])
+    saved = (RootMapping(PurePosixPath("/data/movies"), tmp_path),)
+    monkeypatch.setattr(doctor, "_stored_folders", lambda: saved)
+    monkeypatch.setattr(
+        doctor, "_radarr_root_folders", lambda _radarr: [{"path": "/data/movies/720p"}]
+    )
+    result = doctor.check_path_mapping()
+    assert result.status == "FAIL"
+    # Saved on the page: the message points there, not at the environment's variables.
+    assert "Settings page" in result.detail and "RADARR_MOVIE_ROOTS" not in result.detail
+    monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
+    assert doctor.check_path_mapping().detail == "Library folders are not set"
 
 
 def test_run_with_timeout_gives_up_on_a_hung_call() -> None:

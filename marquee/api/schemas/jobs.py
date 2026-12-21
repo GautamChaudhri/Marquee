@@ -151,7 +151,9 @@ class JobSummary(BaseModel):
     days: list[JobDay] = Field(description="The last fourteen local days, oldest first")
 
 
-IssueKind = Literal["connection", "failed_job", "retry_waiting", "health_check", "backup"]
+IssueKind = Literal[
+    "connection", "library_folders", "failed_job", "retry_waiting", "health_check", "backup"
+]
 
 
 class WorkerIssue(BaseModel):

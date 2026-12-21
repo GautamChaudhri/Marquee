@@ -43,7 +43,9 @@ def outside(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "asked": [],
     }
 
-    async def fake(kind: str, address: str | None, secret: str) -> connections.Outcome:
+    async def fake(
+        kind: str, address: str | None, secret: str, *, mapper: object = None
+    ) -> connections.Outcome:
         state["asked"].append((kind, address, secret))
         return state["next"]
 
@@ -291,7 +293,7 @@ async def test_fanart_saves_two_keys_shows_neither_and_keeps_the_personal_one(
 ) -> None:
     asked: list[tuple[Any, ...]] = []
 
-    async def fake(kind: str, address: str | None, secret: str, *extra: str | None):  # noqa: ANN202
+    async def fake(kind: str, address: str | None, secret: str, *extra: str | None, mapper=None):  # noqa: ANN001, ANN202
         asked.append((kind, address, secret, *extra))
         return connections.Outcome("connected")
 

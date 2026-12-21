@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import logging
 import os
-from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, status
@@ -16,16 +15,15 @@ from marquee.api.files import etag_matches, file_response
 from marquee.api.schemas.library import MovieItem, MovieList, ThumbnailWidth
 from marquee.api.sessions import Session
 from marquee.artwork import thumbnails
-from marquee.config import settings
 from marquee.fs.boundary import (
     ClassifiedPath,
     FilesystemBoundary,
     FilesystemBoundaryError,
     boundary_for_roots,
 )
-from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.fs.paths import FoldersNotSetError, PathMapper, PathMappingError
 from marquee.jobs.handlers.poster_run import movies_being_run
-from marquee.library import queries
+from marquee.library import library_folders, queries
 
 logger = logging.getLogger(__name__)
 
@@ -117,16 +115,17 @@ class PosterChangedError(OSError):
 
 
 def _boundary_and_path(
-    radarr_path: str, file_name: str
+    mapper: PathMapper | None, radarr_path: str, file_name: str
 ) -> tuple[FilesystemBoundary, ClassifiedPath]:
-    folder = PathMapper.from_settings(settings).to_local(radarr_path)
-    boundary = boundary_for_roots(
-        {f"movies{i}": Path(root) for i, root in enumerate(settings.MOVIE_ROOTS)}, access="read"
-    )
+    if mapper is None:
+        raise FoldersNotSetError()
+    folder = mapper.to_local(radarr_path)
+    boundary = boundary_for_roots(mapper.boundary_roots(), access="read")
     return boundary, boundary.classify(folder / file_name, require_file=True)
 
 
 def _poster_response(
+    mapper: PathMapper | None,
     radarr_path: str,
     file_name: str,
     sha256: str,
@@ -135,7 +134,7 @@ def _poster_response(
     cache_control: str,
 ) -> Response:
     """Blocking: resolves and opens the file on what is usually a network share."""
-    boundary, classified = _boundary_and_path(radarr_path, file_name)
+    boundary, classified = _boundary_and_path(mapper, radarr_path, file_name)
     return file_response(
         boundary,
         classified,
@@ -147,10 +146,12 @@ def _poster_response(
     )
 
 
-def _poster_bytes(radarr_path: str, file_name: str, sha256: str, size_bytes: int) -> bytes:
+def _poster_bytes(
+    mapper: PathMapper | None, radarr_path: str, file_name: str, sha256: str, size_bytes: int
+) -> bytes:
     """Blocking: the poster's bytes, read the way the full-size route reads them, and proven
     to be the bytes the last sync recorded (a thumbnail is kept under that hash)."""
-    boundary, classified = _boundary_and_path(radarr_path, file_name)
+    boundary, classified = _boundary_and_path(mapper, radarr_path, file_name)
     fd = boundary.open_read(classified)
     with os.fdopen(fd, "rb") as handle:
         if os.fstat(handle.fileno()).st_size != size_bytes:
@@ -161,11 +162,20 @@ def _poster_bytes(radarr_path: str, file_name: str, sha256: str, size_bytes: int
     return data
 
 
-def _thumbnail(radarr_path: str, file_name: str, sha256: str, size_bytes: int, width: int) -> bytes:
+def _thumbnail(
+    mapper: PathMapper | None,
+    radarr_path: str,
+    file_name: str,
+    sha256: str,
+    size_bytes: int,
+    width: int,
+) -> bytes:
     """Blocking: the kept thumbnail, or a new one made from the library file and kept."""
     data = thumbnails.cached(sha256, width)
     if data is None:
-        data = thumbnails.make(_poster_bytes(radarr_path, file_name, sha256, size_bytes), width)
+        data = thumbnails.make(
+            _poster_bytes(mapper, radarr_path, file_name, sha256, size_bytes), width
+        )
         thumbnails.store(sha256, width, data)
     return data
 
@@ -204,10 +214,12 @@ async def get_poster(
     poster = row.poster
     current = v is not None and v == poster.sha256[:VERSION_LENGTH]
     cache_control = CACHE_FOR_A_YEAR if current else REVALIDATE
+    mapper = await library_folders.mapper_or_none(session)
     try:
         if width is None:
             return await asyncio.to_thread(
                 _poster_response,
+                mapper,
                 row.movie.radarr_path,
                 poster.file_name,
                 poster.sha256,
@@ -221,6 +233,7 @@ async def get_poster(
             return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
         data = await asyncio.to_thread(
             _thumbnail,
+            mapper,
             row.movie.radarr_path,
             poster.file_name,
             poster.sha256,

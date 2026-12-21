@@ -44,7 +44,7 @@ from marquee.db.models import (
     PreferenceEvent,
 )
 from marquee.db.models.run import in_product_loop
-from marquee.library import app_settings
+from marquee.library import app_settings, library_folders
 from marquee.maintenance import dumps
 from marquee.ml import model_manifest
 
@@ -253,7 +253,7 @@ async def summary(session: AsyncSession, head_revision: str) -> SystemInfo:
             deploy_policy=values["deploy_policy"],
             run_new_movies=values["run_new_movies"],
             sync_interval_minutes=values["sync_interval_minutes"],
-            movie_roots=[str(root) for root in settings.MOVIE_ROOTS],
+            movie_roots=[str(root) for root in await library_folders.local_roots(session)],
             data_dir=str(data_dir),
         ),
         library=await library_counts(session),

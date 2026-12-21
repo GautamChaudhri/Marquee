@@ -77,6 +77,10 @@ describe('the health check', () => {
 			href: '/activity',
 			label: 'View in Activity'
 		});
+		expect(rowLink(row('Library folders', 'failed'))).toEqual({
+			href: '/settings?tab=connections',
+			label: 'Connections'
+		});
 		expect(rowLink(row('TMDB', 'passed'))).toBeNull();
 		expect(rowLink(row('Python', 'failed'))).toBeNull();
 	});

@@ -455,6 +455,8 @@ export function issueLine(
 				}`,
 				action: 'connections'
 			};
+		case 'library_folders':
+			return { text: 'Library folders: Not set', action: 'connections' };
 		case 'failed_job':
 		case 'retry_waiting': {
 			const job = issue.job;

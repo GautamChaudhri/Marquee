@@ -6,21 +6,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import psycopg
 import pytest
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from marquee.api import issues
+from marquee.config import settings
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Connection, HealthCheck, Job, WorkerGpu
+from marquee.db.models import AppSetting, Connection, HealthCheck, Job, WorkerGpu
+from marquee.fs.paths import RootMapping
 from marquee.jobs import queries, queue
 from marquee.jobs.registry import JobContext, JobKind
 from marquee.jobs.store import WORKER_LOCK_KEY
-from marquee.library import connections
+from marquee.library import connections, library_folders
 
 pytestmark = pytest.mark.db
 
@@ -34,15 +37,19 @@ SYNC = JobKind("library_sync", "network", handler=_noop)
 
 @pytest.fixture
 def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No connection, health, or backup issue unless a test makes one."""
+    """No connection, library folders, health, or backup issue unless a test makes one."""
 
     async def none(session: AsyncSession) -> list[object]:
         return []
+
+    async def folders_set(session: AsyncSession) -> None:
+        return None
 
     async def no_backup(session: AsyncSession) -> SimpleNamespace:
         return SimpleNamespace(stale=False, newest_at=None)
 
     monkeypatch.setattr(issues, "connection_issues", none)
+    monkeypatch.setattr(issues, "library_folders_issue", folders_set)
     monkeypatch.setattr(issues, "backups_info", no_backup)
 
 
@@ -275,3 +282,22 @@ async def test_optional_poster_sources_are_issues_only_when_on_and_failing(
         await app_settings.save(session, {"provider_mediux_enabled": True})
         await notifications.connection_checked(session, "mediux", "connected")
         assert kinds(await issues.connection_issues(session)) == []
+
+
+async def test_library_folders_not_set_is_an_issue_until_they_are(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    async with create_session_factory(db_engine)() as session:
+        issue = await issues.library_folders_issue(session)
+        assert issue is not None and issue.kind == "library_folders"
+        (tmp_path / "movies").mkdir()
+        await library_folders.save(
+            session, [RootMapping(PurePosixPath("/data/movies"), tmp_path / "movies")]
+        )
+        assert await issues.library_folders_issue(session) is None
+        await session.execute(delete(AppSetting).where(AppSetting.key == library_folders.KEY))
+        await session.commit()
+        # Set by the environment: never an issue here.
+        monkeypatch.setattr(settings, "MOVIE_ROOTS", [tmp_path / "movies"])
+        assert await issues.library_folders_issue(session) is None

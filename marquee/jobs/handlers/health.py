@@ -1,6 +1,7 @@
 """The ``health_check`` job: the Settings page's checks that touch CUDA, run in the worker's
-GPU child (the API process has no GPU in Docker and must not load models), written into the
-health check's row when they end."""
+GPU child (the API process has no GPU in Docker and must not load models), and whether the
+worker can write in each library folder, written into the health check's row when they
+end."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from sqlalchemy import update
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import HealthCheck
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.library import library_folders
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,9 @@ async def health_check(ctx: JobContext) -> dict[str, Any]:
     engine = create_engine()
     try:
         async with create_session_factory(engine)() as session:
+            # Writability of the library folders is judged here, in the worker, which is
+            # the process that writes posters (the API mounts the library read-only).
+            results = [*results, await library_folders.health_row(session)]
             await session.execute(
                 update(HealthCheck)
                 .where(HealthCheck.gpu_job_id == ctx.job_id, HealthCheck.gpu_results.is_(None))

@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from marquee import doctor
 from marquee.db.models import HealthCheck, Job
 from marquee.db.models.job import ACTIVE_STATES
+from marquee.fs.paths import NOT_SET
 from marquee.jobs import queries, queue
 from marquee.jobs.handlers.health import HEALTH_CHECK
 
@@ -34,7 +35,13 @@ API_HALF_LIMIT = timedelta(minutes=10)
 """A half the API process started longer ago than this is taken as lost (the API restarted
 while it ran), so a new check may start."""
 
-GPU_NAMES = frozenset({"ONNX Runtime", "GPU", "OCR", "CUDA kernel cache"})
+CHILD_NAMES = frozenset({"ONNX Runtime", "GPU", "OCR", "CUDA kernel cache"})
+"""The checks that touch CUDA, run in the worker's GPU child."""
+GPU_NAMES = CHILD_NAMES | {"Library folders"}
+"""The rows the worker's half writes: the GPU child's checks, and the library folders'
+writability (judged by the worker, which writes posters)."""
+
+NOT_SET_LINE = "Library folders are not set."
 
 State = Literal["passed", "warning", "failed", "not_checked", "waiting"]
 _STATE_OF = {"PASS": "passed", "WARN": "warning", "FAIL": "failed"}
@@ -84,6 +91,10 @@ PAGE: dict[str, tuple[str, str]] = {
         "Movie folders",
         "Movie folder unreadable or not writable by worker. Run marquee doctor for details.",
     ),
+    "Library folders": (
+        "Library folders",
+        "Library folder missing or not writable by the worker.",
+    ),
     "TMDB": ("TMDB", "TMDB unreachable or token refused."),
     "Radarr": ("Radarr", "Radarr unreachable or API key refused."),
     "Path mapping": (
@@ -114,6 +125,7 @@ _ORDER = {
             "Database dumps",
             "Worker",
             "Media roots",
+            "Library folders",
             "TMDB",
             "Radarr",
             "Path mapping",
@@ -147,6 +159,14 @@ def _row(check: str, state: State, line: str | None = None) -> Row:
     if line is None and state in ("failed", "warning"):
         line = problem
     return Row(check, name, state, line)
+
+
+def _result_row(result: dict[str, Any]) -> Row:
+    """A kept result as a row. The check's own detail is never shown; "not set" is the one
+    detail the page names, because it has one fix (the Connections tab)."""
+    state = _STATE_OF.get(result.get("status"), "failed")
+    line = NOT_SET_LINE if result.get("detail") == NOT_SET and state == "failed" else None
+    return _row(result["name"], state, line)
 
 
 def _api_names() -> list[str]:
@@ -185,10 +205,10 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
             rows.append(_row(check, "not_checked" if lost else "waiting"))
     else:
         for result in row.api_results:
-            rows.append(_row(result["name"], _STATE_OF.get(result.get("status"), "failed")))
+            rows.append(_result_row(result))
     if row.gpu_results is not None:
         for result in row.gpu_results:
-            rows.append(_row(result["name"], _STATE_OF.get(result.get("status"), "failed")))
+            rows.append(_result_row(result))
     else:
         line: str | None
         if job is not None and job.state in ACTIVE_STATES and worker.running:

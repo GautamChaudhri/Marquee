@@ -101,6 +101,7 @@ REASONS: tuple[tuple[str, str], ...] = (
     (r"out of memory", "Out of memory"),
     (r"no tmdb details", "The movie has no TMDB details yet: a library sync adds them"),
     (r"tmdb is not set", "TMDB is not set up"),
+    (r"library folders are not set", "Library folders are not set"),
     # The clients' own words (integrations/tmdb, integrations/arr, library/connections.py);
     # a status code counts only where they write one, never a bare number.
     (
@@ -131,7 +132,10 @@ REASONS: tuple[tuple[str, str], ...] = (
         r"symbolic link|outside the movie|refused target",
         "The poster's place in the folder was refused",
     ),
-    (r"has no file|no folder to put|does not map|not mapped", "The movie's folder is not found"),
+    (
+        r"has no file|no folder to put|does not map|not mapped|no library folder covers",
+        "The movie's folder is not found",
+    ),
     (r"input/output error|stale file handle", "The library share did not answer"),
     (r"pg_dump|pg_restore", "The database dump failed"),
     (r"timed out|timeout", "It took too long"),

@@ -143,6 +143,16 @@ def test_radarr_movie_roots_must_match_movie_roots_in_number(
     assert "MOVIE_ROOTS has 1" in message
 
 
+def test_radarr_movie_roots_without_movie_roots_are_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The library folders then come from the Settings page; a leftover line does not stop
+    # Marquee from starting.
+    monkeypatch.setenv("RADARR_MOVIE_ROOTS", "/data/movies,/data/more")
+    settings = Settings(_env_file=None)
+    assert settings.MOVIE_ROOTS == []
+
+
 def test_radarr_movie_roots_must_be_absolute(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MOVIE_ROOTS", "/media/movies")
     monkeypatch.setenv("RADARR_MOVIE_ROOTS", "movies")

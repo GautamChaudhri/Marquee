@@ -482,7 +482,7 @@ async def test_a_path_outside_the_roots_fails_at_once(
     async with sessions() as session:
         await session.execute(Movie.__table__.update().values(radarr_path="/elsewhere/Heat (1995)"))
         await session.commit()
-    with pytest.raises(PermanentJobError, match="no movie root covers"):
+    with pytest.raises(PermanentJobError, match="no library folder covers"):
         await _deploy(sessions, ids)
 
 

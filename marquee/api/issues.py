@@ -2,9 +2,9 @@
 open issues.
 
 An issue clears itself when its cause is gone, except a failed job, which the owner may
-also dismiss. The issues are: a connection that is not set or fails its check (fanart.tv
-and Mediux, optional poster sources, only when switched on and failing; never Offline), a failed
-job that still counts (:func:`marquee.jobs.queries.counts_as_issue`), a job waiting for a
+also dismiss. The issues are: library folders that are not set, a connection that is not set
+or fails its check (fanart.tv and Mediux, optional poster sources, only when switched on and
+failing; never Offline), a failed job that still counts (:func:`marquee.jobs.queries.counts_as_issue`), a job waiting for a
 retry, a failed row in the newest finished health check, and an overdue database backup.
 
 Every page's top bar asks this every 15 seconds, so it is a handful of queries. The backup
@@ -33,7 +33,7 @@ from marquee.db.models.connection import (
     STATUS_UNREACHABLE,
 )
 from marquee.jobs import queries
-from marquee.library import app_settings, connections, notifications
+from marquee.library import app_settings, connections, library_folders, notifications
 
 MAX_ISSUES = 20
 BACKUP_TTL_S = 60.0
@@ -100,6 +100,16 @@ async def connection_issues(session: AsyncSession) -> list[WorkerIssue]:
     return found
 
 
+async def library_folders_issue(session: AsyncSession) -> WorkerIssue | None:
+    """The library folders are not set: no run can be deployed and no sync can read the
+    library until they are (the Connections tab). Reads the database only."""
+    try:
+        folders = await library_folders.resolve(session)
+    except ValueError:  # the environment's pairs are wrong; the health check says how
+        return None
+    return None if folders.is_set else WorkerIssue(kind="library_folders")
+
+
 async def health_check_issue(session: AsyncSession) -> WorkerIssue | None:
     """The newest health check, once finished, with a failed row. A warning is not one, and
     neither is its Worker row: that row is read live, and the worker's state already says
@@ -134,7 +144,11 @@ async def worker_info(session: AsyncSession) -> WorkerInfo:
             gpu, gpu_since = "asleep", status.since
 
     issues = await connection_issues(session)
-    for one in (await health_check_issue(session), await backup_issue(session)):
+    for one in (
+        await library_folders_issue(session),
+        await health_check_issue(session),
+        await backup_issue(session),
+    ):
         if one is not None:
             issues.append(one)
     room = max(MAX_ISSUES - len(issues), 0)

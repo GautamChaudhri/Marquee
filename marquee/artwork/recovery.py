@@ -56,9 +56,9 @@ from marquee.db.models import (
 from marquee.db.models.deployment import ACTION_RECOVER, ACTION_RESTORE
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
-from marquee.fs.paths import PathMapper, PathMappingError
+from marquee.fs.paths import NOT_SET, PathMapper, PathMappingError
 from marquee.integrations.sources.candidate import SourceRef
-from marquee.library import app_settings, poster_name
+from marquee.library import app_settings, library_folders, poster_name
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ def check_movie_roots(mapper: PathMapper, movies: list[Movie]) -> None:
     present movie with a file must have at least one visible entry (an unmounted share is
     empty). Blocking."""
     if not mapper.mappings:
-        raise RecoveryPathError("MOVIE_ROOTS is not configured")
+        raise RecoveryPathError(NOT_SET)
     empty_roots: set[Path] = set()
     for mapping in mapper.mappings:
         local = mapping.local
@@ -365,10 +365,12 @@ async def recover_posters(
     and restore missing deployed posters from their backups."""
     started = time.perf_counter()
     report = RecoveryReport(dry_run=dry_run)
-    try:
-        mapper = mapper or PathMapper.from_settings(settings)
-    except PathMappingError as exc:
-        raise RecoveryPathError(str(exc)) from exc
+    if mapper is None:
+        try:
+            async with session_factory() as session:
+                mapper = await library_folders.mapper(session)
+        except PathMappingError as exc:
+            raise RecoveryPathError(str(exc)) from exc
     base = backups_dir or settings.backups_dir
 
     pattern, movies, deployments_by_movie, artwork_by_movie, active_writes = await _load_state(
@@ -386,7 +388,7 @@ async def recover_posters(
     raise_if_cancelled(cancel, _CANCELLED)
 
     read_boundary = boundary_for_roots(
-        {f"movies{i}": m.local for i, m in enumerate(mapper.mappings)},
+        mapper.boundary_roots(),
         access="read",
         purpose="movie library",
     )

@@ -24,7 +24,10 @@ class SettingsInfo(BaseModel):
     deploy_policy: Literal["off", "missing", "all"]
     run_new_movies: bool
     sync_interval_minutes: int = Field(description="0: the scheduled sync is off")
-    movie_roots: list[str] = Field(description="The movie folders, as this process sees them")
+    movie_roots: list[str] = Field(
+        description="The library folders that apply, as this process sees them (the "
+        "environment's MOVIE_ROOTS when set, otherwise the ones saved on the Settings page)"
+    )
     data_dir: str
 
 

@@ -5,9 +5,13 @@ the same folders somewhere else, and the host and the container see them at diff
 places again. The database stores Radarr's paths only; this module works out the local path
 each time one is needed.
 
-Each folder in ``MOVIE_ROOTS`` pairs, by position, with the folder ``RADARR_MOVIE_ROOTS``
-names for it. Without ``RADARR_MOVIE_ROOTS``, each movie root maps to itself: Radarr sees the
-library where Marquee does.
+The pairs (a folder as Radarr sees it, and the same folder here) come from one resolver,
+:mod:`marquee.library.library_folders`: the environment's ``MOVIE_ROOTS`` when it is set
+(each folder pairs, by position, with the folder ``RADARR_MOVIE_ROOTS`` names for it, or with
+itself), otherwise the library folders saved on the Settings page. This module cannot read
+the database, so a caller builds a :class:`PathMapper` from the resolver's answer and hands
+it down; the filesystem boundary's roots come from the same mapper
+(:meth:`PathMapper.boundary_roots`).
 
 Translation is purely lexical: nothing here touches the filesystem. It matches whole path
 components, so ``/movies2`` is not under ``/movies``, and it refuses null bytes and ``..``
@@ -23,9 +27,21 @@ from pathlib import Path, PurePosixPath
 
 from marquee.config import Settings, settings
 
+SOURCE_ENVIRONMENT = "environment"
+SOURCE_SETTINGS = "settings"
+NOT_SET = "Library folders are not set"
+"""The one reason anything that needs a movie's folder gives when no pairs apply."""
+
 
 class PathMappingError(ValueError):
     """A path from Radarr cannot be turned into a local path, or the mapping is unusable."""
+
+
+class FoldersNotSetError(PathMappingError):
+    """No library folders apply: neither the environment nor the Settings page sets them."""
+
+    def __init__(self, message: str = NOT_SET) -> None:
+        super().__init__(message)
 
 
 class UnmappedPathError(PathMappingError):
@@ -61,9 +77,10 @@ def _parse_remote(remote_path: str | PurePosixPath) -> PurePosixPath:
 class PathMapper:
     """Turns Radarr's paths into local ones, for one set of root pairs."""
 
-    def __init__(self, mappings: Sequence[RootMapping]) -> None:
+    def __init__(self, mappings: Sequence[RootMapping], *, source: str = SOURCE_SETTINGS) -> None:
         if not mappings:
-            raise PathMappingError("no movie roots configured (set MOVIE_ROOTS)")
+            raise FoldersNotSetError()
+        self.source = source
         seen: set[PurePosixPath] = set()
         for mapping in mappings:
             local = Path(mapping.local)
@@ -73,19 +90,27 @@ class PathMapper:
                 raise PathMappingError("a movie root cannot be the whole filesystem")
             remote = _parse_remote(mapping.remote)
             if remote in seen:
-                raise PathMappingError(f"RADARR_MOVIE_ROOTS names {str(remote)!r} twice")
+                raise PathMappingError(f"{self._remote_name} names {str(remote)!r} twice")
             seen.add(remote)
+        self._given = tuple(RootMapping(_parse_remote(m.remote), Path(m.local)) for m in mappings)
         # Most specific first, so a root nested inside another wins.
-        self._mappings = tuple(
-            sorted(
-                (RootMapping(_parse_remote(m.remote), Path(m.local)) for m in mappings),
-                key=lambda m: len(m.remote.parts),
-                reverse=True,
-            )
-        )
+        self._mappings = tuple(sorted(self._given, key=lambda m: len(m.remote.parts), reverse=True))
+
+    @property
+    def _remote_name(self) -> str:
+        return "RADARR_MOVIE_ROOTS" if self.source == SOURCE_ENVIRONMENT else "the library folders"
+
+    @property
+    def where_to_fix(self) -> str:
+        """Where the owner changes these pairs, for an error's last words."""
+        if self.source == SOURCE_ENVIRONMENT:
+            return "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment"
+        return "check the library folders on the Settings page (Connections)"
 
     @classmethod
     def from_settings(cls, config: Settings | None = None) -> PathMapper:
+        """The environment's pairs: ``MOVIE_ROOTS`` with ``RADARR_MOVIE_ROOTS``. Only the
+        resolver (:mod:`marquee.library.library_folders`) calls this."""
         config = config or settings
         locals_ = list(config.MOVIE_ROOTS)
         remotes = list(config.RADARR_MOVIE_ROOTS) or [PurePosixPath(p) for p in locals_]
@@ -95,8 +120,22 @@ class PathMapper:
                 f"{len(locals_)}; they pair by position"
             )
         return cls(
-            [RootMapping(remote, local) for remote, local in zip(remotes, locals_, strict=True)]
+            [RootMapping(remote, local) for remote, local in zip(remotes, locals_, strict=True)],
+            source=SOURCE_ENVIRONMENT,
         )
+
+    @property
+    def pairs(self) -> tuple[RootMapping, ...]:
+        """The pairs in the order they were given."""
+        return self._given
+
+    @property
+    def local_roots(self) -> tuple[Path, ...]:
+        return tuple(pair.local for pair in self._given)
+
+    def boundary_roots(self) -> dict[str, Path]:
+        """The filesystem boundary's named roots: every pair's local folder."""
+        return {f"movies{i}": pair.local for i, pair in enumerate(self._given)}
 
     @property
     def mappings(self) -> tuple[RootMapping, ...]:
@@ -120,11 +159,4 @@ class PathMapper:
             if not local.is_relative_to(mapping.local):
                 raise UnsafePathError(f"path from Radarr leaves its movie root: {str(remote)!r}")
             return local
-        raise UnmappedPathError(
-            f"no movie root covers {str(remote)!r}; check RADARR_MOVIE_ROOTS and MOVIE_ROOTS"
-        )
-
-
-def to_local(remote_path: str | PurePosixPath) -> Path:
-    """The local path for a path Radarr reported, under the configured roots."""
-    return PathMapper.from_settings().to_local(remote_path)
+        raise UnmappedPathError(f"no library folder covers {str(remote)!r}; {self.where_to_fix}")

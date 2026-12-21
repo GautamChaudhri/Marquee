@@ -1,0 +1,310 @@
+"""The Library folders card's report, detection, and folder picker. Everything only looks:
+a test checks that nothing was written where it matters."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from marquee.config import settings
+from marquee.db.models import HealthCheck, Movie
+from marquee.fs.paths import PathMapper, RootMapping
+from marquee.library import folder_report, library_folders
+from marquee.library.folder_report import browse, count_found, detect_folders, movies_by_root
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [])
+    folder = tmp_path / "data"
+    (folder / "secrets").mkdir(parents=True)
+    monkeypatch.setattr(settings, "DATA_DIR", folder)
+    return folder
+
+
+def _snapshot(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+def _library(base: Path, titles: list[str]) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    for title in titles:
+        (base / title).mkdir(parents=True)
+    return base
+
+
+# ── Pure parts ────────────────────────────────────────────────────────────
+
+
+def test_each_movie_goes_under_its_most_specific_root() -> None:
+    found = movies_by_root(
+        ["/m", "/m/4K", "/other"],
+        ["/m/4K/A (2001)", "/m/1080p/B (2002)", "/m/C (2003)", "/elsewhere/D (2004)", "/m"],
+    )
+    assert found == {
+        "/m": ["/m/1080p/B (2002)", "/m/C (2003)"],
+        "/m/4K": ["/m/4K/A (2001)"],
+        "/other": [],
+    }
+
+
+def test_count_found_lists_each_parent_once(tmp_path: Path) -> None:
+    local = _library(tmp_path / "4K", ["A (2001)", "B (2002)"])
+    (local / "C (2003)").write_text("a file, not a folder")
+    mapper = PathMapper([RootMapping(PurePosixPath("/r/4K"), local)])
+    paths = ["/r/4K/A (2001)", "/r/4K/B (2002)", "/r/4K/C (2003)", "/r/4K/D (2004)"]
+    assert count_found(mapper, paths, deadline=float("inf")) == 2
+    assert count_found(mapper, paths, deadline=0.0) is None  # out of time: not counted
+
+
+def test_state_of_each_kind_of_folder(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    (tmp_path / "closed").mkdir(mode=0o000)
+    try:
+        assert folder_report.state_of(tmp_path) == "found"
+        assert folder_report.state_of(tmp_path / "gone") == "not_found"
+        assert folder_report.state_of(tmp_path / "file") == "not_a_folder"
+        assert folder_report.state_of(tmp_path / "closed") in ("unreadable", "found")
+    finally:
+        (tmp_path / "closed").chmod(0o755)
+
+
+# ── Detection ─────────────────────────────────────────────────────────────
+
+
+def _sample(*titles: str) -> list[PurePosixPath]:
+    return [PurePosixPath(title) for title in titles]
+
+
+def test_detection_finds_the_folder_holding_most_of_the_sample(tmp_path: Path, data: Path) -> None:
+    disk = tmp_path / "disk"
+    _library(disk / "mnt" / "share" / "Movies" / "4K", ["A (2001)", "B (2002)", "C (2003)"])
+    _library(disk / "mnt" / "share" / "Movies" / "1080p", ["D (2004)", "E (2005)"])
+    _library(disk / "decoy", ["A (2001)"])  # one of three is not most of them
+    _library(disk / ".hidden" / "4K", ["A (2001)", "B (2002)", "C (2003)"])
+    before = _snapshot(disk)
+    found = detect_folders(
+        {
+            "/plunder/movies/4K": _sample("A (2001)", "B (2002)", "C (2003)"),
+            "/plunder/movies/1080p": _sample("D (2004)", "E (2005)"),
+            "/plunder/movies/none": _sample("Z (2026)"),
+        },
+        data,
+        start=disk,
+    )
+    assert found.proposals == {
+        "/plunder/movies/4K": str(disk / "mnt" / "share" / "Movies" / "4K"),
+        "/plunder/movies/1080p": str(disk / "mnt" / "share" / "Movies" / "1080p"),
+        "/plunder/movies/none": None,
+    }
+    assert found.complete is True
+    assert _snapshot(disk) == before
+
+
+def test_detection_takes_the_same_path_first(tmp_path: Path, data: Path) -> None:
+    local = _library(tmp_path / "same", ["A (2001)", "B (2002)"])
+    found = detect_folders({str(local): _sample("A (2001)", "B (2002)")}, data, start=tmp_path)
+    assert found.proposals == {str(local): str(local)}
+
+
+def test_detection_needs_most_of_the_sample(tmp_path: Path, data: Path) -> None:
+    disk = tmp_path / "disk"
+    _library(disk / "x" / "4K", ["A", "B", "C", "D"])  # 4 of 5 = 80%: enough
+    _library(disk / "y" / "4K", ["A", "B", "C"])  # 3 of 5: not enough
+    found = detect_folders({"/r/4K": _sample("A", "B", "C", "D", "E")}, data, start=disk)
+    assert found.proposals == {"/r/4K": str(disk / "x" / "4K")}
+
+
+def test_detection_stops_at_its_depth_and_skips_the_data_folder(tmp_path: Path, data: Path) -> None:
+    disk = tmp_path / "disk"
+    _library(disk / "1" / "2" / "3" / "4" / "5" / "4K", ["A", "B"])
+    found = detect_folders({"/r/4K": _sample("A", "B")}, data, start=disk)
+    assert found.proposals == {"/r/4K": None}
+    _library(data / "runs", ["A", "B"])
+    found = detect_folders({"/r/4K": _sample("A", "B")}, data, start=tmp_path)
+    assert found.proposals == {"/r/4K": None}
+
+
+def test_detection_ends_early_when_out_of_time(tmp_path: Path, data: Path) -> None:
+    _library(tmp_path / "x" / "4K", ["A", "B"])
+    found = detect_folders({"/r/4K": _sample("A", "B")}, data, start=tmp_path, limit_s=-1)
+    assert found.complete is False and found.proposals == {"/r/4K": None}
+
+
+# ── The folder picker ─────────────────────────────────────────────────────
+
+
+def test_browse_lists_visible_folders_only(tmp_path: Path, data: Path) -> None:
+    _library(tmp_path, ["b-movies", "A-movies", ".hidden"])
+    (tmp_path / "file.txt").write_text("x")
+    listing = browse(str(tmp_path))
+    assert listing.error is None and listing.parent == str(tmp_path.parent)
+    assert [name for name, _ in listing.children] == ["A-movies", "b-movies", "data"]
+    assert dict(listing.children)["data"] == str(tmp_path / "data")
+    # The data folder's secrets are never listed.
+    assert [name for name, _ in browse(str(data)).children] == []
+
+
+def test_browse_says_why_it_cannot_list(tmp_path: Path, data: Path) -> None:
+    (tmp_path / "file").write_text("x")
+    assert browse("relative/path").error == "not_absolute"
+    assert browse("").error == "not_absolute"
+    assert browse("/a\0b").error == "not_absolute"
+    assert browse(str(tmp_path / "gone")).error == "not_found"
+    assert browse(str(tmp_path / "file")).error == "not_a_folder"
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0o000)
+    try:
+        assert browse(str(closed)).error in ("permission_denied", None)
+    finally:
+        closed.chmod(0o755)
+    assert browse("/").parent is None
+
+
+# ── The report ────────────────────────────────────────────────────────────
+
+
+def _movie(radarr_id: int, radarr_path: str, **values: object) -> Movie:
+    title = radarr_path.rsplit("/", 1)[-1]
+    defaults: dict[str, object] = {
+        "radarr_id": radarr_id,
+        "title": title,
+        "sort_title": title.lower(),
+        "radarr_path": radarr_path,
+        "has_file": True,
+        "genres": [],
+        "last_seen_at": NOW,
+    }
+    return Movie(**{**defaults, **values})
+
+
+@pytest.fixture
+def radarr_roots(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    answer: dict[str, object] = {"roots": ["/plunder/4K", "/plunder/1080p"], "note": None}
+
+    async def fake(session: AsyncSession) -> tuple[list[str] | None, str | None]:
+        return answer["roots"], answer["note"]  # type: ignore[return-value]
+
+    monkeypatch.setattr(folder_report, "radarr_root_folders", fake)
+    return answer
+
+
+@pytest.mark.db
+async def test_the_report_counts_found_folders_per_root(
+    db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
+) -> None:
+    four_k = _library(tmp_path / "share" / "4K", ["A (2001)", "B (2002)"])
+    elsewhere = _library(tmp_path / "old", [])
+    db_session.add_all(
+        [
+            _movie(1, "/plunder/4K/A (2001)"),
+            _movie(2, "/plunder/4K/B (2002)"),
+            _movie(3, "/plunder/4K/C (2003)"),
+            _movie(4, "/plunder/4K/Wanted (2026)", has_file=False),
+            _movie(5, "/plunder/1080p/D (2004)"),
+        ]
+    )
+    await db_session.commit()
+    await library_folders.save(
+        db_session,
+        library_folders.check_pairs(
+            [("/plunder/4K", str(four_k)), ("/gone/movies", str(elsewhere))]
+        ),
+    )
+    db_session.add(
+        HealthCheck(
+            gpu_results=[
+                {
+                    "name": "Library folders",
+                    "status": "PASS",
+                    "folders": [{"local": str(four_k), "writable": True, "blocker": None}],
+                }
+            ],
+            gpu_finished_at=NOW,
+        )
+    )
+    await db_session.commit()
+    before = _snapshot(tmp_path / "share")
+
+    found = await folder_report.report(db_session)
+    assert found.folders.source == "settings"
+    assert found.roots is not None
+    by_root = {item.radarr: item for item in found.roots}
+    four = by_root["/plunder/4K"]
+    assert (four.local, four.state, four.movies_found, four.movies_total) == (four_k, "found", 2, 3)
+    assert (four.writable, four.writable_checked_at) == (True, NOW)
+    ten = by_root["/plunder/1080p"]
+    assert (ten.local, ten.state, ten.movies_found, ten.movies_total) == (None, "not_set", None, 1)
+    assert found.unreported == [RootMapping(PurePosixPath("/gone/movies"), elsewhere)]
+    assert found.example == ("/plunder/4K/A (2001)", four_k / "A (2001)")
+    assert _snapshot(tmp_path / "share") == before
+
+
+@pytest.mark.db
+async def test_without_radarr_the_report_has_the_pairs_and_a_note(
+    db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
+) -> None:
+    radarr_roots.update(roots=None, note="Radarr did not answer. Showing the saved folders only.")
+    found = await folder_report.report(db_session)
+    assert (found.roots, found.radarr_note) == (None, radarr_roots["note"])
+    assert found.folders.source == "none" and found.example is None
+
+
+@pytest.mark.db
+async def test_a_missing_folder_reads_not_found(
+    db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
+) -> None:
+    gone = _library(tmp_path / "gone", [])
+    await library_folders.save(
+        db_session, library_folders.check_pairs([("/plunder/4K", str(gone))])
+    )
+    gone.rmdir()
+    found = await folder_report.report(db_session)
+    assert found.roots is not None
+    assert [(r.radarr, r.state) for r in found.roots] == [
+        ("/plunder/4K", "not_found"),
+        ("/plunder/1080p", "not_set"),
+    ]
+
+
+@pytest.mark.db
+async def test_detect_proposes_for_open_roots_only(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    data: Path,
+    radarr_roots: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    four_k = _library(tmp_path / "share" / "4K", ["A (2001)"])
+    _library(tmp_path / "share" / "1080p", ["D (2004)", "E (2005)"])
+    db_session.add_all(
+        [
+            _movie(1, "/plunder/4K/A (2001)"),
+            _movie(5, "/plunder/1080p/D (2004)"),
+            _movie(6, "/plunder/1080p/E (2005)"),
+        ]
+    )
+    await db_session.commit()
+    await library_folders.save(
+        db_session, library_folders.check_pairs([("/plunder/4K", str(four_k))])
+    )
+    walked = folder_report.detect_folders
+
+    def from_tmp(samples, data_dir):  # noqa: ANN001, ANN202
+        assert set(samples) == {"/plunder/1080p"}
+        return walked(samples, data_dir, start=tmp_path)
+
+    monkeypatch.setattr(folder_report, "detect_folders", from_tmp)
+    detection, note = await folder_report.detect(db_session)
+    assert note is None and detection is not None
+    assert detection.proposals == {"/plunder/1080p": str(tmp_path / "share" / "1080p")}
+    # Nothing was saved.
+    assert await library_folders.stored(db_session) == (
+        RootMapping(PurePosixPath("/plunder/4K"), four_k),
+    )

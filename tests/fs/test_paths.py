@@ -9,6 +9,9 @@ import pytest
 
 from marquee.config import Settings
 from marquee.fs.paths import (
+    SOURCE_ENVIRONMENT,
+    SOURCE_SETTINGS,
+    FoldersNotSetError,
     PathMapper,
     PathMappingError,
     RootMapping,
@@ -60,9 +63,33 @@ def test_the_container_side_follows_movie_roots() -> None:
 
 def test_a_path_no_root_covers_is_refused() -> None:
     mapper = _mapper(("/data/movies", "/srv/media/movies"))
-    with pytest.raises(UnmappedPathError, match="no movie root covers"):
+    with pytest.raises(UnmappedPathError, match="no library folder covers") as raised:
         mapper.to_local("/some/other/path/Dune")
+    # Saved on the page: the message points there, not at the environment.
+    assert "Settings page" in str(raised.value) and "MOVIE_ROOTS" not in str(raised.value)
     assert not mapper.covers("/some/other/path/Dune")
+
+
+def test_an_unmapped_path_under_the_environments_pairs_names_the_variables() -> None:
+    mapper = _from_settings(MOVIE_ROOTS="/srv/media/movies", RADARR_MOVIE_ROOTS="/data/movies")
+    assert mapper.source == SOURCE_ENVIRONMENT
+    with pytest.raises(UnmappedPathError, match="MOVIE_ROOTS and RADARR_MOVIE_ROOTS"):
+        mapper.to_local("/some/other/path/Dune")
+
+
+def test_the_pairs_keep_their_order_and_name_the_boundarys_roots() -> None:
+    mapper = PathMapper(
+        [
+            RootMapping(PurePosixPath("/data"), Path("/srv/data")),
+            RootMapping(PurePosixPath("/data/movies/4K"), Path("/media/4k")),
+        ]
+    )
+    assert mapper.source == SOURCE_SETTINGS
+    assert [str(pair.remote) for pair in mapper.pairs] == ["/data", "/data/movies/4K"]
+    assert mapper.local_roots == (Path("/srv/data"), Path("/media/4k"))
+    assert mapper.boundary_roots() == {"movies0": Path("/srv/data"), "movies1": Path("/media/4k")}
+    # The most specific pair still wins.
+    assert mapper.to_local("/data/movies/4K/Dune") == Path("/media/4k/Dune")
 
 
 def test_translation_requires_a_complete_prefix_component() -> None:
@@ -118,8 +145,10 @@ def test_rejects_empty_and_relative_paths(remote: str) -> None:
 
 
 def test_no_roots_fails_closed() -> None:
-    with pytest.raises(PathMappingError, match="no movie roots"):
+    with pytest.raises(FoldersNotSetError, match="^Library folders are not set$"):
         _from_settings()
+    with pytest.raises(FoldersNotSetError):
+        PathMapper([])
 
 
 def test_a_local_root_cannot_be_the_whole_filesystem() -> None:

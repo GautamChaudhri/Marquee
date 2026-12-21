@@ -339,6 +339,10 @@ describe('issues', () => {
 		expect(lines({ connection_kind: 'tmdb', connection_status: 'not_set' }).text).toBe(
 			'TMDB: Not set'
 		);
+		expect(lines({ kind: 'library_folders' })).toEqual({
+			text: 'Library folders: Not set',
+			action: 'connections'
+		});
 		expect(
 			lines({
 				kind: 'failed_job',

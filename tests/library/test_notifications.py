@@ -122,6 +122,12 @@ def test_a_reason_never_copies_the_error() -> None:
         ("TMDB rejected the request for movie 401", "See the Activity page"),
         ("Radarr movie 4013: nothing", "See the Activity page"),
         ("TMDB is not set: enter its token on the Settings page", "TMDB is not set up"),
+        ("Library folders are not set", "Library folders are not set"),
+        (
+            "no library folder covers '/data/movies/Dune (2021)'; check the library folders on "
+            "the Settings page (Connections)",
+            "The movie's folder is not found",
+        ),
         ("the GPU process died (signal 9, SIGKILL)", "The GPU process stopped"),
         ("the worker stopped while the job was running", "The worker stopped while it ran"),
         (

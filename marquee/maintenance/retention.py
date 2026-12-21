@@ -92,7 +92,7 @@ from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.run import RUN_ACTIVE, in_product_loop
 from marquee.db.models.taste import PROFILE_SOURCE_SEED, PreferenceEvent, TasteProfile
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
-from marquee.library import app_settings
+from marquee.library import app_settings, library_folders
 
 logger = logging.getLogger(__name__)
 
@@ -812,7 +812,7 @@ async def _days(session: AsyncSession) -> timedelta:
 
 async def plan(session: AsyncSession, *, now: datetime | None = None) -> Report:
     """What each rule would delete now, and what it keeps and why. Deletes nothing."""
-    check_folders(settings.DATA_DIR, settings.MOVIE_ROOTS)
+    check_folders(settings.DATA_DIR, await library_folders.local_roots(session))
     data = settings.DATA_DIR
     now = now or datetime.now(UTC)
     days = await _days(session)
@@ -876,7 +876,7 @@ async def run(
         return planned
     now = planned.now
     days = await _days(session)
-    check_folders(settings.DATA_DIR, settings.MOVIE_ROOTS)
+    check_folders(settings.DATA_DIR, await library_folders.local_roots(session))
     data = settings.DATA_DIR
     report = Report(now=now, dry_run=False, kept=planned.kept, days=days.days)
     by_rule: dict[str, list[Item]] = {rule: [] for rule in RULES}

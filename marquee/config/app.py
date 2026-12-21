@@ -69,11 +69,12 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: SecretStr | None = None
     POSTGRES_DB: str = "marquee"
 
-    # Comma-separated in the environment.
+    # The library folders, comma-separated. Set, they win over the ones saved on the Settings
+    # page (marquee.library.library_folders), which then shows them read-only.
     MOVIE_ROOTS: Annotated[list[Path], NoDecode] = Field(default_factory=list)
     # The folders in MOVIE_ROOTS as Radarr sees them, in the same order, comma-separated.
-    # Unset means Radarr sees the library at the same paths Marquee does. Only
-    # marquee.fs.paths uses it, to turn a path from Radarr into a local one.
+    # Unset means Radarr sees the library at the same paths Marquee does. Read only while
+    # MOVIE_ROOTS is set.
     RADARR_MOVIE_ROOTS: Annotated[list[PurePosixPath], NoDecode] = Field(default_factory=list)
 
     # Starting values only. The first process that needs a connection copies these into the
@@ -157,7 +158,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _radarr_roots_pair_with_movie_roots(self) -> Self:
-        if self.RADARR_MOVIE_ROOTS and len(self.RADARR_MOVIE_ROOTS) != len(self.MOVIE_ROOTS):
+        # Without MOVIE_ROOTS the library folders come from the Settings page, and a leftover
+        # RADARR_MOVIE_ROOTS is not read.
+        if (
+            self.MOVIE_ROOTS
+            and self.RADARR_MOVIE_ROOTS
+            and len(self.RADARR_MOVIE_ROOTS) != len(self.MOVIE_ROOTS)
+        ):
             raise ValueError(
                 f"RADARR_MOVIE_ROOTS has {len(self.RADARR_MOVIE_ROOTS)} entries and MOVIE_ROOTS "
                 f"has {len(self.MOVIE_ROOTS)}; they pair by position, so set one Radarr folder "

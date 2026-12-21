@@ -37,7 +37,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from marquee.config import pipeline_settings, settings
+from marquee.config import pipeline_settings
 from marquee.db.models import ARTWORK_POSTER, ORIGIN_LIBRARY, Artwork, Movie, TasteProfile
 from marquee.db.models import Exemplar as ExemplarRow
 from marquee.db.models.taste import (
@@ -47,7 +47,7 @@ from marquee.db.models.taste import (
     STATE_ACTIVE,
 )
 from marquee.fs.paths import PathMapper, PathMappingError
-from marquee.library import app_settings, poster_name
+from marquee.library import app_settings, library_folders, poster_name
 from marquee.library.folders import MovieFolder, folder_label, read_movie_folder
 from marquee.ml.visual_features import STANDARD_WIDTH, standardize_width
 
@@ -237,18 +237,18 @@ async def load_library(session: AsyncSession, mapper: PathMapper) -> list[Librar
 
 
 def read_library_from_settings() -> list[LibraryMovie]:
-    """:func:`load_library` with the configured database and movie roots."""
+    """:func:`load_library` with the configured database and the library folders that
+    apply (:mod:`marquee.library.library_folders`)."""
     from marquee.db.engine import create_engine, create_session_factory
-
-    try:
-        mapper = PathMapper.from_settings(settings)
-    except PathMappingError as exc:
-        raise SeedError(str(exc)) from exc
 
     async def read() -> list[LibraryMovie]:
         engine = create_engine()
         try:
             async with create_session_factory(engine)() as session:
+                try:
+                    mapper = await library_folders.mapper(session)
+                except PathMappingError as exc:
+                    raise SeedError(str(exc)) from exc
                 return await load_library(session, mapper)
         finally:
             await engine.dispose()
