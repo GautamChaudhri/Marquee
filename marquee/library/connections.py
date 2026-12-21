@@ -48,6 +48,7 @@ from marquee.db.models.connection import (
 )
 from marquee.fs.paths import PathMapper, PathMappingError
 from marquee.fs.secrets import SecretCipher, SecretUnreadableError, hint_of
+from marquee.integrations import http_proxy
 from marquee.integrations.arr import (
     ArrAuthenticationError,
     ArrConnectionError,
@@ -55,7 +56,8 @@ from marquee.integrations.arr import (
     ArrResponseError,
     RadarrClient,
 )
-from marquee.library import library_folders
+from marquee.integrations.http_proxy import ProxySettings
+from marquee.library import library_folders, proxy_settings
 
 logger = logging.getLogger(__name__)
 
@@ -318,14 +320,17 @@ async def try_radarr(
     *,
     mapper: PathMapper | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    proxy: ProxySettings | None = None,
+    verify: bool = True,
 ) -> Outcome:
-    """Test Radarr at ``address`` with ``api_key``: its status, then its root folders."""
+    """Test Radarr at ``address`` with ``api_key``: its status, then its root folders.
+    ``verify`` false accepts any certificate (Radarr's own switch)."""
     remember_secret(api_key)
     client = RadarrClient(
         address,
         api_key,
         timeout=httpx.Timeout(TEST_TIMEOUT_S),
-        transport=transport,
+        transport=transport or http_proxy.transport(proxy, verify=verify),
     )
     await client.connect()
     try:
@@ -334,12 +339,19 @@ async def try_radarr(
         await client.disconnect()
 
 
-async def try_tmdb(token: str, *, transport: httpx.AsyncBaseTransport | None = None) -> Outcome:
+async def try_tmdb(
+    token: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    proxy: ProxySettings | None = None,
+) -> Outcome:
     """Test TMDB's read access token with one authenticated request."""
     remember_secret(token)
     try:
         async with httpx.AsyncClient(
-            timeout=TEST_TIMEOUT_S, follow_redirects=False, transport=transport
+            timeout=TEST_TIMEOUT_S,
+            follow_redirects=False,
+            transport=transport or http_proxy.transport(proxy),
         ) as client:
             response = await client.get(
                 TMDB_CHECK_URL,
@@ -361,6 +373,7 @@ async def try_fanart(
     personal_key: str | None = None,
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    proxy: ProxySettings | None = None,
 ) -> Outcome:
     """Test fanart.tv's keys with one request for a movie it knows."""
     from marquee.integrations.fanart import FanartClient, FanartKeyError  # noqa: PLC0415
@@ -370,7 +383,11 @@ async def try_fanart(
     if personal_key:
         remember_secret(personal_key)
     client = FanartClient(
-        project_key, personal_key, timeout=TEST_TIMEOUT_S, transport=transport, retries=0
+        project_key,
+        personal_key,
+        timeout=TEST_TIMEOUT_S,
+        transport=transport or http_proxy.transport(proxy),
+        retries=0,
     )
     try:
         await client.list_posters(FANART_CHECK_TMDB_ID)
@@ -393,15 +410,19 @@ async def try_connection(
     secret: str,
     *extra: str | None,
     mapper: PathMapper | None = None,
+    proxy: ProxySettings | None = None,
+    verify: bool = True,
 ) -> Outcome:
     """Test ``kind`` with these values. Routes reach the outside world only through here.
-    ``mapper`` (Radarr only) is the library folders that apply, to judge its root folders."""
+    ``mapper`` (Radarr only) is the library folders that apply, to judge its root folders;
+    ``proxy`` is the outbound proxy in use; ``verify`` false (Radarr only) accepts any
+    certificate."""
     if kind == KIND_RADARR:
         assert address is not None
-        return await try_radarr(address, secret, mapper=mapper)
+        return await try_radarr(address, secret, mapper=mapper, proxy=proxy, verify=verify)
     if kind == KIND_FANART:
-        return await try_fanart(secret, extra[0] if extra else None)
-    return await try_tmdb(secret)
+        return await try_fanart(secret, extra[0] if extra else None, proxy=proxy)
+    return await try_tmdb(secret, proxy=proxy)
 
 
 async def _folders_for(session: AsyncSession, kind: str) -> PathMapper | None:
@@ -538,6 +559,8 @@ class RadarrDetails:
     id: int
     address: str
     api_key: str = field(repr=False)
+    verify_tls: bool = True
+    """False: any certificate is accepted from this Radarr (its card's switch)."""
 
 
 async def resolve_radarr(session: AsyncSession) -> RadarrDetails:
@@ -549,7 +572,7 @@ async def resolve_radarr(session: AsyncSession) -> RadarrDetails:
     row = await ensure_imported(session, KIND_RADARR)
     if row is None or not row.address:
         raise NotSetError("Radarr is not set: enter its details on the Settings page")
-    return RadarrDetails(row.id, row.address, reveal(row))
+    return RadarrDetails(row.id, row.address, reveal(row), row.verify_tls)
 
 
 async def resolve_tmdb_token(session: AsyncSession) -> str | None:
@@ -642,6 +665,8 @@ async def check(session: AsyncSession, row: Connection) -> Connection:
         secret,
         *_extra_arg(row.kind, extra),
         mapper=await _folders_for(session, row.kind),
+        proxy=await proxy_settings.current(session),
+        verify=row.verify_tls,
     )
     record(row, outcome)
     await session.commit()
@@ -653,6 +678,7 @@ async def light_check(session: AsyncSession, row: Connection) -> Outcome:
     read, so the stored folder list stays as the last full check left it), or TMDB's one
     authenticated request, or fanart.tv's one request for a movie. Writes the check fields
     like :func:`check` and commits."""
+    proxy = await proxy_settings.current(session)
     try:
         secret = reveal(row)
         extra = reveal_extra(row)
@@ -660,11 +686,16 @@ async def light_check(session: AsyncSession, row: Connection) -> Outcome:
         outcome = Outcome(STATUS_ERROR, UNREADABLE_DETAIL)
     else:
         if row.kind == KIND_FANART:
-            outcome = await try_fanart(secret, extra)
+            outcome = await try_fanart(secret, extra, proxy=proxy)
         elif row.kind == KIND_RADARR:
             assert row.address is not None
             remember_secret(secret)
-            client = RadarrClient(row.address, secret, timeout=httpx.Timeout(TEST_TIMEOUT_S))
+            client = RadarrClient(
+                row.address,
+                secret,
+                timeout=httpx.Timeout(TEST_TIMEOUT_S),
+                transport=http_proxy.transport(proxy, verify=row.verify_tls),
+            )
             await client.connect()
             try:
                 checked = _check_radarr_status(await client.get_system_status())
@@ -678,7 +709,7 @@ async def light_check(session: AsyncSession, row: Connection) -> Outcome:
             finally:
                 await client.disconnect()
         else:
-            outcome = await try_tmdb(secret)
+            outcome = await try_tmdb(secret, proxy=proxy)
     record(row, outcome)
     await session.commit()
     return outcome
@@ -694,6 +725,9 @@ class Draft:
     secret: str | None = field(repr=False)
     extra_secret: str | None = field(default=None, repr=False)
     """fanart.tv's personal key: None keeps the stored one, ``""`` removes it."""
+    verify_tls: bool | None = None
+    """Radarr's certificate validation: None keeps the stored value (on for a new one).
+    :func:`verify_of` gives what applies."""
 
 
 def draft(
@@ -703,6 +737,7 @@ def draft(
     address: str | None,
     secret: str | None,
     extra_secret: str | None = None,
+    verify_tls: bool | None = None,
 ) -> Draft:
     """The typed values checked, or :class:`ConnectionDetailsError` with a plain reason."""
     if kind not in KINDS:
@@ -712,7 +747,17 @@ def draft(
     clean_extra: str | None = None
     if kind == KIND_FANART and extra_secret is not None:
         clean_extra = check_secret(extra_secret) if extra_secret.strip() else ""
-    return Draft(kind, check_name(kind, name), clean_address, clean_secret, clean_extra)
+    return Draft(kind, check_name(kind, name), clean_address, clean_secret, clean_extra, verify_tls)
+
+
+def verify_of(typed: Draft, row: Connection | None) -> bool:
+    """Whether the certificate is checked: always, but for a Radarr at an ``https`` address
+    whose switch is off (typed, else as stored on ``row``)."""
+    if typed.kind != KIND_RADARR or not (typed.address or "").startswith("https://"):
+        return True
+    if typed.verify_tls is not None:
+        return typed.verify_tls
+    return row.verify_tls if row is not None else True
 
 
 async def _extra_for(session: AsyncSession, typed: Draft, row_id: int | None) -> str | None:
@@ -743,12 +788,15 @@ async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) ->
 async def try_draft(session: AsyncSession, typed: Draft, row_id: int | None) -> Outcome:
     secret = await secret_for(session, typed, row_id)
     extra = await _extra_for(session, typed, row_id)
+    row = await session.get(Connection, row_id) if row_id is not None else None
     return await try_connection(
         typed.kind,
         typed.address,
         secret,
         *_extra_arg(typed.kind, extra),
         mapper=await _folders_for(session, typed.kind),
+        proxy=await proxy_settings.current(session),
+        verify=verify_of(typed, row if row is not None and row.kind == typed.kind else None),
     )
 
 
@@ -769,6 +817,8 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
         typed.secret,
         *_extra_arg(typed.kind, extra),
         mapper=await _folders_for(session, typed.kind),
+        proxy=await proxy_settings.current(session),
+        verify=verify_of(typed, None),
     )
     if not outcome.ok:
         return None, outcome
@@ -780,6 +830,7 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
         secret_hint=hint_of(typed.secret),
         extra_secret=_cipher().encrypt(extra) if extra else None,
         extra_secret_hint=hint_of(extra) if extra else "",
+        verify_tls=verify_of(typed, None),
     )
     record(row, outcome)
     session.add(row)
@@ -797,17 +848,21 @@ async def update(
         check_reuse(row.address, typed.address)
     secret = typed.secret if typed.secret is not None else reveal(row)
     extra = reveal_extra(row) if typed.extra_secret is None else typed.extra_secret or None
+    verify = verify_of(typed, row)
     outcome = await try_connection(
         typed.kind,
         typed.address,
         secret,
         *_extra_arg(typed.kind, extra),
         mapper=await _folders_for(session, typed.kind),
+        proxy=await proxy_settings.current(session),
+        verify=verify,
     )
     if not outcome.ok:
         return None, outcome
     row.name = typed.name
     row.address = typed.address
+    row.verify_tls = verify
     if typed.secret is not None:
         row.secret = _cipher().encrypt(typed.secret)
         row.secret_hint = hint_of(typed.secret)

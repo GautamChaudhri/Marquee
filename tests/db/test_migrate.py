@@ -92,7 +92,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0021"
+    assert after.current == migrate.head_revision() == "0022"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -173,7 +173,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0021"
+        assert migrate.upgrade(url=empty_database_url).current == "0022"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -224,7 +224,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0021"
+    assert migrate.status(url=empty_database_url).current == "0022"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -575,7 +575,7 @@ def test_the_poster_name_migration_keeps_poster_for_an_installation_with_movies(
             )
     finally:
         engine.dispose()
-    assert migrate.upgrade(url=empty_database_url).current == "0021"
+    assert migrate.upgrade(url=empty_database_url).current == "0022"
     assert _poster_file_name(empty_database_url) == "poster"
 
 
@@ -597,7 +597,7 @@ def test_the_poster_name_migration_leaves_a_saved_value_alone(empty_database_url
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0022"
+    assert migrate._next_revision_id() == "0023"
 
 
 def test_the_poster_recovery_migration_widens_deployment_action_and_downgrades(
@@ -1327,7 +1327,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0021"
+        assert migrate.upgrade(url=empty_database_url).current == "0022"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1358,7 +1358,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
                     "values ('library_sync', 'network', 'failed') returning id"
                 )
             ).scalar_one()
-        assert migrate.upgrade(url=empty_database_url).current == "0021"
+        assert migrate.upgrade(url=empty_database_url).current == "0022"
         assert "dismissed_at" in _columns(empty_database_url, "jobs")
         with engine.begin() as conn:
             conn.execute(text("update jobs set dismissed_at = now()"))
@@ -1373,7 +1373,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
         # A dismissed event is kept, so the old check cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0014", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0021"
+        assert migrate.status(url=empty_database_url).current == "0022"
         with engine.begin() as conn:
             conn.execute(text("delete from job_events"))
     finally:
@@ -1458,7 +1458,7 @@ def test_the_text_profiles_migration_turns_a_saved_custom_mode_into_the_active_p
 ) -> None:
     migrate.upgrade("0016", url=empty_database_url)
     _save_text_mode(empty_database_url, "custom", ["studio"])
-    assert migrate.upgrade(url=empty_database_url).current == "0021"
+    assert migrate.upgrade(url=empty_database_url).current == "0022"
     found = _text_profiles(empty_database_url)
     assert found[:2] == [(*BUILT_INS[0][:4], False), BUILT_INS[1]]
     assert found[2] == (
@@ -1579,7 +1579,7 @@ def test_the_movie_text_settings_migration_adds_its_table_and_two_run_columns(
 ) -> None:
     migrate.upgrade("0018", url=empty_database_url)
     assert "movie_text_settings" not in _tables(empty_database_url)
-    assert migrate.upgrade(url=empty_database_url).current == "0021"
+    assert migrate.upgrade(url=empty_database_url).current == "0022"
     assert "movie_text_settings" in _tables(empty_database_url)
     assert {"text_policy", "resorted_at"} <= _columns(empty_database_url, "poster_runs")
     engine = _sync_engine(empty_database_url)
@@ -1632,4 +1632,37 @@ def test_the_api_key_migration_adds_two_tables_and_downgrades(empty_database_url
         engine.dispose()
     assert migrate.downgrade("0020", url=empty_database_url).current == "0020"
     assert _tables(empty_database_url) == tables
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_certificate_migration_adds_verify_tls_for_radarr_only(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0021", url=empty_database_url)
+    assert "verify_tls" not in _columns(empty_database_url, "connections")
+    engine = _sync_engine(empty_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into connections (kind, name, address, secret) "
+                    "values ('radarr', 'Radarr', 'https://radarr.example', 'x')"
+                )
+            )
+        assert migrate.upgrade("0022", url=empty_database_url).current == "0022"
+        with engine.begin() as conn:
+            # A row from before keeps validating; only Radarr's can stop.
+            assert conn.execute(text("select verify_tls from connections")).scalar_one() is True
+            conn.execute(text("update connections set verify_tls = false"))
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "insert into connections (kind, name, secret, verify_tls) "
+                    "values ('tmdb', 'TMDB', 'x', false)"
+                )
+            )
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0021", url=empty_database_url).current == "0021"
+    assert "verify_tls" not in _columns(empty_database_url, "connections")
     assert migrate.upgrade(url=empty_database_url).at_head

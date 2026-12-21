@@ -1786,8 +1786,9 @@ async def test_preload_failure_supplies_none_to_inline_ocr_path(monkeypatch, tmp
         raise RuntimeError("warmup failed")
 
     class FakeTMDBClient:
-        def __init__(self, *, read_access_token):
+        def __init__(self, *, read_access_token, transport=None):
             assert read_access_token == "token"
+            assert transport is None  # no proxy was given
 
         async def __aenter__(self):
             return self

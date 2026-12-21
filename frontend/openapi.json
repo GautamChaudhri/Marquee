@@ -3851,7 +3851,7 @@
           "settings"
         ],
         "summary": "Put Settings",
-        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob. Developer mode applies to this process at once.",
+        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob. Developer mode applies to this process at once. The proxy applies to the next\noutbound request of every process; its password is never answered.",
         "operationId": "put_settings_api_settings_put",
         "requestBody": {
           "content": {
@@ -3876,6 +3876,49 @@
           },
           "422": {
             "description": "A value is out of bounds"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/settings/proxy/test": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Test Proxy",
+        "description": "Ask TMDB's configuration through the proxy the form holds (its ignored addresses\nand local bypass aside); saves nothing. Says only what kind of failure it was.",
+        "operationId": "test_proxy_api_settings_proxy_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyTest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyTestResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not a proxy's"
           }
         },
         "security": [
@@ -5042,13 +5085,17 @@
             "type": "string",
             "title": "Api Key Hint",
             "description": "The API key's last four characters; empty for a key of eight or fewer, and while developer mode is on (no credential is needed to read this)"
+          },
+          "proxy_password": {
+            "$ref": "#/components/schemas/ProxyPassword"
           }
         },
         "type": "object",
         "required": [
           "values",
           "schedules",
-          "api_key_hint"
+          "api_key_hint",
+          "proxy_password"
         ],
         "title": "AppSettingsInfo"
       },
@@ -5259,6 +5306,106 @@
             ],
             "title": "Developer Mode",
             "description": "Turning it on needs a credential; turning it off, while it is on, does not"
+          },
+          "proxy_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Enabled",
+            "description": "On needs a host, saved or in the same request"
+          },
+          "proxy_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "http",
+                  "https"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Kind"
+          },
+          "proxy_host": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Host"
+          },
+          "proxy_port": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65535.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Port"
+          },
+          "proxy_username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Username"
+          },
+          "proxy_ignored": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Ignored"
+          },
+          "proxy_bypass_local": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Bypass Local"
+          },
+          "proxy_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy Password",
+            "description": "Write only: a new password, or empty to remove it. Kept for the proxy address it was entered for: changing the type, host, or port while one is kept needs a new one (or empty), else 422"
           }
         },
         "additionalProperties": false,
@@ -5356,6 +5503,44 @@
             "type": "boolean",
             "title": "Developer Mode",
             "description": "The API needs no credential and serves /docs; never from the environment"
+          },
+          "proxy_enabled": {
+            "type": "boolean",
+            "title": "Proxy Enabled",
+            "description": "Every outbound request goes through the proxy"
+          },
+          "proxy_kind": {
+            "type": "string",
+            "enum": [
+              "http",
+              "https"
+            ],
+            "title": "Proxy Kind",
+            "description": "How Marquee talks to the proxy itself"
+          },
+          "proxy_host": {
+            "type": "string",
+            "title": "Proxy Host",
+            "description": "The proxy's host name or IP address; empty: none"
+          },
+          "proxy_port": {
+            "type": "integer",
+            "title": "Proxy Port"
+          },
+          "proxy_username": {
+            "type": "string",
+            "title": "Proxy Username",
+            "description": "Empty: the proxy asks for no username"
+          },
+          "proxy_ignored": {
+            "type": "string",
+            "title": "Proxy Ignored",
+            "description": "Hosts that go direct, separated by commas; *.example.com matches the names under example.com"
+          },
+          "proxy_bypass_local": {
+            "type": "boolean",
+            "title": "Proxy Bypass Local",
+            "description": "Loopback, private, and link-local addresses, names without a dot, and names under .local, .lan, .internal, .home.arpa, or .localhost go direct"
           }
         },
         "type": "object",
@@ -5375,7 +5560,14 @@
           "run_diagnostics",
           "gpu_idle_seconds",
           "gpu_child_max_rss_mb",
-          "developer_mode"
+          "developer_mode",
+          "proxy_enabled",
+          "proxy_kind",
+          "proxy_host",
+          "proxy_port",
+          "proxy_username",
+          "proxy_ignored",
+          "proxy_bypass_local"
         ],
         "title": "AppSettingsValues",
         "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."
@@ -6156,6 +6348,12 @@
             "type": "boolean",
             "title": "Env Ignored",
             "description": "The environment still holds this kind's starting values, which are no longer read (never the values)"
+          },
+          "verify_tls": {
+            "type": "boolean",
+            "title": "Verify Tls",
+            "description": "Radarr only: whether its certificate is checked (false only for an https address with Certificate validation off)",
+            "default": true
           }
         },
         "type": "object",
@@ -6291,6 +6489,18 @@
             ],
             "title": "Personal Key",
             "description": "fanart.tv only: its optional personal key; omitted keeps the stored one, empty removes it"
+          },
+          "verify_tls": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Tls",
+            "description": "Radarr at an https address only: false accepts any certificate; omitted keeps the stored value (on for a new connection)"
           }
         },
         "additionalProperties": false,
@@ -6346,6 +6556,18 @@
             ],
             "title": "Personal Key",
             "description": "fanart.tv only: its personal key; omitted keeps the stored one, empty tests without one"
+          },
+          "verify_tls": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify Tls",
+            "description": "Radarr at an https address only: false accepts any certificate; omitted keeps the stored value (on for a new connection)"
           },
           "id": {
             "anyOf": [
@@ -11623,6 +11845,111 @@
         ],
         "title": "ProviderReport",
         "description": "One poster source's part in a run."
+      },
+      "ProxyPassword": {
+        "properties": {
+          "set": {
+            "type": "boolean",
+            "title": "Set",
+            "description": "A password is kept for the proxy"
+          },
+          "hint": {
+            "type": "string",
+            "title": "Hint",
+            "description": "Its last four characters; empty for one of eight or fewer, and while developer mode is on"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set",
+          "hint"
+        ],
+        "title": "ProxyPassword"
+      },
+      "ProxyTest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "http",
+              "https"
+            ],
+            "title": "Kind"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "Null: the kept one, only when it was entered for this address. Empty: none"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "host",
+          "port"
+        ],
+        "title": "ProxyTest",
+        "description": "The proxy the page's form holds, to test before saving."
+      },
+      "ProxyTestResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "description": "TMDB answered through the proxy"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "What failed: its kind only, never an answer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "detail"
+        ],
+        "title": "ProxyTestResult"
       },
       "Ready": {
         "properties": {

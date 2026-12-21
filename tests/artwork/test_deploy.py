@@ -505,3 +505,17 @@ async def test_a_restore_of_no_poster_backs_up_then_removes(
         None,
         backup.sha256_of(NEW),
     )
+
+
+async def test_the_original_is_fetched_through_the_proxy_with_its_certificate_checked(
+    fake_proxy, tls_site
+) -> None:
+    from marquee.integrations.http_proxy import ProxySettings
+
+    fake_proxy.routes["image.tmdb.org"] = ("127.0.0.1", tls_site.port)
+    tls_site.answers["/t/p/original/x.jpg"] = (200, {"Content-Type": "image/jpeg"}, NEW)
+    proxy = ProxySettings(kind="http", host="127.0.0.1", port=fake_proxy.port)
+    with pytest.raises(httpx.ConnectError):
+        await deploy.fetch_original(_tmdb("x.jpg"), proxy=proxy)
+    assert fake_proxy.targets == ["image.tmdb.org:443"]
+    assert tls_site.requests == []

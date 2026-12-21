@@ -25,6 +25,8 @@ from pathlib import Path
 from PIL import Image
 
 from marquee.config import settings
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.base import PosterSource
 from marquee.integrations.sources.candidate import PosterCandidate, provider_of_file
 from marquee.integrations.tmdb.client import TMDBClient
@@ -259,6 +261,7 @@ async def run_poster_pipeline(
     sources: Sequence[PosterSource] = (),
     source_cache: Path | None = None,
     keep_ocr_trace: bool = False,
+    proxy: ProxySettings | None = None,
 ) -> PosterPipelineOutput:
     """Run the real pipeline for one subject inside ``out_dir`` and summarize it.
 
@@ -269,6 +272,9 @@ async def run_poster_pipeline(
     it is not given, the setting is read as before. ``sources`` are the optional poster
     sources beside TMDB (fanart.tv, Mediux), and ``source_cache`` the folder their fetched
     files are kept in until the caller has recorded the run.
+
+    ``proxy`` is the Settings page's outbound proxy, for TMDB and every download; it changes
+    where a request goes, never what the engine decides.
     """
     if personalization_mode not in {"collecting", "personalized"}:
         raise ValueError(f"Unsupported personalization mode: {personalization_mode}")
@@ -307,7 +313,9 @@ async def run_poster_pipeline(
             }
         else:
             assert tmdb_token is not None
-            async with TMDBClient(read_access_token=tmdb_token) as tmdb:
+            async with TMDBClient(
+                read_access_token=tmdb_token, transport=http_proxy.transport(proxy)
+            ) as tmdb:
                 fetch = await fetch_and_download(
                     tmdb=tmdb,
                     movie=movie,
@@ -318,6 +326,7 @@ async def run_poster_pipeline(
                     season_number=subject.season_number,
                     sources=sources,
                     source_cache=source_cache,
+                    proxy=proxy,
                 )
             candidate_map = fetch.candidate_map
             records = fetch.records
@@ -389,6 +398,7 @@ async def run_poster_pipeline(
                 timings=timings,
                 progress=progress,
                 source_cache=source_cache,
+                proxy=proxy,
             )
 
         total_duration = (datetime.now(UTC) - sync_started).total_seconds()

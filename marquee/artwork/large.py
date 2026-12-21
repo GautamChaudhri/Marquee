@@ -32,6 +32,8 @@ from PIL import Image, ImageOps
 
 from marquee.artwork import deploy, runs
 from marquee.fs.download_guard import DownloadRejectedError, ensure_image_response
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.integrations.sources.http import get_image
 from marquee.integrations.sources.urls import SourceAddressError, large_from_working, source_url
@@ -180,10 +182,12 @@ async def fetch_large(
     width: int = LARGE_WIDTH,
     time_limit_s: float = TIME_LIMIT_S,
     runs_dir: Path | None = None,
+    proxy: ProxySettings | None = None,
 ) -> LargeCopies:
     """Make and keep the large copy of each named candidate of a run, best first.
 
     ``source_cache`` is the folder holding what the run fetched from fanart.tv and Mediux.
+    Without ``client``, one is made that goes through ``proxy`` (the outbound proxy).
 
     A copy already in the folder is kept as it is, so a second call fetches only what is
     missing. One poster's failure never stops the others, and nothing is raised for one:
@@ -205,7 +209,9 @@ async def fetch_large(
     if not wanted:
         return result
     own = client is None
-    client = client or httpx.AsyncClient(timeout=deploy.FETCH_TIMEOUT_S)
+    client = client or httpx.AsyncClient(
+        timeout=deploy.FETCH_TIMEOUT_S, transport=http_proxy.transport(proxy)
+    )
     gate = asyncio.Semaphore(CONCURRENCY)
     tasks = {
         asyncio.create_task(

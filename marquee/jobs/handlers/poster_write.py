@@ -54,7 +54,7 @@ from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import queue
 from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
-from marquee.library import app_settings
+from marquee.library import app_settings, proxy_settings
 
 POSTER_RESTORE_KIND = "poster_restore"
 POSTER_RECOVERY_KIND = "poster_recovery"
@@ -181,12 +181,17 @@ def source_of(candidate: RunCandidate) -> SourceRef:
     )
 
 
-async def _original(job_id: int, source: SourceRef) -> bytes:
-    """The original this job deploys from: fetched once, then the same bytes on every
-    attempt."""
+async def _original(
+    job_id: int, source: SourceRef, sessions: async_sessionmaker[AsyncSession]
+) -> bytes:
+    """The original this job deploys from: fetched once (through the outbound proxy saved
+    now), then the same bytes on every attempt."""
     data = await asyncio.to_thread(_staged, job_id)
     if data is None:
-        data = await deploy.fetch_original(source)
+        async with sessions() as session:
+            proxy = await proxy_settings.current(session)
+            await session.commit()
+        data = await deploy.fetch_original(source, proxy=proxy)
         await asyncio.to_thread(_keep_staged, job_id, data)
     return data
 
@@ -298,7 +303,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                 )
                 return {**base, "skipped": False, **result.to_dict()}
             source = source_of(candidate)
-            original = await _original(ctx.job_id, source)
+            original = await _original(ctx.job_id, source, sessions)
             data = await asyncio.to_thread(deploy.deploy_bytes, original)
             result = await deploy.write_poster(
                 sessions,

@@ -66,8 +66,10 @@ from marquee.db.models.notification import (
 )
 from marquee.db.models.run import RunCandidate
 from marquee.fs.secrets import SecretCipher, SecretUnreadableError, hint_of
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.notify import client
-from marquee.library import app_settings, connections
+from marquee.library import app_settings, connections, proxy_settings
 from marquee.library import notification_settings as switches
 from marquee.library.queries import awaiting_review
 
@@ -339,11 +341,21 @@ async def remove_target(session: AsyncSession, kind: str) -> bool:
     return True
 
 
-async def send_test(kind: str, address: str, *, transport: Any = None) -> client.Delivery:
+async def send_test(
+    kind: str,
+    address: str,
+    *,
+    transport: Any = None,
+    proxy: ProxySettings | None = None,
+) -> client.Delivery:
+    """Send the test message to ``address``, through ``proxy`` (the outbound proxy) when
+    no ``transport`` is given (tests give one)."""
     message = client.Message(
         "test", TEST_TEXT.tone, TEST_TEXT.title, TEST_TEXT.body, datetime.now(UTC)
     )
-    return await client.send(kind, address, message, transport=transport)
+    return await client.send(
+        kind, address, message, transport=transport or http_proxy.transport(proxy)
+    )
 
 
 # ── Recording ─────────────────────────────────────────────────────────────
@@ -622,6 +634,9 @@ async def _attempt(session: AsyncSession, row: Notification, now: datetime, tran
         destination.last_at, destination.last_outcome = now, ADDRESS_UNREADABLE
         return
     message = client.Message(row.event, row.tone, row.title, row.body, row.created_at or now)
+    if transport is None:
+        # The outbound proxy saved now, read for each message.
+        transport = http_proxy.transport(await proxy_settings.current(session))
     delivery = await client.send(destination.kind, address, message, transport=transport)
     row.attempts += 1
     row.outcome = delivery.outcome
@@ -800,19 +815,28 @@ async def check_connections(sessions: async_sessionmaker[AsyncSession]) -> None:
         on = await app_settings.read(session, "provider_mediux_enabled")
         await session.commit()
     if on:
-        outcome = await check_mediux()
+        async with sessions() as session:
+            proxy = await proxy_settings.current(session)
+            await session.commit()
+        outcome = await check_mediux(proxy)
         async with sessions() as session:
             await connection_checked(session, "mediux", outcome[0], detail=outcome[1])
 
 
-async def check_mediux() -> tuple[str, str | None]:
-    """Mediux's check: its ``GET /config``, and nothing per title. ``(status, detail)``."""
+async def check_mediux(proxy: ProxySettings | None = None) -> tuple[str, str | None]:
+    """Mediux's check: its ``GET /config``, and nothing per title, through ``proxy`` (the
+    outbound proxy). ``(status, detail)``."""
     import httpx  # noqa: PLC0415
 
     from marquee.integrations.mediux import MediuxClient  # noqa: PLC0415
     from marquee.integrations.sources.base import SourceFailedError  # noqa: PLC0415
 
-    client = MediuxClient(timeout=connections.TEST_TIMEOUT_S, retries=0, use_cached_config=False)
+    client = MediuxClient(
+        timeout=connections.TEST_TIMEOUT_S,
+        retries=0,
+        use_cached_config=False,
+        transport=http_proxy.transport(proxy),
+    )
     try:
         await client.config()
     except httpx.TimeoutException:

@@ -57,12 +57,12 @@ OPEN = {("post", "/api/auth/sessions"), ("get", "/api/auth/state")}
 
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    # 73 paths and 85 operations: signing in added /api/auth/sessions (POST),
+    # 74 paths and 86 operations: signing in added /api/auth/sessions (POST),
     # /api/auth/sessions/current (DELETE), /api/auth/state, /api/auth/api-key, and
-    # /api/auth/api-key/regenerate.
-    assert len(api_paths) == 73
+    # /api/auth/api-key/regenerate; the proxy added /api/settings/proxy/test.
+    assert len(api_paths) == 74
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 85
+    assert len(operations) == 86
     assert set(operations) >= OPEN
     for method, path in operations:
         if (method, path) in OPEN:

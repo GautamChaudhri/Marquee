@@ -67,7 +67,11 @@ def large_copies(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]
     calls: list[tuple[str, list[str]]] = []
 
     async def fake_fetch(
-        run_folder: str, sources: list[SourceRef], *, source_cache: Path | None = None
+        run_folder: str,
+        sources: list[SourceRef],
+        *,
+        source_cache: Path | None = None,
+        proxy: object = None,
     ) -> large.LargeCopies:
         names = [source.source_file for source in sources]
         calls.append((run_folder, names))
@@ -186,6 +190,46 @@ async def test_movies_being_run_are_those_with_a_product_run_queued_or_running(
         assert await handler.movies_being_run(session) == {queued, running}
 
 
+async def test_a_saved_proxy_reaches_the_child_and_the_large_copies(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.library import proxy_settings
+
+    async with sessions() as session:
+        await proxy_settings.save(
+            session,
+            {"proxy_enabled": True, "proxy_host": "proxy.example.com", "proxy_port": 3128},
+            "proxy-pass-7781",
+        )
+    proxies: list[object] = []
+
+    async def fake_fetch(run_folder: str, sources: list[SourceRef], **options: Any) -> Any:
+        proxies.append(options.get("proxy"))
+        return large.LargeCopies(saved=[source.source_file for source in sources])
+
+    monkeypatch.setattr(large, "fetch_large", fake_fetch)
+    movie_id = await _movie(sessions)
+    job_id = await _job(sessions, 30)
+    calls: list[dict] = []
+    await handler.poster_run(_context(job_id, {"movie_id": movie_id}, _fake_child(calls)))
+    (payload,) = calls
+    assert payload["proxy"] == {
+        "kind": "http",
+        "host": "proxy.example.com",
+        "port": 3128,
+        "username": None,
+        "password": "proxy-pass-7781",
+        "ignored": [],
+        "bypass_local": True,
+    }
+    (proxy,) = proxies
+    assert proxy is not None and proxy.url == "http://proxy.example.com:3128"
+    # The job's stored payload never holds it.
+    async with sessions() as session:
+        stored = await session.get(Job, job_id)
+        assert stored is not None and "proxy" not in stored.payload
+
+
 async def test_a_run_leaves_its_record_candidates_and_pick(
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
@@ -218,6 +262,8 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
         "source_cache": f"{int(result['run_folder'][:8]):08d}",
         # Run diagnostics are off unless the General tab or DEBUG turns them on.
         "run_diagnostics": False,
+        # No outbound proxy is saved.
+        "proxy": None,
     }
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)

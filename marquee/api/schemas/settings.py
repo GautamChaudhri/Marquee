@@ -10,11 +10,14 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from marquee.api.schemas.system import MaintenanceJob
+from marquee.integrations.http_proxy import HOST_MAX, IGNORED_MAX, USERNAME_MAX
 from marquee.library.app_settings import SPECS
 from marquee.library.poster_name import EXTENSION, MAX_PATTERN, TOKEN
+from marquee.library.proxy_settings import PASSWORD_MAX
 
 DeployPolicy = Literal["off", "missing", "all"]
 LogLevel = Literal["error", "warning", "info", "debug"]
+ProxyKind = Literal["http", "https"]
 
 
 def _bounds(key: str) -> dict[str, int]:
@@ -59,6 +62,19 @@ class AppSettingsValues(BaseModel):
     developer_mode: bool = Field(
         description="The API needs no credential and serves /docs; never from the environment"
     )
+    proxy_enabled: bool = Field(description="Every outbound request goes through the proxy")
+    proxy_kind: ProxyKind = Field(description="How Marquee talks to the proxy itself")
+    proxy_host: str = Field(description="The proxy's host name or IP address; empty: none")
+    proxy_port: int
+    proxy_username: str = Field(description="Empty: the proxy asks for no username")
+    proxy_ignored: str = Field(
+        description="Hosts that go direct, separated by commas; *.example.com matches the "
+        "names under example.com"
+    )
+    proxy_bypass_local: bool = Field(
+        description="Loopback, private, and link-local addresses, names without a dot, and "
+        "names under .local, .lan, .internal, .home.arpa, or .localhost go direct"
+    )
 
 
 class AppSettingsUpdate(BaseModel):
@@ -97,6 +113,51 @@ class AppSettingsUpdate(BaseModel):
         default=None,
         description="Turning it on needs a credential; turning it off, while it is on, does not",
     )
+    proxy_enabled: StrictBool | None = Field(
+        default=None, description="On needs a host, saved or in the same request"
+    )
+    proxy_kind: ProxyKind | None = None
+    proxy_host: StrictStr | None = Field(default=None, max_length=HOST_MAX + 2)
+    proxy_port: StrictInt | None = Field(default=None, **_bounds("proxy_port"))
+    proxy_username: StrictStr | None = Field(default=None, max_length=USERNAME_MAX)
+    proxy_ignored: StrictStr | None = Field(default=None, max_length=IGNORED_MAX)
+    proxy_bypass_local: StrictBool | None = None
+    proxy_password: StrictStr | None = Field(
+        default=None,
+        max_length=PASSWORD_MAX,
+        description="Write only: a new password, or empty to remove it. Kept for the proxy "
+        "address it was entered for: changing the type, host, or port while one is kept "
+        "needs a new one (or empty), else 422",
+    )
+
+
+class ProxyPassword(BaseModel):
+    set: bool = Field(description="A password is kept for the proxy")
+    hint: str = Field(
+        description="Its last four characters; empty for one of eight or fewer, and while "
+        "developer mode is on"
+    )
+
+
+class ProxyTest(BaseModel):
+    """The proxy the page's form holds, to test before saving."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: ProxyKind
+    host: StrictStr = Field(min_length=1, max_length=HOST_MAX + 2)
+    port: StrictInt = Field(**_bounds("proxy_port"))
+    username: StrictStr | None = Field(default=None, max_length=USERNAME_MAX)
+    password: StrictStr | None = Field(
+        default=None,
+        max_length=PASSWORD_MAX,
+        description=("Null: the kept one, only when it was entered for this address. Empty: none"),
+    )
+
+
+class ProxyTestResult(BaseModel):
+    ok: bool = Field(description="TMDB answered through the proxy")
+    detail: str | None = Field(description="What failed: its kind only, never an answer")
 
 
 class PosterNameInfo(BaseModel):
@@ -143,6 +204,7 @@ class AppSettingsInfo(BaseModel):
         description="The API key's last four characters; empty for a key of eight or fewer, "
         "and while developer mode is on (no credential is needed to read this)"
     )
+    proxy_password: ProxyPassword
 
 
 class BackupDump(BaseModel):

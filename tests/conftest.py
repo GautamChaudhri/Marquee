@@ -542,3 +542,221 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
         return json.loads((folder / "pipeline_run.json").read_text()), folder
 
     return run
+
+
+# ── An outbound proxy and a site behind it, both on this machine ──────────────
+
+
+class FakeProxy:
+    """A forward proxy on 127.0.0.1: ``CONNECT`` opens a tunnel, a request in absolute
+    form is passed on in plain HTTP. ``routes`` maps a host name to where it really is
+    (``(address, port)``), so a test asks for a public name and reaches a local server.
+    Every request it gets is in ``seen`` as ``(method, target, proxy_authorization)``."""
+
+    def __init__(self) -> None:
+        self.routes: dict[str, tuple[str, int]] = {}
+        self.seen: list[tuple[str, str, str | None]] = []
+        self.auth: str | None = None
+        """The ``Proxy-Authorization`` it requires; None asks for nothing."""
+        self.port = 0
+        self._server: object = None
+
+    @property
+    def targets(self) -> list[str]:
+        return [target for _method, target, _auth in self.seen]
+
+    async def start(self) -> None:
+        import asyncio
+
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]  # type: ignore[attr-defined]
+
+    async def stop(self) -> None:
+        self._server.close()  # type: ignore[attr-defined]
+        await self._server.wait_closed()  # type: ignore[attr-defined]
+
+    async def _handle(self, reader, writer) -> None:  # type: ignore[no-untyped-def]
+        import asyncio
+        from urllib.parse import urlsplit
+
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, ConnectionError):
+            writer.close()
+            return
+        lines = head.decode("latin-1").split("\r\n")
+        method, target, _version = lines[0].split(" ", 2)
+        headers = {
+            name.strip().lower(): value.strip()
+            for name, value in (line.split(":", 1) for line in lines[1:] if ":" in line)
+        }
+        self.seen.append((method, target, headers.get("proxy-authorization")))
+        if self.auth is not None and headers.get("proxy-authorization") != self.auth:
+            writer.write(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+                b'Proxy-Authenticate: Basic realm="test"\r\nContent-Length: 0\r\n'
+                b"Connection: close\r\n\r\n"
+            )
+            await writer.drain()
+            writer.close()
+            return
+        host = target.rsplit(":", 1)[0] if method == "CONNECT" else urlsplit(target).hostname
+        upstream = self.routes.get(host or "")
+        if upstream is None:
+            writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            return
+        up_reader, up_writer = await asyncio.open_connection(*upstream)
+        if method == "CONNECT":
+            writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        else:
+            parts = urlsplit(target)
+            origin_form = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+            up_writer.write(f"{method} {origin_form} HTTP/1.1\r\n".encode("latin-1"))
+            up_writer.write(("\r\n".join(lines[1:])).encode("latin-1"))
+        await writer.drain()
+        await asyncio.gather(_pipe(reader, up_writer), _pipe(up_reader, writer))
+
+
+async def _pipe(reader, writer) -> None:  # type: ignore[no-untyped-def]
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+
+
+class FakeSite:
+    """An HTTP or HTTPS server on 127.0.0.1 answering ``answers[path]`` as ``(status,
+    headers, body)``; HTTPS with a self-signed certificate for ``names``, which no client
+    trusts unless it accepts any certificate. ``requests`` lists the paths it was asked."""
+
+    def __init__(self, folder: Path, *, tls: bool, names: tuple[str, ...]) -> None:
+        self.answers: dict[str, tuple[int, dict[str, str], bytes]] = {}
+        self.requests: list[str] = []
+        self.port = 0
+        self._tls = tls
+        self._names = names
+        self._folder = folder
+        self._server: object = None
+
+    def _context(self):  # type: ignore[no-untyped-def]
+        import datetime as dt
+        import ssl
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, self._names[0])])
+        now = dt.datetime.now(dt.UTC)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - dt.timedelta(days=1))
+            .not_valid_after(now + dt.timedelta(days=1))
+            .add_extension(
+                x509.SubjectAlternativeName([x509.DNSName(n) for n in self._names]),
+                critical=False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        cert_file, key_file = self._folder / "site.crt", self._folder / "site.key"
+        cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        key_file.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_file, key_file)
+        return context
+
+    async def start(self) -> None:
+        import asyncio
+
+        context = self._context() if self._tls else None
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0, ssl=context)
+        self.port = self._server.sockets[0].getsockname()[1]  # type: ignore[attr-defined]
+
+    async def stop(self) -> None:
+        self._server.close()  # type: ignore[attr-defined]
+        await self._server.wait_closed()  # type: ignore[attr-defined]
+
+    async def _handle(self, reader, writer) -> None:  # type: ignore[no-untyped-def]
+        import asyncio
+        import contextlib
+
+        try:
+            head = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+            writer.close()
+            return
+        text = head.decode("latin-1")
+        path = text.split("\r\n", 1)[0].split(" ")[1]
+        length = next(
+            (
+                int(line.split(":", 1)[1])
+                for line in text.split("\r\n")
+                if line.lower().startswith("content-length:")
+            ),
+            0,
+        )
+        if length:
+            # Read the body: closing with it unread would reset the connection.
+            await reader.readexactly(length)
+        self.requests.append(path)
+        status, headers, body = self.answers.get(path, (404, {}, b""))
+        lines = [f"HTTP/1.1 {status} X"]
+        lines += [f"{name}: {value}" for name, value in headers.items()]
+        lines += [f"Content-Length: {len(body)}", "Connection: close", "", ""]
+        writer.write("\r\n".join(lines).encode("latin-1") + body)
+        with contextlib.suppress(ConnectionError):
+            await writer.drain()
+        writer.close()
+
+
+@pytest.fixture
+async def fake_proxy() -> AsyncIterator[FakeProxy]:
+    proxy = FakeProxy()
+    await proxy.start()
+    yield proxy
+    await proxy.stop()
+
+
+@pytest.fixture
+async def tls_site(tmp_path: Path) -> AsyncIterator[FakeSite]:
+    """An HTTPS site answering for the poster sources' and TMDB's real host names."""
+    site = FakeSite(
+        tmp_path,
+        tls=True,
+        names=(
+            "posters.test",
+            "image.tmdb.org",
+            "api.themoviedb.org",
+            "assets.fanart.tv",
+            "img.mediux.io",
+        ),
+    )
+    await site.start()
+    yield site
+    await site.stop()
+
+
+@pytest.fixture
+async def plain_site(tmp_path: Path) -> AsyncIterator[FakeSite]:
+    site = FakeSite(tmp_path, tls=False, names=("plain.test",))
+    await site.start()
+    yield site
+    await site.stop()

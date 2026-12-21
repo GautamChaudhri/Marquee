@@ -660,3 +660,32 @@ def test_the_child_builds_the_sources_the_worker_switched_on() -> None:
     with pytest.raises(gpu.PermanentJobError):
         gpu._source_cache({"source_cache": "../x"})
     assert gpu._source_cache({}) is None
+
+
+async def test_the_run_s_proxy_reaches_its_poster_sources() -> None:
+    from marquee.config import settings
+    from marquee.integrations import http_proxy
+
+    proxy = http_proxy.ProxySettings(
+        kind="http", host="proxy.example.com", port=3128, username="m", password="pass-7781-xyz"
+    )
+    payload = {
+        "proxy": proxy.to_payload(),
+        "sources": {
+            "fanart": {"enabled": True, "api_key": "fanart-project-key-123"},
+            "mediux": {"enabled": True},
+        },
+    }
+    found = gpu.poster_proxy(payload)
+    assert found == proxy
+    assert "pass-7781-xyz" in settings.secret_values()
+    sources = gpu.poster_sources(payload, found)
+    try:
+        for source in sources:
+            assert isinstance(source._client._transport, http_proxy.RoutingTransport)
+    finally:
+        for source in sources:
+            await source.close()
+    assert gpu.poster_proxy({}) is None
+    with pytest.raises(PermanentJobError, match="proxy"):
+        gpu.poster_proxy({"proxy": {"kind": "socks5", "host": "h", "port": 1}})

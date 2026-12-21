@@ -595,3 +595,20 @@ async def test_key_unreadable_connection_notification_uses_specific_label(
         )
     (problem,) = await _messages(session)
     assert problem.title == "Radarr: Key unreadable"
+
+
+async def test_a_message_and_mediux_s_check_go_through_the_proxy(
+    fake_proxy: Any, plain_site: Any
+) -> None:
+    from marquee.integrations.http_proxy import ProxySettings
+
+    plain_site.answers["/in"] = (200, {}, b"")
+    fake_proxy.routes["hooks.example.com"] = ("127.0.0.1", plain_site.port)
+    proxy = ProxySettings(kind="http", host="127.0.0.1", port=fake_proxy.port)
+    delivery = await notifications.send_test("webhook", "http://hooks.example.com/in", proxy=proxy)
+    assert delivery.delivered
+    assert plain_site.requests == ["/in"]
+    # Mediux is not among the proxy's routes, so it refuses the tunnel.
+    status, detail = await notifications.check_mediux(proxy)
+    assert (status, detail) == ("unreachable", "No answer from Mediux (ProxyError)")
+    assert fake_proxy.targets == ["http://hooks.example.com/in", "api.mediux.io:443"]

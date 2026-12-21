@@ -58,7 +58,9 @@ def fetched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     files = {"pick.jpg": PICK, "other.jpg": OTHER, "later.jpg": LATER}
 
-    async def fake_fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+    async def fake_fetch(
+        source: deploy.SourceRef, client: object = None, proxy: object = None
+    ) -> bytes:
         calls.append(source.source_file)
         return files[source.source_file]
 
@@ -895,7 +897,9 @@ async def test_missing_replaces_only_what_the_policy_itself_deployed(
     if case == "a policy deploy that found the owner's own file in place":
         fetched_files = {"pick.jpg": OWNERS, "later.jpg": LATER}
 
-        async def owners_file_is_the_pick(source: deploy.SourceRef, client: object = None) -> bytes:
+        async def owners_file_is_the_pick(
+            source: deploy.SourceRef, client: object = None, proxy: object = None
+        ) -> bytes:
             return fetched_files[source.source_file]
 
         monkeypatch.setattr(deploy, "fetch_original", owners_file_is_the_pick)
@@ -1134,7 +1138,7 @@ async def test_a_wide_original_is_written_1500_px_wide_and_a_retry_writes_the_sa
 ) -> None:
     wide = _wide()
 
-    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+    async def fetch(source: deploy.SourceRef, client: object = None, proxy: object = None) -> bytes:
         return wide
 
     monkeypatch.setattr(deploy, "fetch_original", fetch)
@@ -1156,7 +1160,7 @@ async def test_the_owners_own_file_that_is_the_wide_original_is_left_alone(
 ) -> None:
     wide = _wide()
 
-    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+    async def fetch(source: deploy.SourceRef, client: object = None, proxy: object = None) -> bytes:
         return wide
 
     monkeypatch.setattr(deploy, "fetch_original", fetch)
@@ -1186,7 +1190,7 @@ async def test_a_mediux_png_is_deployed_as_a_jpeg_with_its_creator_recorded(
     png = _wide("PNG", 1000)
     asked: list[deploy.SourceRef] = []
 
-    async def fetch(source: deploy.SourceRef, client: object = None) -> bytes:
+    async def fetch(source: deploy.SourceRef, client: object = None, proxy: object = None) -> bytes:
         asked.append(source)
         return png
 

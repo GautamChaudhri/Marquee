@@ -555,11 +555,13 @@ def _http_check(
     configured: bool,
     request: Callable[[httpx.Client], httpx.Response],
     describe: Callable[[httpx.Response], str],
+    *,
+    verify: bool = True,
 ) -> CheckResult:
     if not configured:
         return CheckResult(name, "WARN", "not configured")
     try:
-        with httpx.Client(timeout=NETWORK_TIMEOUT_S, follow_redirects=False) as client:
+        with _client(verify=verify) as client:
             response = request(client)
     except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
         return CheckResult(name, "FAIL", f"unreachable: {_error_text(exc)}")
@@ -581,6 +583,35 @@ def _stored_connections() -> tuple[Any, str | None]:
         return asyncio.run(resolve_with_own_engine())
     except Exception:  # noqa: BLE001 - doctor reports, never raises; Database says why
         return None, None
+
+
+def _stored_proxy() -> Any:
+    """The outbound proxy saved on the Settings page, or None (also when the database does
+    not answer: Database says why)."""
+    import asyncio
+
+    from marquee.library.proxy_settings import resolve_with_own_engine
+
+    try:
+        return asyncio.run(resolve_with_own_engine())
+    except Exception:  # noqa: BLE001 - doctor reports, never raises
+        return None
+
+
+def _client(*, verify: bool = True) -> httpx.Client:
+    """A client for one check: through the saved outbound proxy, as the app's own requests
+    go; ``verify`` false accepts any certificate (Radarr's switch)."""
+    from marquee.config import remember_secret
+    from marquee.integrations.http_proxy import sync_transport
+
+    proxy = _cached("proxy", _stored_proxy)
+    if proxy is not None:
+        remember_secret(proxy.password)
+    return httpx.Client(
+        timeout=NETWORK_TIMEOUT_S,
+        follow_redirects=False,
+        transport=sync_transport(proxy, verify=verify),
+    )
 
 
 def _connections() -> tuple[Any, str | None]:
@@ -607,7 +638,9 @@ def check_tmdb() -> CheckResult:
     )
 
 
-def _arr_check(name: str, url: str | None, api_key: str | None) -> CheckResult:
+def _arr_check(
+    name: str, url: str | None, api_key: str | None, *, verify: bool = True
+) -> CheckResult:
     def request(client: httpx.Client) -> httpx.Response:
         return client.get(
             f"{url.rstrip('/')}/api/v3/system/status",  # type: ignore[union-attr]
@@ -618,19 +651,19 @@ def _arr_check(name: str, url: str | None, api_key: str | None) -> CheckResult:
         version = response.json().get("version", "unknown")
         return f"authenticated; {name} {version}"
 
-    return _http_check(name, bool(url) and api_key is not None, request, describe)
+    return _http_check(name, bool(url) and api_key is not None, request, describe, verify=verify)
 
 
 def check_radarr() -> CheckResult:
     radarr, _ = _connections()
     if radarr is None:
         return _arr_check("Radarr", None, None)
-    return _arr_check("Radarr", radarr.address, radarr.api_key)
+    return _arr_check("Radarr", radarr.address, radarr.api_key, verify=radarr.verify_tls)
 
 
 def _radarr_root_folders(radarr: Any) -> object:
     """Radarr's root folders, as Radarr reports them."""
-    with httpx.Client(timeout=NETWORK_TIMEOUT_S, follow_redirects=False) as client:
+    with _client(verify=radarr.verify_tls) as client:
         response = client.get(
             f"{radarr.address}/api/v3/rootfolder", headers={"X-Api-Key": radarr.api_key}
         )

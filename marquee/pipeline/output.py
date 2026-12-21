@@ -11,6 +11,8 @@ from pathlib import Path
 import httpx
 
 from marquee.fs.download_guard import ensure_image_response
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import PROVIDER_TMDB, PosterCandidate
 from marquee.pipeline.types import CandidateScore
 
@@ -98,6 +100,7 @@ async def place_ranked(
     ranked_dir: Path,
     top_n: int = 5,
     source_cache: Path | None = None,
+    proxy: ProxySettings | None = None,
 ) -> OutputResult:
     ranked_dir.mkdir(parents=True, exist_ok=True)
     result = OutputResult()
@@ -125,7 +128,7 @@ async def place_ranked(
     else:
         originals = ranked[:top_n]
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=60.0, transport=http_proxy.transport(proxy)) as client:
         # Build download tasks for valid candidates only.
         tasks: list[tuple[CandidateScore, PosterCandidate]] = []
         for score in originals:

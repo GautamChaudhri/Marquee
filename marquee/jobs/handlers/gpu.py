@@ -129,12 +129,28 @@ def _identity(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
     return value
 
 
-def poster_sources(payload: dict[str, Any]) -> list[Any]:
+def poster_proxy(payload: dict[str, Any]) -> Any:
+    """The outbound proxy the worker read for this run (``ProxySettings``), or None; its
+    password, if any, joins the scrubbers here."""
+    from marquee.config import remember_secret
+    from marquee.integrations.http_proxy import ProxySettings
+
+    try:
+        proxy = ProxySettings.from_payload(payload.get("proxy"))
+    except ValueError as exc:
+        raise PermanentJobError("the payload's proxy settings are malformed") from exc
+    if proxy is not None and proxy.password:
+        remember_secret(proxy.password)
+    return proxy
+
+
+def poster_sources(payload: dict[str, Any], proxy: Any = None) -> list[Any]:
     """The optional poster sources the worker switched on for this run, as clients, or as
     skipped sources that say why. Their keys travel through the pipe only; they are handed
     to the scrubbers here."""
     from marquee.config import remember_secret
     from marquee.integrations.fanart import FanartClient
+    from marquee.integrations.http_proxy import transport
     from marquee.integrations.mediux import MediuxClient
     from marquee.integrations.sources.base import SkippedSource
 
@@ -148,12 +164,14 @@ def poster_sources(payload: dict[str, Any]) -> list[Any]:
         remember_secret(fanart["api_key"])
         if personal:
             remember_secret(personal)
-        sources.append(FanartClient(fanart["api_key"], personal or None))
+        sources.append(
+            FanartClient(fanart["api_key"], personal or None, transport=transport(proxy))
+        )
     else:
         sources.append(SkippedSource("fanart", str(fanart.get("reason") or "Off in Settings")))
     mediux = given.get("mediux") if isinstance(given.get("mediux"), dict) else {}
     if mediux.get("enabled"):
-        sources.append(MediuxClient())
+        sources.append(MediuxClient(transport=transport(proxy)))
     else:
         sources.append(SkippedSource("mediux", str(mediux.get("reason") or "Off in Settings")))
     return sources
@@ -328,7 +346,8 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                 artifact_id=residual["id"],
                 artifact_checksum=residual["sha256"],
             )
-        sources = poster_sources(payload)
+        proxy = poster_proxy(payload)
+        sources = poster_sources(payload, proxy)
         source_cache = _source_cache(payload)
 
         async def run_with_sources() -> Any:
@@ -349,6 +368,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                     score_text_rejected=mask is None,
                     # The Settings page's run diagnostics, read by the worker for this run.
                     keep_ocr_trace=payload.get("run_diagnostics") is True,
+                    proxy=proxy,
                 )
             finally:
                 for source in sources:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 ConnectionKind = Literal["radarr", "tmdb", "fanart"]
 ConnectionStatus = Literal[
@@ -52,6 +52,11 @@ class ConnectionEntry(BaseModel):
         description="The environment still holds this kind's starting values, which are no "
         "longer read (never the values)"
     )
+    verify_tls: bool = Field(
+        default=True,
+        description="Radarr only: whether its certificate is checked (false only for an "
+        "https address with Certificate validation off)",
+    )
 
 
 class ConnectionList(BaseModel):
@@ -72,6 +77,11 @@ class ConnectionTestRequest(BaseModel):
         description="fanart.tv only: its personal key; omitted keeps the stored one, empty "
         "tests without one",
     )
+    verify_tls: StrictBool | None = Field(
+        default=None,
+        description="Radarr at an https address only: false accepts any certificate; "
+        "omitted keeps the stored value (on for a new connection)",
+    )
     id: int | None = Field(default=None, description="The stored connection being edited")
 
 
@@ -88,6 +98,11 @@ class ConnectionSaveRequest(BaseModel):
         default=None,
         description="fanart.tv only: its optional personal key; omitted keeps the stored one, "
         "empty removes it",
+    )
+    verify_tls: StrictBool | None = Field(
+        default=None,
+        description="Radarr at an https address only: false accepts any certificate; "
+        "omitted keeps the stored value (on for a new connection)",
     )
 
 

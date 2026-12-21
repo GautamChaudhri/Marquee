@@ -41,12 +41,20 @@ def outside(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "connected", None, "7.0.3", [{"path": "/movies/4K", "state": "readable"}]
         ),
         "asked": [],
+        "verify": [],
     }
 
     async def fake(
-        kind: str, address: str | None, secret: str, *, mapper: object = None
+        kind: str,
+        address: str | None,
+        secret: str,
+        *,
+        mapper: object = None,
+        proxy: object = None,
+        verify: bool = True,
     ) -> connections.Outcome:
         state["asked"].append((kind, address, secret))
+        state["verify"].append(verify)
         return state["next"]
 
     monkeypatch.setattr(connections, "try_connection", fake)
@@ -96,6 +104,7 @@ async def test_the_list_imports_the_environment_and_never_shows_a_key(
         "app_version": None,
         "folders": None,
         "env_ignored": True,
+        "verify_tls": True,
     }
     assert (tmdb["kind"], tmdb["key_hint"], tmdb["address"], tmdb["folders"]) == (
         "tmdb",
@@ -293,7 +302,7 @@ async def test_fanart_saves_two_keys_shows_neither_and_keeps_the_personal_one(
 ) -> None:
     asked: list[tuple[Any, ...]] = []
 
-    async def fake(kind: str, address: str | None, secret: str, *extra: str | None, mapper=None):  # noqa: ANN001, ANN202
+    async def fake(kind: str, address: str | None, secret: str, *extra: str | None, **_):  # noqa: ANN001, ANN202, ANN003
         asked.append((kind, address, secret, *extra))
         return connections.Outcome("connected")
 
@@ -319,3 +328,31 @@ async def test_fanart_saves_two_keys_shows_neither_and_keeps_the_personal_one(
     )
     assert cleared.json()["personal_key_set"] is False
     assert asked[-1] == ("fanart", None, FANART_KEY, None)
+
+
+async def test_radarr_s_certificate_switch_is_kept_for_an_https_address_only(
+    client: AsyncClient, outside: dict[str, Any]
+) -> None:
+    https = "https://radarr.test:7878"
+    body = {"kind": "radarr", "address": https, "api_key": RADARR_KEY, "verify_tls": False}
+    created = await client.post("/api/connections", json=body)
+    assert created.status_code == 201
+    entry = created.json()
+    assert entry["verify_tls"] is False
+    # Omitted on an update, or on a test of the stored row, the stored value applies.
+    renamed = await client.put(
+        f"/api/connections/{entry['id']}",
+        json={"kind": "radarr", "name": "Home", "address": https},
+    )
+    assert renamed.json()["verify_tls"] is False
+    tested = await client.post(
+        "/api/connections/test", json={"kind": "radarr", "address": https, "id": entry["id"]}
+    )
+    assert tested.status_code == 200
+    # An http address has no certificate: the switch does not apply.
+    plain = await client.put(
+        f"/api/connections/{entry['id']}",
+        json={"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY, "verify_tls": False},
+    )
+    assert plain.json()["verify_tls"] is True
+    assert outside["verify"] == [False, False, False, True]

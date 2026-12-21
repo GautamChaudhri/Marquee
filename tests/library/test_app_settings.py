@@ -60,6 +60,13 @@ def test_the_settings_and_their_bounds() -> None:
         "gpu_idle_seconds",
         "gpu_child_max_rss_mb",
         "developer_mode",
+        "proxy_enabled",
+        "proxy_kind",
+        "proxy_host",
+        "proxy_port",
+        "proxy_username",
+        "proxy_ignored",
+        "proxy_bypass_local",
     )
     # Developer mode has no environment variable of any kind.
     assert app_settings.SPECS["developer_mode"].env is None
@@ -76,7 +83,10 @@ def test_the_settings_and_their_bounds() -> None:
         "retention_days": (1, 3650),
         "gpu_idle_seconds": (0, 86400),
         "gpu_child_max_rss_mb": (0, 65536),
+        "proxy_port": (1, 65535),
     }
+    # The proxy's switches and values are the Settings page's only.
+    assert all(spec.env is None for key, spec in app_settings.SPECS.items() if "proxy" in key)
     assert app_settings.INTERVAL_OF_SCHEDULE == {
         "library_sync": "sync_interval_minutes",
         "poster_recovery": "poster_recovery_interval_hours",

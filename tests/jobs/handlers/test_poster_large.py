@@ -11,6 +11,7 @@ from marquee.artwork import large
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs.handlers import poster_large
 from marquee.jobs.registry import JobContext, PermanentJobError
+from marquee.library import proxy_settings
 
 MEDIUX_ID = "0b0e5b0e-0000-4000-8000-000000000000"
 FOLDER = "00000007-dune"
@@ -23,6 +24,12 @@ def _context(payload: dict[str, Any]) -> JobContext:
 @pytest.fixture
 def fetched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[SourceRef], dict[str, Any]]]:
     calls: list[tuple[str, list[SourceRef], dict[str, Any]]] = []
+
+    async def no_proxy() -> None:
+        return None
+
+    # The proxy saved on the Settings page is read from the database; none here.
+    monkeypatch.setattr(proxy_settings, "resolve_with_own_engine", no_proxy)
 
     async def fake_fetch(
         run_folder: str, sources: list[SourceRef], **options: Any

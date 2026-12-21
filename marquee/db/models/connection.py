@@ -16,7 +16,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity, LargeBinary, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Identity,
+    LargeBinary,
+    Text,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,6 +58,7 @@ class Connection(TimestampMixin, Base):
         CheckConstraint(f"(kind = '{KIND_RADARR}') = (address IS NOT NULL)", name="address"),
         CheckConstraint(f"kind = '{KIND_FANART}' OR extra_secret IS NULL", name="extra_secret"),
         CheckConstraint("(checked_at IS NULL) = (status IS NULL)", name="checked"),
+        CheckConstraint(f"kind = '{KIND_RADARR}' OR verify_tls", name="verify_tls"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=False), primary_key=True)
@@ -60,6 +70,8 @@ class Connection(TimestampMixin, Base):
     extra_secret: Mapped[bytes | None] = mapped_column(LargeBinary)
     """fanart.tv's optional personal key, encrypted like ``secret`` (its project key)."""
     extra_secret_hint: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    verify_tls: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=true())
+    """Whether an ``https`` address's certificate is checked; only Radarr's can be false."""
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str | None] = mapped_column(Text)
     detail: Mapped[str | None] = mapped_column(Text)

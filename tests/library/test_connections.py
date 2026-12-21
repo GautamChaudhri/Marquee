@@ -336,7 +336,7 @@ async def test_an_unreadable_secret_is_not_a_crash(
     assert (checked.status, checked.detail) == ("error", "Key unreadable: enter it again")
 
     async def connected(
-        kind: str, address: str | None, secret: str, *, mapper: object = None
+        kind: str, address: str | None, secret: str, *, mapper: object = None, **_: object
     ) -> connections.Outcome:
         return connections.Outcome("connected", None, "7.0.3", [])
 
@@ -355,7 +355,7 @@ async def test_a_save_tests_first_and_refuses_a_failure(
     tested: list[tuple] = []
 
     async def fake(
-        kind: str, address: str | None, secret: str, *, mapper: object = None
+        kind: str, address: str | None, secret: str, *, mapper: object = None, **_: object
     ) -> connections.Outcome:
         tested.append((kind, address, secret))
         return outcomes[-1]
@@ -437,7 +437,9 @@ def sync_setup(
 
     def use(transport: httpx.MockTransport) -> None:
         monkeypatch.setattr(
-            arr, "RadarrClient", lambda address, key: real_client(address, key, transport=transport)
+            arr,
+            "RadarrClient",
+            lambda address, key, **_: real_client(address, key, transport=transport),
         )
 
     return use
@@ -550,3 +552,63 @@ async def test_light_check_rejects_non_radarr_service(
     outcome = await connections.light_check(db_session, row)
     assert outcome.status == "error"
     assert outcome.detail is not None and "Unexpected service: Sonarr" in outcome.detail
+
+
+# ── Radarr's certificate switch, and the outbound proxy ───────────────────
+
+
+def _radarr_site(site: Any) -> None:
+    site.answers["/api/v3/system/status"] = (
+        200,
+        {"Content-Type": "application/json"},
+        b'{"appName": "Radarr", "version": "7.0.3"}',
+    )
+    site.answers["/api/v3/rootfolder"] = (200, {"Content-Type": "application/json"}, b"[]")
+
+
+async def test_certificate_validation_off_accepts_a_radarr_certificate_of_its_own(
+    tls_site: Any,
+) -> None:
+    _radarr_site(tls_site)
+    address = f"https://127.0.0.1:{tls_site.port}"
+    refused = await connections.try_radarr(address, RADARR_KEY)
+    assert refused.status != "connected"
+    assert tls_site.requests == []
+    accepted = await connections.try_radarr(address, RADARR_KEY, verify=False)
+    assert (accepted.status, accepted.app_version) == ("connected", "7.0.3")
+
+
+async def test_radarr_goes_through_the_proxy_unless_it_is_local(
+    fake_proxy: Any, tls_site: Any
+) -> None:
+    from marquee.integrations.http_proxy import ProxySettings
+
+    _radarr_site(tls_site)
+    fake_proxy.routes["radarr.example.com"] = ("127.0.0.1", tls_site.port)
+    proxy = ProxySettings(kind="http", host="127.0.0.1", port=fake_proxy.port)
+    outcome = await connections.try_radarr(
+        "https://radarr.example.com", RADARR_KEY, proxy=proxy, verify=False
+    )
+    assert outcome.status == "connected"
+    # Its status, then its root folders: one tunnel each, as the site closes each.
+    assert fake_proxy.targets == ["radarr.example.com:443"] * 2
+    # A Radarr on this machine or the local network skips it.
+    local = await connections.try_radarr(
+        f"https://127.0.0.1:{tls_site.port}", RADARR_KEY, proxy=proxy, verify=False
+    )
+    assert local.status == "connected"
+    assert len(fake_proxy.seen) == 2
+
+
+def test_only_an_https_radarr_can_stop_checking_its_certificate() -> None:
+    https = connections.draft(
+        "radarr", name=None, address="https://radarr.test", secret=None, verify_tls=False
+    )
+    http = connections.draft("radarr", name=None, address=ADDRESS, secret=None, verify_tls=False)
+    tmdb = connections.draft("tmdb", name=None, address=None, secret=None, verify_tls=False)
+    assert connections.verify_of(https, None) is False
+    assert connections.verify_of(http, None) is True
+    assert connections.verify_of(tmdb, None) is True
+    kept = connections.draft("radarr", name=None, address="https://radarr.test", secret=None)
+    assert connections.verify_of(kept, None) is True
+    assert connections.verify_of(kept, Connection(kind="radarr", verify_tls=False)) is False

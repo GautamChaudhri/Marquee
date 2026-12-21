@@ -45,6 +45,8 @@ from marquee.cancellation import JobCancelledError
 from marquee.config import settings
 from marquee.config.pipeline import pipeline_settings
 from marquee.fs.download_guard import ensure_image_response
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.base import (
     STATE_FAILED,
     STATE_SKIPPED,
@@ -775,13 +777,15 @@ async def fetch_and_download(
     season_number: int | None = None,
     sources: Sequence[PosterSource] = (),
     source_cache: Path | None = None,
+    proxy: ProxySettings | None = None,
 ) -> FetchOutcome:
     """Stage 1: fetch candidate metadata, gate by resolution (no download),
     then download every survivor at the configured size.
 
     TMDB is required: its failure fails the run, as it always has. Each optional source in
     ``sources`` adds its posters to the same pool; from here on the engine does not know
-    where a poster came from. Their fetched files are kept in ``source_cache``.
+    where a poster came from. Their fetched files are kept in ``source_cache``. ``proxy`` is
+    the outbound proxy the downloads go through, or None.
     """
     stage_started = _stage_start("fetch", progress=progress)
     candidates, primary_name = await fetch_candidates(
@@ -841,7 +845,7 @@ async def fetch_and_download(
         )
 
     downloaded = skipped = download_errors = 0
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=60.0, transport=http_proxy.transport(proxy)) as client:
         results = await asyncio.gather(
             *[
                 _download_poster(
@@ -1561,6 +1565,7 @@ async def place_outputs(
     timings: dict[str, float],
     progress: ProgressCallback | None = None,
     source_cache: Path | None = None,
+    proxy: ProxySettings | None = None,
 ) -> OutputResult:
     """Stage 7: ranked placement + best-effort full-resolution re-download."""
     stage_started = _stage_start("output", total=len(ranked), progress=progress)
@@ -1569,6 +1574,7 @@ async def place_outputs(
         candidate_map=candidate_map,
         ranked_dir=out_dir / "ranked",
         source_cache=source_cache,
+        proxy=proxy,
     )
     for record in ranked[:5]:
         logger.info(

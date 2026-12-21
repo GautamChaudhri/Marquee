@@ -740,9 +740,10 @@ async def sync_from_settings(
     recorded and ends the sync), and a sync that loses Radarr part way records that too.
     """
     from marquee.db.engine import create_engine, create_session_factory
+    from marquee.integrations import http_proxy
     from marquee.integrations.arr import RadarrClient
     from marquee.integrations.tmdb.client import TMDBClient
-    from marquee.library import connections, library_folders
+    from marquee.library import connections, library_folders, proxy_settings
 
     engine = create_engine()
     sessions = create_session_factory(engine)
@@ -757,8 +758,17 @@ async def sync_from_settings(
                 token = await connections.resolve_tmdb_token(session)
             except connections.ConnectionDetailsError as exc:
                 raise SyncError(str(exc)) from exc
-        radarr = RadarrClient(details.address, details.api_key)
-        tmdb = TMDBClient(read_access_token=token) if token else None
+            proxy = await proxy_settings.current(session)
+        radarr = RadarrClient(
+            details.address,
+            details.api_key,
+            transport=http_proxy.transport(proxy, verify=details.verify_tls),
+        )
+        tmdb = (
+            TMDBClient(read_access_token=token, transport=http_proxy.transport(proxy))
+            if token
+            else None
+        )
         try:
             await radarr.connect()
             if tmdb is not None:

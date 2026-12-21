@@ -217,3 +217,19 @@ async def test_fanart_and_narrow_mediux_copies_come_from_what_the_run_fetched(
     folder = settings.runs_dir / RUN / "large"
     assert _size((folder / "fanart-7.jpg").read_bytes()) == (1000, 1426, "JPEG")
     assert _size((folder / f"mediux-{ASSET}.jpg").read_bytes()) == (1500, 2250, "JPEG")
+
+
+async def test_large_copies_go_through_the_proxy_and_check_the_certificate(
+    fake_proxy, tls_site
+) -> None:
+    from marquee.integrations.http_proxy import ProxySettings
+
+    fake_proxy.routes["image.tmdb.org"] = ("127.0.0.1", tls_site.port)
+    tls_site.answers["/t/p/original/a.jpg"] = (200, {"Content-Type": "image/jpeg"}, b"x")
+    proxy = ProxySettings(kind="http", host="127.0.0.1", port=fake_proxy.port)
+    result = await large.fetch_large(RUN, _refs("a.jpg"), proxy=proxy)
+    # The proxy was asked for TMDB's host, and the site's certificate, which TMDB's name
+    # does not trust, stopped the copy before a byte was asked for.
+    assert fake_proxy.targets == ["image.tmdb.org:443"]
+    assert tls_site.requests == []
+    assert list(result.failed) == ["a.jpg"] and result.saved == []

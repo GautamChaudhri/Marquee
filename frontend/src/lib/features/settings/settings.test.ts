@@ -52,6 +52,7 @@ function radarr(overrides: Partial<Connection> = {}): Connection {
 		app_version: '7.0.3',
 		folders: [],
 		env_ignored: false,
+		verify_tls: true,
 		...overrides
 	};
 }
@@ -192,7 +193,14 @@ describe('the Automation and Backups tabs', () => {
 		run_diagnostics: false,
 		gpu_idle_seconds: 300,
 		gpu_child_max_rss_mb: 4096,
-		developer_mode: false
+		developer_mode: false,
+		proxy_enabled: false,
+		proxy_kind: 'http',
+		proxy_host: '',
+		proxy_port: 8080,
+		proxy_username: '',
+		proxy_ignored: '',
+		proxy_bypass_local: true
 	};
 
 	it('opens each new tab from the address', () => {

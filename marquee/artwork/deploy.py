@@ -73,6 +73,8 @@ from marquee.fs.boundary import (
 )
 from marquee.fs.download_guard import DownloadRejectedError, ensure_image_response
 from marquee.fs.paths import PathMapper
+from marquee.integrations import http_proxy
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.integrations.sources.http import get_image
 from marquee.integrations.sources.renditions import (
@@ -182,15 +184,23 @@ def _validate(data: bytes, formats: tuple[str, ...]) -> tuple[int, int]:
     return width, height
 
 
-async def fetch_original(source: SourceRef, client: httpx.AsyncClient | None = None) -> bytes:
+async def fetch_original(
+    source: SourceRef,
+    client: httpx.AsyncClient | None = None,
+    *,
+    proxy: ProxySettings | None = None,
+) -> bytes:
     """The candidate's original from its source, decoded and checked off the event loop.
 
     A network failure is left to the job's retry rule; bytes that are not a usable poster
     raise :class:`NotAJpegError`. Nothing is converted here (see :func:`deploy_bytes`).
+    Without ``client``, one is made that goes through ``proxy`` (the outbound proxy).
     """
     url = original_url(source)
     own = client is None
-    client = client or httpx.AsyncClient(timeout=FETCH_TIMEOUT_S)
+    client = client or httpx.AsyncClient(
+        timeout=FETCH_TIMEOUT_S, transport=http_proxy.transport(proxy)
+    )
     try:
         response = await get_image(client, url)
         ensure_image_response(response)

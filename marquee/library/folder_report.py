@@ -27,8 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.config import settings
 from marquee.db.models import HealthCheck, Movie
 from marquee.fs.paths import PathMapper, PathMappingError, RootMapping
+from marquee.integrations import http_proxy
 from marquee.integrations.arr import RadarrClient
-from marquee.library import connections, library_folders
+from marquee.library import connections, library_folders, proxy_settings
 from marquee.library.library_folders import Folders
 
 logger = logging.getLogger(__name__)
@@ -111,7 +112,12 @@ async def radarr_root_folders(session: AsyncSession) -> tuple[list[str] | None, 
         return None, "Radarr's key cannot be read. Showing the saved folders only."
     except connections.ConnectionDetailsError:
         return None, "Radarr is not set. Showing the saved folders only."
-    client = RadarrClient(details.address, details.api_key)
+    proxy = await proxy_settings.current(session)
+    client = RadarrClient(
+        details.address,
+        details.api_key,
+        transport=http_proxy.transport(proxy, verify=details.verify_tls),
+    )
     await client.connect()
     try:
         raw = await client.get_root_folders(timeout=RADARR_TIMEOUT_S)

@@ -43,6 +43,7 @@ from marquee.db.models import Evaluation, Job, Movie, PosterRun, ResidualTrainin
 from marquee.db.models.job import ACTIVE_STATES
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE
+from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error
@@ -53,6 +54,7 @@ from marquee.library import (
     connections,
     engine_settings,
     poster_sources,
+    proxy_settings,
     text_profiles,
 )
 from marquee.taste import evaluation, exemplars, rebuild, residuals
@@ -201,7 +203,9 @@ async def _drop_source_cache(run_id: int) -> None:
         await asyncio.to_thread(shutil.rmtree, source_cache(run_id), True)
 
 
-async def _large_copies(run_id: int, folder: str, read: runs.RunFolder) -> dict[str, int] | None:
+async def _large_copies(
+    run_id: int, folder: str, read: runs.RunFolder, proxy: ProxySettings | None
+) -> dict[str, int] | None:
     """Fetch a large copy of each ranked poster that was downloaded, best first; what the
     result reports. Never fails the job: the run is complete, and the copies are extra."""
     ranked = sorted(
@@ -214,7 +218,9 @@ async def _large_copies(run_id: int, folder: str, read: runs.RunFolder) -> dict[
         SourceRef(c.source_file, c.provider, c.provider_ref, dict(c.provider_meta)) for c in ranked
     ]
     try:
-        copies = await large.fetch_large(folder, sources, source_cache=source_cache(run_id))
+        copies = await large.fetch_large(
+            folder, sources, source_cache=source_cache(run_id), proxy=proxy
+        )
     except Exception as exc:
         logger.warning("RUN | %d: no large copies: %s", run_id, describe_error(exc))
         return {"saved": 0, "failed": len(ranked)}
@@ -327,6 +333,10 @@ async def _run(
         # Whether the run keeps the full text-reading trace (Settings, General, Logging).
         payload["run_diagnostics"] = await app_settings.read(session, "run_diagnostics")
         payload["source_cache"] = source_cache_name(run_id)
+        # The outbound proxy saved now, for TMDB, the poster sources, and every download of
+        # this run. Its password goes to the child through the pipe only, like the token.
+        proxy = await proxy_settings.current(session)
+        payload["proxy"] = proxy.to_payload() if proxy is not None else None
     logger.info(
         "RUN | %d: movie %d (%s) in %s%s",
         run_id,
@@ -353,7 +363,7 @@ async def _run(
     await _drop_stage_folders(run_id, folder)
     deployed = None if masked else await _policy(sessions, movie_id, pick_id)
     try:
-        copies = None if masked else await _large_copies(run_id, folder, read)
+        copies = None if masked else await _large_copies(run_id, folder, read, proxy)
     finally:
         await _drop_source_cache(run_id)
     pick_row = next((row for row in read.ranked if row["file"] == result.pick_file), None)

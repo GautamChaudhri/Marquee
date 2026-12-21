@@ -61,6 +61,7 @@ def _entry(row: Connection) -> ConnectionEntry:
         app_version=row.app_version,
         folders=_folders(row.folders) if row.kind == "radarr" else None,
         env_ignored=connections.env_lines_set(row.kind),
+        verify_tls=row.verify_tls,
     )
 
 
@@ -139,6 +140,7 @@ async def test_connection(body: ConnectionTestRequest, session: Session) -> Conn
             address=body.address,
             secret=body.api_key,
             extra_secret=body.personal_key,
+            verify_tls=body.verify_tls,
         )
         outcome = await connections.try_draft(session, typed, body.id)
     except connections.ConnectionDetailsError as exc:
@@ -167,6 +169,7 @@ async def create_connection(
             address=body.address,
             secret=body.api_key,
             extra_secret=body.personal_key,
+            verify_tls=body.verify_tls,
         )
         row, outcome = await connections.create(session, typed)
     except connections.LimitError as exc:
@@ -194,6 +197,7 @@ async def update_connection(
             address=body.address,
             secret=body.api_key,
             extra_secret=body.personal_key,
+            verify_tls=body.verify_tls,
         )
         row, outcome = await connections.update(session, existing, typed)
     except connections.ConnectionDetailsError as exc:

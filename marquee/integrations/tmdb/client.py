@@ -71,9 +71,13 @@ class TMDBClient:
         self,
         read_access_token: str,
         base_url: str = "https://api.themoviedb.org/3",
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.base_url = base_url
         self._token = read_access_token
+        # The outbound proxy's transport (``marquee.integrations.http_proxy``), or None.
+        self._transport = transport
         self._client: httpx.AsyncClient | None = None
 
     # ── Lifecycle ────────────────────────────────────────────────────
@@ -87,6 +91,7 @@ class TMDBClient:
                 "Accept": "application/json",
             },
             timeout=httpx.Timeout(connect=5.0, read=30.0, write=10.0, pool=5.0),
+            transport=self._transport,
         )
 
     async def disconnect(self) -> None:

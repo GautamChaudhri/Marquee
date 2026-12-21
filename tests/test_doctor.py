@@ -23,6 +23,8 @@ def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
     # Nor the Settings page's values: with nothing saved, the environment's apply.
     monkeypatch.setattr(doctor, "_saved_settings", app_settings.fallbacks)
+    # Nor the outbound proxy saved there.
+    monkeypatch.setattr(doctor, "_stored_proxy", lambda: None)
 
 
 def _make_library(root: Path) -> None:
@@ -936,3 +938,21 @@ def test_developer_mode_warns_while_it_is_on(monkeypatch: pytest.MonkeyPatch) ->
     result = doctor.check_developer_mode()
     assert (result.name, result.status) == ("Developer mode", "WARN")
     assert "needs no key" in result.detail
+
+
+async def test_the_network_checks_go_through_the_saved_proxy(
+    monkeypatch: pytest.MonkeyPatch, fake_proxy, tls_site
+) -> None:
+    import asyncio
+
+    from marquee.integrations.http_proxy import ProxySettings
+
+    fake_proxy.routes["api.themoviedb.org"] = ("127.0.0.1", tls_site.port)
+    proxy = ProxySettings(kind="http", host="127.0.0.1", port=fake_proxy.port)
+    monkeypatch.setattr(doctor, "_stored_proxy", lambda: proxy)
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, "tmdb-token-0123456789"))
+    result = await asyncio.to_thread(doctor.check_tmdb)
+    # The site behind the proxy cannot show TMDB's certificate: the check says so.
+    assert result.status == "FAIL"
+    assert fake_proxy.targets == ["api.themoviedb.org:443"]
+    assert tls_site.requests == []

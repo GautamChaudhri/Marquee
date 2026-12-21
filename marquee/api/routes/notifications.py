@@ -27,7 +27,7 @@ from marquee.api.schemas.notifications import (
 from marquee.api.sessions import Session
 from marquee.fs.secrets import SecretUnreadableError
 from marquee.integrations.notify import client
-from marquee.library import app_settings, notifications
+from marquee.library import app_settings, notifications, proxy_settings
 from marquee.library import notification_settings as switches
 
 router = APIRouter(tags=["settings"])
@@ -114,7 +114,9 @@ async def post_notification_test(
             ) from exc
         stored = True
     _last_test[kind] = now
-    delivery = await notifications.send_test(kind, address)
+    delivery = await notifications.send_test(
+        kind, address, proxy=await proxy_settings.current(session)
+    )
     if stored and row is not None:
         row.last_at = datetime.now(UTC)
         row.last_outcome = delivery.outcome

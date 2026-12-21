@@ -1,9 +1,10 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Fifteen settings (the deploy policy, new-movie runs, the poster file name, the two
+Twenty-three settings (the deploy policy, new-movie runs, the poster file name, the two
 poster-source switches, the four schedule intervals, the dumps kept, the retention days, the
-log level, run diagnostics, and the GPU process's idle timeout and memory limit) are read
-here and nowhere else. A value
+log level, run diagnostics, the GPU process's idle timeout and memory limit, developer mode,
+and the outbound proxy's seven, whose password is kept apart by
+:mod:`marquee.library.proxy_settings`) are read here and nowhere else. A value
 the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
 value or the code's default applies, so an installation that never opened the page behaves
 as before. The poster file name has no environment variable: with nothing saved it is
@@ -20,7 +21,7 @@ transaction, so switching retention back on never deletes at once.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
 from marquee.db.models import AppSetting, JobSchedule
+from marquee.integrations import http_proxy
 from marquee.library import poster_name
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,8 @@ class Spec:
     default: Any = None
     """The value with nothing saved, for a setting with no environment variable; for a
     choice, also what an environment value that is none of the choices falls back to."""
+    check: Callable[[str], str] | None = None
+    """For text: the value as stored, or ``ValueError`` saying why it is refused."""
 
 
 _MINUTE = timedelta(minutes=1)
@@ -70,7 +74,13 @@ SPECS: dict[str, Spec] = {
     for spec in (
         Spec("deploy_policy", "DEPLOY_POLICY", "choice", choices=DEPLOY_POLICIES),
         Spec("run_new_movies", "RUN_NEW_MOVIES", "bool"),
-        Spec("poster_file_name", None, "text", default=poster_name.FALLBACK),
+        Spec(
+            "poster_file_name",
+            None,
+            "text",
+            default=poster_name.FALLBACK,
+            check=poster_name.check_pattern,
+        ),
         # The poster sources beside TMDB; fanart.tv also needs its key (Connections).
         Spec("provider_fanart_enabled", None, "bool", default=True),
         Spec("provider_mediux_enabled", None, "bool", default=True),
@@ -124,6 +134,15 @@ SPECS: dict[str, Spec] = {
         # The API needs no key and the web app no sign-in. Stored only: no environment
         # variable can turn it on, so it is always the owner's act on the Settings page.
         Spec("developer_mode", None, "bool", default=False),
+        # The outbound proxy (:mod:`marquee.integrations.http_proxy`). Its password is kept
+        # apart, encrypted (:mod:`marquee.library.proxy_settings`).
+        Spec("proxy_enabled", None, "bool", default=False),
+        Spec("proxy_kind", None, "choice", choices=http_proxy.PROXY_KINDS, default="http"),
+        Spec("proxy_host", None, "text", default="", check=http_proxy.check_host),
+        Spec("proxy_port", None, "int", low=1, high=65535, default=8080),
+        Spec("proxy_username", None, "text", default="", check=http_proxy.check_username),
+        Spec("proxy_ignored", None, "text", default="", check=http_proxy.check_ignored),
+        Spec("proxy_bypass_local", None, "bool", default=True),
     )
 }
 KEYS: tuple[str, ...] = tuple(SPECS)
@@ -154,9 +173,13 @@ def validate(key: str, value: Any) -> Any:
             raise SettingError(key, f"{key}: true or false")
         return value
     if spec.kind == "text":
+        if not isinstance(value, str):
+            raise SettingError(key, f"{key}: text")
+        if spec.check is None:
+            return value
         try:
-            return poster_name.check_pattern(value)
-        except poster_name.PosterNameError as exc:
+            return spec.check(value)
+        except ValueError as exc:
             raise SettingError(key, f"{key}: {exc}") from exc
     if isinstance(value, bool) or not isinstance(value, int):
         raise SettingError(key, f"{key}: a whole number")

@@ -27,6 +27,9 @@ from marquee.api.schemas.settings import (
     BackupList,
     PosterNameInfo,
     PosterSourcesInfo,
+    ProxyPassword,
+    ProxyTest,
+    ProxyTestResult,
     RetentionPreview,
     RetentionRuleTotal,
     ScheduleState,
@@ -37,7 +40,7 @@ from marquee.api.sessions import Session
 from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
 from marquee.jobs import schedules
 from marquee.jobs.registry import default_registry
-from marquee.library import api_access, app_settings, notifications
+from marquee.library import api_access, app_settings, notifications, proxy_settings
 from marquee.logging import set_level
 from marquee.maintenance import dumps, retention, storage
 
@@ -72,11 +75,14 @@ async def _schedule_states(session: AsyncSession, values: dict[str, Any]) -> lis
 
 
 async def _info(session: AsyncSession, values: dict[str, Any]) -> AppSettingsInfo:
+    password = await proxy_settings.password_state(session)
+    # Without a credential while developer mode is on, so not even a secret's end.
+    hidden = values["developer_mode"]
     info = AppSettingsInfo(
-        values=AppSettingsValues(**values),
+        values=AppSettingsValues(**{key: values[key] for key in AppSettingsValues.model_fields}),
         schedules=await _schedule_states(session, values),
-        # Without a credential while developer mode is on, so not even the key's end.
-        api_key_hint="" if values["developer_mode"] else await api_access.hint(session),
+        api_key_hint="" if hidden else await api_access.hint(session),
+        proxy_password=ProxyPassword(set=password.set, hint="" if hidden else password.hint),
     )
     await session.commit()
     return info
@@ -97,10 +103,12 @@ async def put_settings(
     schedule turned on from off is next due one interval from now. A changed poster file
     name renames nothing: from then on the sync looks for, and a deploy writes, the new
     name. A changed log level applies to this process at once and to the worker by its next
-    job. Developer mode applies to this process at once."""
+    job. Developer mode applies to this process at once. The proxy applies to the next
+    outbound request of every process; its password is never answered."""
     changes = body.model_dump(exclude_unset=True)
+    password = changes.pop("proxy_password", None)
     try:
-        values = await app_settings.save(session, changes)
+        values = await proxy_settings.save(session, changes, password)
     except app_settings.SettingError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
@@ -133,6 +141,22 @@ async def _sources(session: AsyncSession) -> PosterSourcesInfo:
     )
 
 
+@router.post(
+    "/settings/proxy/test",
+    responses={422: {"description": "A value is not a proxy's"}},
+)
+async def test_proxy(session: Session, body: ProxyTest) -> ProxyTestResult:
+    """Ask TMDB's configuration through the proxy the form holds (its ignored addresses
+    and local bypass aside); saves nothing. Says only what kind of failure it was."""
+    try:
+        detail = await proxy_settings.try_typed(session, body.model_dump())
+    except app_settings.SettingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    return ProxyTestResult(ok=detail is None, detail=detail)
+
+
 @router.get("/settings/poster-sources")
 async def poster_sources_info(session: Session) -> PosterSourcesInfo:
     """The two poster-source switches and Mediux's last check (fanart.tv's keys and check
@@ -143,7 +167,7 @@ async def poster_sources_info(session: Session) -> PosterSourcesInfo:
 @router.post("/settings/poster-sources/mediux/check")
 async def check_mediux(session: Session) -> PosterSourcesInfo:
     """Ask Mediux's ``GET /config`` now and keep the outcome as its last check."""
-    status, detail = await notifications.check_mediux()
+    status, detail = await notifications.check_mediux(await proxy_settings.current(session))
     await notifications.connection_checked(session, "mediux", status, detail=detail)
     return await _sources(session)
 

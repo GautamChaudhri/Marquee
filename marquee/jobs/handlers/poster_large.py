@@ -22,6 +22,7 @@ from marquee.db.models import Job, RunCandidate
 from marquee.integrations.sources.candidate import PROVIDER_TMDB, PROVIDERS, SourceRef
 from marquee.jobs.queue import enqueue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.library import proxy_settings
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,8 @@ def _sources(payload: dict[str, Any]) -> tuple[str, list[SourceRef]]:
 
 async def poster_large(ctx: JobContext) -> dict[str, Any]:
     folder, sources = _sources(ctx.payload)
-    copies = await large.fetch_large(folder, sources)
+    proxy = await proxy_settings.resolve_with_own_engine()
+    copies = await large.fetch_large(folder, sources, proxy=proxy)
     for source_file, reason in copies.failed.items():
         logger.warning("LARGE | %s: no large copy of %s: %s", folder, source_file, reason)
     return {"saved": len(copies.saved), "failed": len(copies.failed)}

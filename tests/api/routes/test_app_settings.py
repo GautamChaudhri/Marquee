@@ -318,7 +318,7 @@ async def test_the_poster_source_switches_and_mediux_s_check(
     assert saved.json()["values"]["provider_fanart_enabled"] is False
     assert (await client.get("/api/settings/poster-sources")).json()["fanart_enabled"] is False
 
-    async def down() -> tuple[str, str | None]:
+    async def down(proxy: object = None) -> tuple[str, str | None]:
         return "unreachable", "No answer from Mediux within 5 s"
 
     monkeypatch.setattr(notifications, "check_mediux", down)
@@ -376,3 +376,88 @@ async def test_a_saved_log_level_applies_to_the_served_api_at_once(
         root.setLevel(before[0])
         for handler, level in zip(root.handlers, before[1], strict=False):
             handler.setLevel(level)
+
+
+PROXY = {"proxy_enabled": True, "proxy_host": "proxy.example.com", "proxy_port": 3128}
+
+
+async def test_the_proxy_is_saved_and_its_password_is_never_answered(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> None:
+    before = (await client.get("/api/settings")).json()
+    assert before["proxy_password"] == {"set": False, "hint": ""}
+    assert before["values"]["proxy_enabled"] is False
+    response = await client.put(
+        "/api/settings",
+        json={**PROXY, "proxy_ignored": "*.Corp.Example", "proxy_password": "proxy-pass-7781"},
+    )
+    assert response.status_code == 200
+    assert "proxy-pass-7781" not in response.text
+    body = response.json()
+    assert body["proxy_password"] == {"set": True, "hint": "7781"}
+    assert body["values"]["proxy_ignored"] == "*.corp.example"
+    assert body == (await client.get("/api/settings")).json()
+    stored = await _stored(db_engine)
+    assert "proxy-pass-7781" not in str(stored)
+    # Nothing protects the page while developer mode is on: not even the password's end.
+    await client.put("/api/settings", json={"developer_mode": True})
+    try:
+        hidden = (await client.get("/api/settings")).json()["proxy_password"]
+        assert hidden == {"set": True, "hint": ""}
+    finally:
+        await client.put("/api/settings", json={"developer_mode": False})
+
+
+async def test_a_moved_proxy_needs_its_password_again(client: AsyncClient) -> None:
+    await client.put("/api/settings", json={**PROXY, "proxy_password": "proxy-pass-7781"})
+    moved = await client.put("/api/settings", json={"proxy_host": "other.example.com"})
+    assert moved.status_code == 422
+    assert "enter the password again" in moved.json()["detail"]
+    cleared = await client.put(
+        "/api/settings", json={"proxy_host": "other.example.com", "proxy_password": ""}
+    )
+    assert cleared.json()["proxy_password"] == {"set": False, "hint": ""}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"proxy_enabled": True},
+        {"proxy_host": "http://proxy.example.com"},
+        {"proxy_port": 0},
+        {"proxy_kind": "socks5"},
+        {"proxy_ignored": "*."},
+        {"proxy_username": "a:b"},
+    ],
+)
+async def test_a_value_that_is_not_a_proxy_s_is_refused(
+    client: AsyncClient, body: dict[str, object]
+) -> None:
+    assert (await client.put("/api/settings", json=body)).status_code == 422
+
+
+async def test_the_proxy_test_says_only_whether_tmdb_answered(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.integrations import http_proxy
+
+    answers: list[str | None] = [None, "The proxy could not be reached"]
+    tried: list[http_proxy.ProxySettings] = []
+
+    async def fake(proxy: http_proxy.ProxySettings) -> str | None:
+        tried.append(proxy)
+        return answers[len(tried) - 1]
+
+    monkeypatch.setattr(http_proxy, "try_proxy", fake)
+    typed = {"kind": "http", "host": "proxy.example.com", "port": 3128, "password": "p-12345"}
+    first = await client.post("/api/settings/proxy/test", json=typed)
+    assert first.json() == {"ok": True, "detail": None}
+    second = await client.post("/api/settings/proxy/test", json=typed)
+    assert second.json() == {"ok": False, "detail": "The proxy could not be reached"}
+    assert tried[0].password == "p-12345"
+    # Nothing was saved by a test.
+    assert (await client.get("/api/settings")).json()["values"]["proxy_host"] == ""
+    bad = await client.post("/api/settings/proxy/test", json={**typed, "host": "a b"})
+    assert bad.status_code == 422
+    extra = await client.post("/api/settings/proxy/test", json={**typed, "x": 1})
+    assert extra.status_code == 422
