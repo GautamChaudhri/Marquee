@@ -33,6 +33,18 @@ import {
 	keyPlaceholder,
 	statusView,
 	tabFromParam,
+	hostProblem,
+	ignoredProblem,
+	isHttps,
+	passwordNeeded,
+	passwordPlaceholder,
+	passwordSent,
+	proxyAddress,
+	proxyTestBody,
+	proxyTestLine,
+	proxyValid,
+	usernameProblem,
+	verifySent,
 	type ConnectionForm
 } from './settings';
 
@@ -402,5 +414,124 @@ describe('the General tab', () => {
 		const stored = { log_level: 'info', run_diagnostics: false, gpu_idle_seconds: 300 };
 		const form = { ...stored, log_level: 'debug', deploy_policy: 'all' };
 		expect(changes(stored as never, form as never, GENERAL_KEYS)).toEqual({ log_level: 'debug' });
+	});
+});
+
+describe("Radarr's certificate validation", () => {
+	const form: ConnectionForm = { name: 'Radarr', address: 'https://radarr.test', key: '' };
+
+	it('applies to an https address only', () => {
+		expect(isHttps(' HTTPS://radarr.test ')).toBe(true);
+		expect(isHttps('http://radarr.test')).toBe(false);
+		expect(verifySent({ ...form, verifyTls: false })).toBe(false);
+		expect(verifySent({ ...form, address: 'http://radarr.test', verifyTls: false })).toBe(true);
+		expect(verifySent(form)).toBe(true);
+	});
+
+	it('counts as a change, and as a new test, when turned off', () => {
+		const stored = radarr({ address: 'https://radarr.test' });
+		expect(isDirty({ ...form, verifyTls: true }, stored)).toBe(false);
+		expect(isDirty({ ...form, verifyTls: false }, stored)).toBe(true);
+		expect(isDirty({ ...form, verifyTls: false }, { ...stored, verify_tls: false })).toBe(false);
+		expect(formFingerprint({ ...form, verifyTls: false })).not.toBe(
+			formFingerprint({ ...form, verifyTls: true })
+		);
+	});
+});
+
+describe('the outbound proxy', () => {
+	const off = {
+		deploy_policy: 'off',
+		run_new_movies: false,
+		poster_file_name: 'poster',
+		provider_fanart_enabled: true,
+		provider_mediux_enabled: true,
+		sync_interval_minutes: 360,
+		poster_recovery_interval_hours: 24,
+		db_backup_interval_hours: 24,
+		db_backup_keep: 14,
+		retention_interval_hours: 24,
+		retention_days: 90,
+		log_level: 'info',
+		run_diagnostics: false,
+		gpu_idle_seconds: 300,
+		gpu_child_max_rss_mb: 4096,
+		developer_mode: false,
+		proxy_enabled: false,
+		proxy_kind: 'http',
+		proxy_host: '',
+		proxy_port: 8080,
+		proxy_username: '',
+		proxy_ignored: '',
+		proxy_bypass_local: true
+	} satisfies AppSettings;
+	const on: AppSettings = { ...off, proxy_enabled: true, proxy_host: 'proxy.example.com' };
+	const none = { typed: '', remove: false };
+
+	it('checks the host as the server does', () => {
+		expect(hostProblem('')).toBeNull();
+		expect(hostProblem('proxy.example.com')).toBeNull();
+		expect(hostProblem('10.0.0.2')).toBeNull();
+		expect(hostProblem('[fd00::2]')).toBeNull();
+		expect(hostProblem('fd00::2')).toBeNull();
+		expect(hostProblem('http://proxy')).toContain('without http://');
+		expect(hostProblem('proxy/x')).toContain('without a path');
+		expect(hostProblem('proxy:8080')).toContain('its own box');
+		expect(hostProblem('pro_xy')).toContain('host name');
+	});
+
+	it('checks the ignored list and the username', () => {
+		expect(ignoredProblem('a.example, *.b.example, 10.0.0.2')).toBeNull();
+		expect(ignoredProblem('a.example, *.')).toBe('*.: A host after *.');
+		expect(ignoredProblem('a b')).toContain('a b:');
+		expect(usernameProblem('marquee')).toBeNull();
+		expect(usernameProblem('a:b')).toContain('No colon');
+	});
+
+	it('binds a kept password to the address, kind, and port', () => {
+		expect(proxyAddress(on)).toBe('http://proxy.example.com:8080');
+		expect(proxyAddress({ ...on, proxy_host: 'FD00::2' })).toBe('http://[fd00::2]:8080');
+		expect(passwordNeeded(on, on, true, none)).toBe(false);
+		expect(passwordNeeded(on, { ...on, proxy_port: 3128 }, true, none)).toBe(true);
+		expect(passwordNeeded(on, { ...on, proxy_kind: 'https' }, true, none)).toBe(true);
+		expect(passwordNeeded(on, { ...on, proxy_port: 3128 }, false, none)).toBe(false);
+		expect(
+			passwordNeeded(on, { ...on, proxy_port: 3128 }, true, { typed: 'new', remove: false })
+		).toBe(false);
+		expect(passwordNeeded(on, { ...on, proxy_port: 3128 }, true, { typed: '', remove: true })).toBe(
+			false
+		);
+	});
+
+	it('sends the password only when it changes', () => {
+		expect(passwordSent(none)).toBeNull();
+		expect(passwordSent({ typed: 'new', remove: false })).toBe('new');
+		expect(passwordSent({ typed: 'new', remove: true })).toBe('');
+		expect(passwordPlaceholder({ set: false, hint: '' })).toBe('None');
+		expect(passwordPlaceholder({ set: true, hint: '' })).toBe('Stored');
+		expect(passwordPlaceholder({ set: true, hint: 'x9' })).toBe('Stored, ending in x9');
+	});
+
+	it('allows a save only with a host while on, and valid values', () => {
+		expect(proxyValid(off, false)).toBe(true);
+		expect(proxyValid({ ...off, proxy_enabled: true }, false)).toBe(false);
+		expect(proxyValid(on, false)).toBe(true);
+		expect(proxyValid(on, true)).toBe(false);
+		expect(proxyValid({ ...on, proxy_port: 0 }, false)).toBe(false);
+		expect(proxyValid({ ...on, proxy_ignored: '*.' }, false)).toBe(false);
+	});
+
+	it('tests what the form holds, and says how it went', () => {
+		expect(proxyTestBody({ ...on, proxy_username: ' m ' }, none)).toEqual({
+			kind: 'http',
+			host: 'proxy.example.com',
+			port: 8080,
+			username: 'm',
+			password: null
+		});
+		expect(proxyTestLine({ ok: true })).toBe('Connected: TMDB answered through the proxy.');
+		expect(proxyTestLine({ ok: false, detail: 'The proxy could not be reached' })).toBe(
+			'Failed: The proxy could not be reached'
+		);
 	});
 });

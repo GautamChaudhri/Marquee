@@ -318,6 +318,8 @@ function initialState() {
 		// The Settings page's store: the values in effect, each schedule's next due time, the
 		// database dumps, and the thumbnail cache's bytes.
 		appSettings: { ...DEFAULT_SETTINGS },
+		// The proxy's stored password: its last characters and the address it belongs to.
+		proxyPassword: null,
 		// The Engine tab's values, and the ones the newest blind evaluation ran with.
 		engineValues: structuredClone(DEFAULT_ENGINE),
 		engineMeasured: structuredClone(DEFAULT_ENGINE),
@@ -391,7 +393,14 @@ const DEFAULT_SETTINGS = {
 	run_diagnostics: false,
 	gpu_idle_seconds: 300,
 	gpu_child_max_rss_mb: 4096,
-	developer_mode: false
+	developer_mode: false,
+	proxy_enabled: false,
+	proxy_kind: 'http',
+	proxy_host: '',
+	proxy_port: 8080,
+	proxy_username: '',
+	proxy_ignored: '',
+	proxy_bypass_local: true
 };
 const DEFAULT_NOTIFY_EVENTS = {
 	failed_run: true,
@@ -688,7 +697,8 @@ const SETTING_BOUNDS = {
 	retention_interval_hours: [0, 720],
 	retention_days: [1, 3650],
 	gpu_idle_seconds: [0, 86400],
-	gpu_child_max_rss_mb: [0, 65536]
+	gpu_child_max_rss_mb: [0, 65536],
+	proxy_port: [1, 65535]
 };
 const SCHEDULE_SETTING = {
 	library_sync: ['sync_interval_minutes', 60_000],
@@ -743,8 +753,55 @@ function settingsInfo() {
 			}
 		};
 	});
-	const hint = state.appSettings.developer_mode ? '' : apiKey.slice(-4);
-	return { values: { ...state.appSettings }, schedules, api_key_hint: hint };
+	const developer = state.appSettings.developer_mode;
+	const hint = developer ? '' : apiKey.slice(-4);
+	const kept = state.proxyPassword;
+	return {
+		values: { ...state.appSettings },
+		schedules,
+		api_key_hint: hint,
+		proxy_password: { set: Boolean(kept), hint: kept && !developer ? kept.hint : '' }
+	};
+}
+
+/** The server's rule for a proxy host (marquee/integrations/http_proxy.py): null when fine. */
+function proxyHostProblem(host) {
+	if (typeof host !== 'string') return 'text';
+	const value = host.trim().toLowerCase();
+	if (value === '') return null;
+	if (value.includes('://')) return 'the host alone, without http:// or https://';
+	if (/[\s/@?#]/.test(value)) return 'the host alone, without a path, a user, or spaces';
+	const bare = value.replace(/^\[/, '').replace(/\]$/, '');
+	if (/^[0-9.]+$/.test(bare) || (bare.includes(':') && /^[0-9a-f:.]+$/.test(bare))) return null;
+	if (value.includes(':')) return 'the host alone: the port has its own box';
+	if (!value.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))
+		return 'a host name (letters, digits, hyphens, and dots) or an IP address';
+	return null;
+}
+
+/** The address a kept proxy password belongs to, as the server binds it. */
+function proxyAddress(values) {
+	const host = values.proxy_host.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+	return `${values.proxy_kind}://${host.includes(':') ? `[${host}]` : host}:${values.proxy_port}`;
+}
+
+/** The fake proxy test: a host with "down" in it does not answer, "auth" wants a password. */
+function proxyTestOutcome(body) {
+	if (body.host.includes('down')) return { ok: false, detail: 'The proxy could not be reached' };
+	const kept =
+		state.proxyPassword?.address ===
+		proxyAddress({
+			proxy_kind: body.kind,
+			proxy_host: body.host,
+			proxy_port: body.port
+		});
+	const password = body.password === null || body.password === undefined ? kept : body.password;
+	if (body.host.includes('auth') && !password)
+		return {
+			ok: false,
+			detail: 'The proxy asked for a username and password, or refused them (HTTP 407)'
+		};
+	return { ok: true, detail: null };
 }
 
 /** The server's rule for a poster file name pattern (marquee/library/poster_name.py). */
@@ -767,7 +824,17 @@ function posterNameProblem(pattern) {
 /** The server's rule: all or nothing, unknown keys and bad values refused. */
 function settingsRefusal(body) {
 	for (const [key, value] of Object.entries(body ?? {})) {
+		if (key === 'proxy_password') {
+			if (value !== null && typeof value !== 'string') return 'proxy_password: text';
+			continue;
+		}
 		if (!(key in DEFAULT_SETTINGS)) return `${key}: extra inputs are not permitted`;
+		if (['proxy_enabled', 'proxy_bypass_local'].includes(key) && typeof value !== 'boolean')
+			return `${key}: true or false`;
+		if (key === 'proxy_kind' && !['http', 'https'].includes(value))
+			return 'proxy_kind: one of http, https';
+		if (key === 'proxy_host' && proxyHostProblem(value))
+			return `proxy_host: ${proxyHostProblem(value)}`;
 		if (key === 'deploy_policy' && !['off', 'missing', 'all'].includes(value))
 			return 'deploy_policy: one of off, missing, all';
 		if (['run_new_movies', 'run_diagnostics'].includes(key) && typeof value !== 'boolean')
@@ -1129,9 +1196,32 @@ function routeSettings(req, res, path, method) {
 			example_movie_file: 'Die Hard (1988) [Bluray-1080p].mkv',
 			posters_recorded: 59
 		});
+	if (path === '/api/settings/proxy/test' && method === 'POST') {
+		const body = req.body ?? {};
+		const problem = proxyHostProblem(body.host ?? '');
+		if (!body.host || problem) return send(res, 422, { detail: `proxy_host: ${problem}` });
+		return send(res, 200, proxyTestOutcome(body));
+	}
 	if (path === '/api/settings' && method === 'PUT') {
 		const refusal = settingsRefusal(req.body);
 		if (refusal) return send(res, 422, { detail: refusal });
+		const { proxy_password: password, ...values } = req.body;
+		const after = { ...state.appSettings, ...values };
+		if (after.proxy_enabled && after.proxy_host.trim() === '')
+			return send(res, 422, { detail: 'proxy_host: needed while the proxy is on' });
+		const kept = state.proxyPassword;
+		if (
+			kept &&
+			(password === null || password === undefined) &&
+			kept.address !== proxyAddress(after)
+		)
+			return send(res, 422, {
+				detail: 'Proxy address changed: enter the password again, or remove it'
+			});
+		if (password === '') state.proxyPassword = null;
+		else if (password)
+			state.proxyPassword = { hint: password.slice(-4), address: proxyAddress(after) };
+		req.body = values;
 		for (const [name, [key, unit]] of Object.entries(SCHEDULE_SETTING)) {
 			const value = req.body[key];
 			if (value !== undefined && state.appSettings[key] <= 0 && value > 0)
@@ -1207,7 +1297,8 @@ function connectionsState(mode) {
 		checked_at: checked,
 		app_version: '7.0.3',
 		folders: RADARR_FOLDERS,
-		env_ignored: true
+		env_ignored: true,
+		verify_tls: true
 	};
 	const tmdb = {
 		id: 2,
@@ -1221,7 +1312,8 @@ function connectionsState(mode) {
 		checked_at: checked,
 		app_version: null,
 		folders: null,
-		env_ignored: false
+		env_ignored: false,
+		verify_tls: true
 	};
 	return mode === 'not_set' ? [tmdb] : [radarr, tmdb];
 }
@@ -1240,7 +1332,8 @@ const NOT_SET = (kind) => ({
 	checked_at: null,
 	app_version: null,
 	folders: null,
-	env_ignored: false
+	env_ignored: false,
+	verify_tls: true
 });
 
 const OUTCOME_DETAIL = {
@@ -1500,7 +1593,12 @@ function routeConnections(req, res, path, method) {
 			key_hint: body.api_key.slice(-4),
 			personal_key_set: body.kind === 'fanart' && Boolean(body.personal_key),
 			personal_key_hint:
-				body.kind === 'fanart' && body.personal_key ? body.personal_key.slice(-4) : null
+				body.kind === 'fanart' && body.personal_key ? body.personal_key.slice(-4) : null,
+			verify_tls: !(
+				body.kind === 'radarr' &&
+				/^https:/i.test(body.address.trim()) &&
+				body.verify_tls === false
+			)
 		};
 		state.connections.push(entry);
 		return saved(entry, outcome, 201);
@@ -1518,7 +1616,11 @@ function routeConnections(req, res, path, method) {
 		const outcome = connectionOutcome(entry.kind);
 		if (outcome.status !== 'connected') return refused(outcome);
 		entry.name = body.name?.trim() || entry.name;
-		if (entry.kind === 'radarr') entry.address = body.address.trim().replace(/\/+$/, '');
+		if (entry.kind === 'radarr') {
+			entry.address = body.address.trim().replace(/\/+$/, '');
+			const verify = body.verify_tls ?? entry.verify_tls;
+			entry.verify_tls = !(/^https:/i.test(entry.address) && verify === false);
+		}
 		if (body.api_key) entry.key_hint = body.api_key.slice(-4);
 		if (entry.kind === 'fanart' && body.personal_key === '') {
 			entry.personal_key_set = false;

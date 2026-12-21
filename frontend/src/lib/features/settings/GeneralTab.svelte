@@ -1,8 +1,8 @@
 <script lang="ts">
 	/** The Settings page's General tab: the API key, developer mode, what this installation
-	 *  writes to its log, and how long the GPU process lives. Edits wait for Save (one request
-	 *  with what changed); a saved value applies without a restart. The key and developer
-	 *  mode cards act at once. */
+	 *  writes to its log, how long the GPU process lives, and the outbound proxy. Edits wait
+	 *  for Save (one request with what changed); a saved value applies without a restart.
+	 *  The key and developer mode cards act at once. */
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { AppSettings, AppSettingsInfo } from '#lib/api/types.ts';
@@ -14,6 +14,7 @@
 	import { developerMode } from '#lib/stores/access.ts';
 	import ApiKeyCard from './ApiKeyCard.svelte';
 	import DeveloperModeCard from './DeveloperModeCard.svelte';
+	import NetworkCard from './NetworkCard.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		changes,
@@ -23,7 +24,9 @@
 		LOG_LEVELS,
 		memoryLine,
 		NUMBER_BOUNDS,
-		validNumber
+		passwordSent,
+		validNumber,
+		type ProxyPasswordForm
 	} from './settings.ts';
 	import './settings-rows.css';
 
@@ -34,8 +37,16 @@
 	let form = $state<AppSettings | null>(null);
 	let error = $state<string | null>(null);
 	let saving = $state(false);
+	let password = $state<ProxyPasswordForm>({ typed: '', remove: false });
+	let kept = $state({ set: false, hint: '' });
+	let networkValid = $state(true);
 
-	const update = $derived(stored && form ? changes(stored, form, GENERAL_KEYS) : {});
+	const update = $derived.by(() => {
+		if (!stored || !form) return {};
+		const found = changes(stored, form, GENERAL_KEYS);
+		const sent = passwordSent(password);
+		return sent === null ? found : { ...found, proxy_password: sent };
+	});
 	$effect(() => {
 		dirty = Object.keys(update).length > 0;
 	});
@@ -46,6 +57,8 @@
 
 	function apply(info: AppSettingsInfo) {
 		keyHint = info.api_key_hint;
+		kept = { ...info.proxy_password };
+		password = { typed: '', remove: false };
 		stored = info.values;
 		form = { ...info.values };
 	}
@@ -71,6 +84,7 @@
 
 	function revert() {
 		if (stored) form = { ...stored };
+		password = { typed: '', remove: false };
 	}
 
 	onMount(() => {
@@ -185,10 +199,12 @@
 				<span></span>
 			</div>
 		</section>
+
+		<NetworkCard {stored} bind:form bind:password {kept} bind:valid={networkValid} />
 	</div>
 	<SaveFooter
 		{dirty}
-		valid={idleValid && memoryValid}
+		valid={idleValid && memoryValid && networkValid}
 		{saving}
 		note="Applies to the API at once and to the worker by its next job."
 		onSave={save}

@@ -116,6 +116,19 @@ export interface ConnectionForm {
 	personal?: string;
 	/** fanart.tv only: remove the stored personal key. */
 	dropPersonal?: boolean;
+	/** Radarr only: check its certificate (applies to an https address only). */
+	verifyTls?: boolean;
+}
+
+/** Whether an address has a certificate to check: only https has. */
+export function isHttps(address: string): boolean {
+	return /^https:\/\//i.test(address.trim());
+}
+
+/** Radarr's certificate validation as the API takes it: what the switch says for an https
+ *  address; for any other there is no certificate, so it is always on. */
+export function verifySent(form: ConnectionForm): boolean {
+	return isHttps(form.address) ? (form.verifyTls ?? true) : true;
 }
 
 /** A fingerprint of the form's values, to match a passed test with the values it tested.
@@ -126,7 +139,8 @@ export function formFingerprint(form: ConnectionForm): string {
 		form.address.trim(),
 		form.key,
 		form.personal ?? '',
-		form.dropPersonal ?? false
+		form.dropPersonal ?? false,
+		verifySent(form)
 	]);
 }
 
@@ -171,7 +185,9 @@ export function isDirty(form: ConnectionForm, connection: Connection): boolean {
 		(form.personal ?? '') !== '' ||
 		(form.dropPersonal ?? false) ||
 		form.name.trim() !== connection.name ||
-		(connection.kind === 'radarr' && form.address.trim() !== (connection.address ?? ''))
+		(connection.kind === 'radarr' &&
+			(form.address.trim() !== (connection.address ?? '') ||
+				verifySent(form) !== (connection.verify_tls ?? true)))
 	);
 }
 
@@ -207,7 +223,14 @@ export const GENERAL_KEYS = [
 	'log_level',
 	'run_diagnostics',
 	'gpu_idle_seconds',
-	'gpu_child_max_rss_mb'
+	'gpu_child_max_rss_mb',
+	'proxy_enabled',
+	'proxy_kind',
+	'proxy_host',
+	'proxy_port',
+	'proxy_username',
+	'proxy_ignored',
+	'proxy_bypass_local'
 ] as const satisfies readonly (keyof AppSettings)[];
 export const BACKUP_KEYS = [
 	'db_backup_keep',
@@ -220,7 +243,8 @@ export const NUMBER_BOUNDS = {
 	db_backup_keep: { min: 1, max: 365 },
 	retention_days: { min: 1, max: 3650 },
 	gpu_idle_seconds: { min: 0, max: 86400 },
-	gpu_child_max_rss_mb: { min: 0, max: 65536 }
+	gpu_child_max_rss_mb: { min: 0, max: 65536 },
+	proxy_port: { min: 1, max: 65535 }
 } as const;
 
 export const LOG_LEVELS: readonly { value: LogLevel; label: string }[] = [
@@ -467,4 +491,139 @@ export function previewSummary(preview: RetentionPreview): { total: string; rule
 export function clearedLine(count: number, bytes: number): string {
 	const files = count === 1 ? '1 thumbnail' : `${count} thumbnails`;
 	return `Cleared: ${files}, ${formatBytes(bytes)}`;
+}
+
+// ── The outbound proxy (General tab, Network) ───────────────────────────────
+
+export const PROXY_KINDS: readonly { value: AppSettings['proxy_kind']; label: string }[] = [
+	{ value: 'http', label: 'HTTP' },
+	{ value: 'https', label: 'HTTPS' }
+];
+
+export const PROXY_KIND_LINES: Record<AppSettings['proxy_kind'], string> = {
+	http: 'The connection to the proxy is not encrypted. Secure sites stay encrypted through it.',
+	https: 'The connection to the proxy is encrypted, and its certificate is checked.'
+};
+
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+/** Whether text is an IPv6 address, as far as the page can tell (the server decides). */
+function looksIpv6(text: string): boolean {
+	return text.includes(':') && /^[0-9a-f:.]+$/i.test(text) && text.split(':').length >= 3;
+}
+
+/** Why a host is not a host name or an IP address, in the server's words and order; null
+ *  when it is one or is empty (the caller decides whether one is needed). */
+export function hostProblem(host: string): string | null {
+	const value = host.trim();
+	if (value === '') return null;
+	if (value.includes('://')) return 'The host alone, without http:// or https://.';
+	if (/[\s/@?#]/.test(value)) return 'The host alone, without a path, a user, or spaces.';
+	const bare = value.replace(/^\[/, '').replace(/\]$/, '');
+	if (IPV4.test(bare) || looksIpv6(bare)) return null;
+	if (value.includes(':')) return 'The host alone: the port has its own box.';
+	if (value.length > 253 || !value.split('.').every((label) => HOST_LABEL.test(label))) {
+		return 'A host name (letters, digits, hyphens, and dots) or an IP address.';
+	}
+	return null;
+}
+
+/** Why the ignored addresses are not a list of hosts; null when they are. */
+export function ignoredProblem(text: string): string | null {
+	if (text.length > 2000) return 'At most 2000 characters.';
+	for (const item of text.split(',')) {
+		const entry = item.trim();
+		if (entry === '') continue;
+		const host = entry.startsWith('*.') ? entry.slice(2) : entry;
+		const problem = host === '' ? 'A host after *.' : hostProblem(host);
+		if (problem !== null) return `${entry}: ${problem}`;
+	}
+	return null;
+}
+
+/** Why a proxy username will not do; null when it will. */
+export function usernameProblem(name: string): string | null {
+	if (name.trim().length > 255) return 'At most 255 characters.';
+	// eslint-disable-next-line no-control-regex
+	if (/[:\u0000-\u001f\u007f]/.test(name)) return 'No colon and no control character.';
+	return null;
+}
+
+/** The proxy address a kept password belongs to, as the server binds it. */
+export function proxyAddress(
+	values: Pick<AppSettings, 'proxy_kind' | 'proxy_host' | 'proxy_port'>
+): string {
+	const host = values.proxy_host.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
+	return `${values.proxy_kind}://${host.includes(':') ? `[${host}]` : host}:${values.proxy_port}`;
+}
+
+/** The password as the form holds it: a new one typed, or the kept one removed. */
+export interface ProxyPasswordForm {
+	typed: string;
+	remove: boolean;
+}
+
+/** The password as `PUT /api/settings` takes it: null leaves the kept one, empty removes it. */
+export function passwordSent(form: ProxyPasswordForm): string | null {
+	if (form.remove) return '';
+	return form.typed === '' ? null : form.typed;
+}
+
+/** A kept password is sent only to the address it was entered for: a move needs it again,
+ *  or its removal. */
+export function passwordNeeded(
+	stored: AppSettings,
+	values: AppSettings,
+	kept: boolean,
+	form: ProxyPasswordForm
+): boolean {
+	return (
+		values.proxy_enabled &&
+		kept &&
+		!form.remove &&
+		form.typed === '' &&
+		proxyAddress(stored) !== proxyAddress(values)
+	);
+}
+
+/** The password field's placeholder: what is kept, by its last characters when shown. */
+export function passwordPlaceholder(state: { set: boolean; hint: string }): string {
+	if (!state.set) return 'None';
+	return state.hint ? `Stored, ending in ${state.hint}` : 'Stored';
+}
+
+/** Whether the Network card's values can be saved; the server checks again. */
+export function proxyValid(values: AppSettings, needsPassword: boolean): boolean {
+	if (values.proxy_enabled && values.proxy_host.trim() === '') return false;
+	return (
+		hostProblem(values.proxy_host) === null &&
+		validNumber('proxy_port', values.proxy_port) &&
+		usernameProblem(values.proxy_username) === null &&
+		ignoredProblem(values.proxy_ignored) === null &&
+		!needsPassword
+	);
+}
+
+/** A proxy test's outcome in one line. */
+export function proxyTestLine(result: { ok: boolean; detail?: string | null }): string {
+	return result.ok
+		? 'Connected: TMDB answered through the proxy.'
+		: `Failed: ${result.detail ?? 'Unknown'}`;
+}
+
+/** What the test sends: the form's proxy, and its password (null: the kept one). */
+export function proxyTestBody(values: AppSettings, password: ProxyPasswordForm) {
+	return {
+		kind: values.proxy_kind,
+		host: values.proxy_host.trim(),
+		port: values.proxy_port,
+		username: values.proxy_username.trim() || null,
+		password: passwordSent(password)
+	};
+}
+
+/** A fingerprint of what a test tested, to clear its result once the form moves on. */
+export function proxyFingerprint(values: AppSettings, password: ProxyPasswordForm): string {
+	return JSON.stringify(proxyTestBody(values, password));
 }

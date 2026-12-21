@@ -15,6 +15,7 @@
 		envNote,
 		formFingerprint,
 		isDirty,
+		isHttps,
 		keyPlaceholder,
 		keyRequired,
 		personalKeyLine,
@@ -22,8 +23,10 @@
 		resultLine,
 		secretLabel,
 		statusView,
+		verifySent,
 		type ConnectionForm
 	} from './settings.ts';
+	import Switch from '#lib/ui/Switch.svelte';
 
 	let {
 		connection,
@@ -60,7 +63,8 @@
 			address: connection.address ?? '',
 			key: '',
 			personal: '',
-			dropPersonal: false
+			dropPersonal: false,
+			verifyTls: connection.verify_tls ?? true
 		};
 	}
 
@@ -83,6 +87,9 @@
 	const hasChanges = $derived(
 		stored ? isDirty(form, connection) : form.key !== '' || form.address !== ''
 	);
+	/** The certificate switch shows for Radarr at an https address only. */
+	const certificateRow = $derived(isRadarr && isHttps(form.address));
+	const storedHttps = $derived(isRadarr && isHttps(connection.address ?? ''));
 
 	$effect(() => {
 		dirty = editing && hasChanges;
@@ -134,6 +141,7 @@
 					address: isRadarr ? sent.address : null,
 					api_key: sent.key === '' ? null : sent.key,
 					personal_key: isFanart ? personalSent(sent) : null,
+					verify_tls: isRadarr ? verifySent(sent) : null,
 					id: connection.id
 				}
 			})
@@ -156,7 +164,8 @@
 			name: form.name,
 			address: isRadarr ? form.address : null,
 			api_key: form.key === '' ? null : form.key,
-			personal_key: isFanart ? personalSent(form) : null
+			personal_key: isFanart ? personalSent(form) : null,
+			verify_tls: isRadarr ? verifySent(form) : null
 		};
 		const saved = stored
 			? await call(
@@ -211,6 +220,12 @@
 				<dd>{connection.address}</dd>
 				<dt>Version</dt>
 				<dd>{connection.app_version ?? 'Unknown'}</dd>
+				{#if storedHttps}
+					<dt>Certificate validation</dt>
+					<dd data-testid="radarr-certificate" class:warn={!connection.verify_tls}>
+						{connection.verify_tls ? 'On' : 'Off: any certificate from Radarr is accepted'}
+					</dd>
+				{/if}
 			{/if}
 			{#if isFanart && stored}
 				<dt>Personal key</dt>
@@ -245,6 +260,22 @@
 					bind:value={form.address}
 					data-testid="{kind}-address"
 				/>
+				{#if certificateRow}
+					<span class="label" id="{prefix}-certificate-label">Certificate validation</span>
+					<span class="toggle">
+						<Switch
+							bind:checked={form.verifyTls}
+							label={form.verifyTls ? 'On' : 'Off'}
+							testid="radarr-verify-tls"
+						/>
+					</span>
+					{#if !form.verifyTls}
+						<p class="why" data-testid="radarr-verify-warning">
+							Any certificate from this Radarr is accepted: the connection is not protected from
+							interception.
+						</p>
+					{/if}
+				{/if}
 			{/if}
 			<label for="{prefix}-field-key">{secretLabel(kind)}</label>
 			<input
@@ -395,9 +426,13 @@
 		margin-top: 14px;
 		max-width: 640px;
 	}
-	label {
+	label,
+	.label {
 		font-size: 13px;
 		color: var(--muted);
+	}
+	dd.warn {
+		color: var(--warn-copy);
 	}
 	label.check {
 		display: inline-flex;
