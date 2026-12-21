@@ -5,9 +5,11 @@ At start it reads the API key, storing it first when the database has none
 (:mod:`marquee.library.api_access`). ``/health/live`` and ``/health/ready`` need no key.
 Everything under ``/api`` needs the API key or a session made with it
 (:mod:`marquee.api.auth`), but for signing in and asking whether a credential is needed
-(:mod:`marquee.api.routes.auth`); an address that keeps sending a wrong one is slowed. The
-interactive documentation and ``/openapi.json`` exist only when ``MARQUEE_ENVIRONMENT`` is
-``development``.
+(:mod:`marquee.api.routes.auth`); an address that keeps sending a wrong one is slowed.
+While developer mode is on (the Settings page's switch), ``/api`` needs no credential but
+from another site, and the interactive documentation (``/docs``) and ``/openapi.json`` are
+served, on this server's own address; otherwise both answer 404. ``MARQUEE_ENVIRONMENT``
+has no say in either.
 
 Requests are logged as method, path, status, and time taken: never a header, and never a
 query string. Uvicorn's own access log, which prints the query string, is off.

@@ -42,7 +42,7 @@ test('Developer mode: turning it on asks first and needs a session; then no page
 		credential: 'session'
 	});
 	await expect(card.getByTestId('developer-key')).toHaveText('Not required');
-	await expect(card.getByTestId('developer-docs')).toHaveText('Served at /docs');
+	await expect(card.getByTestId('developer-docs')).toHaveText('/docs on the API port');
 	// The card says it once here; the banner is for the other pages.
 	await expect(card.getByTestId('developer-warning')).toHaveText(
 		'Developer mode: authentication is off.'

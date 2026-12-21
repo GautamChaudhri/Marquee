@@ -72,7 +72,7 @@
 	<div class="st-row">
 		<span class="st-label">API pages</span>
 		<span class="st-value" data-testid="developer-docs">
-			{$developerMode ? 'Served at /docs' : 'Not served'}
+			{$developerMode ? '/docs on the API port' : 'Not served'}
 		</span>
 	</div>
 </section>

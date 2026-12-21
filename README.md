@@ -682,8 +682,10 @@ and `/api/system`); the jobs (`/api/jobs`, one job, its events, and a feed of ev
 after a cursor), cancel and retry, `POST /api/sync` to queue a sync, and `/api/worker`. Every
 `/api` request must carry the key in `API_KEY`, as
 `Authorization: Bearer <key>` or `X-Api-Key: <key>`; with no key configured the API answers
-503. The interactive documentation (`/docs`) is served only when `MARQUEE_ENVIRONMENT` is
-`development`.
+503. The interactive documentation (`/docs`) and `/openapi.json` are served only while
+developer mode is on (Settings, General), and only on the API's own port: the web server does
+not forward them. In the Compose stack that port is not published, so using them means
+publishing it (or opening them from inside the stack's network).
 
 `marquee doctor` prints one line per check (Python, settings, data directory, backups,
 models, model manifest, taste profile and whether it is the registered build, ONNX Runtime,
