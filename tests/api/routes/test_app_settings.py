@@ -461,3 +461,16 @@ async def test_the_proxy_test_says_only_whether_tmdb_answered(
     assert bad.status_code == 422
     extra = await client.post("/api/settings/proxy/test", json={**typed, "x": 1})
     assert extra.status_code == 422
+
+
+async def test_the_interface_preferences_are_saved_like_the_others(
+    client: AsyncClient, db_engine: AsyncEngine
+) -> None:
+    before = (await client.get("/api/settings")).json()["values"]
+    assert (before["theme"], before["time_format"], before["date_format"]) == ("dark", "12", "mdy")
+    body = {"theme": "auto", "time_format": "24", "date_format": "ymd"}
+    response = await client.put("/api/settings", json=body)
+    assert response.status_code == 200
+    assert await _stored(db_engine) == body
+    refused = await client.put("/api/settings", json={"theme": "sepia", "time_format": "24"})
+    assert refused.status_code == 422

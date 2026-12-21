@@ -220,6 +220,9 @@ export const AUTOMATION_KEYS = [
 	'retention_interval_hours'
 ] as const satisfies readonly (keyof AppSettings)[];
 export const GENERAL_KEYS = [
+	'theme',
+	'time_format',
+	'date_format',
 	'log_level',
 	'run_diagnostics',
 	'gpu_idle_seconds',

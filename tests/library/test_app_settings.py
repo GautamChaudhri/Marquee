@@ -67,6 +67,9 @@ def test_the_settings_and_their_bounds() -> None:
         "proxy_username",
         "proxy_ignored",
         "proxy_bypass_local",
+        "theme",
+        "time_format",
+        "date_format",
     )
     # Developer mode has no environment variable of any kind.
     assert app_settings.SPECS["developer_mode"].env is None
@@ -87,6 +90,11 @@ def test_the_settings_and_their_bounds() -> None:
     }
     # The proxy's switches and values are the Settings page's only.
     assert all(spec.env is None for key, spec in app_settings.SPECS.items() if "proxy" in key)
+    # So are the web app's: dark, a 12-hour clock, and "Dec 20, 2026" until the page says.
+    assert [
+        (app_settings.SPECS[key].env, app_settings.fallback(key))
+        for key in ("theme", "time_format", "date_format")
+    ] == [(None, "dark"), (None, "12"), (None, "mdy")]
     assert app_settings.INTERVAL_OF_SCHEDULE == {
         "library_sync": "sync_interval_minutes",
         "poster_recovery": "poster_recovery_interval_hours",

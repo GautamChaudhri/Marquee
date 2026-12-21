@@ -5394,6 +5394,53 @@
             ],
             "title": "Proxy Bypass Local"
           },
+          "theme": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dark",
+                  "light",
+                  "auto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "time_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "12",
+                  "24"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Format"
+          },
+          "date_format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "mdy",
+                  "dmy",
+                  "ymd"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Format"
+          },
           "proxy_password": {
             "anyOf": [
               {
@@ -5541,6 +5588,35 @@
             "type": "boolean",
             "title": "Proxy Bypass Local",
             "description": "Loopback, private, and link-local addresses, names without a dot, and names under .local, .lan, .internal, .home.arpa, or .localhost go direct"
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "dark",
+              "light",
+              "auto"
+            ],
+            "title": "Theme",
+            "description": "The web app's colours; auto follows the system's"
+          },
+          "time_format": {
+            "type": "string",
+            "enum": [
+              "12",
+              "24"
+            ],
+            "title": "Time Format",
+            "description": "12-hour (6:47 PM) or 24-hour (18:47)"
+          },
+          "date_format": {
+            "type": "string",
+            "enum": [
+              "mdy",
+              "dmy",
+              "ymd"
+            ],
+            "title": "Date Format",
+            "description": "mdy: Dec 20, 2026; dmy: 20 Dec 2026; ymd: 2026-12-20"
           }
         },
         "type": "object",
@@ -5567,7 +5643,10 @@
           "proxy_port",
           "proxy_username",
           "proxy_ignored",
-          "proxy_bypass_local"
+          "proxy_bypass_local",
+          "theme",
+          "time_format",
+          "date_format"
         ],
         "title": "AppSettingsValues",
         "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."

@@ -400,7 +400,10 @@ const DEFAULT_SETTINGS = {
 	proxy_port: 8080,
 	proxy_username: '',
 	proxy_ignored: '',
-	proxy_bypass_local: true
+	proxy_bypass_local: true,
+	theme: 'dark',
+	time_format: '12',
+	date_format: 'mdy'
 };
 const DEFAULT_NOTIFY_EVENTS = {
 	failed_run: true,
@@ -841,6 +844,11 @@ function settingsRefusal(body) {
 			return `${key}: true or false`;
 		if (key === 'log_level' && !['error', 'warning', 'info', 'debug'].includes(value))
 			return 'log_level: one of error, warning, info, debug';
+		if (key === 'theme' && !['dark', 'light', 'auto'].includes(value))
+			return 'theme: one of dark, light, auto';
+		if (key === 'time_format' && !['12', '24'].includes(value)) return 'time_format: one of 12, 24';
+		if (key === 'date_format' && !['mdy', 'dmy', 'ymd'].includes(value))
+			return 'date_format: one of mdy, dmy, ymd';
 		if (key === 'poster_file_name' && posterNameProblem(value))
 			return `poster_file_name: ${posterNameProblem(value)}`;
 		const bounds = SETTING_BOUNDS[key];

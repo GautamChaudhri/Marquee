@@ -18,6 +18,9 @@ from marquee.library.proxy_settings import PASSWORD_MAX
 DeployPolicy = Literal["off", "missing", "all"]
 LogLevel = Literal["error", "warning", "info", "debug"]
 ProxyKind = Literal["http", "https"]
+Theme = Literal["dark", "light", "auto"]
+TimeFormat = Literal["12", "24"]
+DateFormat = Literal["mdy", "dmy", "ymd"]
 
 
 def _bounds(key: str) -> dict[str, int]:
@@ -75,6 +78,11 @@ class AppSettingsValues(BaseModel):
         description="Loopback, private, and link-local addresses, names without a dot, and "
         "names under .local, .lan, .internal, .home.arpa, or .localhost go direct"
     )
+    theme: Theme = Field(description="The web app's colours; auto follows the system's")
+    time_format: TimeFormat = Field(description="12-hour (6:47 PM) or 24-hour (18:47)")
+    date_format: DateFormat = Field(
+        description="mdy: Dec 20, 2026; dmy: 20 Dec 2026; ymd: 2026-12-20"
+    )
 
 
 class AppSettingsUpdate(BaseModel):
@@ -122,6 +130,9 @@ class AppSettingsUpdate(BaseModel):
     proxy_username: StrictStr | None = Field(default=None, max_length=USERNAME_MAX)
     proxy_ignored: StrictStr | None = Field(default=None, max_length=IGNORED_MAX)
     proxy_bypass_local: StrictBool | None = None
+    theme: Theme | None = None
+    time_format: TimeFormat | None = None
+    date_format: DateFormat | None = None
     proxy_password: StrictStr | None = Field(
         default=None,
         max_length=PASSWORD_MAX,

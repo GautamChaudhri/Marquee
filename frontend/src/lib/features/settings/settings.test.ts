@@ -212,7 +212,10 @@ describe('the Automation and Backups tabs', () => {
 		proxy_port: 8080,
 		proxy_username: '',
 		proxy_ignored: '',
-		proxy_bypass_local: true
+		proxy_bypass_local: true,
+		theme: 'dark',
+		time_format: '12',
+		date_format: 'mdy'
 	};
 
 	it('opens each new tab from the address', () => {
@@ -463,7 +466,10 @@ describe('the outbound proxy', () => {
 		proxy_port: 8080,
 		proxy_username: '',
 		proxy_ignored: '',
-		proxy_bypass_local: true
+		proxy_bypass_local: true,
+		theme: 'dark',
+		time_format: '12',
+		date_format: 'mdy'
 	} satisfies AppSettings;
 	const on: AppSettings = { ...off, proxy_enabled: true, proxy_host: 'proxy.example.com' };
 	const none = { typed: '', remove: false };

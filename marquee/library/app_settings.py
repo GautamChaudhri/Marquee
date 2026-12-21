@@ -1,10 +1,11 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Twenty-three settings (the deploy policy, new-movie runs, the poster file name, the two
+Twenty-six settings (the deploy policy, new-movie runs, the poster file name, the two
 poster-source switches, the four schedule intervals, the dumps kept, the retention days, the
 log level, run diagnostics, the GPU process's idle timeout and memory limit, developer mode,
-and the outbound proxy's seven, whose password is kept apart by
-:mod:`marquee.library.proxy_settings`) are read here and nowhere else. A value
+the outbound proxy's seven, whose password is kept apart by
+:mod:`marquee.library.proxy_settings`, and the web app's theme, time format, and date
+format) are read here and nowhere else. A value
 the page saved, in the ``app_settings`` table, wins; with none saved, the environment's
 value or the code's default applies, so an installation that never opened the page behaves
 as before. The poster file name has no environment variable: with nothing saved it is
@@ -42,6 +43,9 @@ SAVE_LOCK = 0x4D51_1000
 
 DEPLOY_POLICIES = ("off", "missing", "all")
 LOG_LEVELS = ("error", "warning", "info", "debug")
+THEMES = ("dark", "light", "auto")
+TIME_FORMATS = ("12", "24")
+DATE_FORMATS = ("mdy", "dmy", "ymd")
 
 
 @dataclass(frozen=True)
@@ -143,6 +147,11 @@ SPECS: dict[str, Spec] = {
         Spec("proxy_username", None, "text", default="", check=http_proxy.check_username),
         Spec("proxy_ignored", None, "text", default="", check=http_proxy.check_ignored),
         Spec("proxy_bypass_local", None, "bool", default=True),
+        # How the web app looks and writes times and dates. Stored only, for the web app;
+        # the defaults read as the pages did before (dark; "Dec 20, 2026, 6:47 PM").
+        Spec("theme", None, "choice", choices=THEMES, default="dark"),
+        Spec("time_format", None, "choice", choices=TIME_FORMATS, default="12"),
+        Spec("date_format", None, "choice", choices=DATE_FORMATS, default="mdy"),
     )
 }
 KEYS: tuple[str, ...] = tuple(SPECS)
