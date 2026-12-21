@@ -13,7 +13,8 @@
 #
 # Every setting comes from .env (see .env.example). The application containers read no .env
 # file themselves (MARQUEE_ENV_FILE is empty): Compose passes the settings, overriding the
-# ones that differ inside a container. The web container gets only its own eight.
+# ones that differ inside a container. The web container gets only its own seven, none of
+# them secret.
 
 x-app-image: &app-image
   image: marquee:runtime
@@ -32,7 +33,12 @@ x-app-environment: &app-environment
   MARQUEE_ENVIRONMENT: production
   MARQUEE_ENV_FILE: ""
   DATA_DIR: /data
-  MOVIE_ROOTS: /media/movies
+  # The library folders are chosen on the Settings page (Connections, Library folders): for
+  # each of Radarr's root folders, where it is under /media/movies. Blank here so a
+  # MOVIE_ROOTS or RADARR_MOVIE_ROOTS line in .env, meant for running outside Compose, is
+  # not read inside a container.
+  MOVIE_ROOTS: ""
+  RADARR_MOVIE_ROOTS: ""
   POSTGRES_HOST: db
   # Inside the stack the database always listens on 5432; POSTGRES_PORT in .env is the
   # port it is published on, on the host.
@@ -177,10 +183,10 @@ services:
         [ -n "$$ORIGIN" ] || { echo "marquee web: set MARQUEE_WEB_ORIGIN in .env to the
         address your browser uses, for example http://marquee.example.lan:3000" >&2; exit 1; };
         exec node build
-    # No env_file: the web server holds the API key and nothing else secret.
+    # No env_file and no secret: the web server holds no key. A browser signs in for a
+    # session the API issues, and a script's own key passes through to the API.
     environment:
       MARQUEE_API_URL: http://api:8000
-      MARQUEE_API_KEY: ${API_KEY:-}
       ORIGIN: ${MARQUEE_WEB_ORIGIN:-}
       HOST: 0.0.0.0
       PORT: "3000"

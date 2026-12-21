@@ -89,13 +89,14 @@ cd marquee
 cp .env.example .env
 #    Then edit .env:
 #    - COMPOSE_PROFILES=app (uncomment it), so `docker compose up -d` starts the stack
-#    - POSTGRES_PASSWORD and API_KEY: long random values, for example from
+#    - POSTGRES_PASSWORD: a long random value, for example from
 #      python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+#    - API_KEY (optional): the API key's starting value, a long random value like the
+#      password. Left empty, the API makes one at its first start. Either way it is copied
+#      into the database once and changed on the Settings page from then on.
 #    - MOVIE_LIBRARY_HOST_PATH: the library's folder on this host: a folder that holds
 #      Radarr's root folders, at any depth (it may be one of them, or hold several, such
 #      as 1080p/ and 4K/)
-#    - RADARR_MOVIE_ROOTS: that same folder as Radarr sees it, if Radarr sees it at another
-#      path (Radarr in a container, or on another machine)
 #    - TMDB_READ_ACCESS_TOKEN, RADARR_URL, RADARR_API_KEY: starting values only. Marquee
 #      copies them into its database once, encrypted, and from then on they are edited on
 #      the Settings page (Connections) and these lines are no longer read. They may also be
@@ -114,23 +115,28 @@ docker compose build
 docker compose run --rm setup
 
 # 5. Start the stack. The migration creates the database schema, then the API, the worker,
-#    and the web app start. The worker syncs the movie list from Radarr as soon as it starts.
+#    and the web app start.
 docker compose up -d
 docker compose ps                    # wait until api, worker, and web say (healthy)
 
-# 6. Build the first taste profile from the posters already in your library, then make them
+# 6. Open MARQUEE_WEB_ORIGIN in your browser and sign in with the API key: API_KEY, or the
+#    one `docker compose exec api marquee api-key show` prints if you left it empty. On the
+#    Settings page (Connections, Library folders), choose where each of Radarr's root folders
+#    is under /media/movies ("Detect" proposes them), save, then press "Sync now" on the
+#    Library page. Until the folders are chosen, the worker's sync stops with "Library
+#    folders are not set".
+
+# 7. Build the first taste profile from the posters already in your library, then make them
 #    the first exemplar records (this needs the movie list, so let the first sync finish:
 #    `docker compose exec worker marquee jobs list` shows it).
 docker compose exec worker marquee taste seed --dry-run   # what would be seeded; writes nothing
 docker compose exec worker marquee taste seed
 docker compose exec worker marquee taste import-seed
 
-# 7. Check each service.
+# 8. Check each service.
 docker compose exec worker marquee doctor
 docker compose exec api marquee doctor
 ```
-
-Then open `MARQUEE_WEB_ORIGIN` in your browser and sign in with `API_KEY`.
 
 Any `marquee` command runs in the worker's container while the stack is up:
 `docker compose exec worker marquee <command>` (for example `marquee sync`, or
@@ -175,10 +181,11 @@ build setup`. The web container runs as Node's own user and touches none of your
   by default), over plain HTTP; "Serving Marquee over HTTPS" below puts it behind a reverse
   proxy. The API is not published; to reach it from the host itself, uncomment the `ports`
   lines of the `api` service in `compose.yaml` (loopback only).
-- In the stack the services run in production mode: the API serves no interactive
-  documentation, and `marquee doctor` fails, rather than warns, when the engine falls back
-  to the CPU, when there is no GPU, or when the worker cannot write to the library. It
-  checks the library without writing to it.
+- In the stack the services run in production mode: `marquee doctor` fails, rather than
+  warns, when the engine falls back to the CPU, when there is no GPU, or when the worker
+  cannot write to the library. It checks the library without writing to it.
+  `MARQUEE_ENVIRONMENT` does not decide whether the API serves its interactive
+  documentation: developer mode does (see "Security").
 
 See [docs/architecture.md](docs/architecture.md#the-compose-stack) for what each service
 mounts and receives.
@@ -188,12 +195,34 @@ mounts and receives.
 - **What is reachable.** Only the web app, on `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT`. The API is
   not published, and the database is published on this machine's loopback address only (for
   `marquee` commands run on the host).
-- **The key.** Every API request needs `API_KEY`, and you sign in to the web app with it. The
-  web server keeps the key and forwards your requests to the API itself; the browser never
-  holds it. No secret is built into an image or written to a log.
-- **Sessions.** Signing in sets a signed cookie that lasts 30 days, and the server keeps no
-  list of sessions, so signing out forgets the cookie in that browser only. Changing `API_KEY`
-  (then `docker compose up -d`) ends every session.
+- **The key.** Every API request needs the API key or a session made with it. The key lives in
+  the database, encrypted with the key file in the data folder (`secrets/`): the API copies
+  `API_KEY` in at its first start, or makes a random key when that is empty, and never reads
+  `API_KEY` again. See it or make a new one on the Settings page (General, API key), or with
+  `docker compose exec api marquee api-key show` and `marquee api-key regenerate`. No secret
+  is built into an image or written to a log.
+- **Sessions.** Signing in trades the key for a session the API makes: a random token in an
+  `HttpOnly`, `SameSite=Strict` cookie, of which the API keeps only a digest. A session lasts
+  30 days and is not extended by use. Signing out ends it at the API for good. A new key
+  signs out every browser: from the Settings page, every other browser (yours stays in);
+  from the command, every browser. The web server holds no key: it forwards your requests
+  with your session, and a script's requests with the key the script sent.
+- **Developer mode** (Settings, General) lets the API answer without a key or session, the
+  web app open without signing in, and the API serve its interactive documentation (`/docs`,
+  on the API's own port). **Anyone who can reach the web app can then do what you can
+  there**: change any setting (Radarr's address included), queue runs, and write posters into
+  the library or put earlier ones back. Stored keys and tokens are never sent back, with or
+  without it. While it is on, a banner on every page says so (on the General tab, its card
+  does). Turning it on needs the key or a session, and no environment variable can turn it on.
+  The key's own routes (show, regenerate) still need a credential, and the page does not
+  show the key. A request another site's page makes is refused unless it carries a
+  credential. That refusal does not cover DNS rebinding: a page whose own name has been
+  pointed at Marquee's address is the same site to the browser, so it can read everything
+  the web app answers. Changes through the web address are still refused, because the web
+  server compares each change's origin with `MARQUEE_WEB_ORIGIN` and not with the name the
+  request used; the API's own port has no such check, so leave it unpublished (the default)
+  while developer mode is on. Use developer mode on a machine only you can reach, and turn it
+  off when you are done.
 - **Two limiters.** Five wrong keys at sign-in within a minute from one address, and that
   address waits until the minute has passed. The API answers 429 to an address that sent more
   than ten requests with a missing or wrong key within a minute, until the minute has passed;
@@ -204,6 +233,49 @@ mounts and receives.
   `Referrer-Policy: same-origin`, and over HTTPS, `Strict-Transport-Security`.
 - **Plain HTTP** is for a network you trust: over it, the key you type at sign-in and the
   session cookie cross the network unencrypted.
+
+### The outbound proxy
+
+Marquee can send its requests to TMDB, fanart.tv, Mediux, Radarr, and the notification
+webhook through an HTTP or HTTPS proxy: Settings, General, Network. A secure site stays
+encrypted end to end through it (the proxy only relays the connection, and the site's
+certificate is still checked); with the HTTPS type the connection to the proxy is
+encrypted too, and its certificate is checked. The proxy's password is stored encrypted,
+like the connections' keys, and is never sent back to the page; change the proxy's
+address and the page asks for the password again. "Bypass for local addresses" (on by
+default) sends this machine, the local network, and Tailscale addresses direct, judged by
+the address or by a local name (`localhost`, one with no dot, or one ending in
+`.localhost`, `.local`, `.lan`, `.internal`, or `.home.arpa`), since names are not looked up
+first: a name of your own that points at a local address goes in "Ignored addresses", the
+hosts that go direct. Test asks TMDB through the proxy in the form and saves nothing.
+Over a plain-HTTP Radarr address with the bypass off, the proxy sees Radarr's API key.
+`marquee models fetch` does not use this proxy; it follows the shell's standard
+`HTTPS_PROXY` and `NO_PROXY`.
+
+A Radarr served over HTTPS with a certificate your machine does not trust (a self-signed
+one) can be reached with its "Certificate validation" switch off (Settings, Connections,
+Radarr). Its connection is then not protected from interception, and the card says so.
+
+### What stays in .env
+
+Most settings live in the database and are changed on the Settings page; `.env` keeps what
+is needed before the database can be read, or what Docker itself needs:
+
+- **Always from `.env`:** the database's connection (`POSTGRES_*`), the data folder
+  (`DATA_DIR`, `MARQUEE_DATA_HOST_PATH`), the library's host path
+  (`MOVIE_LIBRARY_HOST_PATH`, a mount), the web app's address and port
+  (`MARQUEE_WEB_*`), the API's own address (`API_HOST`, `API_PORT`), the containers' ids
+  (`MARQUEE_UID`, `MARQUEE_GID`), `MARQUEE_ENVIRONMENT`, and the engine's settings the
+  Engine tab does not edit.
+- **Starting values,** read until the page saves its own: `API_KEY` (copied once into the
+  database), `TMDB_READ_ACCESS_TOKEN`, `RADARR_URL`, and `RADARR_API_KEY` (copied once),
+  `LOG_LEVEL`, `DEBUG`, the GPU process's limits, the schedules, retention, the deploy
+  policy, and the Engine tab's values.
+- **Only outside Compose:** `MOVIE_ROOTS` with `RADARR_MOVIE_ROOTS` pin the library folders
+  (the page then shows them read-only). Compose blanks both inside its containers, so the
+  stack uses the folders chosen on the page.
+- **Only on the Settings page:** developer mode, the outbound proxy, the theme and the time
+  and date formats, and the poster file name.
 
 ### Serving Marquee over HTTPS
 
@@ -446,8 +518,9 @@ uv sync --extra nvidia
 
 # 2. Configure. Every setting is listed, with a comment, in .env.example.
 cp .env.example .env
-#    then edit .env: database password, movie roots (and, if Radarr sees them at other
-#    paths, RADARR_MOVIE_ROOTS), TMDB token, Radarr URL and key, and an API key
+#    then edit .env: database password, TMDB token, Radarr URL and key, and an API key.
+#    The library folders are chosen on the Settings page; MOVIE_ROOTS (with
+#    RADARR_MOVIE_ROOTS, if Radarr sees the library at other paths) sets them instead.
 
 # 3. Start PostgreSQL (published on 127.0.0.1 only) and create the schema.
 docker compose up -d
@@ -484,7 +557,8 @@ uv run marquee review approve <run id>
 # 11. Serve the HTTP API (on API_HOST:API_PORT, 127.0.0.1:8000 by default).
 uv run marquee api
 
-# 12. Serve the web interface (see "The web interface" below), and sign in with API_KEY.
+# 12. Serve the web interface (see "The web interface" below), and sign in with the API key
+#     (API_KEY, or the one `uv run marquee api-key show` prints).
 ```
 
 `marquee models fetch` builds every model that is missing and leaves alone what is present:
@@ -639,10 +713,14 @@ lists folders on disk that no Radarr movie points at, and movies whose folder wa
 `--dry-run` does everything except write to the database, and `--json` prints the report as
 JSON. The sync reads the library; it never writes to it.
 
-The database stores paths as Radarr reports them. If Radarr sees your library at a
-different path than Marquee does (Radarr in a container, for example), set
-`RADARR_MOVIE_ROOTS` to the folders in `MOVIE_ROOTS` as Radarr sees them, in the same order.
-`MOVIE_ROOTS` only has to contain Radarr's root folders, at any depth.
+The database stores paths as Radarr reports them. **The library folders** turn them into
+local ones: for each of Radarr's root folders, the same folder as Marquee sees it. Choose
+them on the Settings page (Connections, Library folders), which lists Radarr's root folders,
+says how many movie folders it finds under each, and can detect them. In the Compose stack
+the library is at `/media/movies`. Outside Compose, `MOVIE_ROOTS` in the environment (with
+`RADARR_MOVIE_ROOTS`, the same folders as Radarr sees them, in the same order) sets them
+instead, and the page shows them read-only. Until they are set, the sync, runs, deploys,
+and restores stop with "Library folders are not set".
 
 **The poster file name.** The poster is named by the Settings page (Automation, "Poster file
 name"): the movie file's name with `.jpg` in place of its extension, `poster.jpg`, or a
@@ -659,8 +737,10 @@ can no longer be restored, and the page asks before the change.
 `DB_BACKUP_INTERVAL_HOURS` and a retention pass every `RETENTION_INTERVAL_HOURS` (see
 "Backups and restore" and "What Marquee deletes by itself"), retries a sync whose share or
 Radarr did not answer in time, runs GPU jobs in a child process that
-keeps its models loaded between jobs and stops after `GPU_IDLE_SECONDS` (default 300) without
-one or once it holds more than `GPU_CHILD_MAX_RSS_MB` of memory (default 4096), retries
+keeps its models loaded between jobs and stops after an idle timeout (default 300 s) without
+one or once it holds more than a memory limit (default 4096 MiB), both set on the Settings
+page (General, GPU process; `GPU_IDLE_SECONDS` and `GPU_CHILD_MAX_RSS_MB` are their starting
+values), retries
 failed jobs with a growing delay, and, after a crash or a restart, picks up the
 jobs it was running. Only one worker runs at a time. `marquee jobs list`, `show`, `enqueue`,
 `cancel`, and `retry` work on the queue from the command line; for example
@@ -703,7 +783,8 @@ developer mode is on (Settings, General), and only on the API's own port: the we
 not forward them. In the Compose stack that port is not published, so using them means
 publishing it (or opening them from inside the stack's network).
 
-`marquee doctor` prints one line per check (Python, settings, data directory, backups,
+`marquee doctor` prints one line per check (Python, settings, developer mode and whether the
+API key is stored, data directory, backups,
 models, model manifest, taste profile and whether it is the registered build, ONNX Runtime,
 GPU, OCR, the CUDA kernel cache's size against the driver's limit, database and its schema,
 the backup tools, the newest database dump's age, the worker and the queue, media roots,
@@ -726,14 +807,22 @@ the extra's packages.
 
 The web interface is a SvelteKit app in `frontend/` (Node 26, through
 [fnm](https://github.com/Schniz/fnm) and `frontend/.node-version`). The browser signs in with
-the API key and never holds it: the web server keeps the key and forwards `/api/*` to the API
-itself. In the Compose stack it runs from its own image (`frontend/Dockerfile`, built by
-`docker compose build`); the steps below are for development.
+the API key, and the API answers with a session; the web server holds no key and forwards
+`/api/*` to the API with the browser's session. In the Compose stack it runs from its own
+image (`frontend/Dockerfile`, built by `docker compose build`); the steps below are for
+development.
+
+Its look is a setting (Settings, General, Interface): the theme (dark, light, or auto, which
+follows the device's own setting), the time format (12-hour or 24-hour), and the date format
+("Dec 20, 2026", "20 Dec 2026", or "2026-12-20"). The server writes them into each page it
+sends, so a page opens in the right theme; the sign-in page follows the theme through a
+cookie, and is dark without one. The button beside "Sign out" switches between dark and
+light and saves the choice.
 
 ```bash
 cd frontend
 npm ci                      # also generates the API types from frontend/openapi.json
-cp .env.example .env        # then set MARQUEE_API_URL and MARQUEE_API_KEY (the API's API_KEY)
+cp .env.example .env        # then set MARQUEE_API_URL, where the API listens
 npm run dev                 # http://localhost:3166, localhost only
 ```
 

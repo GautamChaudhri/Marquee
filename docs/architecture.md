@@ -112,19 +112,20 @@ There are exactly two settings classes, and both read the same dotenv file (`.en
 repository root; `.env.example` lists every setting):
 
 - `Settings` (`marquee/config/app.py`): environment name, debug and log level, the data
-  directory, PostgreSQL connection parts, the movie roots and how Radarr sees them
-  (`RADARR_MOVIE_ROOTS`), the starting values of the Radarr and TMDB details (see
-  [Connections](#connections)), the API's key, host, and port, and the
-  worker's knobs (`SYNC_INTERVAL_MINUTES`, `GPU_IDLE_SECONDS`, `GPU_CHILD_MAX_RSS_MB`,
+  directory, PostgreSQL connection parts, the library folders when the environment sets them
+  (`MOVIE_ROOTS` with `RADARR_MOVIE_ROOTS`; see [Path mapping](#path-mapping)), the starting
+  values of the Radarr and TMDB details (see [Connections](#connections)), the API key's
+  starting value (see [The HTTP API](#the-http-api)), the API's host and port, and the worker's
+  knobs (`SYNC_INTERVAL_MINUTES`, `GPU_IDLE_SECONDS`, `GPU_CHILD_MAX_RSS_MB`,
   `POSTER_RECOVERY_INTERVAL_HOURS`, `DB_BACKUP_INTERVAL_HOURS`, `DB_BACKUP_KEEP`,
-  `RETENTION_INTERVAL_HOURS`, `RETENTION_DAYS`), of which eight are only starting values (see
-  [Settings the page edits](#settings-the-page-edits)). Secrets
-  are pydantic `SecretStr` values and never print; `secret_values()` lists them so error text
-  can be scrubbed, together with every connection secret the process has read from the
-  database or been sent (`remember_secret()`). It derives every runtime path and both database URLs: `database_url`
-  (`postgresql+psycopg://`, used by SQLAlchemy's async engine and by Alembic) and
-  `database_url_sync` (a plain libpq URL, for `psycopg.connect`). psycopg 3 is the only
-  database driver. A database URL holds the password, so neither is ever logged or printed.
+  `RETENTION_INTERVAL_HOURS`, `RETENTION_DAYS`), each only a starting value, as are `LOG_LEVEL`
+  and `DEBUG` (see [Settings the page edits](#settings-the-page-edits)). Secrets are pydantic
+  `SecretStr` values and never print; `secret_values()` lists them so error text can be
+  scrubbed, together with every connection secret the process has read from the database or been
+  sent (`remember_secret()`). It derives every runtime path and both database URLs:
+  `database_url` (`postgresql+psycopg://`, used by SQLAlchemy's async engine and by Alembic) and
+  `database_url_sync` (a plain libpq URL, for `psycopg.connect`). psycopg 3 is the only database
+  driver. A database URL holds the password, so neither is ever logged or printed.
   `libpq_environment()` gives the same connection as libpq's variables (`PGHOST`, `PGPASSWORD`,
   ...) for a child process such as `pg_dump`: a password in a process's arguments is visible to
   every user of the machine, in its environment it is not.
@@ -134,7 +135,9 @@ repository root; `.env.example` lists every setting):
 `Settings` also holds `MARQUEE_ROLE` (`all`, `api`, or `worker`: which service of the Compose
 stack the process is, read by the doctor) and the two variables the CUDA driver reads,
 `CUDA_CACHE_PATH` and `CUDA_CACHE_MAXSIZE`, which Marquee only reports on. `production` is true
-when `MARQUEE_ENVIRONMENT` is `production`.
+when `MARQUEE_ENVIRONMENT` is `production`: it makes the doctor fail where development only
+warns, and the System tab shows it. It does not decide whether the API serves `/docs`;
+developer mode does (see [The HTTP API](#the-http-api)).
 
 Logging (`marquee/logging.py`) writes UTC times everywhere, and the text format ends its time
 with `Z`; setting it up also makes other formatters in the process (the pipeline's run log)
@@ -236,11 +239,42 @@ it, and an artwork row holds a file name inside that folder.
 
 ## Path mapping
 
-`marquee/fs/paths.py` is the only place a path from Radarr becomes a local path. Each folder
-in `MOVIE_ROOTS` pairs, by position, with the folder `RADARR_MOVIE_ROOTS` names for it; with
-`RADARR_MOVIE_ROOTS` unset, Radarr is taken to see the library where Marquee does. Compose
-overrides only `MOVIE_ROOTS` inside a container, so the same `RADARR_MOVIE_ROOTS` maps
-Radarr's paths to the host's folders on the host and to `/media/movies` in a container.
+`marquee/fs/paths.py` is the only place a path from Radarr becomes a local path. It
+translates by **the library folders**: pairs of a folder as Radarr sees it and the same
+folder as this process sees it. One resolver, `marquee/library/library_folders.py`, says
+which pairs apply:
+
+1. `MOVIE_ROOTS` set in the environment: each folder in it pairs, by position, with the
+   folder `RADARR_MOVIE_ROOTS` names for it (with `RADARR_MOVIE_ROOTS` unset, Radarr is
+   taken to see the library where Marquee does). The Settings page shows them read-only.
+2. Otherwise the pairs saved on the Settings page (Connections, Library folders), one
+   `app_settings` row (`library_folders`). **This row is the one place the database stores a
+   local path**; movie and artwork rows still hold Radarr's paths only.
+3. Otherwise none, and anything that needs a movie's folder stops with "Library folders are
+   not set" (the sync, a run's deploy, a restore, poster recovery, verify, the seed); the
+   health check and the Activity page's "Needs attention" say so.
+
+`marquee.fs` cannot read the database, so a caller asks the resolver in its own session and
+hands the resulting `PathMapper` down: to the translation and, through
+`PathMapper.boundary_roots()`, to the filesystem boundary. Nothing keeps a mapper between
+requests or jobs, so a save on the page applies to the next request and the next job.
+Compose blanks both variables inside its containers, so the stack uses the page's folders;
+a host process can still be given `MOVIE_ROOTS`.
+
+The page's card (`GET /api/library-folders`) asks Radarr for its root folders and, for each,
+says what this process finds at its local folder (found, not set, not found, not a folder,
+unreadable) and how many of that root's movie folders are there, counted off the event loop
+within five seconds. "Detect" (`POST /api/library-folders/detect`) proposes a folder for
+each root without a working one, from up to 25 of its movie folders: the same path first,
+then a breadth-first walk of at most four levels from `/` (system folders, hidden folders,
+and the data folder skipped; five seconds and 20,000 folders at most); it saves nothing. The
+folder picker lists folders through `GET /api/filesystem` (folders only, never hidden ones,
+never the data folder's `secrets`). A save (`PUT /api/library-folders`) is all or nothing and
+refuses, naming the row, a Radarr side that is not absolute, has `..` or a null byte, or
+appears twice, and a local side that is not absolute, does not exist, is not a folder, is
+the filesystem root, or is inside or contains the data folder. Whether the worker can write
+in each local folder is judged by the worker's half of the health check (from the mount
+table and the permission bits, without writing), and the card shows that answer.
 
 Translation is lexical: it matches whole path components (`/movies2` is not under
 `/movies`), uses the most specific root, and refuses a null byte, a `..` component, or a
@@ -311,8 +345,8 @@ Radarr's address and API key and TMDB's read access token live in the database, 
 - **The environment is a starting value.** `RADARR_URL`, `RADARR_API_KEY`, and
   `TMDB_READ_ACCESS_TOKEN` are read once: the first resolve of a kind with no row (the
   Settings page's list, a sync, a run, the doctor) copies them in under an advisory lock, and
-  after that the environment is not read for that kind. `RADARR_MOVIE_ROOTS` stays in the
-  environment: the host and a container see the library at different paths.
+  after that the environment is not read for that kind. The library folders are not a
+  connection: see [Path mapping](#path-mapping).
 - **One resolver.** Every reader goes through `resolve_radarr` or `resolve_tmdb_token`: the
   sync, the doctor, and a poster run. A run's token is read by the worker for each job and
   handed to the GPU child through the pipe only (never in a stored payload), and the engine
@@ -327,6 +361,40 @@ Radarr's address and API key and TMDB's read access token live in the database, 
   failure (409). The last check is kept on the row, written by a test of the stored row and
   by every sync. The schema allows several rows of a kind; the code allows one
   (`MAX_PER_KIND`).
+- **Radarr's certificate validation** (`connections.verify_tls`, migration `0022`): on unless
+  the page turns it off, which only Radarr may (a check constraint), and only for an `https`
+  address; an `http` address stores it on, as there is nothing to check. Off, Radarr's
+  certificate is not checked (for a self-signed one), by every client that reaches Radarr: the
+  sync, the folder report, the connection test, and the doctor. The card warns while it is
+  off.
+
+### The outbound proxy
+
+Every outbound request but the model downloads can go through one HTTP or HTTPS proxy, saved
+on the Settings page (General, Network) as seven `app_settings` keys (`proxy_enabled`,
+`proxy_kind`, `proxy_host`, `proxy_port`, `proxy_username`, `proxy_ignored`,
+`proxy_bypass_local`). Its password is kept apart, encrypted like a connection's secret, in
+one row bound to the proxy's address (`marquee/library/proxy_settings.py`): a save that moves
+the proxy to another scheme, host, or port without a new password, or its removal, is
+refused, so a stored password is never sent to an address it was not entered for, and no
+answer carries it (only whether one is set and its last four characters).
+
+`marquee/integrations/http_proxy.py` turns the settings into an `httpx` transport that routes
+each request: through the proxy, or direct when its host is in the ignored addresses or, with
+the bypass on, is local by address (loopback, private, link-local, `100.64.0.0/10`) or by name
+(`localhost`, no dot, or a local suffix such as `.lan`). Names are not resolved: the proxy
+does that. An `https` target goes through a `CONNECT` tunnel, so TLS runs end to end and the
+target's certificate is checked as it is without a proxy; an `https` proxy's own certificate
+is checked too. The download guard's promises hold through it: no redirect is followed, every
+poster address is built from a fixed host, and every image is checked for its type and size
+before a byte is kept. Every caller resolves the settings in its own session and hands the
+transport to its client: TMDB, fanart.tv, and Mediux (in the GPU child, through the job's
+payload), the deploy's and large copies' downloads, Radarr, the notification webhook and
+Mediux's check, and the doctor. With the proxy off the transport is `None` and every client
+builds its own as before, so the environment's `HTTPS_PROXY` still applies then; with it on,
+the environment's proxy is not read. `marquee models fetch` reads only the environment's.
+`POST /api/settings/proxy/test` asks TMDB through the proxy in the form (with the stored
+password only when the form's address is the one it was entered for) and saves nothing.
 
 ## Settings the page edits
 
@@ -359,7 +427,7 @@ connections nothing is imported: the table holds only what the page saved.
   (`schedules.run_now`) queues the schedule's job under its dedupe key at once, whether or not
   the schedule is on, and does not move its due time.
 - **Not editable.** GPU idle time and memory limit, the engine settings that are not on the
-  Engine tab (next section), `RADARR_MOVIE_ROOTS`, the other retention rules (constants), and
+  Engine tab (next section), the other retention rules (constants), and
   restoring a dump (a command only).
 
 ### The poster file name
@@ -703,10 +771,12 @@ process group, which its OCR workers join: if it dies mid-job (a crash, an out-o
 kill, `kill -9`), the job fails with "the GPU process died" and the exit code or signal, the
 worker kills what is left of the group, and the next GPU job starts a new child. If the
 worker dies, the child sees its parent change within a second and kills its whole group.
-After `GPU_IDLE_SECONDS` (default 300) without a job the worker stops the child, which frees
+After the idle timeout (`gpu_idle_seconds` in the settings store, starting from
+`GPU_IDLE_SECONDS`, default 300) without a job the worker stops the child, which frees
 the GPU memory it holds. The child's resident memory also grows with every run (about
 150 MiB, without levelling off), so when a GPU job ends and the child holds more than
-`GPU_CHILD_MAX_RSS_MB` (default 4096; 0 turns it off; read from `VmRSS` in
+the memory limit (`gpu_child_max_rss_mb`, starting from `GPU_CHILD_MAX_RSS_MB`, default 4096;
+0 turns it off; read from `VmRSS` in
 `/proc/<pid>/status`), the worker stops it the same way and logs the size; the next GPU job
 starts a new one. The check runs while the finished job still holds the gpu class's slot, so
 it never happens during a job.
@@ -1554,18 +1624,39 @@ of it. `marquee api` serves it under uvicorn.
 | `PUT /api/connections/{id}` | yes | saves new values after the server's own test passes; no `api_key` keeps the stored one, under the same rule (same scheme, host, and port, or 422 and nothing sent); 409 with the outcome when the test fails |
 | `POST /api/connections/{id}/check` | yes | tests the stored connection as it is, records the outcome on it, and answers the entry |
 
-Every `/api` route requires the key in `API_KEY`, as `Authorization: Bearer <key>` or
-`X-Api-Key: <key>`, compared in constant time: missing or wrong is 401, and with no key
-configured the API answers 503. There is no bypass: not for debug mode, not for loopback
-clients, and never a key in a query string. After ten requests with a missing or wrong key
+Every `/api` route requires a credential, as `Authorization: Bearer <value>` or
+`X-Api-Key: <value>`: the API key or a session token made with it. **The key** lives in the
+database (migration `0021`), encrypted like a connection's secret
+(`marquee/library/api_access.py`): the first process to need it stores `API_KEY` from the
+environment, or a new random key when that is empty, and the environment is not read again.
+`marquee api-key show` prints it and `marquee api-key regenerate` replaces it; the Settings
+page's General tab does both through `GET /api/auth/api-key` and
+`POST /api/auth/api-key/regenerate`, the two answers in the API that carry a secret, which
+need a credential whatever the mode. A key is compared by SHA-256 digests in constant time.
+**A session** is what signing in makes: `POST /api/auth/sessions` takes the key and answers
+a random token (`mqs_` and 43 characters) once; only its SHA-256 is stored, it lasts 30 days
+and is not extended by use, `DELETE /api/auth/sessions/current` ends it, and a new key ends
+every session but the caller's. `GET /api/auth/state` tells a caller only whether a credential
+is needed and whether the one it presented is valid. Missing or wrong is 401; a key that
+cannot be read (no database, or the key file lost) is 503. There is no bypass for loopback
+clients, and never a credential in a query string. **Developer mode** (an `app_settings`
+key with no environment variable; turning it on needs a credential) lets every route but the
+key's own answer without a credential, refusing with 403 a request the browser marks as
+another site's (`Sec-Fetch-Site` other than `same-origin` or `none`, or an `Origin` whose
+host and port are not the request's own) unless it carries a valid credential. That rule
+does not hold against DNS rebinding: a page whose own name was pointed at the API's address
+is the same site to the browser, both for reads and for changes. The API's port is not
+published in the stack; at the web address, changes are still refused (see
+[The web app](#the-web-app)), but reads are not. After ten requests with a missing or wrong key
 within a minute from one client address, that address gets 429 with `Retry-After` until the
 minute has passed (`marquee/api/rate_limit.py`, in memory, per app, at most 10,000
 addresses); the right key is never slowed and clears nothing, and the health probes are
 outside `/api`. In the stack only the web server reaches the API, always with the right key. Every response is a pydantic model, so the
 OpenAPI schema is fully typed, and no response carries Radarr's path or a local path, except
 `GET /api/system`'s movie roots and data directory, which are its point. The
-interactive documentation and `/openapi.json` are served only when `MARQUEE_ENVIRONMENT` is
-`development`. Requests are logged as method, path, status, and time taken, never a header
+interactive documentation and `/openapi.json` are served only while developer mode is on,
+decided for each request; `MARQUEE_ENVIRONMENT` no longer decides it. The web server does not
+forward them. Requests are logged as method, path, status, and time taken, never a header
 or a query string; uvicorn's own access log is off. Queries live in
 `marquee/library/queries.py` and `marquee/jobs/queries.py`, not in the routes. No route
 queues a job of an arbitrary kind.
@@ -1590,31 +1681,34 @@ doctor or loads a model.
 `adapter-node`, configured in `vite.config.ts` (there is no `svelte.config.js`); the unit tests'
 `vitest.config.ts` extends it. Modules under `src/lib/` are imported as `#lib/...` with their
 extension, through the `imports` map in `package.json`. It talks to nothing but the HTTP API, and
-the browser never holds the API key.
+neither the browser nor the web server holds the API key.
 
 **How the browser reaches the API.** The browser calls this site's own `/api/*`. The route
-`src/routes/api/[...path]/+server.ts` forwards each request to `MARQUEE_API_URL` with
-`X-Api-Key: MARQUEE_API_KEY` attached (`src/lib/server/proxy.ts`): it drops hop-by-hop headers,
-the browser's cookies, and any credential the browser sent; refuses a body over 1 MB (413); gives
-up after 45 s (504) and says so when the API is down (502); and streams the answer back with its
-status, `ETag`, and `Cache-Control`, so a 304 stays a 304. It uses the plain `fetch`, not
-SvelteKit's, which would add the browser's cookies to a request for the same host name. Both
-settings are declared in `src/env.ts` as private and not static, and read through
-`$app/env/private` (`src/lib/server/env.ts`) when the server starts, so the built app holds no
-key, and nothing with the key reaches page data, a public variable, or a client bundle. Both may
-be missing: the sign-in page then says no key is configured, and the API address has a default.
+`src/routes/api/[...path]/+server.ts` forwards each request to `MARQUEE_API_URL` with the
+browser's session as `Authorization: Bearer <token>` (none in developer mode), or, for a script,
+with the key or token the script sent in its own `Authorization` or `X-Api-Key` header, passed
+on as `Authorization: Bearer` (`src/lib/server/proxy.ts`, `credential.ts`): it drops hop-by-hop
+headers and the browser's cookies; refuses a body over 1 MB (413); gives up after 45 s (504) and
+says so when the API is down (502); and streams the answer back with its status, `ETag`, and
+`Cache-Control`, so a 304 stays a 304. It uses the plain `fetch`, not SvelteKit's, which would
+add the browser's cookies to a request for the same host name. Its one setting,
+`MARQUEE_API_URL`, is declared in `src/env.ts` as private and not static, and read through
+`$app/env/private` (`src/lib/server/env.ts`) when the server starts; it may be missing, and has
+a default.
 
-**Sign-in.** The owner signs in with the API key at `/signin` (a form action). The server
-compares it with its own in constant time (both sides hashed first) and sets the cookie
-`marquee_session`: an expiry time and an HMAC-SHA256 of it, keyed by an HMAC of a fixed label
-under the API key (`src/lib/server/session.ts`); `HttpOnly`, `SameSite=Strict`, `Path=/`,
-`Secure` when the site's address (`ORIGIN`) is `https://`, 30 days. There is no session
-store: signing out forgets the cookie in that browser, and changing the API key signs everyone
-out. Five failed attempts within a minute from one address answer 429 until the minute passes
-(in memory). Behind a reverse proxy every visitor arrives from the proxy's address; the
-adapter's `ADDRESS_HEADER` and `XFF_DEPTH` (from `MARQUEE_WEB_ADDRESS_HEADER` and
-`MARQUEE_WEB_XFF_DEPTH`) make it read the visitor's own from the proxy's header. `POST /signout` deletes the cookie. With no key configured
-the sign-in page says so and nothing else is served.
+**Sign-in.** The owner signs in with the API key at `/signin` (a form action). The server sends
+it to the API (`POST /api/auth/sessions`) and puts the token the API answers in the cookie
+`marquee_session` (`src/lib/server/auth.ts`); `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`
+when the site's address (`ORIGIN`) is `https://`, until the session's end. Each request's
+session is checked by asking the API (`GET /api/auth/state`); a positive answer is kept for 10 s
+per token, and a cookie that cannot be a token is never sent. `POST /signout` ends the session
+at the API and deletes the cookie. Five failed attempts within a minute from one address answer
+429 until the minute passes (in memory), before the API is asked. Behind a reverse proxy every
+visitor arrives from the proxy's address; the adapter's `ADDRESS_HEADER` and `XFF_DEPTH` (from
+`MARQUEE_WEB_ADDRESS_HEADER` and `MARQUEE_WEB_XFF_DEPTH`) make it read the visitor's own from
+the proxy's header. While developer mode is on, the API says no credential is needed, and a
+request with no valid session is let through as open; that answer is never kept, so turning the
+mode off sends such browsers to sign-in at their next request.
 
 **Every request** passes two same-origin checks. SvelteKit's own, always on, comes first: a
 change (POST, PUT, PATCH, DELETE) sent as a form or with no `Content-Type` is refused with a
@@ -1622,7 +1716,10 @@ plain-text 403 unless its `Origin` is this site's. Then `src/hooks.server.ts`: a
 changes something (anything but GET, HEAD, OPTIONS) is refused with 403 unless the browser's
 `Origin` (or, with none, `Sec-Fetch-Site: same-origin`) says it came from this site. Only the
 sign-in page is open: any other page without a valid session goes to `/signin?next=...`, and
-`/api/*` answers 401. Static assets are served before the hooks run, from a list made at build
+`/api/*` answers 401. The origin check compares a change's `Origin` with `ORIGIN`, never with
+the host the request named, so a page that reaches this server through a rebound DNS name
+cannot change anything even in developer mode, though it can read what a page or `/api`
+answers then. Static assets are served before the hooks run, from a list made at build
 time, and only to GET and HEAD (any other method is 405). Every answer that passes the hooks
 carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy:
 same-origin`, and, when the site's address is `https://`, `Strict-Transport-Security:
@@ -1642,6 +1739,20 @@ end-to-end test fails if the browser reports a violation (`e2e/fixtures.ts`). Th
 `ORIGIN` set to the address the browser uses (or a proxy's `PROTOCOL_HEADER` and `HOST_HEADER`),
 or it takes the request for HTTPS and the same-origin check refuses every form.
 
+**Interface preferences.** The theme (`dark`, `light`, or `auto`), the time format (`12` or
+`24`), and the date format (`mdy`, `dmy`, or `ymd`) are `app_settings` keys with no
+environment variable, edited on the General tab's Interface card and by the top bar's theme
+button. For a page it sends to a signed-in browser (or any, in developer mode), the hooks ask
+the API for them with that browser's session and write them on `<html>`
+(`src/lib/server/interface.ts`): `data-theme` (the colours), `data-theme-choice` (`auto`
+included), `data-time-format`, and `data-date-format`. `app.html`'s inline script turns `auto`
+into the system's colours before the first paint, and a store follows the system's changes
+after it. The theme also goes in the cookie `marquee_theme` (the word only, not `HttpOnly`),
+which the sign-in page, with no session to ask with, follows; dark without one. Every date
+and time on the pages is written by `src/lib/format.ts`, which reads the two formats off
+`<html>`. Every text colour in the light theme reaches 4.5:1 on the page, the panels, and its
+own tinted wash.
+
 **API types are generated, never written by hand.** `marquee api-schema` writes the API's
 OpenAPI document to `frontend/openapi.json`, committed and checked in CI. `npm run api:types`
 generates `src/lib/api/generated/schema.d.ts` (gitignored) from it with `openapi-typescript`,
@@ -1650,8 +1761,9 @@ over those types; `call()` folds every answer into one result shape, `errors.ts`
 place a backend `detail` or a status becomes a sentence, and one middleware sends a 401 back to
 sign-in. `src/lib/api/types.ts` only names schemas.
 
-**Layout of `src/lib/`:** `api/` (the client), `server/` (server-only: settings, session,
-rate limit, origin check, security headers, proxy), `ui/` (design-system primitives: buttons, notices, the top
+**Layout of `src/lib/`:** `api/` (the client), `server/` (server-only: settings, sessions
+and sign-in, a script's credential, the interface preferences, rate limit, origin check,
+security headers, proxy), `ui/` (design-system primitives: buttons, notices, the top
 bar, navigation, toasts, the confirm dialog), `features/<area>/` (what knows about the library,
 runs, jobs, review, taste, or the system), and `stores/` (theme, toasts, how many reviews
 wait). Colours, radii, and fonts come from the tokens in `src/app.css`. The one runtime
@@ -1872,9 +1984,9 @@ The web app has an image of its own, built from `frontend/Dockerfile` with its o
 `.dockerignore`: a build stage runs `npm ci` and `npm run build`, and the runtime stage, on the
 official Node 26 slim image (pinned by tag and digest), holds only the build output and the
 production dependencies and runs `node build` as the image's non-root `node` user (uid 1000).
-Nothing is read at build time: the server takes `MARQUEE_API_URL`, `MARQUEE_API_KEY`,
-`ORIGIN`, `HOST`, `PORT`, `BODY_SIZE_LIMIT`, `ADDRESS_HEADER`, and `XFF_DEPTH` from its
-environment when it starts, so the image holds no key.
+Nothing is read at build time: the server takes `MARQUEE_API_URL`, `ORIGIN`, `HOST`, `PORT`,
+`BODY_SIZE_LIMIT`, `ADDRESS_HEADER`, and `XFF_DEPTH` from its environment when it starts. It
+holds no key, in the image or at run time.
 
 ## The Compose stack
 
@@ -1907,16 +2019,16 @@ containers sit behind the `tools` profile, which `docker compose run` turns on b
   the worker, the only service that writes posters, and read-only everywhere else.
 - **Settings.** `api`, `worker`, `migrate`, `setup`, and `marquee` take `.env` through
   `env_file` and override what differs inside the stack: `MARQUEE_ENVIRONMENT=production`,
-  `MARQUEE_ENV_FILE` empty (the containers read no dotenv file), `DATA_DIR=/data`,
-  `MOVIE_ROOTS=/media/movies`, `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`; the API also gets
-  `API_HOST=0.0.0.0` and `API_PORT=8000`. Each long-running service is told its role
-  (`MARQUEE_ROLE=api` or `worker`). **`web` gets no `env_file`**: only `MARQUEE_API_URL`
-  (`http://api:8000`), `MARQUEE_API_KEY` (the value of `API_KEY`: one secret, two names),
+  `MARQUEE_ENV_FILE` empty (the containers read no dotenv file), `DATA_DIR=/data`, `MOVIE_ROOTS`
+  and `RADARR_MOVIE_ROOTS` empty (the library folders come from the Settings page),
+  `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`; the API also gets `API_HOST=0.0.0.0` and
+  `API_PORT=8000`. Each long-running service is told its role (`MARQUEE_ROLE=api` or `worker`).
+  **`web` gets no `env_file` and no secret**: only `MARQUEE_API_URL` (`http://api:8000`),
   `ORIGIN` (from `MARQUEE_WEB_ORIGIN`), `HOST`, `PORT`, `BODY_SIZE_LIMIT=1M`, the proxy's own
-  limit (the server's default, 512 KiB, would cut a larger body first), and `ADDRESS_HEADER`
-  and `XFF_DEPTH` (from `MARQUEE_WEB_ADDRESS_HEADER`, empty, and `MARQUEE_WEB_XFF_DEPTH`, 1 when
-  empty), for a reverse proxy. The web container never
-  holds the database password, the TMDB token, or Radarr's key.
+  limit (the server's default, 512 KiB, would cut a larger body first), and `ADDRESS_HEADER` and
+  `XFF_DEPTH` (from `MARQUEE_WEB_ADDRESS_HEADER`, empty, and `MARQUEE_WEB_XFF_DEPTH`, 1 when
+  empty), for a reverse proxy. The web container never holds the API key, the database password,
+  the TMDB token, or Radarr's key.
 - **The browser's address is required.** Without `ORIGIN` every form post would be refused, so
   the `web` service refuses to start without `MARQUEE_WEB_ORIGIN` and says why in its log. It
   is checked in the service's command rather than with `${MARQUEE_WEB_ORIGIN:?}`, because
