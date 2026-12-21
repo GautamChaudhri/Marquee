@@ -66,14 +66,6 @@ export function sourceStatusView(status: SourceCheck['status'] | 'checking'): {
 	return statusView(status);
 }
 
-export function folderWord(state: 'readable' | 'not_readable' | 'not_mapped'): string {
-	return state === 'readable'
-		? 'Readable'
-		: state === 'not_readable'
-			? 'Not readable'
-			: 'Not mapped';
-}
-
 /** What the secret is called on a kind's card. */
 export function secretLabel(kind: ConnectionKind): string {
 	if (kind === 'fanart') return 'Project key';

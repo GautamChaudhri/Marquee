@@ -31,8 +31,10 @@ test('Settings opens on General; Connections shows Radarr and TMDB at a glance',
 	// The key is not shown at rest, not even its last characters; the form tells them.
 	await expect(radarr).not.toContainText('API key');
 	await expect(radarr).not.toContainText('4f2a');
-	await expect(page.getByTestId('radarr-folders').locator('li')).toHaveCount(2);
-	await expect(page.getByTestId('radarr-folders')).toContainText('Readable');
+	// The library folders are the Library folders card's; the Radarr card does not repeat them.
+	await expect(radarr).not.toContainText('Folders');
+	await expect(radarr).not.toContainText('/data/movies');
+	await expect(page.getByTestId('library-folders').getByTestId('folder-row')).toHaveCount(2);
 	await expect(page.getByTestId('radarr-env-note')).toHaveText(
 		'RADARR_URL and RADARR_API_KEY in .env are no longer read.'
 	);

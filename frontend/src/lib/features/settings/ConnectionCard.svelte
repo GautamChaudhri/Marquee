@@ -13,7 +13,6 @@
 	import {
 		canSave,
 		envNote,
-		folderWord,
 		formFingerprint,
 		isDirty,
 		keyPlaceholder,
@@ -220,19 +219,6 @@
 			{#if facts}{@render facts()}{/if}
 			<dt>Checked</dt>
 			<dd>{connection.checked_at ? formatWhen(connection.checked_at) : 'Never'}</dd>
-			{#if isRadarr && connection.folders && connection.folders.length > 0}
-				<dt>Folders</dt>
-				<dd>
-					<ul class="folders" data-testid="radarr-folders">
-						{#each connection.folders as folder (folder.path)}
-							<li>
-								<code>{folder.path}</code>
-								<span class="folder {folder.state}">{folderWord(folder.state)}</span>
-							</li>
-						{/each}
-					</ul>
-				</dd>
-			{/if}
 		</dl>
 		{#if connection.env_ignored}
 			<p class="env" data-testid="{kind}-env-note">{envNote(kind)}</p>
@@ -395,36 +381,6 @@
 	}
 	dl :global(dd a) {
 		color: var(--gold-copy);
-	}
-	.folders {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-	}
-	.folders li {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		justify-content: space-between;
-		gap: 4px 12px;
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12px;
-	}
-	.folder {
-		font-size: 12px;
-		font-weight: 600;
-	}
-	.folder.readable {
-		color: var(--good);
-	}
-	.folder.not_readable,
-	.folder.not_mapped {
-		color: var(--bad);
 	}
 	.env {
 		margin: 10px 0 0;
