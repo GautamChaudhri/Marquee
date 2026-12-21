@@ -164,3 +164,12 @@ def test_key_comparison_hashes_both_sides() -> None:
     assert api_access.key_matches("same", "same")
     assert not api_access.key_matches("same", "same ")
     assert not api_access.key_matches("", "x")
+
+
+async def test_looking_for_a_stored_key_never_stores_one(
+    db_engine: AsyncEngine, database_url: str, no_env_key: None
+) -> None:
+    assert await api_access.stored_with_own_engine(database_url) is False
+    assert await api_access.stored_with_own_engine(database_url) is False
+    await api_access.show_with_own_engine(database_url)
+    assert await api_access.stored_with_own_engine(database_url) is True

@@ -235,6 +235,16 @@ async def count_sessions(session: AsyncSession, now: datetime | None = None) -> 
 # ── For the command line ──────────────────────────────────────────────────
 
 
+async def stored_with_own_engine(database_url: str | None = None) -> bool:
+    """Whether a key is stored, on an engine of its own. Never stores one."""
+    engine = create_engine(database_url)
+    try:
+        async with create_session_factory(engine)() as session:
+            return await _row(session) is not None
+    finally:
+        await engine.dispose()
+
+
 async def show_with_own_engine(database_url: str | None = None) -> str:
     """The key, stored first when there is none, on an engine of its own."""
     engine = create_engine(database_url)

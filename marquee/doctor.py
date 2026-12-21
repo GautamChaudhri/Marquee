@@ -79,10 +79,9 @@ def check_python() -> CheckResult:
 
 # Radarr's and TMDB's details are not here: they are stored in the database (the Settings
 # page), and the environment's lines are only their starting values.
-_OPTIONAL_SETTINGS = (
-    "POSTGRES_PASSWORD",
-    "API_KEY",
-)
+# The API key is not one of them: it lives in the database (check_developer_mode says
+# whether one is stored), and API_KEY is only its starting value.
+_OPTIONAL_SETTINGS = ("POSTGRES_PASSWORD",)
 
 
 def check_settings(role: Role = "all") -> CheckResult:
@@ -707,16 +706,41 @@ def check_path_mapping() -> CheckResult:
     return CheckResult(name, "PASS", f"{checked} Radarr root folders map to folders here")
 
 
+def _key_stored() -> bool | None:
+    """Whether the API key is stored in the database; None when the database does not
+    answer (the Database check says why). Never stores one."""
+    import asyncio
+
+    from marquee.library.api_access import stored_with_own_engine
+
+    try:
+        return asyncio.run(stored_with_own_engine())
+    except Exception:  # noqa: BLE001 - doctor reports, never raises
+        return None
+
+
 def check_developer_mode() -> CheckResult:
-    """Developer mode, a stored switch: while on, the API needs no credential."""
+    """Developer mode, a stored switch: while on, the API needs no credential. While off,
+    whether the key the API needs is stored."""
+    name = "Developer mode"
     if _cached("saved_settings", _saved_settings).get("developer_mode"):
         return CheckResult(
-            "Developer mode",
+            name,
             "WARN",
             "on: the API needs no key or session and serves /docs; turn it off on the "
             "Settings page, General tab",
         )
-    return CheckResult("Developer mode", "PASS", "off")
+    stored = _key_stored()
+    if stored is False:
+        return CheckResult(
+            name,
+            "WARN",
+            "off, and no API key is stored yet: the API stores one at its first start "
+            "(API_KEY when set, else a new one); `marquee api-key show` prints it",
+        )
+    if stored is None:
+        return CheckResult(name, "PASS", "off")
+    return CheckResult(name, "PASS", "off: the API needs the key, kept in the database")
 
 
 CHECKS: tuple[Callable[[], CheckResult], ...] = (

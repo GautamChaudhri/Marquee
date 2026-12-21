@@ -25,6 +25,8 @@ def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_saved_settings", app_settings.fallbacks)
     # Nor the outbound proxy saved there.
     monkeypatch.setattr(doctor, "_stored_proxy", lambda: None)
+    # Nor the API key: one is stored.
+    monkeypatch.setattr(doctor, "_key_stored", lambda: True)
 
 
 def _make_library(root: Path) -> None:
@@ -136,11 +138,11 @@ def test_settings_from_the_environment_still_warn_when_unset(
 ) -> None:
     monkeypatch.setattr(doctor, "ENV_FILE", None)
     _configure_every_optional_setting(monkeypatch)
-    monkeypatch.setattr(doctor.settings, "API_KEY", None)
+    monkeypatch.setattr(doctor.settings, "POSTGRES_PASSWORD", None)
     result = doctor.check_settings()
     assert result.status == "WARN"
     assert "settings come from the environment" in result.detail
-    assert "unset: API_KEY" in result.detail
+    assert "unset: POSTGRES_PASSWORD" in result.detail
 
 
 def test_settings_do_not_ask_for_the_connection_lines(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -370,13 +372,12 @@ def test_taste_profile_is_checked_against_its_registered_build(
         )
 
 
-def test_settings_warn_when_the_api_key_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_do_not_ask_for_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key lives in the database; API_KEY is only its starting value."""
     monkeypatch.setattr(doctor, "ENV_FILE", None)
     _configure_every_optional_setting(monkeypatch)
     monkeypatch.setattr(doctor.settings, "API_KEY", None)
-    result = doctor.check_settings()
-    assert result.status == "WARN"
-    assert "unset: API_KEY" in result.detail
+    assert doctor.check_settings().status == "PASS"
 
 
 def test_error_text_scrubs_the_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -932,12 +933,27 @@ def test_run_checks_caches_connections_within_one_pass(monkeypatch: pytest.Monke
 def test_developer_mode_warns_while_it_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (doctor.check_developer_mode().status, doctor.check_developer_mode().detail) == (
         "PASS",
-        "off",
+        "off: the API needs the key, kept in the database",
     )
     monkeypatch.setattr(doctor, "_saved_settings", lambda: {"developer_mode": True})
     result = doctor.check_developer_mode()
     assert (result.name, result.status) == ("Developer mode", "WARN")
     assert "needs no key" in result.detail
+
+
+def test_developer_mode_off_says_whether_a_key_is_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(doctor, "_key_stored", lambda: False)
+    none = doctor.check_developer_mode()
+    assert none.status == "WARN"
+    assert "no API key is stored yet" in none.detail and "marquee api-key show" in none.detail
+    # A database that does not answer: the Database check says why; this one says only off.
+    monkeypatch.setattr(doctor, "_key_stored", lambda: None)
+    assert (doctor.check_developer_mode().status, doctor.check_developer_mode().detail) == (
+        "PASS",
+        "off",
+    )
 
 
 async def test_the_network_checks_go_through_the_saved_proxy(
