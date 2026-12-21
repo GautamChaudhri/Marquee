@@ -71,6 +71,8 @@ export async function resetBackend(
 		 *  folder gone, 4K missing two movie folders and not writable), `none`, `environment`
 		 *  (MOVIE_ROOTS sets them), or `noradarr` (Radarr does not answer). */
 		folders?: 'found' | 'missing' | 'none' | 'environment' | 'noradarr';
+		/** Alien's poster was restored automatically (`action: 'recover'`) from a Mediux pick. */
+		recoveredMediux?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -100,6 +102,7 @@ export async function resetBackend(
 	if (options.issues) params.set('issues', options.issues);
 	if (options.batch) params.set('batch', options.batch);
 	if (options.folders) params.set('folders', options.folders);
+	if (options.recoveredMediux) params.set('recoveredMediux', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

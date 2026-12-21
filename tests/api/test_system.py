@@ -49,8 +49,12 @@ def test_storage_measures_four_folders(tmp_path: Path) -> None:
     for name, size in (("runs", 3), ("backups", 5), ("cache", 7), ("ml", 11), ("models", 99)):
         (tmp_path / name).mkdir()
         (tmp_path / name / "f").write_bytes(b"x" * size)
+    for sub, size in (("posters", 13), ("deployed", 17), ("db", 19)):
+        (tmp_path / "backups" / sub).mkdir()
+        (tmp_path / "backups" / sub / "f").write_bytes(b"x" * size)
     found = system.measure_storage(tmp_path)
-    assert (found.runs, found.backups, found.cache, found.ml) == (3, 5, 7, 11)
+    assert (found.runs, found.backups, found.cache, found.ml) == (3, 5 + 13 + 17 + 19, 7, 11)
+    assert (found.poster_backups, found.deployed_backups, found.db_dumps) == (13, 17, 19)
 
 
 def test_model_files_are_stat_ed_not_hashed(

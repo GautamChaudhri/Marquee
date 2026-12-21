@@ -94,3 +94,17 @@ test('Credits name both poster sources', async ({ page }) => {
 	await expect(page.getByTestId('credits-sources')).toContainText('fanart.tv');
 	await expect(page.getByTestId('credits-sources')).toContainText('Mediux');
 });
+
+test('A poster restored after a folder wipe keeps its source and creator on the movie page', async ({
+	page
+}) => {
+	await resetBackend({ recoveredMediux: true });
+	await page.goto('/movies/2');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Deploy policy');
+	await expect(page.getByTestId('poster-source')).toHaveText(
+		'Poster source: Mediux · Creator: sexten'
+	);
+	await expect(page.getByTestId('poster-history')).toContainText(
+		'Restored missing poster · Deploy policy'
+	);
+});

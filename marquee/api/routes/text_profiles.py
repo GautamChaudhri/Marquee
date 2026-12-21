@@ -307,7 +307,15 @@ async def post_review_text_profile_apply(session: Session) -> ReviewApplied:
     the rest are queued as one batch of runs. Movies with an override are never touched."""
     resorted = 0
     rerun: list[int] = []
-    for movie_id, run, policy in await _following_active(session):
+    found = [
+        (movie_id, run.id, policy) for movie_id, run, policy in await _following_active(session)
+    ]
+    for movie_id, run_id, policy in found:
+        # A refused re-sort rolls the session back, which expires every run the session
+        # holds: each run is read again before it is used.
+        run = await session.get(PosterRun, run_id)
+        if run is None:
+            continue
         try:
             await _resort(session, run, policy)
             resorted += 1
