@@ -15,9 +15,9 @@ from marquee.ml.backends.base import Backend, Detection, OcrPlan, SessionProvide
 CLIP_BATCH = 8
 """CLIP and DINOv2 images per ONNX run on the CPU (no meaningful difference across sizes)."""
 OCR_MAX_WORKERS = 6
-"""Text-reader processes at most: each holds its own copy of the reader (about 950 MiB PSS),
-and six of them reach the throughput plateau while fitting a 16 GiB host alongside the
-embedding models (~8.7 GiB total peak)."""
+"""Text-reader processes at most: each holds its own copy of the reader (about 950 MiB).
+Measured on 14 cores, ten read about 30% faster than six for 2.6 GB more; six keep a whole
+run under 7 GB, which leaves a 16 GB host room for everything else."""
 
 
 @lru_cache(maxsize=1)
@@ -50,5 +50,6 @@ class CpuBackend(Backend):
         return CLIP_BATCH
 
     def ocr_plan(self, cpu_count: int) -> OcrPlan:
+        # Paddle's CPU kernels gain little from threads, so cores go to processes first.
         workers = max(1, min(OCR_MAX_WORKERS, cpu_count // 2))
         return OcrPlan(workers=workers, threads=max(1, cpu_count // workers))
