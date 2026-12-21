@@ -156,7 +156,7 @@ Everything an operator runs goes through the `marquee` command:
 |---|---|
 | `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the Compose stack sets) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a fall-back to the CPU, a missing GPU, a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
 | `marquee models fetch [--force ITEM]` | Builds every model that is missing (CLIP, DINOv2, zero-shot axes, YOLO person, OCR weights) and downloads the LAION aesthetic head and the SCRFD face detector. Every input is pinned in `marquee/model_fetch.py`: each downloaded file is checked against its SHA-256 before anything uses it (the CLIP files at a fixed Hugging Face revision, the DINOv2 code at a fixed commit and its weights, the YOLO weights, the aesthetic head, the face detector, and the three OCR folders by a digest over their files); the exported models are pinned through those inputs. Checks each build before putting it in place, and writes `data/models/manifest.json`, which records what each machine built. The models' licences are in [third-party.md](third-party.md). CLIP, DINOv2, the zero-shot axes, and the aesthetic head's conversion need the `export` dependency group; the YOLO exporter runs in its own isolated `uv` tool environment |
-| `marquee taste seed [--dry-run] [--rescan \| --reuse]` | Needs a finished sync: builds the first taste profile from the library poster the sync recorded for each present movie with a file, read at the folder Radarr reports, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
+| `marquee taste seed [--dry-run] [--rescan \| --reuse]` | The setup pages do the same, with `taste import-seed` after it, as the `taste_seed` job. Needs a finished sync: builds the first taste profile from the library poster the sync recorded for each present movie with a file, read at the folder Radarr reports, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
 | `marquee taste import-seed` | Makes each staged seed poster an exemplar record (matched to its movie by Radarr id; a format-1 record by IMDb id, then by its folder) and registers the profile file as it is; writes nothing and exits 1 if anything does not match; a second run changes nothing |
 | `marquee taste rebuild [--force] [--no-wait]` | Queues a `taste_rebuild` of the active exemplars and follows it |
 | `marquee taste status [--json]` | Exemplars by state and polarity, the active profile and whether a rebuild is due, agreement, and the residual's state: whether runs use it and why, its evidence against its thresholds, the active artifact, and the last training |
@@ -183,6 +183,10 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee db revision -m "<text>"` | For developers: writes a new migration from the difference between the models and a database at the newest revision |
 | `marquee sync [--dry-run] [--json]` | Checks that Radarr's root folders map to folders here, copies Radarr's movie list into the database, records each folder's poster, and fetches TMDB details once per movie; exits 1 when a movie failed or the path check failed |
 | `marquee api [--host] [--port]` | Serves the HTTP API under uvicorn, on `API_HOST` and `API_PORT` by default |
+| `marquee account create --username NAME` | Makes the administrator account on a machine with no browser at hand; the password is read from standard input (one line) or a prompt, never from an argument. Refused once an account exists |
+| `marquee account reset-password` | Sets a new password without the old one (a lost password) and signs every browser out |
+| `marquee account show` | The username, when the password last changed, and whether first-run setup is finished |
+| `marquee api-key show` / `marquee api-key regenerate` | Prints the API key that scripts send; makes a new one and signs every browser out |
 | `marquee api-schema [--check] [--output PATH]` | Writes the API's OpenAPI document to `frontend/openapi.json`, which the web app's types are generated from; it needs no database and does not depend on `MARQUEE_ENVIRONMENT`. `--check` writes nothing and exits 1 when the file is missing or stale; the backend CI job runs it |
 | `marquee worker [--drain \| --health]` | Runs the job queue until SIGTERM or Ctrl-C, which stop it gracefully. Only one runs at a time; a second exits with "a worker is already running". `--drain` exits once nothing is running and nothing queued can start (a job that finishes while the worker looks keeps it going), and queues no scheduled work. `--health` runs nothing: it exits 0 when a worker holds the queue's lock and the database answers, 1 otherwise (the worker service's health check) |
 | `marquee jobs list [--state] [--kind] [--json]` | The newest 50 jobs |
@@ -773,6 +777,7 @@ kind's timeout.
 | `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. Its result: the file's name, size, SHA-256, schema revision, seconds, and what was deleted. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
 | `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
+| `taste_seed` | gpu | 2 | 60 min | The first taste profile, queued from the setup pages (`POST /api/taste/seed`): what `marquee taste seed` and `marquee taste import-seed` do, with the same refusals (`marquee/jobs/handlers/taste_seed.py`). The worker reads the library from the database and refuses as the command does; the GPU child, the one process that decodes images, reads each recorded library poster (its progress: "Reading library posters", one step a poster), stages them, and builds the profile with the trainer as the command does ("Building the profile"); the worker then imports the staged set as exemplar records. A staged set already on disk is built from as it is (`--reuse`), and a second run after its own import finishes as "already imported". One active at a time (`taste_seed`) |
 | `taste_map` | maintenance | 2 | 10 min | Lays out the active profile's posters (`{"profile_sha256", "fresh"}`); see [The taste map](#the-taste-map). One active build per profile (`taste_map:{profile_sha256}`) |
 | `health_check` | gpu | 1 | 2 min | Runs the four CUDA checks (`ONNX Runtime`, `GPU`, `OCR`, `CUDA kernel cache`) in the worker's GPU child for the System tab health check (see [The health check](#the-health-check)). One active job (`health_check`) |
 
@@ -1569,6 +1574,17 @@ of it. `marquee api` serves it under uvicorn.
 |---|---|---|
 | `GET /health/live` | no | the process is up |
 | `GET /health/ready` | no | the database answers and its schema is the newest migration; 503 otherwise |
+| `GET /api/auth/state` | no | `{required, valid, account_exists, setup_complete}`: whether `/api` needs a credential, whether the one presented is valid, whether the account exists, and whether setup is finished; what the web server asks before it sends a page |
+| `POST /api/auth/sessions` | no | `{username, password}`: 201 with a session token, shown once; 401 for a wrong pair; 409 while no account exists; 429 while the address must wait |
+| `DELETE /api/auth/sessions/current` | yes | ends the caller's session |
+| `GET /api/auth/api-key` / `POST /api/auth/api-key/regenerate` | yes | the API key, or a new one (every other session ends); a credential is needed even in developer mode |
+| `GET /api/setup/checks` | until the account exists, no | the Welcome page's system check: database, worker, model files, processor, library mount; looks only |
+| `POST /api/setup/account` | see answer | `{username, password}`: makes the administrator account and answers a session, 201. No credential on a fresh installation; on one set up before accounts existed, the API key or a session (401 "Enter the API key" without). 409 once an account exists (counted as a wrong key); 422 for a username or password the account refuses |
+| `GET /api/setup/state` | yes | `{complete, completed_at, missing}`: what setup still needs, of the account, a stored Radarr connection, library folders, and a stored TMDB connection |
+| `POST /api/setup/complete` | yes | finishes setup; 409 naming what is missing; again changes nothing |
+| `GET /api/account` | yes | the username and when the password last changed; 404 with no account |
+| `PUT /api/account` | yes | `{username}`: another username; sessions stay |
+| `PUT /api/account/password` | yes | `{current_password, new_password}`: changes the password and ends every other session; 401 for a wrong current password, counted with the wrong passwords |
 | `GET /api/movies` | yes | one page of movies with a file (`include_unavailable` adds the ones Radarr wants), with `q` (case-insensitive title search), `has_poster`, `origin` (`library` or `marquee`: whose poster it is), `has_run` (any run record), `awaiting_review` (in the review queue), `text_settings=custom` (an override profile or additional text), `sort` (`title`, `year`, `added`), `order` (`asc` or `desc`), `page`, and `page_size` (1 to 200). A movie's `poster` carries `version`, the first 12 hex of its hash, and `has_text_settings` says whether it has its own text settings |
 | `GET /api/movies/{id}/text-settings` | yes | the movie's override profile id (or null) and additional text, the profile its runs use (`effective`) and the active one, and its run awaiting review: `state` (`none`, `current`, `stale`: sorted with another policy and can be re-sorted, `rerun_required` with the `reason`), `run_id`, and the profile it is sorted with. 404 for an unknown movie |
 | `PUT /api/movies/{id}/text-settings` | yes | `{profile_id, extra_allowed}`: stores both and re-sorts the run awaiting review when it is stale; answers what `GET` answers with `result` (`resorted`, `rerun_required`, `nothing`) and the ranked counts before and after. 404 for an unknown movie; 422 for an unknown profile or a bad phrase |
@@ -1609,6 +1625,8 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/taste/evaluations` | yes | evaluations, newest first and paged, each with its state, progress, and summary |
 | `GET /api/taste/evaluations/{id}` | yes | one evaluation and its summary |
 | `GET /api/taste/evaluations/{id}/results` | yes | one page of its results by title, with `outcome` and `source` filters; each with the movie's title and year, the exemplar's image URL, and the match's and the pick's image URLs while their run exists |
+| `GET /api/taste/seed/preview` | yes | read-only: `{posters, movie_ids, staged, exemplars, refusal, job}`: how many recorded library posters a first seed would read (and the movies, by Radarr's path), the staged set's size when one is on disk, the active exemplars, why a seed cannot run (the command's refusals, missing model files, no movies, no recorded poster, folders not set), and the newest `taste_seed` job |
+| `POST /api/taste/seed` | yes | queues the `taste_seed` job, 202; 200 with the one queued or running; 409 with the preview's refusal |
 | `POST /api/taste/rebuild` | yes | `{"force": bool}` optional: queues a rebuild, 202; 200 with the one already queued |
 | `GET /api/taste/exemplars` | yes | one page of exemplars, newest first, with `movie_id`, repeatable `movie_ids`, `state`, `polarity`, and `source` (`seed` or `feedback`) filters and `q`, a case-insensitive search in the movie's title (at most 100 characters, `%`, `_`, and `\` matched literally; `total` counts the filtered rows); each with its movie's title and year, `updated_at`, and `ended_by_event_id` |
 | `POST /api/taste/exemplars/{id}/remove` | yes | stops learning from an active exemplar (records a `remove` event, marks the exemplar `removed`, queues a `taste_rebuild`), idempotent by `idempotency_key`; 409 if inactive or removing would drop below `TASTE_SEEDING_MIN_POSTERS` |
@@ -1644,8 +1662,19 @@ of it. `marquee api` serves it under uvicorn.
 | `PUT /api/connections/{id}` | yes | saves new values after the server's own test passes; no `api_key` keeps the stored one, under the same rule (same scheme, host, and port, or 422 and nothing sent); 409 with the outcome when the test fails |
 | `POST /api/connections/{id}/check` | yes | tests the stored connection as it is, records the outcome on it, and answers the entry |
 
-Every `/api` route requires a credential, as `Authorization: Bearer <value>` or
-`X-Api-Key: <value>`: the API key or a session token made with it. **The key** lives in the
+Every `/api` route but sign-in, `GET /api/auth/state`, and two of the setup routes requires a
+credential, as `Authorization: Bearer <value>` or `X-Api-Key: <value>`: the API key or a
+session token. **The account** (`marquee/library/account.py`, migration `0023`) is one row:
+the administrator's username and a scrypt hash of the password (n = 2^17, r = 8, p = 1, a
+16-byte random salt, a 32-byte result, the parameters stored with the hash; compared with
+`hmac.compare_digest`, and hashed off the event loop). The password is never logged, sent
+back, or put in an error, and a 422 never repeats a request body. The first visitor of a
+fresh installation makes it (`POST /api/setup/account`, with no credential); from then on
+that route refuses. An installation that already held movies when the migration ran is
+marked set up, so its account page needs the API key or a session. `marquee account create`
+and `reset-password` do the same from the command line. **Setup is finished** when its
+mark is set (`POST /api/setup/complete`, refused until the account, a stored Radarr
+connection, library folders, and a stored TMDB connection exist). **The key** lives in the
 database (migration `0021`), encrypted like a connection's secret
 (`marquee/library/api_access.py`): the first process to need it stores `API_KEY` from the
 environment, or a new random key when that is empty, and the environment is not read again.
@@ -1653,11 +1682,15 @@ environment, or a new random key when that is empty, and the environment is not 
 page's General tab does both through `GET /api/auth/api-key` and
 `POST /api/auth/api-key/regenerate`, the two answers in the API that carry a secret, which
 need a credential whatever the mode. A key is compared by SHA-256 digests in constant time.
-**A session** is what signing in makes: `POST /api/auth/sessions` takes the key and answers
-a random token (`mqs_` and 43 characters) once; only its SHA-256 is stored, it lasts 30 days
+The key is for scripts: it does not sign in to the web app. **A session** is what signing in
+makes: `POST /api/auth/sessions` takes the username and password and answers a random token
+(`mqs_` and 43 characters) once; only its SHA-256 is stored, it lasts 30 days
 and is not extended by use, `DELETE /api/auth/sessions/current` ends it, and a new key ends
-every session but the caller's. `GET /api/auth/state` tells a caller only whether a credential
-is needed and whether the one it presented is valid. Missing or wrong is 401; a key that
+every session but the caller's, as a new password does. `GET /api/auth/state` tells a caller
+only whether a credential is needed, whether the one it presented is valid, whether the
+account exists, and whether setup is finished. After ten wrong passwords within a minute from
+one address, no password from it is checked, not even the right one, until the minute has
+passed (429, a count of its own; each wrong password also counts as a wrong key). Missing or wrong is 401; a key that
 cannot be read (no database, or the key file lost) is 503. There is no bypass for loopback
 clients, and never a credential in a query string. **Developer mode** (an `app_settings`
 key with no environment variable; turning it on needs a credential) lets every route but the
@@ -1716,8 +1749,9 @@ add the browser's cookies to a request for the same host name. Its one setting,
 `$app/env/private` (`src/lib/server/env.ts`) when the server starts; it may be missing, and has
 a default.
 
-**Sign-in.** The owner signs in with the API key at `/signin` (a form action). The server sends
-it to the API (`POST /api/auth/sessions`) and puts the token the API answers in the cookie
+**Sign-in.** The owner signs in with the account's username and password at `/signin` (a form
+action), above which a small theatre sign names the page. The server sends them to the API
+(`POST /api/auth/sessions`) and puts the token the API answers in the cookie
 `marquee_session` (`src/lib/server/auth.ts`); `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`
 when the site's address (`ORIGIN`) is `https://`, until the session's end. Each request's
 session is checked by asking the API (`GET /api/auth/state`); a positive answer is kept for 10 s
@@ -1734,9 +1768,26 @@ mode off sends such browsers to sign-in at their next request.
 change (POST, PUT, PATCH, DELETE) sent as a form or with no `Content-Type` is refused with a
 plain-text 403 unless its `Origin` is this site's. Then `src/hooks.server.ts`: a request that
 changes something (anything but GET, HEAD, OPTIONS) is refused with 403 unless the browser's
-`Origin` (or, with none, `Sec-Fetch-Site: same-origin`) says it came from this site. Only the
-sign-in page is open: any other page without a valid session goes to `/signin?next=...`, and
-`/api/*` answers 401. The origin check compares a change's `Origin` with `ORIGIN`, never with
+`Origin` (or, with none, `Sec-Fetch-Site: same-origin`) says it came from this site. Where a page
+goes is decided by one question to the API, in this order: with no account yet, every page
+goes to `/setup` (sign-in too, developer mode or not); without a valid session (and not
+developer mode), to `/signin?next=...`; while setup is not finished, to `/setup`; once it is,
+`/setup` goes to `/`. `/api/*` answers 401 without a session, except the setup's system check
+until the account exists.
+
+**Setup** (`/setup`, `src/lib/features/setup/`) is one page of steps under a theatre sign
+whose reader board names the step: Welcome (the system check, which must pass before "Begin
+setup"), Account, Library (Radarr's connection and the library folders), Poster sources
+(TMDB's token, fanart.tv, Mediux), Posters (the poster file name, the deploy policy, runs of
+new movies), and First sync (the library sync followed to its end, the first taste profile,
+the API key for scripts, and "Open Marquee", which finishes setup). It reuses the Settings
+page's cards. The step is in the address (`?step=`), so Back and a reload work, and a step
+whose requirement is not met yet sends the page to the first such step; leaving a card with
+unsaved changes asks first. The taste profile panel asks `GET /api/taste/seed/preview` once
+the sync is done, queues the `taste_seed` job, and follows it ("Posters read: N of M"), with
+up to 32 of the library's own posters (the existing thumbnail route) filling a small wall as
+they are read; it never holds up "Open Marquee". An installation updated from before accounts
+sees only the account step, which also asks for the API key. The origin check compares a change's `Origin` with `ORIGIN`, never with
 the host the request named, so a page that reaches this server through a rebound DNS name
 cannot change anything even in developer mode, though it can read what a page or `/api`
 answers then. Static assets are served before the hooks run, from a list made at build
@@ -2121,6 +2172,3 @@ Items intentionally deferred outside the current scope:
   them as "under another name", and a deployment under the old name cannot be restored.
   Renaming them to the new name, and following a movie file Radarr renamed (which changes
   `{filename}`), is deferred.
-- **Guided first-run setup in the browser.** Onboarding a fresh installation with zero
-  exemplars (guiding through connection setup, initial sync, and taste profile seeding in the
-  web UI) is deferred.
