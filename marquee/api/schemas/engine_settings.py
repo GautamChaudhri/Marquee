@@ -4,6 +4,7 @@ settings store (``library/engine_settings.py``), the one place they live."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt
@@ -137,4 +138,38 @@ class EngineEstimate(BaseModel):
     defaults: EngineFigures = Field(description="With the code's default weights")
     missing: int = Field(
         description="Ranked hand picks whose run is no longer kept: counted as misses"
+    )
+
+
+ProcessorValue = Literal["auto", "nvidia", "cpu"]
+
+
+class ProcessorChoice(BaseModel):
+    value: ProcessorValue
+    label: str = Field(description="Automatic, NVIDIA GPU (its name when found), or CPU")
+    available: bool = Field(description="This host can run it, by the worker's last report")
+
+
+class ProcessorInfo(BaseModel):
+    """The Processor row: the setting, the choices this host offers, and what it gives."""
+
+    value: ProcessorValue = Field(description="The saved choice; auto with nothing saved")
+    choices: list[ProcessorChoice]
+    effective: str | None = Field(
+        description="The processor the choice gives here, labelled as its choice; null "
+        "before the worker reported what it found, and while the chosen one is unusable"
+    )
+    error: str | None = Field(
+        description="Why the chosen processor is not usable here; GPU jobs fail meanwhile"
+    )
+    gpu_name: str | None = Field(description="The usable NVIDIA GPU the worker found")
+    reported: bool = Field(description="A worker has reported what this host can run")
+    checked_at: datetime | None = Field(description="When the worker last looked")
+
+
+class ProcessorUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    processor: ProcessorValue = Field(
+        description="Applies from the next GPU job; 422 for a processor the worker found unusable"
     )

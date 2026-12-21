@@ -15,6 +15,10 @@ The child leads a process group of its own, which its OCR workers join. So:
 - the worker stops the child after ``GPU_IDLE_SECONDS`` without a job, which frees the GPU's
   memory, and whenever it stops itself.
 
+A child runs on one compute backend (:mod:`marquee.ml.backends`) for its whole life: the one
+named when it starts. A job that needs another backend (the Processor setting changed)
+stops it first and starts a new one, so nothing loaded for one backend serves the other.
+
 Messages, parent to child: ``("run", function, payload, log_level)`` or ``("stop",)``; the
 child sets its logging from ``log_level`` (the Settings page's) before the job
 (:func:`child_log_levels`). Child to
@@ -91,6 +95,9 @@ class GpuChild:
         self._cancel: Any = None
         self._busy = False
         self._idle_since = time.monotonic()
+        self.backend: str | None = None
+        """The backend the running child was started on; ``None`` when none was named (it
+        then runs on ``auto``'s)."""
         self.log_level = "info"
         """The Settings page's log level, which the worker sets before each job; the child
         follows it from that job on."""
@@ -116,19 +123,20 @@ class GpuChild:
             return None
         return time.monotonic() - self._idle_since
 
-    def _start(self) -> None:
+    def _start(self, backend: str | None) -> None:
         parent_conn, child_conn = self._context.Pipe(duplex=True)
         self._cancel = self._context.Event()
         self._process = self._context.Process(
             target=_child_main,
-            args=(child_conn, self._cancel, os.getpid()),
+            args=(child_conn, self._cancel, os.getpid(), backend),
             name="marquee-gpu",
             daemon=False,
         )
         self._process.start()
         child_conn.close()
         self._conn = parent_conn
-        logger.info("GPU | child process %d started", self._process.pid)
+        self.backend = backend
+        logger.info("GPU | child process %d started on %s", self._process.pid, backend or "auto")
         self._changed(True)
 
     async def run(
@@ -137,14 +145,25 @@ class GpuChild:
         payload: dict[str, Any],
         cancel: CancellationSignal,
         progress: ProgressFn,
+        backend: str | None = None,
     ) -> Any:
         """Run ``function(payload, cancel, progress)`` in the child and return its result.
+
+        ``backend`` names the compute backend the job needs: a child started on another is
+        stopped and a new one started on it. ``None`` takes the child as it is.
 
         If this coroutine is cancelled (a timeout, or a worker stopping), the job is
         abandoned and the child killed, so it cannot go on working for nobody.
         """
+        if self.alive and backend is not None and backend != self.backend:
+            logger.info(
+                "GPU | the job needs %s, the child runs on %s; replacing it",
+                backend,
+                self.backend or "auto",
+            )
+            await asyncio.to_thread(self.stop)
         if not self.alive:
-            self._start()
+            self._start(backend)
         assert self._conn is not None
         self._busy = True
         try:
@@ -219,6 +238,7 @@ class GpuChild:
         if self._conn is not None:
             self._conn.close()
         self._process, self._conn, self._cancel = None, None, None
+        self.backend = None
         self._changed(False)
 
     def stop(self, timeout: float = STOP_TIMEOUT_S) -> None:
@@ -237,12 +257,16 @@ class GpuChild:
 # ── In the child ──────────────────────────────────────────────────────────
 
 
-def _child_main(conn: Connection, cancel: Any, parent_pid: int) -> None:
+def _child_main(conn: Connection, cancel: Any, parent_pid: int, backend: str | None = None) -> None:
     os.setpgrp()
     # Ctrl-C reaches the worker, which stops the child itself.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     threading.Thread(target=_watch_parent, args=(parent_pid,), daemon=True).start()
     _child_logging("info")
+    if backend is not None:
+        from marquee.ml.backends import activate
+
+        activate(backend)
     send_lock = threading.Lock()
 
     def send(message: tuple) -> None:

@@ -21,6 +21,14 @@ worker stops it the same way, and the next GPU job starts a new one. Both limits
 Settings page's (``gpu_idle_seconds``, ``gpu_child_max_rss_mb``), read each time the worker
 uses them, so a save applies without a restart.
 
+When it starts, the worker finds which compute backends this host can run
+(:mod:`marquee.ml.backends`) and records them for the Settings page
+(:mod:`marquee.library.processor`). Each GPU job then runs on the backend the page's
+Processor setting gives, read when the job starts: when the GPU child was started on
+another, the child is replaced first, so a change applies from the next job without a
+restart. A choice this host cannot run fails the job (the health check runs anyway, on the
+CPU, and says so).
+
 Before each job the worker reads the page's log level and sets its own logging to it; the
 GPU child follows with its next job (:class:`marquee.jobs.gpu_child.GpuChild`).
 
@@ -42,7 +50,7 @@ import signal
 import threading
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -68,8 +76,10 @@ from marquee.jobs.registry import (
     free_classes,
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
-from marquee.library import app_settings, notifications
+from marquee.library import app_settings, notifications, processor
 from marquee.logging import set_level
+from marquee.ml import backends
+from marquee.ml.backends import Detection
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +186,7 @@ class Worker:
         stop_grace_s: float = STOP_GRACE_S,
         gpu_idle_s: float | None = None,
         gpu_max_rss_mb: int | None = None,
+        detections: Mapping[str, Detection] | None = None,
         services: bool = False,
         manage_logging: bool = False,
     ) -> None:
@@ -194,6 +205,8 @@ class Worker:
         # Fixed limits for a test; otherwise the Settings page's, read when used.
         self._gpu_idle_s = gpu_idle_s
         self._gpu_max_rss_mb = gpu_max_rss_mb
+        # What this host can run: given (a test), else found when the worker starts.
+        self._detections = dict(detections) if detections is not None else None
         self._running: dict[int, _Running] = {}
         self._stopping = False
         self._wake: asyncio.Event | None = None
@@ -228,6 +241,7 @@ class Worker:
             await conn.execute(f"LISTEN {CHANNEL}")
             async with self._sessions() as session:
                 orphans = await queue.recover_orphans(session)
+            await self._detect_backends()
             loop = asyncio.get_running_loop()
             self.gpu.on_change = lambda up: loop.call_soon_threadsafe(self._gpu_changed, up)
             self._gpu_changed(self.gpu.alive)
@@ -345,6 +359,34 @@ class Worker:
                 entry.asked_to_cancel = True
                 entry.cancel.set()
 
+    async def _detect_backends(self) -> None:
+        """Find the backends this host can run and record them for the Settings page."""
+        if self._detections is None:
+            self._detections = await asyncio.to_thread(backends.detect_all)
+        for name, found in self._detections.items():
+            logger.info(
+                "WORKER | processor %s: %s (%s)",
+                name,
+                "usable" if found.usable else "not usable",
+                found.reason,
+            )
+        assert self._sessions is not None
+        try:
+            async with self._sessions() as session:
+                await processor.record_detection(session, self._detections)
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("WORKER | processor detection not recorded: %s", describe_error(exc))
+
+    async def _job_backend(self, kind: JobKind) -> str:
+        """The backend a GPU job runs on: the Processor setting, read now, against what this
+        worker found. A choice this host cannot run fails the job, unless the kind runs
+        anyway (on the CPU) to report it."""
+        choice = await self._setting(processor.KEY)
+        selection = backends.select(choice, self._detections)
+        if selection.error is not None and kind.needs_usable_processor:
+            raise PermanentJobError(selection.error)
+        return selection.backend.name
+
     async def _setting(self, key: str) -> Any:
         assert self._sessions is not None
         async with self._sessions() as session:
@@ -427,10 +469,11 @@ class Worker:
             if kind is None:
                 raise PermanentJobError(f"unknown job kind {job.kind!r}")
             context = JobContext(job.id, dict(job.payload), entry.cancel, progress)
+            backend = await self._job_backend(kind) if kind.job_class == "gpu" else None
             if kind.job_class == "gpu" and kind.handler is not None:
-                context = replace(context, gpu_runner=self._gpu_runner(context))
+                context = replace(context, gpu_runner=self._gpu_runner(context, backend))
             async with timeout:
-                result = await self._handle(kind, context)
+                result = await self._handle(kind, context, backend)
             outcome: tuple = ("succeed", result)
         except asyncio.CancelledError:
             # The worker is stopping and gave up waiting; it requeues this job itself.
@@ -467,22 +510,29 @@ class Worker:
                 if self._wake is not None:
                     self._wake.set()
 
-    async def _handle(self, kind: JobKind, context: JobContext) -> Any:
+    async def _handle(self, kind: JobKind, context: JobContext, backend: str | None) -> Any:
         if kind.gpu_function is None:
             assert kind.handler is not None
             return await kind.handler(context)
-        return await self._in_child(kind.gpu_function, context.payload, context)
+        return await self._in_child(kind.gpu_function, context.payload, context, backend)
 
-    async def _in_child(self, function: str, payload: dict[str, Any], context: JobContext) -> Any:
+    async def _in_child(
+        self, function: str, payload: dict[str, Any], context: JobContext, backend: str | None
+    ) -> Any:
         assert self._gpu_lock is not None
         async with self._gpu_lock:
-            return await self.gpu.run(function, payload, context.cancel, context.progress)
+            return await self.gpu.run(
+                function, payload, context.cancel, context.progress, backend=backend
+            )
 
-    def _gpu_runner(self, context: JobContext) -> Callable[[str, dict[str, Any]], Awaitable[Any]]:
-        """What ``ctx.gpu`` calls for a gpu kind's handler: this job's own cancel and progress."""
+    def _gpu_runner(
+        self, context: JobContext, backend: str | None
+    ) -> Callable[[str, dict[str, Any]], Awaitable[Any]]:
+        """What ``ctx.gpu`` calls for a gpu kind's handler: this job's own cancel, progress,
+        and backend."""
 
         async def run(function: str, payload: dict[str, Any]) -> Any:
-            return await self._in_child(function, payload, context)
+            return await self._in_child(function, payload, context, backend)
 
         return run
 

@@ -94,6 +94,9 @@ class JobKind:
     dedupe_key: str | None = None
     """Set for kinds that must never have two jobs queued or running at once under one key.
     It may name payload fields in braces (``poster_run:{movie_id}``): one key per value."""
+    needs_usable_processor: bool = True
+    """For ``gpu`` only: the job fails when the Processor setting names a backend this host
+    cannot run. The health check runs anyway, on the CPU, to say so."""
 
     def __post_init__(self) -> None:
         if self.job_class not in CLASS_LIMITS:

@@ -622,11 +622,20 @@ def test_the_health_check_runs_the_cuda_checks_in_the_child(
     from marquee.maintenance import health
 
     rows = [{"name": "GPU", "status": "PASS", "detail": "a card"}]
-    monkeypatch.setattr(health, "run_gpu_checks", lambda: rows)
+    judged: list[str] = []
+    monkeypatch.setattr(health, "run_gpu_checks", lambda choice: judged.append(choice) or rows)
     progress: list[tuple] = []
-    result = gpu.health_check({}, threading.Event(), lambda *args: progress.append(args))
+    result = gpu.health_check(
+        {"processor": "cpu"}, threading.Event(), lambda *args: progress.append(args)
+    )
     assert result["results"] == rows
     assert progress == [(None, None, "checking")]
+    assert judged == ["cpu"]
+    # A queued job from before the Processor setting judges against auto.
+    gpu.health_check({}, threading.Event(), lambda *args: None)
+    assert judged == ["cpu", "auto"]
+    with pytest.raises(PermanentJobError, match="processor"):
+        gpu.health_check({"processor": "openvino"}, threading.Event(), lambda *args: None)
 
 
 def test_the_child_builds_the_sources_the_worker_switched_on() -> None:

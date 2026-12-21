@@ -68,9 +68,9 @@ PAGE: dict[str, tuple[str, str]] = {
         "Taste profile",
         "Taste profile missing or out of date. Run marquee taste seed.",
     ),
-    "ONNX Runtime": ("Model inference", "Models are not running on GPU."),
-    "GPU": ("GPU", "No NVIDIA GPU visible to worker."),
-    "OCR": ("Text reader", "Text reader is not running on GPU."),
+    "ONNX Runtime": ("Model inference", "Models are not running on the chosen processor."),
+    "GPU": ("GPU", "The Processor setting chooses an NVIDIA GPU the worker cannot see."),
+    "OCR": ("Text reader", "Text reader is not running on the chosen processor."),
     "CUDA kernel cache": (
         "CUDA kernel cache",
         "Near driver cache limit. Increase CUDA_CACHE_MAXSIZE to avoid slowdowns.",

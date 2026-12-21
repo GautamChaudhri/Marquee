@@ -1,8 +1,10 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Twenty-six settings (the deploy policy, new-movie runs, the poster file name, the two
+Twenty-seven settings (the deploy policy, new-movie runs, the poster file name, the two
 poster-source switches, the four schedule intervals, the dumps kept, the retention days, the
-log level, run diagnostics, the GPU process's idle timeout and memory limit, developer mode,
+log level, run diagnostics, the processor the engine runs on (whose detection and per-job
+resolution are :mod:`marquee.library.processor`'s), the GPU process's idle timeout and
+memory limit, developer mode,
 the outbound proxy's seven, whose password is kept apart by
 :mod:`marquee.library.proxy_settings`, and the web app's theme, time format, and date
 format) are read here and nowhere else. A value
@@ -35,6 +37,7 @@ from marquee.config import settings
 from marquee.db.models import AppSetting, JobSchedule
 from marquee.integrations import http_proxy
 from marquee.library import poster_name
+from marquee.ml.backends import AUTO, PROCESSOR_CHOICES
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +133,9 @@ SPECS: dict[str, Spec] = {
         Spec("log_level", "LOG_LEVEL", "choice", choices=LOG_LEVELS, default="info"),
         # Runs keep the full text-reading trace of each candidate in their archive.
         Spec("run_diagnostics", "DEBUG", "bool"),
+        # The processor the engine runs on: auto (the GPU when one is usable), nvidia, cpu.
+        # Stored only: it replaced the startup settings EXECUTION_PROVIDER and OCR_DEVICE.
+        Spec("processor", None, "choice", choices=PROCESSOR_CHOICES, default=AUTO),
         # The worker stops the GPU process after this long without a GPU job; 0: as soon
         # as it is idle (at the worker's next pass, within a few seconds of the job's end).
         Spec("gpu_idle_seconds", "GPU_IDLE_SECONDS", "int", low=0, high=86400),

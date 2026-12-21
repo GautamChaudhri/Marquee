@@ -4296,6 +4296,84 @@
         ]
       }
     },
+    "/api/settings/processor": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Processor",
+        "description": "The Processor setting, the choices this host offers by the worker's last report, and\nwhat the choice gives here.",
+        "operationId": "get_processor_api_settings_processor_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessorInfo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Put Processor",
+        "description": "Choose the processor. It applies from the next GPU job: the worker replaces its GPU\nprocess when that job needs another. 422 for one the worker found unusable here.",
+        "operationId": "put_processor_api_settings_processor_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessorUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessorInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/text-profiles": {
       "get": {
         "tags": [
@@ -5533,6 +5611,16 @@
             "title": "Run Diagnostics",
             "description": "Runs keep the full text-reading trace of each candidate"
           },
+          "processor": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "nvidia",
+              "cpu"
+            ],
+            "title": "Processor",
+            "description": "What the engine runs on; the Engine tab edits it (PUT /api/settings/processor)"
+          },
           "gpu_idle_seconds": {
             "type": "integer",
             "title": "Gpu Idle Seconds",
@@ -5631,6 +5719,7 @@
           "retention_days",
           "log_level",
           "run_diagnostics",
+          "processor",
           "gpu_idle_seconds",
           "gpu_child_max_rss_mb",
           "developer_mode",
@@ -11858,6 +11947,143 @@
         ],
         "title": "PosterSourcesInfo",
         "description": "What the Settings page shows about the poster sources beside TMDB."
+      },
+      "ProcessorChoice": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "nvidia",
+              "cpu"
+            ],
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Automatic, NVIDIA GPU (its name when found), or CPU"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "This host can run it, by the worker's last report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "label",
+          "available"
+        ],
+        "title": "ProcessorChoice"
+      },
+      "ProcessorInfo": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "nvidia",
+              "cpu"
+            ],
+            "title": "Value",
+            "description": "The saved choice; auto with nothing saved"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessorChoice"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "effective": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective",
+            "description": "The processor the choice gives here, labelled as its choice; null before the worker reported what it found, and while the chosen one is unusable"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the chosen processor is not usable here; GPU jobs fail meanwhile"
+          },
+          "gpu_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Name",
+            "description": "The usable NVIDIA GPU the worker found"
+          },
+          "reported": {
+            "type": "boolean",
+            "title": "Reported",
+            "description": "A worker has reported what this host can run"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At",
+            "description": "When the worker last looked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "choices",
+          "effective",
+          "error",
+          "gpu_name",
+          "reported",
+          "checked_at"
+        ],
+        "title": "ProcessorInfo",
+        "description": "The Processor row: the setting, the choices this host offers, and what it gives."
+      },
+      "ProcessorUpdate": {
+        "properties": {
+          "processor": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "nvidia",
+              "cpu"
+            ],
+            "title": "Processor",
+            "description": "Applies from the next GPU job; 422 for a processor the worker found unusable"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "processor"
+        ],
+        "title": "ProcessorUpdate"
       },
       "ProfileItem": {
         "properties": {

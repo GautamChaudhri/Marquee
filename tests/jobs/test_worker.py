@@ -25,7 +25,8 @@ from marquee.jobs import batch, queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.jobs.schedules import Schedule
 from marquee.jobs.worker import Worker, WorkerAlreadyRunningError, WorkerLostLockError, serve
-from marquee.library import app_settings
+from marquee.library import app_settings, processor
+from marquee.ml.backends import Detection
 
 pytestmark = pytest.mark.db
 
@@ -112,6 +113,10 @@ COUNTED = JobKind("counted", "network", handler=counted)
 GPU_ECHO = JobKind("gpu_echo", "gpu", gpu_function="gpu_fakes:echo")
 GPU_EXIT = JobKind("gpu_exit", "gpu", gpu_function="gpu_fakes:exit_now")
 GPU_LOG_LEVELS = JobKind("gpu_log_levels", "gpu", gpu_function="gpu_fakes:log_levels")
+GPU_BACKEND = JobKind("gpu_backend", "gpu", gpu_function="gpu_fakes:backend_of")
+GPU_REPORTS = JobKind(
+    "gpu_reports", "gpu", gpu_function="gpu_fakes:backend_of", needs_usable_processor=False
+)
 
 
 async def gpu_handler(ctx: JobContext) -> dict:
@@ -148,6 +153,8 @@ KINDS = {
         GPU_ECHO,
         GPU_EXIT,
         GPU_LOG_LEVELS,
+        GPU_BACKEND,
+        GPU_REPORTS,
         GPU_HANDLER,
         GPU_HANDLER_CANCELLED,
         NETWORK_CALLS_GPU,
@@ -168,8 +175,22 @@ def _worker(database_url: str, **options: Any) -> Worker:
         "poll_s": 0.2,
         "stop_grace_s": 2.0,
         "gpu_idle_s": 60.0,
+        "detections": _found(gpu=False),
     }
     return Worker(**{**defaults, **options})
+
+
+def _found(*, gpu: bool) -> dict[str, Detection]:
+    """What a worker finds: a usable NVIDIA GPU or none; never the test host's own."""
+    return {
+        "nvidia": Detection(gpu, "GeForce RTX 3070" if gpu else None, "test"),
+        "cpu": Detection(True, None, "always"),
+    }
+
+
+async def _choose(sessions: async_sessionmaker[AsyncSession], value: str) -> None:
+    async with sessions() as session:
+        await app_settings.save(session, {"processor": value})
 
 
 async def _drain(database_url: str, **options: Any) -> None:
@@ -616,6 +637,67 @@ async def test_a_drain_does_not_queue_scheduled_work(
 
 
 # ── The GPU child ─────────────────────────────────────────────────────────
+
+
+async def test_the_worker_records_what_this_host_can_run(
+    database_url: str, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    await _drain(database_url, detections=_found(gpu=True))
+    async with sessions() as session:
+        found = await processor.recorded(session)
+    assert found is not None and found.checked_at is not None
+    assert found.backends == _found(gpu=True)
+
+
+async def test_each_gpu_job_runs_on_the_processor_chosen_when_it_starts(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A change of the Processor setting applies from the next job: the worker replaces the
+    GPU child, with no restart of anything."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    await _choose(sessions, "cpu")
+    worker = _worker(database_url, detections=_found(gpu=True))
+    running = asyncio.create_task(worker.run())
+    try:
+        first = await _wait_for(
+            sessions, await _enqueue(sessions, GPU_BACKEND), "succeeded", "failed"
+        )
+        same = await _wait_for(
+            sessions, await _enqueue(sessions, GPU_BACKEND), "succeeded", "failed"
+        )
+        await _choose(sessions, "auto")
+        moved = await _wait_for(
+            sessions, await _enqueue(sessions, GPU_BACKEND), "succeeded", "failed"
+        )
+    finally:
+        worker.request_stop()
+        await asyncio.wait_for(running, 20)
+        worker.gpu.kill()
+    assert [job.state for job in (first, same, moved)] == ["succeeded"] * 3, moved.error
+    assert first.result["backend"] == same.result["backend"] == "cpu"
+    assert first.result["pid"] == same.result["pid"]
+    assert moved.result["backend"] == "nvidia"
+    assert moved.result["pid"] != first.result["pid"]
+
+
+async def test_a_chosen_gpu_this_host_cannot_run_fails_the_job_but_not_the_health_check(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
+    await _choose(sessions, "nvidia")
+    refused = await _enqueue(sessions, GPU_BACKEND)
+    reports = await _enqueue(sessions, GPU_REPORTS)
+    await _drain(database_url, detections=_found(gpu=False))
+    job = await _job(sessions, refused)
+    assert job.state == "failed"
+    assert job.error is not None and "NVIDIA GPU is chosen but not usable" in job.error
+    assert job.attempt == 1
+    ran = await _job(sessions, reports)
+    assert ran.state == "succeeded" and ran.result["backend"] == "cpu"
 
 
 async def test_a_gpu_job_runs_in_the_child_which_stops_when_idle(

@@ -55,6 +55,9 @@ class AppSettingsValues(BaseModel):
     run_diagnostics: bool = Field(
         description="Runs keep the full text-reading trace of each candidate"
     )
+    processor: Literal["auto", "nvidia", "cpu"] = Field(
+        description="What the engine runs on; the Engine tab edits it (PUT /api/settings/processor)"
+    )
     gpu_idle_seconds: int = Field(
         description="The worker stops the GPU process after this long without a GPU job; 0: "
         "as soon as it is idle"

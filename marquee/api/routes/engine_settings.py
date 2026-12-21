@@ -1,5 +1,6 @@
-"""The Settings page's Engine tab: the engine values, whether the newest blind evaluation
-measured them, and the estimate for other ranking weights. Needs the API key.
+"""The Settings page's Engine tab: the processor the engine runs on, the engine values,
+whether the newest blind evaluation measured them, and the estimate for other ranking
+weights. Needs the API key.
 
 A save changes nothing that runs now: it applies to runs started after it, and starts no
 run, rebuild, or evaluation.
@@ -21,9 +22,12 @@ from marquee.api.schemas.engine_settings import (
     EngineSettingsUpdate,
     EngineValues,
     LearnedCorrectionProgress,
+    ProcessorChoice,
+    ProcessorInfo,
+    ProcessorUpdate,
 )
 from marquee.api.sessions import Session
-from marquee.library import app_settings, engine_settings
+from marquee.library import app_settings, engine_settings, processor
 from marquee.taste import estimate, evaluation, residuals
 
 router = APIRouter(tags=["settings"])
@@ -108,3 +112,49 @@ async def post_engine_estimate(body: EngineEstimateRequest, session: Session) ->
         defaults=_figures(estimate.figures(loaded, defaults)),
         missing=loaded.missing,
     )
+
+
+def _processor_info(found: processor.Info) -> ProcessorInfo:
+    return ProcessorInfo(
+        value=found.value,  # type: ignore[arg-type]
+        choices=[
+            ProcessorChoice(value=c.value, label=c.label, available=c.available)  # type: ignore[arg-type]
+            for c in found.choices
+        ],
+        effective=found.effective,
+        error=found.error,
+        gpu_name=found.gpu_name,
+        reported=found.reported,
+        checked_at=found.checked_at,
+    )
+
+
+@router.get("/settings/processor")
+async def get_processor(session: Session) -> ProcessorInfo:
+    """The Processor setting, the choices this host offers by the worker's last report, and
+    what the choice gives here."""
+    found = await processor.info(session)
+    await session.commit()
+    return _processor_info(found)
+
+
+@router.put("/settings/processor")
+async def put_processor(body: ProcessorUpdate, session: Session) -> ProcessorInfo:
+    """Choose the processor. It applies from the next GPU job: the worker replaces its GPU
+    process when that job needs another. 422 for one the worker found unusable here."""
+    found = await processor.info(session)
+    chosen = next(choice for choice in found.choices if choice.value == body.processor)
+    if not chosen.available:
+        await session.rollback()
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"processor: {chosen.label} is not usable on this host",
+        )
+    try:
+        await app_settings.save(session, {processor.KEY: body.processor})
+    except app_settings.SettingError as exc:
+        await session.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    found = await processor.info(session)
+    await session.commit()
+    return _processor_info(found)

@@ -168,3 +168,11 @@ def log_levels(payload: dict, cancel: Any, progress: Any) -> dict:
         "console": logging.getLevelName(root.handlers[0].level),
         "marquee": logging.getLevelName(logging.getLogger("marquee").level),
     }
+
+
+def backend_of(payload: dict, cancel: Any, progress: Any) -> dict:
+    """The backend this child runs on (none activated: ``None``), and its pid."""
+    from marquee.ml.backends import registry
+
+    active = registry._active
+    return {"backend": active.name if active is not None else None, "pid": os.getpid()}

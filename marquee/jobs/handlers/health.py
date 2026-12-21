@@ -1,5 +1,6 @@
-"""The ``health_check`` job: the Settings page's checks that touch CUDA, run in the worker's
-GPU child (the API process has no GPU in Docker and must not load models), and whether the
+"""The ``health_check`` job: the Settings page's engine checks, judged against the Processor
+setting and run in the worker's GPU child (the API process has no GPU in Docker and must not
+load models), and whether the
 worker can write in each library folder, written into the health check's row when they
 end."""
 
@@ -14,7 +15,7 @@ from sqlalchemy import update
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import HealthCheck
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import library_folders
+from marquee.library import library_folders, processor
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,14 @@ async def health_check(ctx: JobContext) -> dict[str, Any]:
     its payload names the first check only.
     """
     check_id = check_id_of(ctx.payload)
-    rows = await ctx.gpu(CHILD_FUNCTION, {})
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            choice = await processor.choice(session)
+            await session.commit()
+    finally:
+        await engine.dispose()
+    rows = await ctx.gpu(CHILD_FUNCTION, {"processor": choice})
     results = rows.get("results") if isinstance(rows, dict) else None
     if not isinstance(results, list):
         raise PermanentJobError("the GPU child answered no results")
@@ -66,4 +74,5 @@ HEALTH_CHECK = JobKind(
     max_attempts=1,
     timeout_s=5 * 60,
     dedupe_key="health_check",
+    needs_usable_processor=False,
 )

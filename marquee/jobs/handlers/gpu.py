@@ -61,12 +61,17 @@ def gpu_selftest(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
 
 
 def health_check(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
-    """The Settings page's checks that touch CUDA (ONNX Runtime, the GPU, the text reader,
-    the kernel cache), here where the GPU is."""
+    """The Settings page's engine checks (ONNX Runtime, the GPU, the text reader, the
+    backend's own), here where the engine runs, judged against the payload's Processor
+    setting."""
     from marquee.maintenance.health import run_gpu_checks
+    from marquee.ml.backends import AUTO, PROCESSOR_CHOICES
 
+    choice = payload.get("processor", AUTO)
+    if choice not in PROCESSOR_CHOICES:
+        raise PermanentJobError(f"the payload's processor is not one of {PROCESSOR_CHOICES}")
     progress(None, None, "checking")
-    return {"results": run_gpu_checks(), "pid": os.getpid()}
+    return {"results": run_gpu_checks(choice), "pid": os.getpid()}
 
 
 def _optional_int(payload: dict[str, Any], name: str) -> int | None:

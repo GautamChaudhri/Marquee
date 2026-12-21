@@ -51,6 +51,7 @@ async def _run(
     cancel: threading.Event | None = None,
     progress: list | None = None,
     timeout: float = 30,
+    backend: str | None = None,
 ) -> Any:
     seen = progress if progress is not None else []
     return await asyncio.wait_for(
@@ -59,6 +60,7 @@ async def _run(
             payload or {},
             cancel or threading.Event(),
             lambda *values: seen.append(values),
+            backend=backend,
         ),
         timeout,
     )
@@ -97,6 +99,29 @@ async def test_the_child_is_kept_between_jobs(child: GpuChild) -> None:
 
     assert first["pid"] == second["pid"]
     assert (first["calls"], second["calls"]) == (1, 2)
+
+
+async def test_the_child_runs_on_the_backend_it_was_started_on(child: GpuChild) -> None:
+    first = await _run(child, "backend_of", backend="cpu")
+    again = await _run(child, "backend_of", backend="cpu")
+    as_it_is = await _run(child, "backend_of")
+
+    assert first == {"backend": "cpu", "pid": first["pid"]}
+    assert again["pid"] == as_it_is["pid"] == first["pid"]
+    assert child.backend == "cpu"
+
+
+async def test_a_job_on_another_backend_replaces_the_child(child: GpuChild) -> None:
+    states: list[bool] = []
+    child.on_change = states.append
+    on_cpu = await _run(child, "backend_of", backend="cpu")
+    on_gpu = await _run(child, "backend_of", backend="nvidia")
+
+    assert on_cpu["backend"] == "cpu" and on_gpu["backend"] == "nvidia"
+    assert on_gpu["pid"] != on_cpu["pid"]
+    assert _all_gone([on_cpu["pid"]])
+    assert child.backend == "nvidia"
+    assert states == [True, False, True]
 
 
 async def test_cancel_reaches_the_function_and_the_child_lives_on(child: GpuChild) -> None:

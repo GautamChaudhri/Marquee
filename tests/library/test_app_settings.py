@@ -57,6 +57,7 @@ def test_the_settings_and_their_bounds() -> None:
         "retention_days",
         "log_level",
         "run_diagnostics",
+        "processor",
         "gpu_idle_seconds",
         "gpu_child_max_rss_mb",
         "developer_mode",
