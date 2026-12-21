@@ -246,10 +246,21 @@ which pairs apply:
 
 1. `MOVIE_ROOTS` set in the environment: each folder in it pairs, by position, with the
    folder `RADARR_MOVIE_ROOTS` names for it (with `RADARR_MOVIE_ROOTS` unset, Radarr is
-   taken to see the library where Marquee does). The Settings page shows them read-only.
+   taken to see the library where Marquee does). On top of these pairs come the mappings
+   saved on the Settings page, in an `app_settings` row of their own
+   (`library_folder_mappings`), read and written only while `MOVIE_ROOTS` is set. The
+   environment stays the limit of where the library is: a mapping whose folder here is not a
+   `MOVIE_ROOTS` folder or inside one (judged lexically, by whole components) is not used,
+   and the card lists it under "Not used: outside MOVIE_ROOTS". The pairs that apply are the
+   environment's, minus any whose Radarr folder a used mapping names too, plus the used
+   mappings; since the most specific Radarr folder is tried first, a mapping for the same or
+   a more specific Radarr folder wins. `library_folders.combine` does this, and the
+   resolver and the doctor both use it.
 2. Otherwise the pairs saved on the Settings page (Connections, Library folders), one
-   `app_settings` row (`library_folders`). **This row is the one place the database stores a
-   local path**; movie and artwork rows still hold Radarr's paths only.
+   `app_settings` row (`library_folders`). **These two rows are the one place the database
+   stores a local path**; movie and artwork rows still hold Radarr's paths only. They are
+   kept apart because a host process (with `MOVIE_ROOTS`) and the Compose containers (which
+   blank it) share one database and see the library at different paths.
 3. Otherwise none, and anything that needs a movie's folder stops with "Library folders are
    not set" (the sync, a run's deploy, a restore, poster recovery, verify, the seed); the
    health check and the Activity page's "Needs attention" say so.
@@ -264,15 +275,24 @@ a host process can still be given `MOVIE_ROOTS`.
 The page's card (`GET /api/library-folders`) asks Radarr for its root folders and, for each,
 says what this process finds at its local folder (found, not set, not found, not a folder,
 unreadable) and how many of that root's movie folders are there, counted off the event loop
-within five seconds. "Detect" (`POST /api/library-folders/detect`) proposes a folder for
+within five seconds. Under `MOVIE_ROOTS` each root also says where its folder comes from
+(`origin`: the environment or the page) and what the environment's pairs alone give it
+(`environment_local`), the answer lists `movie_roots`, and `unreported` holds only the
+page's mappings. "Detect" (`POST /api/library-folders/detect`) proposes a folder for
 each root without a working one, from up to 25 of its movie folders: the same path first,
 then a breadth-first walk of at most four levels from `/` (system folders, hidden folders,
-and the data folder skipped; five seconds and 20,000 folders at most); it saves nothing. The
+and the data folder skipped; five seconds and 20,000 folders at most), or under
+`MOVIE_ROOTS` from each of its folders and only inside them; it saves nothing. The
 folder picker lists folders through `GET /api/filesystem` (folders only, never hidden ones,
 never the data folder's `secrets`). A save (`PUT /api/library-folders`) is all or nothing and
 refuses, naming the row, a Radarr side that is not absolute, has `..` or a null byte, or
 appears twice, and a local side that is not absolute, does not exist, is not a folder, is
-the filesystem root, or is inside or contains the data folder. Whether the worker can write
+the filesystem root, or is inside or contains the data folder. Under `MOVIE_ROOTS` the
+save holds the page's mappings: each local side must also be inside `MOVIE_ROOTS`, as
+written and once resolved (a symbolic link cannot lead out), and a mapping that says what
+the environment's pairs already say is dropped, not stored. A mapping's folder may sit
+inside an environment pair's; the filesystem boundary takes the first root that holds a
+path, and either keeps it confined. Whether the worker can write
 in each local folder is judged by the worker's half of the health check (from the mount
 table and the permission bits, without writing), and the card shows that answer.
 

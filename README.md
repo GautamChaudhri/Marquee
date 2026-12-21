@@ -272,8 +272,8 @@ is needed before the database can be read, or what Docker itself needs:
   `LOG_LEVEL`, `DEBUG`, the GPU process's limits, the schedules, retention, the deploy
   policy, and the Engine tab's values.
 - **Only outside Compose:** `MOVIE_ROOTS` with `RADARR_MOVIE_ROOTS` pin the library folders
-  (the page then shows them read-only). Compose blanks both inside its containers, so the
-  stack uses the folders chosen on the page.
+  (the page then saves mappings on top of them, each inside `MOVIE_ROOTS`). Compose blanks
+  both inside its containers, so the stack uses the folders chosen on the page.
 - **Only on the Settings page:** developer mode, the outbound proxy, the theme and the time
   and date formats, and the poster file name.
 
@@ -520,7 +520,8 @@ uv sync --extra nvidia
 cp .env.example .env
 #    then edit .env: database password, TMDB token, Radarr URL and key, and an API key.
 #    The library folders are chosen on the Settings page; MOVIE_ROOTS (with
-#    RADARR_MOVIE_ROOTS, if Radarr sees the library at other paths) sets them instead.
+#    RADARR_MOVIE_ROOTS, if Radarr sees the library at other paths) sets them instead,
+#    and the page then maps folders inside it.
 
 # 3. Start PostgreSQL (published on 127.0.0.1 only) and create the schema.
 docker compose up -d
@@ -719,8 +720,10 @@ them on the Settings page (Connections, Library folders), which lists Radarr's r
 says how many movie folders it finds under each, and can detect them. In the Compose stack
 the library is at `/media/movies`. Outside Compose, `MOVIE_ROOTS` in the environment (with
 `RADARR_MOVIE_ROOTS`, the same folders as Radarr sees them, in the same order) sets them
-instead, and the page shows them read-only. Until they are set, the sync, runs, deploys,
-and restores stop with "Library folders are not set".
+instead and stays the limit of where the library is: the page can still map a root folder
+to another folder inside `MOVIE_ROOTS`, and such a mapping wins for that root folder and
+everything under it. Until they are set, the sync, runs, deploys, and restores stop with
+"Library folders are not set".
 
 **The poster file name.** The poster is named by the Settings page (Automation, "Poster file
 name"): the movie file's name with `.jpg` in place of its extension, `poster.jpg`, or a
