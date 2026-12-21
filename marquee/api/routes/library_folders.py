@@ -1,9 +1,10 @@
 """The Settings page's Library folders card (Connections tab) and the folder picker.
 
 ``GET /api/library-folders`` says which pairs apply and how each of Radarr's root folders
-looks here; ``PUT`` saves the page's pairs (all or nothing; 409 while the environment sets
-them); ``POST /api/library-folders/detect`` proposes a folder for each root folder without
-one and saves nothing; ``GET /api/filesystem`` lists folders for the picker. Needs the key.
+looks here; ``PUT`` saves the page's pairs, all or nothing (while ``MOVIE_ROOTS`` is set in
+the environment: the mappings on top of its pairs, each inside ``MOVIE_ROOTS``);
+``POST /api/library-folders/detect`` proposes a folder for each root folder without one and
+saves nothing; ``GET /api/filesystem`` lists folders for the picker. Needs the key.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ def _info(found: folder_report.Report) -> LibraryFoldersInfo:
     return LibraryFoldersInfo(
         source=found.folders.source,
         pairs=[_pair(pair) for pair in found.folders.pairs],
+        movie_roots=[str(root) for root in found.folders.movie_roots],
         roots=None
         if found.roots is None
         else [
@@ -50,11 +52,16 @@ def _info(found: folder_report.Report) -> LibraryFoldersInfo:
                 movies_found=item.movies_found,
                 writable=item.writable,
                 writable_checked_at=item.writable_checked_at,
+                origin=item.origin,
+                environment_local=None
+                if item.environment_local is None
+                else str(item.environment_local),
             )
             for item in found.roots
         ],
         radarr_note=found.radarr_note,
         unreported=[_pair(pair) for pair in found.unreported],
+        ignored=[_pair(pair) for pair in found.folders.ignored],
         example=None
         if found.example is None
         else LibraryFolderExample(
@@ -73,24 +80,18 @@ async def get_library_folders(session: Session) -> LibraryFoldersInfo:
 
 @router.put(
     "/library-folders",
-    responses={
-        409: {"description": "MOVIE_ROOTS in the environment sets the library folders"},
-        422: {"description": "A pair is refused; the reason names its row"},
-    },
+    responses={422: {"description": "A pair is refused; the reason names its row"}},
 )
 async def put_library_folders(session: Session, body: LibraryFoldersUpdate) -> LibraryFoldersInfo:
-    """Save the page's pairs, all or nothing. Applies to the next request and the next job."""
-    if library_folders.from_environment():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Set by MOVIE_ROOTS in the environment."
-        )
+    """Save the page's pairs, all or nothing. While MOVIE_ROOTS is set they are the
+    mappings on top of the environment's pairs: each folder here must be inside MOVIE_ROOTS,
+    and one that says what the environment already says is not stored. Applies to the next
+    request and the next job."""
     try:
         pairs = await asyncio.to_thread(
             library_folders.check_pairs, [(pair.radarr, pair.local) for pair in body.pairs]
         )
         await library_folders.save(session, pairs)
-    except library_folders.FromEnvironmentError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except library_folders.FoldersError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)

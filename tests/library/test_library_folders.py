@@ -1,8 +1,10 @@
-"""The library folders resolver: the environment's pairs win, otherwise the page's saved
-pairs, otherwise none; what a save refuses, by row; and the worker's writability row."""
+"""The library folders resolver: the environment's pairs with the page's mappings on top,
+otherwise the page's saved pairs, otherwise none; what a save refuses, by row; and the
+worker's writability row."""
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path, PurePosixPath
 
@@ -14,7 +16,13 @@ from marquee.config import settings
 from marquee.db.models import AppSetting
 from marquee.fs.paths import NOT_SET, FoldersNotSetError, PathMappingError, RootMapping
 from marquee.library import library_folders
-from marquee.library.library_folders import FolderRefusedError, FoldersError, check_pairs
+from marquee.library.library_folders import (
+    FolderRefusedError,
+    FoldersError,
+    check_pairs,
+    combine,
+    inside_roots,
+)
 
 
 @pytest.fixture
@@ -123,7 +131,8 @@ async def test_none_then_saved_then_the_environment_wins(
     (row,) = await db_session.scalars(select(AppSetting).where(AppSetting.key == "library_folders"))
     assert row.value == [{"radarr": "/radarr/movies", "local": str(saved)}]
 
-    # MOVIE_ROOTS in the environment wins, and the page can no longer save.
+    # MOVIE_ROOTS in the environment wins over the saved library folders. A save then
+    # stores mappings on top of it, in a row of their own (see the tests below).
     env = _folder(tmp_path, "env")
     monkeypatch.setattr(settings, "MOVIE_ROOTS", [env])
     monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
@@ -131,8 +140,6 @@ async def test_none_then_saved_then_the_environment_wins(
     assert folders.source == "environment"
     assert folders.pairs == (RootMapping(PurePosixPath("/data/movies"), env),)
     assert (await library_folders.mapper(db_session)).source == "environment"
-    with pytest.raises(library_folders.FromEnvironmentError, match="MOVIE_ROOTS"):
-        await library_folders.save(db_session, pairs)
 
 
 @pytest.mark.db
@@ -199,3 +206,228 @@ async def test_the_health_row_judges_each_folder_without_writing(
     finally:
         closed.chmod(0o755)
     assert (await library_folders.health_row(db_session))["status"] == "PASS"
+
+
+# ── The environment's pairs with the page's mappings on top ───────────────
+
+
+def _pair(remote: str, local: str | Path) -> RootMapping:
+    return RootMapping(PurePosixPath(remote), Path(local))
+
+
+ENVIRONMENT = (_pair("/radarr-side/movies", "/lib/Movies"),)
+ROOTS = (Path("/lib/Movies"),)
+
+
+def test_a_mapping_for_the_same_radarr_folder_replaces_the_environments_pair() -> None:
+    folders = combine(ENVIRONMENT, (_pair("/radarr-side/movies", "/lib/Movies/All"),), ROOTS)
+    assert folders.source == "environment"
+    assert folders.pairs == (_pair("/radarr-side/movies", "/lib/Movies/All"),)
+    assert folders.environment == ENVIRONMENT and folders.ignored == ()
+    assert folders.mapper().to_local("/radarr-side/movies/Heat (1995)") == Path(
+        "/lib/Movies/All/Heat (1995)"
+    )
+    assert folders.origin_of("/radarr-side/movies/4K") == "page"
+    assert folders.environment_local("/radarr-side/movies/4K") == Path("/lib/Movies/4K")
+
+
+def test_a_more_specific_mapping_wins_and_the_rest_keeps_the_environments_pair() -> None:
+    uhd = _pair("/radarr-side/movies/4K", "/lib/Movies/UHD")
+    folders = combine(ENVIRONMENT, (uhd,), ROOTS)
+    assert folders.pairs == (*ENVIRONMENT, uhd)
+    assert folders.mappings == (uhd,)
+    mapper = folders.mapper()
+    assert mapper.to_local("/radarr-side/movies/4K/Dune (2021)") == Path(
+        "/lib/Movies/UHD/Dune (2021)"
+    )
+    assert mapper.to_local("/radarr-side/movies/1080p/Heat (1995)") == Path(
+        "/lib/Movies/1080p/Heat (1995)"
+    )
+    # The mapping's folder sits inside the environment's: both are boundary roots.
+    assert mapper.boundary_roots() == {
+        "movies0": Path("/lib/Movies"),
+        "movies1": Path("/lib/Movies/UHD"),
+    }
+    assert (
+        folders.origin_of("/radarr-side/movies/4K"),
+        folders.origin_of("/radarr-side/movies/1080p"),
+    ) == (
+        "page",
+        "environment",
+    )
+    assert folders.origin_of("/elsewhere") is None
+    assert folders.local_roots == (Path("/lib/Movies"), Path("/lib/Movies/UHD"))
+
+
+def test_a_mapping_outside_movie_roots_is_ignored() -> None:
+    outside = _pair("/radarr-side/movies/4K", "/lib/Movies2/UHD")
+    folders = combine(ENVIRONMENT, (outside,), ROOTS)
+    assert folders.pairs == ENVIRONMENT
+    assert (folders.mappings, folders.ignored) == ((), (outside,))
+    assert folders.origin_of("/radarr-side/movies/4K") == "environment"
+
+
+def test_a_second_mapping_for_one_radarr_folder_is_dropped() -> None:
+    first, second = _pair("/r/4K", "/lib/Movies/A"), _pair("/r/4K", "/lib/Movies/B")
+    folders = combine(ENVIRONMENT, (first, second), ROOTS)
+    assert folders.mappings == (first,)
+    folders.mapper()  # no "names it twice"
+
+
+@pytest.mark.parametrize(
+    ("local", "inside"),
+    [
+        ("/movies", True),
+        ("/movies/4K", True),
+        ("/movies/", True),
+        ("/movies2", False),
+        ("/movies2/4K", False),
+        ("/mov", False),
+        ("/movies/../etc", False),
+        ("movies/4K", False),
+    ],
+)
+def test_inside_movie_roots_is_judged_by_whole_components(local: str, inside: bool) -> None:
+    assert inside_roots(Path(local), [Path("/movies")]) is inside
+
+
+def test_the_environments_folder_for_a_root_it_does_not_cover_is_none() -> None:
+    folders = combine(ENVIRONMENT, (), ROOTS)
+    assert folders.environment_local("/elsewhere/movies") is None
+    settings_mode = library_folders.Folders("settings", ENVIRONMENT)
+    assert settings_mode.environment_local("/radarr-side/movies") is None
+    assert settings_mode.origin_of("/radarr-side/movies/4K") == "page"
+
+
+@pytest.fixture
+def environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, no_environment: Path) -> Path:
+    """MOVIE_ROOTS set to a library of the test's own, paired with ``/radarr-side/movies``."""
+    library = _folder(tmp_path, "library")
+    for name in ("4K", "UHD", "1080p"):
+        (library / name).mkdir()
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [library])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/radarr-side/movies")])
+    return library
+
+
+def test_a_mapping_inside_movie_roots_passes_the_save_checks(
+    tmp_path: Path, environment: Path
+) -> None:
+    pairs = check_pairs([("/radarr-side/movies/4K", str(environment / "UHD"))])
+    assert pairs == (_pair("/radarr-side/movies/4K", environment / "UHD"),)
+    assert check_pairs([("/radarr-side/movies", str(environment))]) == (
+        _pair("/radarr-side/movies", environment),
+    )
+
+
+def test_a_mapping_outside_movie_roots_is_refused_by_row(tmp_path: Path, environment: Path) -> None:
+    sibling = _folder(tmp_path, "library2")
+    with pytest.raises(FolderRefusedError) as refused:
+        check_pairs(
+            [("/radarr-side/movies/4K", str(environment / "UHD")), ("/radarr-side/x", str(sibling))]
+        )
+    assert str(refused.value) == "Row 2: Folder in Marquee is outside MOVIE_ROOTS."
+
+
+def test_a_symbolic_link_cannot_lead_out_of_movie_roots(tmp_path: Path, environment: Path) -> None:
+    outside = _folder(tmp_path, "elsewhere")
+    (environment / "escape").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(FolderRefusedError) as refused:
+        check_pairs([("/radarr-side/movies/4K", str(environment / "escape"))])
+    assert str(refused.value) == "Row 1: Folder in Marquee is outside MOVIE_ROOTS."
+
+
+def test_without_the_environment_any_folder_passes(tmp_path: Path, no_environment: Path) -> None:
+    anywhere = _folder(tmp_path, "anywhere")
+    assert check_pairs([("/r", str(anywhere))]) == (_pair("/r", anywhere),)
+
+
+async def _row(session: AsyncSession, key: str) -> object:
+    return await session.scalar(select(AppSetting.value).where(AppSetting.key == key))
+
+
+@pytest.mark.db
+async def test_a_save_under_the_environment_stores_mappings_in_their_own_row(
+    db_session: AsyncSession, tmp_path: Path, environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The library folders a Compose container saved: never read or written here.
+    seeded = [{"radarr": "/data/movies", "local": "/media/movies"}]
+    db_session.add(AppSetting(key="library_folders", value=seeded))
+    await db_session.commit()
+
+    folders = await library_folders.save(
+        db_session,
+        check_pairs(
+            [
+                ("/radarr-side/movies/4K", str(environment / "UHD")),
+                # The same as the environment's pairs already say: not stored.
+                ("/radarr-side/movies/1080p", str(environment / "1080p")),
+            ]
+        ),
+    )
+    uhd = _pair("/radarr-side/movies/4K", environment / "UHD")
+    assert folders.source == "environment"
+    assert folders.mappings == (uhd,)
+    assert await _row(db_session, "library_folder_mappings") == [
+        {"radarr": "/radarr-side/movies/4K", "local": str(environment / "UHD")}
+    ]
+    assert await _row(db_session, "library_folders") == seeded
+    mapper = await library_folders.mapper(db_session)
+    assert (
+        mapper.to_local("/radarr-side/movies/4K/Dune (2021)") == environment / "UHD" / "Dune (2021)"
+    )
+    assert mapper.to_local("/radarr-side/movies/1080p/Heat (1995)") == (
+        environment / "1080p" / "Heat (1995)"
+    )
+    # The environment's MOVIE_ROOTS still says where the library is.
+    assert await library_folders.local_roots(db_session) == (environment,)
+
+    # An empty save is stored as an empty list.
+    await library_folders.save(db_session, ())
+    assert await _row(db_session, "library_folder_mappings") == []
+    assert (await library_folders.resolve(db_session)).pairs == (
+        _pair("/radarr-side/movies", environment),
+    )
+    assert await _row(db_session, "library_folders") == seeded
+
+    # Without the environment the mappings row is never read.
+    await library_folders.save(db_session, (uhd,))
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [])
+    folders = await library_folders.resolve(db_session)
+    assert (folders.source, folders.pairs) == (
+        "settings",
+        (_pair("/data/movies", "/media/movies"),),
+    )
+
+
+@pytest.mark.db
+async def test_a_save_under_the_environment_refuses_a_folder_outside_it(
+    db_session: AsyncSession, tmp_path: Path, environment: Path
+) -> None:
+    with pytest.raises(FolderRefusedError, match="^Row 1: Folder in Marquee is outside"):
+        await library_folders.save(db_session, (_pair("/radarr-side/movies/4K", tmp_path / "x"),))
+    assert await _row(db_session, "library_folder_mappings") is None
+
+
+@pytest.mark.db
+async def test_a_mapping_left_outside_movie_roots_is_ignored_and_logged_without_its_path(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    environment: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db_session.add(
+        AppSetting(
+            key="library_folder_mappings",
+            value=[{"radarr": "/radarr-side/movies/4K", "local": "/secret/place/UHD"}],
+        )
+    )
+    await db_session.commit()
+    with caplog.at_level(logging.WARNING, logger="marquee.library.library_folders"):
+        folders = await library_folders.resolve(db_session)
+    assert folders.ignored == (_pair("/radarr-side/movies/4K", "/secret/place/UHD"),)
+    assert folders.pairs == (_pair("/radarr-side/movies", environment),)
+    (record,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "1 library folder mappings not used" in record.getMessage()
+    assert "/secret" not in record.getMessage()

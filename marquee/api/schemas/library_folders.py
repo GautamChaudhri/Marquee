@@ -39,6 +39,14 @@ class LibraryRootFolder(BaseModel):
         "when not checked"
     )
     writable_checked_at: datetime | None
+    origin: Literal["environment", "page"] | None = Field(
+        description="Where its folder here comes from: environment: MOVIE_ROOTS with "
+        "RADARR_MOVIE_ROOTS; page: saved on this page; null when it has none"
+    )
+    environment_local: str | None = Field(
+        description="The folder the environment's pairs alone give it; null when they give "
+        "none or the environment sets nothing"
+    )
 
 
 class LibraryFolderExample(BaseModel):
@@ -48,23 +56,36 @@ class LibraryFolderExample(BaseModel):
 
 class LibraryFoldersInfo(BaseModel):
     source: Literal["environment", "settings", "none"] = Field(
-        description="environment: MOVIE_ROOTS sets them and the page is read-only; settings: "
-        "saved on this page; none: not set"
+        description="environment: MOVIE_ROOTS sets them and the page saves mappings inside "
+        "it on top; settings: saved on this page; none: not set"
     )
-    pairs: list[LibraryFolderPair]
+    pairs: list[LibraryFolderPair] = Field(description="The pairs that apply")
+    movie_roots: list[str] = Field(
+        description="MOVIE_ROOTS in the environment, the limit of a mapping's folder here; "
+        "empty when the environment does not set them"
+    )
     roots: list[LibraryRootFolder] | None = Field(
         description="One per root folder Radarr reports; null when Radarr did not answer"
     )
     radarr_note: str | None = Field(description="Why the root folders are not known")
     unreported: list[LibraryFolderPair] = Field(
-        description="Saved pairs that cover no root folder Radarr reports"
+        description="Pairs saved on this page that cover no root folder Radarr reports; "
+        "never one of the environment's"
+    )
+    ignored: list[LibraryFolderPair] = Field(
+        description="Mappings saved on this page and not used: their folder here is outside "
+        "MOVIE_ROOTS"
     )
     example: LibraryFolderExample | None
     in_container: bool = Field(description="True in the Compose stack (production)")
 
 
 class LibraryFoldersUpdate(BaseModel):
-    pairs: list[LibraryFolderPair] = Field(max_length=MAX_PAIRS)
+    pairs: list[LibraryFolderPair] = Field(
+        max_length=MAX_PAIRS,
+        description="Every pair the page saves. While MOVIE_ROOTS is set: the mappings on top "
+        "of the environment's pairs, each inside MOVIE_ROOTS",
+    )
 
 
 class LibraryFolderProposal(BaseModel):

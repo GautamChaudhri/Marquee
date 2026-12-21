@@ -4,12 +4,19 @@ A library folder is a pair: a folder as Radarr sees it, and the same folder as t
 sees it. Three sources, in order:
 
 1. ``MOVIE_ROOTS`` set in the environment: the environment's pairs (``MOVIE_ROOTS`` with
-   ``RADARR_MOVIE_ROOTS``), exactly as before the Settings page held them. Source
-   ``environment``; the page shows them read-only.
+   ``RADARR_MOVIE_ROOTS``), with the mappings saved on the Settings page on top, kept in the
+   ``app_settings`` row ``library_folder_mappings``. Source ``environment``. The environment
+   decides where the library is: a mapping whose folder here is not a ``MOVIE_ROOTS``
+   folder or inside one is ignored, and a used mapping for the same or a more specific
+   Radarr folder wins over the environment's pair (:func:`combine`).
 2. Otherwise the pairs saved on the Settings page (Connections, Library folders), kept in
    the ``app_settings`` row ``library_folders``. Source ``settings``.
 3. Otherwise none: the library folders are not set, and anything that needs a movie's
    folder fails with :data:`marquee.fs.paths.NOT_SET`.
+
+The two rows are kept apart on purpose: a host process (with ``MOVIE_ROOTS``) and the
+Compose containers (which blank it) share one database and see the library at different
+paths, so each reads and writes only its own row.
 
 ``marquee.fs`` cannot read the database, so the pairs are loaded here and handed down as a
 :class:`~marquee.fs.paths.PathMapper`: a caller asks :func:`mapper` (or :func:`resolve`) in
@@ -17,8 +24,8 @@ its own session and passes the mapper to the code that translates paths and to t
 filesystem boundary (:meth:`~marquee.fs.paths.PathMapper.boundary_roots`). Nothing keeps a
 mapper between requests or jobs, so a save applies to the next of each.
 
-This row is the one place the database stores a local path: movie and artwork rows keep
-Radarr's paths only.
+These two rows are the one place the database stores a local path: movie and artwork rows
+keep Radarr's paths only.
 """
 
 from __future__ import annotations
@@ -52,18 +59,19 @@ from marquee.library.app_settings import SAVE_LOCK
 logger = logging.getLogger(__name__)
 
 KEY = "library_folders"
+MAPPINGS_KEY = "library_folder_mappings"
+"""The page's mappings on top of the environment's pairs; read only while ``MOVIE_ROOTS``
+is set."""
 SOURCE_NONE = "none"
 Source = Literal["environment", "settings", "none"]
+Origin = Literal["environment", "page"]
+OUTSIDE = "is outside MOVIE_ROOTS."
 
 MAX_PAIRS = 50
 
 
 class FoldersError(ValueError):
     """Library folders that cannot be saved."""
-
-
-class FromEnvironmentError(FoldersError):
-    """The environment sets the library folders, so the page cannot save them."""
 
 
 class FolderRefusedError(FoldersError):
@@ -83,6 +91,14 @@ class Folders:
 
     source: Source
     pairs: tuple[RootMapping, ...]
+    environment: tuple[RootMapping, ...] = ()
+    """The environment's own pairs; empty when ``MOVIE_ROOTS`` is not set."""
+    mappings: tuple[RootMapping, ...] = ()
+    """The page's mappings used on top of the environment's pairs (environment only)."""
+    ignored: tuple[RootMapping, ...] = ()
+    """The page's mappings not used: their folder here is outside ``MOVIE_ROOTS``."""
+    movie_roots: tuple[Path, ...] = ()
+    """The environment's ``MOVIE_ROOTS``; empty when it is not set."""
 
     @property
     def is_set(self) -> bool:
@@ -90,7 +106,27 @@ class Folders:
 
     @property
     def local_roots(self) -> tuple[Path, ...]:
-        return tuple(pair.local for pair in self.pairs)
+        return tuple(dict.fromkeys(pair.local for pair in self.pairs))
+
+    def origin_of(self, remote: str | PurePosixPath) -> Origin | None:
+        """Where the folder for this Radarr folder comes from: the environment's pairs or
+        the page; ``None`` when no pair covers it."""
+        pair = _covering(self.pairs, remote)
+        if pair is None:
+            return None
+        if self.source == SOURCE_ENVIRONMENT and pair not in self.mappings:
+            return "environment"
+        return "page"
+
+    def environment_local(self, remote: str | PurePosixPath) -> Path | None:
+        """The folder the environment's pairs alone give this Radarr folder; ``None`` when
+        they give none or the environment sets nothing."""
+        if not self.environment:
+            return None
+        try:
+            return PathMapper(self.environment, source=SOURCE_ENVIRONMENT).to_local(remote)
+        except PathMappingError:
+            return None
 
     def mapper(self) -> PathMapper:
         """A mapper for these pairs; :class:`FoldersNotSetError` when there are none."""
@@ -110,6 +146,63 @@ def from_environment(config: Settings | None = None) -> bool:
     return bool((config or settings).MOVIE_ROOTS)
 
 
+def _covering(pairs: Iterable[RootMapping], remote: str | PurePosixPath) -> RootMapping | None:
+    """The most specific pair whose Radarr folder is ``remote`` or holds it."""
+    parts = PurePosixPath(remote).parts
+    best: RootMapping | None = None
+    for pair in pairs:
+        root = pair.remote.parts
+        if parts[: len(root)] == root and (best is None or len(root) > len(best.remote.parts)):
+            best = pair
+    return best
+
+
+def inside_roots(local: Path, roots: Iterable[Path]) -> bool:
+    """Whether ``local`` is one of ``roots`` or inside one, judged lexically by whole path
+    components (``/movies2`` is not inside ``/movies``). A relative path or one with a
+    ``..`` component is inside none."""
+    if not local.is_absolute() or ".." in local.parts:
+        return False
+    return any(local.is_relative_to(Path(root)) for root in roots)
+
+
+def _applied(
+    environment: Sequence[RootMapping], mappings: Sequence[RootMapping]
+) -> tuple[RootMapping, ...]:
+    named = {mapping.remote for mapping in mappings}
+    return tuple(pair for pair in environment if pair.remote not in named) + tuple(mappings)
+
+
+def combine(
+    environment: Sequence[RootMapping],
+    saved: Sequence[RootMapping],
+    movie_roots: Sequence[Path],
+) -> Folders:
+    """The pairs that apply while the environment sets the library folders: its pairs,
+    minus any whose Radarr folder a used mapping names too, plus the used mappings. A saved
+    mapping is used when its folder here is a ``MOVIE_ROOTS`` folder or inside one, and
+    ignored otherwise; a second mapping for the same Radarr folder is dropped. Nothing
+    else decides "more specific wins": :class:`~marquee.fs.paths.PathMapper` tries the most
+    specific Radarr folder first. Pure: every reader (the resolver, the doctor) uses it."""
+    roots = tuple(Path(root) for root in movie_roots)
+    used: list[RootMapping] = []
+    ignored: list[RootMapping] = []
+    seen: set[PurePosixPath] = set()
+    for mapping in saved:
+        if mapping.remote in seen:
+            continue
+        seen.add(mapping.remote)
+        (used if inside_roots(mapping.local, roots) else ignored).append(mapping)
+    return Folders(
+        SOURCE_ENVIRONMENT,
+        _applied(environment, used),
+        environment=tuple(environment),
+        mappings=tuple(used),
+        ignored=tuple(ignored),
+        movie_roots=roots,
+    )
+
+
 def _pair_of(entry: Any) -> RootMapping | None:
     if not isinstance(entry, dict):
         return None
@@ -119,9 +212,11 @@ def _pair_of(entry: Any) -> RootMapping | None:
     return RootMapping(PurePosixPath(radarr), Path(local))
 
 
-async def stored(session: AsyncSession) -> tuple[RootMapping, ...]:
-    """The pairs saved on the page, in the order they were saved (none when never saved)."""
-    value = await session.scalar(select(AppSetting.value).where(AppSetting.key == KEY))
+async def stored(session: AsyncSession, key: str = KEY) -> tuple[RootMapping, ...]:
+    """The pairs saved on the page, in the order they were saved (none when never saved):
+    the library folders, or with ``key`` :data:`MAPPINGS_KEY` the mappings on top of the
+    environment's pairs."""
+    value = await session.scalar(select(AppSetting.value).where(AppSetting.key == key))
     if not isinstance(value, list):
         return ()
     return tuple(pair for pair in (_pair_of(entry) for entry in value) if pair is not None)
@@ -132,7 +227,14 @@ async def resolve(session: AsyncSession, config: Settings | None = None) -> Fold
     :class:`~marquee.fs.paths.PathMappingError`, as it always has."""
     config = config or settings
     if from_environment(config):
-        return Folders(SOURCE_ENVIRONMENT, PathMapper.from_settings(config).pairs)
+        environment = PathMapper.from_settings(config).pairs
+        folders = combine(environment, await stored(session, MAPPINGS_KEY), config.MOVIE_ROOTS)
+        if folders.ignored:
+            logger.warning(
+                "SETTINGS | %d library folder mappings not used: outside MOVIE_ROOTS",
+                len(folders.ignored),
+            )
+        return folders
     pairs = await stored(session)
     return Folders(SOURCE_SETTINGS if pairs else SOURCE_NONE, pairs)
 
@@ -162,14 +264,14 @@ async def local_roots(session: AsyncSession) -> tuple[Path, ...]:
     return tuple(pair.local for pair in await stored(session))
 
 
-async def stored_with_own_engine() -> tuple[RootMapping, ...]:
+async def stored_with_own_engine(key: str = KEY) -> tuple[RootMapping, ...]:
     """:func:`stored` with an engine of its own, for a command (the doctor)."""
     from marquee.db.engine import create_engine, create_session_factory
 
     engine = create_engine()
     try:
         async with create_session_factory(engine)() as session:
-            pairs = await stored(session)
+            pairs = await stored(session, key)
             await session.commit()
             return pairs
     finally:
@@ -207,8 +309,10 @@ def _check_radarr(row: int, text: str, seen: set[PurePosixPath]) -> PurePosixPat
     return path
 
 
-def _check_local(row: int, text: str, data_dir: Path) -> Path:
-    """The local side, checked on this machine. Blocking (it stats the folder)."""
+def _check_local(row: int, text: str, data_dir: Path, movie_roots: Sequence[Path] = ()) -> Path:
+    """The local side, checked on this machine. Blocking (it stats the folder). With
+    ``movie_roots`` it must be one of them or inside one, as written and once resolved, so
+    a symbolic link cannot lead out."""
     if "\0" in text:
         raise FolderRefusedError(row, "local", "contains a null byte.")
     path = Path(text)
@@ -218,6 +322,8 @@ def _check_local(row: int, text: str, data_dir: Path) -> Path:
         raise FolderRefusedError(row, "local", "contains '..'.")
     if path == Path(path.anchor):
         raise FolderRefusedError(row, "local", "cannot be the filesystem root.")
+    if movie_roots and not inside_roots(path, movie_roots):
+        raise FolderRefusedError(row, "local", OUTSIDE)
     try:
         exists = path.exists()
         is_dir = path.is_dir()
@@ -233,42 +339,96 @@ def _check_local(row: int, text: str, data_dir: Path) -> Path:
         raise FolderRefusedError(row, "local", "is inside the data folder.")
     if data.is_relative_to(resolved):
         raise FolderRefusedError(row, "local", "contains the data folder.")
+    if movie_roots and not inside_roots(resolved, _resolved_roots(movie_roots)):
+        raise FolderRefusedError(row, "local", OUTSIDE)
     return path
 
 
+def _resolved_roots(roots: Sequence[Path]) -> list[Path]:
+    found: list[Path] = []
+    for root in roots:
+        try:
+            found.append(Path(root).resolve())
+        except OSError:
+            continue
+    return found
+
+
 def check_pairs(
-    pairs: Sequence[tuple[str, str]], data_dir: Path | None = None
+    pairs: Sequence[tuple[str, str]],
+    data_dir: Path | None = None,
+    config: Settings | None = None,
 ) -> tuple[RootMapping, ...]:
     """Every pair checked, in order; the first refusal raises :class:`FolderRefusedError`
-    naming its row (counted from 1). Blocking: it stats each local folder."""
+    naming its row (counted from 1). While the environment sets the library folders, each
+    folder here must also be a ``MOVIE_ROOTS`` folder or inside one. Blocking: it stats
+    each local folder."""
+    config = config or settings
     if len(pairs) > MAX_PAIRS:
         raise FoldersError(f"At most {MAX_PAIRS} library folders can be saved.")
-    data_dir = data_dir or settings.DATA_DIR
+    data_dir = data_dir or config.DATA_DIR
+    movie_roots = tuple(Path(root) for root in config.MOVIE_ROOTS)
     seen: set[PurePosixPath] = set()
     checked: list[RootMapping] = []
     for row, (radarr, local) in enumerate(pairs, start=1):
         remote = _check_radarr(row, radarr, seen)
-        checked.append(RootMapping(remote, _check_local(row, local, data_dir)))
+        checked.append(RootMapping(remote, _check_local(row, local, data_dir, movie_roots)))
     return tuple(checked)
 
 
-async def save(session: AsyncSession, pairs: Iterable[RootMapping]) -> Folders:
-    """Save ``pairs`` (already checked by :func:`check_pairs`) as the page's library
-    folders, all at once. Refused while the environment sets them. It commits."""
-    if from_environment():
-        raise FromEnvironmentError("Set by MOVIE_ROOTS in the environment.")
+def _without_no_ops(
+    environment: Sequence[RootMapping], mappings: Sequence[RootMapping]
+) -> list[RootMapping]:
+    """The mappings minus those that say what the rest already say for their Radarr
+    folder. Dropping one changes no translation: the pair that covers it then gives the
+    same folder for it and for everything under it."""
+    kept = list(mappings)
+    for mapping in mappings:
+        others = [other for other in kept if other is not mapping]
+        try:
+            local = PathMapper(_applied(environment, others)).to_local(mapping.remote)
+        except PathMappingError:
+            continue
+        if local == mapping.local:
+            kept.remove(mapping)
+    return kept
+
+
+async def save(
+    session: AsyncSession, pairs: Iterable[RootMapping], config: Settings | None = None
+) -> Folders:
+    """Save ``pairs`` (already checked by :func:`check_pairs`), all at once. Without
+    ``MOVIE_ROOTS`` they are the page's library folders. With it they are the mappings on
+    top of the environment's pairs: each must be inside ``MOVIE_ROOTS``, and one that says
+    what the environment's pairs already say is not stored. It commits."""
+    config = config or settings
+    pairs = list(pairs)
+    key = KEY
+    if from_environment(config):
+        key = MAPPINGS_KEY
+        for row, pair in enumerate(pairs, start=1):
+            if not inside_roots(pair.local, config.MOVIE_ROOTS):
+                raise FolderRefusedError(row, "local", OUTSIDE)
+        try:
+            environment = PathMapper.from_settings(config).pairs
+        except PathMappingError as exc:
+            raise FoldersError(f"MOVIE_ROOTS and RADARR_MOVIE_ROOTS do not pair: {exc}.") from exc
+        pairs = _without_no_ops(environment, pairs)
     value = [{"radarr": str(pair.remote), "local": str(pair.local)} for pair in pairs]
     await session.execute(select(func.pg_advisory_xact_lock(SAVE_LOCK)))
     await session.execute(
         insert(AppSetting)
-        .values(key=KEY, value=value)
+        .values(key=key, value=value)
         .on_conflict_do_update(
             index_elements=[AppSetting.key], set_={"value": value, "updated_at": func.now()}
         )
     )
     await session.commit()
-    logger.info("SETTINGS | saved %d library folders", len(value))
-    return await resolve(session)
+    if key == KEY:
+        logger.info("SETTINGS | saved %d library folders", len(value))
+    else:
+        logger.info("SETTINGS | saved %d library folder mappings", len(value))
+    return await resolve(session, config)
 
 
 HEALTH_ROW = "Library folders"

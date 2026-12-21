@@ -1,5 +1,6 @@
 """What the Settings page's Library folders card shows, and its two helpers: proposing a
-local folder for each of Radarr's root folders, and listing folders for the folder picker.
+local folder for each of Radarr's root folders (only inside ``MOVIE_ROOTS`` while the
+environment sets the library folders), and listing folders for the folder picker.
 
 Everything here only looks: nothing is written to the library, and nothing is saved (the
 page saves through :func:`marquee.library.library_folders.save`). Every walk of the
@@ -30,7 +31,7 @@ from marquee.fs.paths import PathMapper, PathMappingError, RootMapping
 from marquee.integrations import http_proxy
 from marquee.integrations.arr import RadarrClient
 from marquee.library import connections, library_folders, proxy_settings
-from marquee.library.library_folders import Folders
+from marquee.library.library_folders import Folders, Origin, inside_roots
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,10 @@ class RootReport:
     """Movie folders found here; ``None`` when not counted (no folder, or time ran out)."""
     writable: bool | None = None
     writable_checked_at: datetime | None = None
+    origin: Origin | None = None
+    """Where its folder here comes from: the environment's pairs or the page."""
+    environment_local: Path | None = None
+    """The folder the environment's pairs alone give it; ``None`` when they give none."""
 
 
 @dataclass
@@ -96,6 +101,8 @@ class Report:
     """One per root folder Radarr reports; ``None`` when Radarr did not answer."""
     radarr_note: str | None
     unreported: list[RootMapping] = field(default_factory=list)
+    """Pairs the page saved that cover no root folder Radarr reports. Under the
+    environment only its mappings: an environment pair is never offered for removal."""
     example: tuple[str, Path | None] | None = None
     in_container: bool = False
 
@@ -295,7 +302,10 @@ async def report(session: AsyncSession) -> Report:
             if item.local is not None and str(item.local) in writable:
                 item.writable = writable[str(item.local)]
                 item.writable_checked_at = checked_at
-        unreported = [pair for pair in folders.pairs if not _covers_any(pair, roots)]
+            item.origin = folders.origin_of(item.radarr) if item.local is not None else None
+            item.environment_local = folders.environment_local(item.radarr)
+        page = folders.mappings if folders.source == "environment" else folders.pairs
+        unreported = [pair for pair in page if not _covers_any(pair, roots)]
 
     example: tuple[str, Path | None] | None = None
     if paths:
@@ -374,14 +384,19 @@ def detect_folders(
     data_dir: Path,
     start: Path = Path("/"),
     limit_s: float = DETECT_LIMIT_S,
+    within: Sequence[Path] = (),
 ) -> Detection:
     """Propose a local folder for each root folder: the same path when it is a folder here
     (and holds the sample), otherwise the shallowest folder holding most of the sample,
-    breadth-first from ``start``, at most :data:`DETECT_DEPTH` levels deep. Blocking."""
+    breadth-first from ``start``, at most :data:`DETECT_DEPTH` levels deep. With
+    ``within`` (``MOVIE_ROOTS`` when the environment sets the library folders) it searches
+    only those folders and inside them, each a candidate itself. Blocking."""
     deadline = time.monotonic() + limit_s
     proposals: dict[str, str | None] = dict.fromkeys(samples)
     for root, sample in samples.items():
         same = Path(root)
+        if within and not inside_roots(same, within):
+            continue
         try:
             if same.is_dir() and (not sample or _holds(same, sample, _names(same))):
                 proposals[root] = str(same)
@@ -392,7 +407,8 @@ def detect_folders(
     data = _resolved(data_dir)
     listed = 0
     complete = True
-    queue: deque[tuple[Path, int]] = deque([(start, 0)])
+    starts = [Path(folder) for folder in within] if within else [start]
+    queue: deque[tuple[Path, int]] = deque((folder, 0) for folder in starts)
     while queue and waiting:
         if time.monotonic() > deadline or listed >= DETECT_MAX_FOLDERS:
             complete = False
@@ -405,13 +421,13 @@ def detect_folders(
         listed += 1
         names = frozenset(name for name, _ in children)
         for root in list(waiting):
-            if depth > 0 and _holds(folder, waiting[root], names):
+            if (depth > 0 or within) and _holds(folder, waiting[root], names):
                 proposals[root] = str(folder)
                 del waiting[root]
         if depth >= DETECT_DEPTH:
             continue
         for name, child in sorted(children):
-            if depth == 0 and name in SKIPPED_TOP:
+            if depth == 0 and not within and name in SKIPPED_TOP:
                 continue
             if data is not None and _resolved(child) == data:
                 continue
@@ -445,8 +461,10 @@ async def detect(session: AsyncSession) -> tuple[Detection | None, str | None]:
     await session.commit()
     movies = movies_by_root([item.radarr for item in current.roots], paths)
     samples = {root: _sample(root, movies.get(root, [])) for root in open_roots}
+    within = current.folders.movie_roots if current.folders.source == "environment" else ()
     detection = await asyncio.wait_for(
-        asyncio.to_thread(detect_folders, samples, settings.DATA_DIR), DETECT_LIMIT_S + 5
+        asyncio.to_thread(detect_folders, samples, settings.DATA_DIR, within=within),
+        DETECT_LIMIT_S + 5,
     )
     return detection, None
 

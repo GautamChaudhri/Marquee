@@ -144,3 +144,27 @@ def test_destination_root_staging_rejects_unsafe_prefix(tmp_path: Path) -> None:
     boundary = boundary_for_roots({"media": root}, access="read_write")
     with pytest.raises(FilesystemBoundaryError, match="prefix is unsafe"):
         boundary.temporary_root_file("media", prefix="../escape")
+
+
+def test_a_root_nested_inside_another_classifies_and_writes(tmp_path: Path) -> None:
+    """A page mapping's folder may sit inside an environment's folder: both are roots."""
+    outer = tmp_path / "Movies"
+    inner = outer / "UHD"
+    movie = inner / "Dune (2021)"
+    movie.mkdir(parents=True)
+    (outer / "Heat (1995)").mkdir()
+    boundary = boundary_for_roots({"movies0": outer, "movies1": inner}, access="read_write")
+
+    classified = boundary.classify(movie / "poster.jpg", require_exists=False, write=True)
+    # The first root that holds it, still confined: the key never leaves it.
+    assert (classified.root.name, classified.key.value) == ("movies0", "UHD/Dune (2021)/poster.jpg")
+    only_inner = boundary.classify(
+        movie / "poster.jpg", roots=("movies1",), require_exists=False, write=True
+    )
+    assert only_inner.key.value == "Dune (2021)/poster.jpg"
+    fd = boundary.create_file(classified)
+    os.close(fd)
+    assert (movie / "poster.jpg").is_file()
+    # A folder beside the inner root is not inside it.
+    with pytest.raises(FilesystemBoundaryError):
+        boundary.classify(outer / "Heat (1995)", roots=("movies1",))

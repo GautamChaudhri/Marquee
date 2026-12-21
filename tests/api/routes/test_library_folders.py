@@ -83,8 +83,11 @@ async def test_get_then_save_then_read_back(
             "movies_found": None,
             "writable": None,
             "writable_checked_at": None,
+            "origin": None,
+            "environment_local": None,
         }
     ]
+    assert (before["movie_roots"], before["ignored"]) == ([], [])
     assert before["example"] == {"radarr": "/data/movies/4K/Heat (1995)", "local": None}
 
     saved = await client.put(
@@ -96,6 +99,7 @@ async def test_get_then_save_then_read_back(
     assert body["pairs"] == [{"radarr": "/data/movies/4K", "local": str(local)}]
     (root,) = body["roots"]
     assert (root["state"], root["movies_found"], root["movies_total"]) == ("found", 1, 1)
+    assert (root["origin"], root["environment_local"]) == ("page", None)
     assert body["example"]["local"] == str(local / "Heat (1995)")
     assert await _stored(db_engine) == [{"radarr": "/data/movies/4K", "local": str(local)}]
 
@@ -119,7 +123,7 @@ async def test_a_refused_pair_saves_nothing_and_names_its_row(
     assert await _stored(db_engine) is None
 
 
-async def test_a_save_is_refused_while_the_environment_sets_them(
+async def test_under_the_environment_the_page_saves_mappings_inside_it(
     client: AsyncClient,
     db_engine: AsyncEngine,
     tmp_path: Path,
@@ -127,19 +131,98 @@ async def test_a_save_is_refused_while_the_environment_sets_them(
     radarr: dict,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    env = tmp_path / "env"
-    env.mkdir()
-    monkeypatch.setattr(settings, "MOVIE_ROOTS", [env])
-    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies/4K")])
+    library = tmp_path / "library"
+    (library / "4K").mkdir(parents=True)
+    (library / "UHD").mkdir()
+    (library / "1080p").mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    async with create_session_factory(db_engine)() as session:
+        seeded = [{"radarr": "/data/movies/4K", "local": "/media/movies/4K"}]
+        session.add(AppSetting(key="library_folders", value=seeded))
+        await session.commit()
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [library])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
+
     body = (await client.get("/api/library-folders")).json()
     assert body["source"] == "environment"
-    assert body["pairs"] == [{"radarr": "/data/movies/4K", "local": str(env)}]
-    response = await client.put(
-        "/api/library-folders", json={"pairs": [{"radarr": "/data/movies/4K", "local": str(env)}]}
+    assert body["movie_roots"] == [str(library)]
+    assert body["pairs"] == [{"radarr": "/data/movies", "local": str(library)}]
+    (root,) = body["roots"]
+    assert (root["local"], root["origin"], root["environment_local"]) == (
+        str(library / "4K"),
+        "environment",
+        str(library / "4K"),
     )
-    assert response.status_code == 409
-    assert response.json()["detail"] == "Set by MOVIE_ROOTS in the environment."
-    assert await _stored(db_engine) is None
+    assert (body["unreported"], body["ignored"]) == ([], [])
+
+    # Outside MOVIE_ROOTS: refused by row, nothing saved.
+    refused = await client.put(
+        "/api/library-folders",
+        json={"pairs": [{"radarr": "/data/movies/4K", "local": str(outside)}]},
+    )
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Row 1: Folder in Marquee is outside MOVIE_ROOTS."
+
+    saved = await client.put(
+        "/api/library-folders",
+        json={
+            "pairs": [
+                {"radarr": "/data/movies/4K", "local": str(library / "UHD")},
+                # What the environment already says: dropped, no error.
+                {"radarr": "/data/movies/1080p", "local": str(library / "1080p")},
+            ]
+        },
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    (root,) = body["roots"]
+    assert (root["local"], root["origin"], root["environment_local"]) == (
+        str(library / "UHD"),
+        "page",
+        str(library / "4K"),
+    )
+    async with create_session_factory(db_engine)() as session:
+        stored = {
+            row.key: row.value
+            for row in await session.scalars(
+                select(AppSetting).where(
+                    AppSetting.key.in_(["library_folders", "library_folder_mappings"])
+                )
+            )
+        }
+    assert stored == {
+        "library_folders": seeded,
+        "library_folder_mappings": [{"radarr": "/data/movies/4K", "local": str(library / "UHD")}],
+    }
+
+
+async def test_a_mapping_left_outside_movie_roots_is_listed_as_not_used(
+    client: AsyncClient,
+    db_engine: AsyncEngine,
+    tmp_path: Path,
+    data: Path,
+    radarr: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = tmp_path / "library"
+    (library / "4K").mkdir(parents=True)
+    async with create_session_factory(db_engine)() as session:
+        session.add(
+            AppSetting(
+                key="library_folder_mappings",
+                value=[{"radarr": "/data/movies/4K", "local": "/old/place/4K"}],
+            )
+        )
+        await session.commit()
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [library])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
+    body = (await client.get("/api/library-folders")).json()
+    assert body["ignored"] == [{"radarr": "/data/movies/4K", "local": "/old/place/4K"}]
+    assert body["roots"][0]["origin"] == "environment"
+    # Removing it is a save without it.
+    saved = await client.put("/api/library-folders", json={"pairs": []})
+    assert saved.status_code == 200 and saved.json()["ignored"] == []
 
 
 async def test_detect_without_radarr_says_why(
@@ -181,7 +264,7 @@ async def test_detect_proposes_and_saves_nothing(
     monkeypatch.setattr(
         folder_report,
         "detect_folders",
-        lambda samples, data_dir: walked(samples, data_dir, start=tmp_path),
+        lambda samples, data_dir, within=(): walked(samples, data_dir, start=tmp_path),
     )
     response = await client.post("/api/library-folders/detect")
     assert response.json() == {

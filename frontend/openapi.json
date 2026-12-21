@@ -3692,7 +3692,7 @@
           "settings"
         ],
         "summary": "Put Library Folders",
-        "description": "Save the page's pairs, all or nothing. Applies to the next request and the next job.",
+        "description": "Save the page's pairs, all or nothing. While MOVIE_ROOTS is set they are the\nmappings on top of the environment's pairs: each folder here must be inside MOVIE_ROOTS,\nand one that says what the environment already says is not stored. Applies to the next\nrequest and the next job.",
         "operationId": "put_library_folders_api_library_folders_put",
         "requestBody": {
           "content": {
@@ -3714,9 +3714,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "MOVIE_ROOTS in the environment sets the library folders"
           },
           "422": {
             "description": "A pair is refused; the reason names its row"
@@ -10140,14 +10137,23 @@
               "none"
             ],
             "title": "Source",
-            "description": "environment: MOVIE_ROOTS sets them and the page is read-only; settings: saved on this page; none: not set"
+            "description": "environment: MOVIE_ROOTS sets them and the page saves mappings inside it on top; settings: saved on this page; none: not set"
           },
           "pairs": {
             "items": {
               "$ref": "#/components/schemas/LibraryFolderPair"
             },
             "type": "array",
-            "title": "Pairs"
+            "title": "Pairs",
+            "description": "The pairs that apply"
+          },
+          "movie_roots": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Movie Roots",
+            "description": "MOVIE_ROOTS in the environment, the limit of a mapping's folder here; empty when the environment does not set them"
           },
           "roots": {
             "anyOf": [
@@ -10182,7 +10188,15 @@
             },
             "type": "array",
             "title": "Unreported",
-            "description": "Saved pairs that cover no root folder Radarr reports"
+            "description": "Pairs saved on this page that cover no root folder Radarr reports; never one of the environment's"
+          },
+          "ignored": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFolderPair"
+            },
+            "type": "array",
+            "title": "Ignored",
+            "description": "Mappings saved on this page and not used: their folder here is outside MOVIE_ROOTS"
           },
           "example": {
             "anyOf": [
@@ -10204,9 +10218,11 @@
         "required": [
           "source",
           "pairs",
+          "movie_roots",
           "roots",
           "radarr_note",
           "unreported",
+          "ignored",
           "example",
           "in_container"
         ],
@@ -10220,7 +10236,8 @@
             },
             "type": "array",
             "maxItems": 50,
-            "title": "Pairs"
+            "title": "Pairs",
+            "description": "Every pair the page saves. While MOVIE_ROOTS is set: the mappings on top of the environment's pairs, each inside MOVIE_ROOTS"
           }
         },
         "type": "object",
@@ -10367,6 +10384,34 @@
               }
             ],
             "title": "Writable Checked At"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "environment",
+                  "page"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin",
+            "description": "Where its folder here comes from: environment: MOVIE_ROOTS with RADARR_MOVIE_ROOTS; page: saved on this page; null when it has none"
+          },
+          "environment_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Local",
+            "description": "The folder the environment's pairs alone give it; null when they give none or the environment sets nothing"
           }
         },
         "type": "object",
@@ -10377,7 +10422,9 @@
           "movies_total",
           "movies_found",
           "writable",
-          "writable_checked_at"
+          "writable_checked_at",
+          "origin",
+          "environment_local"
         ],
         "title": "LibraryRootFolder"
       },

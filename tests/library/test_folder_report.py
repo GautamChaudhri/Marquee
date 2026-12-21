@@ -296,8 +296,9 @@ async def test_detect_proposes_for_open_roots_only(
     )
     walked = folder_report.detect_folders
 
-    def from_tmp(samples, data_dir):  # noqa: ANN001, ANN202
+    def from_tmp(samples, data_dir, within=()):  # noqa: ANN001, ANN202
         assert set(samples) == {"/data/movies/1080p"}
+        assert within == ()
         return walked(samples, data_dir, start=tmp_path)
 
     monkeypatch.setattr(folder_report, "detect_folders", from_tmp)
@@ -308,3 +309,93 @@ async def test_detect_proposes_for_open_roots_only(
     assert await library_folders.stored(db_session) == (
         RootMapping(PurePosixPath("/data/movies/4K"), four_k),
     )
+
+
+# ── Under the environment ─────────────────────────────────────────────────
+
+
+def test_detection_inside_movie_roots_searches_only_there(tmp_path: Path, data: Path) -> None:
+    library = _library(tmp_path / "library", [])
+    inside = _library(library / "Movies" / "UHD", ["A (2001)", "B (2002)"])
+    # The same movies outside MOVIE_ROOTS, shallower than the folder inside: never proposed.
+    _library(tmp_path / "copy", ["A (2001)", "B (2002)"])
+    samples = {"/radarr/4K": [PurePosixPath("A (2001)"), PurePosixPath("B (2002)")]}
+    assert detect_folders(samples, data, start=tmp_path).proposals == {
+        "/radarr/4K": str(tmp_path / "copy")
+    }
+    assert detect_folders(samples, data, start=tmp_path, within=[library]).proposals == {
+        "/radarr/4K": str(inside)
+    }
+    # A MOVIE_ROOTS folder is a candidate itself.
+    assert detect_folders(samples, data, within=[inside]).proposals == {"/radarr/4K": str(inside)}
+
+
+def test_detection_inside_movie_roots_skips_the_same_path_outside_them(
+    tmp_path: Path, data: Path
+) -> None:
+    same = _library(tmp_path / "radarr" / "4K", ["A (2001)"])
+    library = _library(tmp_path / "library", [])
+    samples = {str(same): [PurePosixPath("A (2001)")]}
+    assert detect_folders(samples, data, within=[library]).proposals == {str(same): None}
+
+
+@pytest.mark.db
+async def test_under_the_environment_each_root_says_where_its_folder_comes_from(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    data: Path,
+    radarr_roots: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = _library(tmp_path / "library", ["1080p"])
+    uhd = _library(library / "UHD", ["A (2001)"])
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [library])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
+    db_session.add(_movie(1, "/data/movies/4K/A (2001)"))
+    await db_session.commit()
+    await library_folders.save(
+        db_session,
+        library_folders.check_pairs(
+            [("/data/movies/4K", str(uhd)), ("/data/movies/old", str(library / "1080p"))]
+        ),
+    )
+    found = await folder_report.report(db_session)
+    assert found.folders.source == "environment"
+    assert found.roots is not None
+    by_root = {item.radarr: item for item in found.roots}
+    four = by_root["/data/movies/4K"]
+    assert (four.local, four.origin, four.environment_local) == (uhd, "page", library / "4K")
+    assert (four.state, four.movies_found) == ("found", 1)
+    ten = by_root["/data/movies/1080p"]
+    assert (ten.local, ten.origin, ten.environment_local) == (
+        library / "1080p",
+        "environment",
+        library / "1080p",
+    )
+    # Only the page's mappings are offered for removal, never the environment's pair.
+    assert found.unreported == [RootMapping(PurePosixPath("/data/movies/old"), library / "1080p")]
+    assert found.example == ("/data/movies/4K/A (2001)", uhd / "A (2001)")
+
+
+@pytest.mark.db
+async def test_detect_under_the_environment_searches_movie_roots_only(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    data: Path,
+    radarr_roots: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    library = _library(tmp_path / "library", [])
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [library])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
+    seen: dict[str, object] = {}
+    walked = folder_report.detect_folders
+
+    def spy(samples, data_dir, within=()):  # noqa: ANN001, ANN202
+        seen["within"] = within
+        return walked(samples, data_dir, within=within)
+
+    monkeypatch.setattr(folder_report, "detect_folders", spy)
+    detection, note = await folder_report.detect(db_session)
+    assert note is None and detection is not None
+    assert seen["within"] == (library,)

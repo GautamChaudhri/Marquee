@@ -8,7 +8,10 @@ each time one is needed.
 The pairs (a folder as Radarr sees it, and the same folder here) come from one resolver,
 :mod:`marquee.library.library_folders`: the environment's ``MOVIE_ROOTS`` when it is set
 (each folder pairs, by position, with the folder ``RADARR_MOVIE_ROOTS`` names for it, or with
-itself), otherwise the library folders saved on the Settings page. This module cannot read
+itself) with the Settings page's mappings inside it on top, otherwise the library folders
+saved on the Settings page. A pair's folder here may sit inside another pair's: the most
+specific Radarr folder wins, and the filesystem boundary accepts nested roots. This module
+cannot read
 the database, so a caller builds a :class:`PathMapper` from the resolver's answer and hands
 it down; the filesystem boundary's roots come from the same mapper
 (:meth:`PathMapper.boundary_roots`).
@@ -104,7 +107,10 @@ class PathMapper:
     def where_to_fix(self) -> str:
         """Where the owner changes these pairs, for an error's last words."""
         if self.source == SOURCE_ENVIRONMENT:
-            return "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment"
+            return (
+                "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment, or the library "
+                "folders on the Settings page (Connections)"
+            )
         return "check the library folders on the Settings page (Connections)"
 
     @classmethod

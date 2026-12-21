@@ -73,8 +73,13 @@ def test_a_path_no_root_covers_is_refused() -> None:
 def test_an_unmapped_path_under_the_environments_pairs_names_the_variables() -> None:
     mapper = _from_settings(MOVIE_ROOTS="/srv/media/movies", RADARR_MOVIE_ROOTS="/data/movies")
     assert mapper.source == SOURCE_ENVIRONMENT
-    with pytest.raises(UnmappedPathError, match="MOVIE_ROOTS and RADARR_MOVIE_ROOTS"):
+    with pytest.raises(UnmappedPathError, match="MOVIE_ROOTS and RADARR_MOVIE_ROOTS") as raised:
         mapper.to_local("/some/other/path/Dune")
+    # The page's mappings sit on top of the environment's pairs: both places are named.
+    assert str(raised.value).endswith(
+        "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment, or the library folders "
+        "on the Settings page (Connections)"
+    )
 
 
 def test_the_pairs_keep_their_order_and_name_the_boundarys_roots() -> None:
