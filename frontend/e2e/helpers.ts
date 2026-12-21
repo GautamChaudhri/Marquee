@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
+import { E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
 
 /** Start the fake backend afresh. `review: 'none'` leaves no run waiting for a review;
  *  `problems` makes the system summary report a schema behind and a missing model;
@@ -73,6 +73,12 @@ export async function resetBackend(
 		folders?: 'found' | 'missing' | 'none' | 'environment' | 'noradarr';
 		/** Alien's poster was restored automatically (`action: 'recover'`) from a Mediux pick. */
 		recoveredMediux?: boolean;
+		/** How far setup has come: `complete` by default; `fresh` (no account), `incomplete`
+		 *  (the account only), or `updated` (set up before accounts existed: no account). */
+		setup?: 'complete' | 'fresh' | 'incomplete' | 'updated';
+		/** The Welcome page's system check: all passing, or `problems` (the worker not
+		 *  running, model files missing, no GPU, library folders not set). */
+		checks?: 'passing' | 'problems';
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -103,6 +109,8 @@ export async function resetBackend(
 	if (options.batch) params.set('batch', options.batch);
 	if (options.folders) params.set('folders', options.folders);
 	if (options.recoveredMediux) params.set('recoveredMediux', '1');
+	if (options.setup) params.set('setup', options.setup);
+	if (options.checks) params.set('checks', options.checks);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }
@@ -156,7 +164,8 @@ export async function lastBackendRequest(path: string): Promise<{
 
 export async function signIn(page: Page, next = '/'): Promise<void> {
 	await page.goto(next === '/' ? '/signin' : `/signin?next=${encodeURIComponent(next)}`);
-	await page.getByLabel('API key').fill(E2E_API_KEY);
+	await page.getByLabel('Username').fill(E2E_USERNAME);
+	await page.getByLabel('Password').fill(E2E_PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await page.waitForURL((url) => url.pathname === next.split('?')[0]);
 }

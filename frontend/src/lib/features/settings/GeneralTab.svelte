@@ -1,8 +1,8 @@
 <script lang="ts">
-	/** The Settings page's General tab: the API key, developer mode, how the pages look and
-	 *  write times, what this installation writes to its log, how long the GPU process lives,
+	/** The Settings page's General tab: the account, the API key, developer mode, how the
+	 *  pages look and write times, what this installation writes to its log, how long the GPU process lives,
 	 *  and the outbound proxy. Edits wait for Save (one request with what changed); a saved
-	 *  value applies without a restart. The key and developer mode cards act at once. */
+	 *  value applies without a restart. The account, key and developer mode cards act at once. */
 	import { onMount, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { api, call } from '#lib/api/client.ts';
@@ -14,6 +14,7 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import { developerMode } from '#lib/stores/access.ts';
 	import { applyInterface, themeChoice } from '#lib/stores/theme.ts';
+	import AccountCard from './AccountCard.svelte';
 	import ApiKeyCard from './ApiKeyCard.svelte';
 	import DeveloperModeCard from './DeveloperModeCard.svelte';
 	import InterfaceCard from './InterfaceCard.svelte';
@@ -117,6 +118,7 @@
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
+		<AccountCard />
 		<ApiKeyCard hint={keyHint} hidden={$developerMode} />
 		<DeveloperModeCard onsaved={(info) => (keyHint = info.api_key_hint)} />
 		<InterfaceCard bind:form />

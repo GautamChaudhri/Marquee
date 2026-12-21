@@ -4,6 +4,8 @@
 
 	let { form }: { form: ActionData } = $props();
 	let busy = $state(false);
+	// Cleared after a refused attempt; the username stays.
+	let password = $state('');
 </script>
 
 <svelte:head>
@@ -16,16 +18,36 @@
 		class="card mq-rise"
 		use:enhance={() => {
 			busy = true;
-			return async ({ update }) => {
+			return async ({ result, update }) => {
 				await update();
 				busy = false;
+				if (result.type === 'failure') password = '';
 			};
 		}}
 	>
 		<h1>Marquee</h1>
-		<p class="hint">Enter the server API key.</p>
-		<label for="key">API key</label>
-		<input id="key" name="key" type="password" autocomplete="current-password" required />
+		<label for="username">Username</label>
+		<input
+			id="username"
+			name="username"
+			type="text"
+			autocomplete="username"
+			autocapitalize="none"
+			spellcheck="false"
+			maxlength="64"
+			value={form?.username ?? ''}
+			required
+		/>
+		<label for="password">Password</label>
+		<input
+			id="password"
+			name="password"
+			type="password"
+			autocomplete="current-password"
+			maxlength="256"
+			bind:value={password}
+			required
+		/>
 		{#if form?.message}<p class="message bad" role="alert">{form.message}</p>{/if}
 		<button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
 	</form>
@@ -55,11 +77,6 @@
 		font-size: 20px;
 		font-weight: 700;
 		color: var(--gold-copy);
-	}
-	.hint {
-		margin: 0;
-		color: var(--muted);
-		font-size: 13px;
 	}
 	label {
 		font-size: 12.5px;

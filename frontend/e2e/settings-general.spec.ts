@@ -69,8 +69,9 @@ test('General: the API key card masks the key, shows and copies it on request', 
 	await signIn(page);
 	await page.goto('/settings');
 	const card = page.getByTestId('api-key-card');
-	// First on the tab.
-	await expect(page.locator('.st-card').first()).toHaveAttribute('data-testid', 'api-key-card');
+	// Second on the tab, after the account.
+	await expect(page.locator('.st-card').first()).toHaveAttribute('data-testid', 'account-card');
+	await expect(page.locator('.st-card').nth(1)).toHaveAttribute('data-testid', 'api-key-card');
 	const field = card.getByTestId('api-key-value');
 	await expect(field).toHaveValue(`••••••••••••${E2E_API_KEY.slice(-4)}`);
 	// Nothing on the page holds the key until it is asked for.

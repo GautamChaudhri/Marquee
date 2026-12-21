@@ -11,6 +11,8 @@ declare global {
 			/** A script's credential from an `/api/*` request's own header, passed on as it is
 			 *  for the API to decide; the cookie is not read then. */
 			scriptCredential?: string;
+			/** How far the installation is set up, as the API said for this page request. */
+			setup?: { accountExists: boolean; setupComplete: boolean };
 		}
 		interface LibraryHeader {
 			title: string;

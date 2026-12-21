@@ -7,7 +7,11 @@
 // Test hooks under /__fake/ need no key: `health`, `last` (what the last /api request
 // carried: which kind of credential and whether a cookie came through, never a value),
 // `sessions` (how many sessions are signed in), and `reset` (which also puts the test key
-// back after a regenerate; sessions survive it).
+// and the administrator account back; sessions survive it).
+//
+// The administrator account exists and setup is finished unless a reset says otherwise
+// (`setup=fresh`: neither; `incomplete`: the account only; `updated`: set up before
+// accounts existed, so no account).
 import { createServer } from 'node:http';
 import { crc32, deflateSync } from 'node:zlib';
 import { fixtureImage, makePoints, mapAnswer, STALE } from './fake-map.mjs';
@@ -15,6 +19,36 @@ import { fixtureImage, makePoints, mapAnswer, STALE } from './fake-map.mjs';
 const PORT = Number(process.env.FAKE_API_PORT ?? 3199);
 const KEY = process.env.FAKE_API_KEY ?? '';
 if (!KEY) throw new Error('FAKE_API_KEY must be set');
+const USERNAME = process.env.FAKE_USERNAME ?? 'owner';
+const PASSWORD = process.env.FAKE_PASSWORD ?? '';
+if (!PASSWORD) throw new Error('FAKE_PASSWORD must be set');
+
+/** The administrator account (null until setup makes it) and when setup finished. */
+let account = null;
+let setupCompletedAt = null;
+function resetAccount(mode) {
+	const at = new Date(Date.parse('2026-11-20T09:30:00Z')).toISOString();
+	account =
+		mode === 'fresh' || mode === 'updated'
+			? null
+			: { username: USERNAME, password: PASSWORD, password_changed_at: at };
+	setupCompletedAt = mode === 'fresh' || mode === 'incomplete' ? null : at;
+}
+resetAccount('complete');
+
+/** The account's rules, as the API words them; null when the values pass. */
+function accountProblem(username, password) {
+	const name = typeof username === 'string' ? username.trim() : '';
+	if (!name) return 'Username: required.';
+	if ([...name].length > 64) return 'Username: 64 characters maximum.';
+	if (password === undefined) return null;
+	if (typeof password !== 'string' || [...password].length < 8)
+		return 'Password: 8 characters minimum.';
+	if ([...password].length > 256) return 'Password: 256 characters maximum.';
+	if (password.toLowerCase() === name.toLowerCase())
+		return 'Password: must differ from the username.';
+	return null;
+}
 
 // The key in effect (a regenerate replaces it until the next reset) and the signed-in
 // sessions' tokens.
@@ -45,22 +79,27 @@ function routeAuth(req, res, url, value) {
 	const path = url.pathname;
 	const kind = credentialKind(value);
 	if (path === '/api/auth/sessions' && req.method === 'POST') {
-		if (typeof req.body?.key !== 'string' || !req.body.key) {
-			send(res, 422, { detail: [{ loc: ['body', 'key'], msg: 'Field required' }] });
-		} else if (req.body.key !== apiKey) {
-			send(res, 401, { detail: 'invalid API key' });
+		const { username, password } = req.body ?? {};
+		if (typeof username !== 'string' || !username || typeof password !== 'string' || !password) {
+			send(res, 422, { detail: [{ loc: ['body', 'password'], msg: 'Field required' }] });
+		} else if (account === null) {
+			send(res, 409, { detail: 'No account exists. Finish setup first.' });
+		} else if (
+			username.trim().toLowerCase() !== account.username.toLowerCase() ||
+			password !== account.password
+		) {
+			send(res, 401, { detail: 'Invalid username or password.' });
 		} else {
-			const token = `mqs_${randomToken()}`;
-			sessions.add(token);
-			const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
-			send(res, 201, { token, expires_at: expires });
+			send(res, 201, newSession());
 		}
 		return true;
 	}
 	if (path === '/api/auth/state' && req.method === 'GET') {
 		send(res, 200, {
 			required: !state.appSettings.developer_mode,
-			valid: kind === 'key' || kind === 'session'
+			valid: kind === 'key' || kind === 'session',
+			account_exists: account !== null,
+			setup_complete: setupCompletedAt !== null
 		});
 		return true;
 	}
@@ -86,6 +125,152 @@ function routeAuth(req, res, url, value) {
 	}
 	send(res, 404, { detail: 'Not Found' });
 	return true;
+}
+
+function newSession() {
+	const token = `mqs_${randomToken()}`;
+	sessions.add(token);
+	return { token, expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() };
+}
+
+const SETUP_WORDS = {
+	account: 'account',
+	radarr: 'Radarr connection',
+	library_folders: 'library folders',
+	tmdb: 'TMDB connection'
+};
+
+/** Which of setup's four requirements are not met. */
+function setupMissing() {
+	const stored = (kind) => state.connections.some((c) => c.kind === kind && c.id !== null);
+	const missing = [];
+	if (account === null) missing.push('account');
+	if (!stored('radarr')) missing.push('radarr');
+	if (state.folders.source === 'none') missing.push('library_folders');
+	if (!stored('tmdb')) missing.push('tmdb');
+	return missing;
+}
+
+function setupState() {
+	return {
+		complete: setupCompletedAt !== null,
+		completed_at: setupCompletedAt,
+		missing: setupMissing()
+	};
+}
+
+/** The setup and account routes; true when it answered. The credential checks that the
+ *  real API makes before an account exists are made here. */
+function routeSetup(req, res, url, value) {
+	const path = url.pathname;
+	const kind = credentialKind(value);
+	const credentialed = kind === 'key' || kind === 'session';
+	if (path === '/api/setup/checks' && req.method === 'GET') {
+		send(res, 200, {
+			checks: state.setupChecks,
+			ready: state.setupChecks.every((c) => !c.blocking || c.state === 'passed')
+		});
+		return true;
+	}
+	if (path === '/api/setup/account' && req.method === 'POST') {
+		if (account !== null) {
+			send(res, 409, { detail: 'An account exists already.' });
+		} else if (setupCompletedAt !== null && !credentialed) {
+			send(res, 401, {
+				detail: 'This installation was set up before accounts existed. Enter the API key.'
+			});
+		} else {
+			const problem = accountProblem(req.body?.username, req.body?.password ?? '');
+			if (problem) {
+				send(res, 422, { detail: problem });
+			} else {
+				account = {
+					username: req.body.username.trim(),
+					password: req.body.password,
+					password_changed_at: new Date().toISOString()
+				};
+				send(res, 201, newSession(), NO_STORE);
+			}
+		}
+		return true;
+	}
+	if (path === '/api/setup/state' && req.method === 'GET') {
+		send(res, 200, setupState());
+		return true;
+	}
+	if (path === '/api/setup/complete' && req.method === 'POST') {
+		const missing = setupMissing();
+		if (missing.length) {
+			send(res, 409, { detail: `Missing: ${missing.map((m) => SETUP_WORDS[m]).join(', ')}.` });
+			return true;
+		}
+		setupCompletedAt ??= new Date().toISOString();
+		send(res, 200, setupState());
+		return true;
+	}
+	if (path === '/api/account' && (req.method === 'GET' || req.method === 'PUT')) {
+		if (account === null) {
+			send(res, 404, { detail: 'No account exists.' });
+			return true;
+		}
+		if (req.method === 'PUT') {
+			const problem = accountProblem(req.body?.username);
+			if (problem) return (send(res, 422, { detail: problem }), true);
+			account.username = req.body.username.trim();
+		}
+		send(res, 200, {
+			username: account.username,
+			password_changed_at: account.password_changed_at
+		});
+		return true;
+	}
+	if (path === '/api/account/password' && req.method === 'PUT') {
+		if (account === null) return (send(res, 404, { detail: 'No account exists.' }), true);
+		const { current_password: current, new_password: next } = req.body ?? {};
+		if (current !== account.password) {
+			send(res, 401, { detail: 'Invalid current password.' });
+			return true;
+		}
+		const problem = accountProblem(account.username, next);
+		if (problem) return (send(res, 422, { detail: problem }), true);
+		account.password = next;
+		account.password_changed_at = new Date().toISOString();
+		let signedOut = 0;
+		for (const token of [...sessions])
+			if (token !== value) {
+				sessions.delete(token);
+				signedOut += 1;
+			}
+		send(res, 200, { signed_out: signedOut });
+		return true;
+	}
+	return false;
+}
+
+/** The Welcome page's system check rows: all passing, or the problems a reset asks for. */
+function setupChecksState(mode) {
+	const row = (name, state, line, blocking) => ({ name, state, line, blocking });
+	if (mode === 'problems') {
+		return [
+			row('Database', 'passed', 'Connected', true),
+			row(
+				'Worker',
+				'failed',
+				'Not running. Start it: docker compose --profile app up -d worker',
+				true
+			),
+			row('Model files', 'warning', 'Missing. Run: docker compose run --rm setup', false),
+			row('Processor', 'warning', 'No NVIDIA GPU visible to the worker.', false),
+			row('Library mount', 'warning', 'Not set. Step 2 sets the library folders.', false)
+		];
+	}
+	return [
+		row('Database', 'passed', 'Connected', true),
+		row('Worker', 'passed', 'Running', true),
+		row('Model files', 'passed', 'Present', false),
+		row('Processor', 'passed', 'NVIDIA GPU: GeForce RTX 3070', false),
+		row('Library mount', 'passed', 'Readable', false)
+	];
 }
 
 // A 2x3 grey PNG: the browser draws it scaled into each poster frame.
@@ -3059,6 +3244,7 @@ function addJob(
 }
 
 let state = initialState();
+state.setupChecks = setupChecksState('passing');
 const WORKER_DELAY_MS = Number(process.env.FAKE_WORKER_DELAY_MS ?? 0);
 
 // Jobs made through the API move on by themselves, like a worker would run them.
@@ -3698,6 +3884,8 @@ createServer((req, res) => {
 	if (url.pathname === '/__fake/reset' && req.method === 'POST') {
 		state = initialState();
 		apiKey = KEY;
+		resetAccount(url.searchParams.get('setup') ?? 'complete');
+		state.setupChecks = setupChecksState(url.searchParams.get('checks') ?? 'passing');
 		if (url.searchParams.get('review') === 'none') {
 			for (const id of Object.keys(state.runs)) if (Number(id) !== 11) delete state.runs[id];
 			state.runs[11].state = 'running';
@@ -3833,7 +4021,9 @@ createServer((req, res) => {
 	};
 	const open =
 		(url.pathname === '/api/auth/sessions' && req.method === 'POST') ||
-		(url.pathname === '/api/auth/state' && req.method === 'GET');
+		(url.pathname === '/api/auth/state' && req.method === 'GET') ||
+		(url.pathname === '/api/setup/account' && req.method === 'POST') ||
+		(url.pathname === '/api/setup/checks' && req.method === 'GET' && account === null);
 	// Developer mode lets everything in but the key's own routes, as the API does (the
 	// API's refusal of other sites has its own tests there).
 	const keyRoute = url.pathname.startsWith('/api/auth/') && !open;
@@ -3859,6 +4049,7 @@ createServer((req, res) => {
 			return send(res, failWith, { detail: 'the fake failed this request on purpose' });
 		}
 		if (routeAuth(req, res, url, credential)) return;
+		if (routeSetup(req, res, url, credential)) return;
 		// Opt-in, for timing tests: answer /api/worker this much later than it was asked, so
 		// its moment can differ from the jobs read beside it (a job starts or ends between).
 		if (WORKER_DELAY_MS > 0 && url.pathname === '/api/worker')

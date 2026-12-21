@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** The General tab's API key card: the key masked to its last four characters, Show and
 	 *  Copy (each fetches the key from the API when asked, and only then), and Regenerate.
+	 *  The key is for scripts, sent in a header; browsers sign in with the account.
 	 *
 	 *  The key lives only in this component's state while it is on screen: never in page
 	 *  data, a load function, or the browser's storage. Copy works on plain http too, where

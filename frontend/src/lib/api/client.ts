@@ -17,11 +17,34 @@ export function signInUrl(location: { pathname: string; search: string }): strin
 	return here === '/' ? '/signin' : `/signin?next=${encodeURIComponent(here)}`;
 }
 
+/** A 401 that refuses what was typed, not the session: a wrong current password when the
+ *  password is changed. The page says so; the browser stays where it is. */
+const WRONG_CURRENT_PASSWORD = 'Invalid current password.';
+
+async function refusesTypedPassword(
+	request: Request | undefined,
+	response: Response
+): Promise<boolean> {
+	if (
+		!request ||
+		request.method !== 'PUT' ||
+		!new URL(request.url).pathname.endsWith('/api/account/password')
+	) {
+		return false;
+	}
+	try {
+		const body = (await response.clone().json()) as { detail?: unknown };
+		return body.detail === WRONG_CURRENT_PASSWORD;
+	} catch {
+		return false;
+	}
+}
+
 export function signInOnUnauthorized(go: (url: string) => void): Middleware {
 	return {
-		onResponse({ response }) {
+		async onResponse({ request, response }) {
 			if (response.status === 401 && typeof window !== 'undefined') {
-				go(signInUrl(window.location));
+				if (!(await refusesTypedPassword(request, response))) go(signInUrl(window.location));
 			}
 			return undefined;
 		}

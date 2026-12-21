@@ -4,10 +4,9 @@ import type { SignIn } from '#lib/server/auth.ts';
 import { SESSION_COOKIE } from '#lib/server/session.ts';
 
 const TOKEN = 'mqs_' + 'b'.repeat(43);
-const answer = vi.fn<(key: string) => Promise<SignIn>>();
+const answer = vi.fn<(username: string, password: string) => Promise<SignIn>>();
 vi.mock('#lib/server/auth.ts', () => ({
-	createSession: (key: string) => answer(key),
-	checkSession: async () => 'invalid'
+	createSession: (username: string, password: string) => answer(username, password)
 }));
 
 const { actions } = await import('./+page.server');
@@ -21,11 +20,17 @@ beforeEach(() => {
 	});
 });
 
-/** Submit the form with `key` on a site whose address (ORIGIN) is `origin`. */
-async function submit(origin: string, client: string, key = 'the-api-key') {
+/** Submit the form on a site whose address (ORIGIN) is `origin`. */
+async function submit(
+	origin: string,
+	client: string,
+	username = 'owner',
+	password = 'the password'
+) {
 	const url = new URL(`${origin}/signin`);
 	const body = new FormData();
-	body.set('key', key);
+	body.set('username', username);
+	body.set('password', password);
 	const set = vi.fn();
 	let result: unknown;
 	try {
@@ -38,10 +43,13 @@ async function submit(origin: string, client: string, key = 'the-api-key') {
 	} catch (err) {
 		if (!isRedirect(err)) throw err;
 	}
-	return { set, result: result as { status: number; data: { message: string } } | undefined };
+	return {
+		set,
+		result: result as { status: number; data: { message: string; username: string } } | undefined
+	};
 }
 
-/** The cookie's options as the action set them, after the right key. */
+/** The cookie's options as the action set them, after the right password. */
 async function signInAt(origin: string, client: string) {
 	const { set } = await submit(origin, client);
 	expect(set).toHaveBeenCalledOnce();
@@ -66,15 +74,48 @@ describe('the session cookie', () => {
 });
 
 describe('signing in', () => {
-	it('sends the typed key to the API and says when it is wrong', async () => {
+	it('sends the username and password to the API and says when they are wrong', async () => {
 		answer.mockResolvedValue({ ok: false, reason: 'invalid' });
-		const { set, result } = await submit('http://marquee.lan', '192.0.2.10', ' typed-key ');
-		expect(answer).toHaveBeenCalledWith('typed-key');
+		const { set, result } = await submit('http://marquee.lan', '192.0.2.10', ' owner ', ' pw ');
+		// The username is trimmed; the password is sent as typed.
+		expect(answer).toHaveBeenCalledWith('owner', ' pw ');
 		expect(set).not.toHaveBeenCalled();
-		expect(result).toMatchObject({ status: 401, data: { message: 'Invalid API key.' } });
+		expect(result).toMatchObject({
+			status: 401,
+			data: { message: 'Invalid username or password.', username: 'owner' }
+		});
 	});
 
-	it('says the API cannot be reached, which is not a wrong key', async () => {
+	it('refuses an empty field without asking the API, and counts it', async () => {
+		const { result } = await submit('http://marquee.lan', '192.0.2.15', 'owner', '');
+		expect(answer).not.toHaveBeenCalled();
+		expect(result).toMatchObject({
+			status: 401,
+			data: { message: 'Invalid username or password.' }
+		});
+	});
+
+	it('goes to setup when no account exists yet', async () => {
+		answer.mockResolvedValue({ ok: false, reason: 'no-account' });
+		const url = new URL('http://marquee.lan/signin');
+		const body = new FormData();
+		body.set('username', 'owner');
+		body.set('password', 'the password');
+		let thrown: unknown = null;
+		try {
+			await actions.default({
+				request: new Request(url, { method: 'POST', body }),
+				cookies: { set: vi.fn() },
+				url,
+				getClientAddress: () => '192.0.2.16'
+			} as never);
+		} catch (err) {
+			thrown = err;
+		}
+		expect(isRedirect(thrown) && thrown.location).toBe('/setup');
+	});
+
+	it('says the API cannot be reached, which is not a wrong password', async () => {
 		answer.mockResolvedValue({ ok: false, reason: 'unreachable' });
 		const { result } = await submit('http://marquee.lan', '192.0.2.11');
 		expect(result).toMatchObject({
@@ -97,7 +138,7 @@ describe('signing in', () => {
 		});
 	});
 
-	it('slows one visitor after repeated wrong keys before asking the API again', async () => {
+	it('slows one visitor after repeated wrong passwords before asking the API again', async () => {
 		answer.mockResolvedValue({ ok: false, reason: 'invalid' });
 		for (let i = 0; i < 5; i++) await submit('http://marquee.lan', '192.0.2.13');
 		answer.mockClear();

@@ -8,6 +8,8 @@ const EXPIRED = 'mqs_' + 'e'.repeat(43);
 const api = vi.hoisted(() => ({
 	reachable: true,
 	open: false,
+	accountExists: true,
+	setupComplete: true,
 	asked: [] as (string | undefined)[],
 	// What the API answers for the page's preferences (null: no answer), and who asked.
 	prefs: null as null | {
@@ -19,11 +21,13 @@ const api = vi.hoisted(() => ({
 	themeCookie: undefined as string | undefined
 }));
 vi.mock('#lib/server/auth.ts', () => ({
-	checkSession: async (token: string | undefined) => {
+	checkAccess: async (token: string | undefined) => {
 		api.asked.push(token);
-		if (!api.reachable) return 'unreachable';
-		if (token === VALID) return 'valid';
-		return api.open ? 'open' : 'invalid';
+		if (!api.reachable) {
+			return { session: 'unreachable', accountExists: false, setupComplete: false };
+		}
+		const session = token === VALID ? 'valid' : api.open ? 'open' : 'invalid';
+		return { session, accountExists: api.accountExists, setupComplete: api.setupComplete };
 	}
 }));
 
@@ -86,6 +90,8 @@ describe('the hooks', () => {
 	beforeEach(() => {
 		api.reachable = true;
 		api.open = false;
+		api.accountExists = true;
+		api.setupComplete = true;
 		api.asked = [];
 		api.prefs = null;
 		api.prefsAsked = [];
@@ -121,7 +127,7 @@ describe('the hooks', () => {
 		expect(again.event.cookies.set).not.toHaveBeenCalled();
 	});
 
-	it('sign-in follows the theme cookie, else dark, and asks the API nothing', async () => {
+	it('sign-in follows the theme cookie, else dark, and asks for no preferences', async () => {
 		api.themeCookie = 'light';
 		expect(tagOf((await run('/signin')).resolve)).toBe(
 			'<html lang="en" data-theme="light" data-theme-choice="light" data-time-format="12"' +
@@ -213,7 +219,10 @@ describe('the hooks', () => {
 		api.open = true;
 		const page = await run('/activity');
 		expect(page.resolve).toHaveBeenCalledOnce();
-		expect(page.event.locals).toEqual({ open: true });
+		expect(page.event.locals).toEqual({
+			open: true,
+			setup: { accountExists: true, setupComplete: true }
+		});
 		const proxied = await run('/api/movies');
 		expect(proxied.resolve).toHaveBeenCalledOnce();
 		// A session still goes along when there is one.
@@ -355,8 +364,137 @@ describe('the hooks', () => {
 		}
 	});
 
-	it('serves the sign-in page without asking the API', async () => {
-		expect((await run('/signin', {}, VALID)).resolve).toHaveBeenCalledOnce();
-		expect(api.asked).toEqual([]);
+	it('sends a signed-in browser from sign-in to where it was going, never to setup', async () => {
+		expect((await run('/signin', {}, VALID)).redirect?.location).toBe('/');
+		expect((await run('/signin?next=%2Factivity', {}, VALID)).redirect?.location).toBe('/activity');
+		expect((await run('/signin?next=%2Fsetup', {}, VALID)).redirect?.location).toBe('/');
+		// Developer mode: no sign-in needed, so none is shown.
+		api.open = true;
+		expect((await run('/signin')).redirect?.location).toBe('/');
+	});
+
+	it('sends a finished setup to the library', async () => {
+		for (const cookie of [VALID, undefined]) {
+			api.open = cookie === undefined;
+			const { redirect, resolve } = await run('/setup?step=2', {}, cookie);
+			expect(resolve).not.toHaveBeenCalled();
+			expect(redirect?.location).toBe('/');
+		}
+		api.open = false;
+		// Signed out: sign-in, which does not come back to setup.
+		expect((await run('/setup')).redirect?.location).toBe('/signin');
+	});
+});
+
+describe('the setup gate', () => {
+	beforeEach(() => {
+		api.reachable = true;
+		api.open = false;
+		api.accountExists = true;
+		api.setupComplete = true;
+		api.asked = [];
+		api.prefs = null;
+		api.prefsAsked = [];
+		api.themeCookie = undefined;
+	});
+
+	it('with no account, sends every page to setup, sign-in too, developer mode or not', async () => {
+		api.accountExists = false;
+		api.setupComplete = false;
+		for (const open of [false, true]) {
+			api.open = open;
+			for (const path of ['/', '/activity', '/movies/3?tab=runs', '/signin', '/settings']) {
+				const { redirect, resolve } = await run(path);
+				expect(resolve, path).not.toHaveBeenCalled();
+				expect(redirect?.location, path).toBe('/setup');
+			}
+			const setup = await run('/setup');
+			expect(setup.resolve).toHaveBeenCalledOnce();
+			expect(setup.event.locals.setup).toEqual({ accountExists: false, setupComplete: false });
+		}
+	});
+
+	it('with no account, opens only the system check of /api, and only to read it', async () => {
+		api.accountExists = false;
+		api.setupComplete = false;
+		const checks = await run('/api/setup/checks');
+		expect(checks.resolve).toHaveBeenCalledOnce();
+		expect(checks.event.locals.open).toBe(true);
+		for (const [path, init] of [
+			['/api/movies', {}],
+			['/api/setup/state', {}],
+			['/api/setup/complete', { method: 'POST', headers: { origin: 'http://localhost:3000' } }],
+			['/api/setup/checks', { method: 'POST', headers: { origin: 'http://localhost:3000' } }]
+		] as const) {
+			const { response, resolve } = await run(path, init);
+			expect(resolve, path).not.toHaveBeenCalled();
+			expect(response?.status, path).toBe(401);
+		}
+	});
+
+	it('once the account exists, sends a browser without a session to sign-in', async () => {
+		api.setupComplete = false;
+		expect((await run('/setup')).redirect?.location).toBe('/signin');
+		expect((await run('/activity')).redirect?.location).toBe('/signin?next=%2Factivity');
+		expect((await run('/signin')).resolve).toHaveBeenCalledOnce();
+		expect((await run('/api/setup/checks')).response?.status).toBe(401);
+	});
+
+	it('until setup is finished, sends the signed-in owner to setup and proxies /api', async () => {
+		api.setupComplete = false;
+		for (const path of ['/', '/activity', '/signin', '/signin?next=%2Factivity']) {
+			expect((await run(path, {}, VALID)).redirect?.location, path).toBe('/setup');
+		}
+		const setup = await run('/setup?step=3', {}, VALID);
+		expect(setup.resolve).toHaveBeenCalledOnce();
+		expect(setup.event.locals).toMatchObject({
+			sessionToken: VALID,
+			setup: { accountExists: true, setupComplete: false }
+		});
+		const proxied = await run('/api/connections', {}, VALID);
+		expect(proxied.resolve).toHaveBeenCalledOnce();
+		expect(proxied.event.locals.sessionToken).toBe(VALID);
+		// Developer mode does not skip setup either.
+		api.open = true;
+		expect((await run('/activity')).redirect?.location).toBe('/setup');
+	});
+
+	it('on an installation set up before accounts, shows only the account page', async () => {
+		api.accountExists = false;
+		api.setupComplete = true;
+		// A session the key made before the update is the owner's proof; it goes along.
+		const setup = await run('/setup', {}, VALID);
+		expect(setup.resolve).toHaveBeenCalledOnce();
+		expect(setup.event.locals).toMatchObject({
+			sessionToken: VALID,
+			setup: { accountExists: false, setupComplete: true }
+		});
+		expect((await run('/', {}, VALID)).redirect?.location).toBe('/setup');
+		expect((await run('/review')).redirect?.location).toBe('/setup');
+	});
+
+	it('lets sign-out through in every state', async () => {
+		const out = { method: 'POST', headers: { origin: 'http://localhost:3000' } };
+		for (const [accountExists, setupComplete] of [
+			[false, false],
+			[true, false],
+			[true, true]
+		]) {
+			api.accountExists = accountExists;
+			api.setupComplete = setupComplete;
+			for (const cookie of [VALID, undefined]) {
+				const { resolve } = await run('/signout', out, cookie);
+				expect(resolve).toHaveBeenCalledOnce();
+			}
+		}
+	});
+
+	it('says the API is unreachable on sign-in and setup too', async () => {
+		api.reachable = false;
+		for (const path of ['/signin', '/setup']) {
+			const { response, resolve } = await run(path);
+			expect(resolve).not.toHaveBeenCalled();
+			expect(response?.status).toBe(503);
+		}
 	});
 });
