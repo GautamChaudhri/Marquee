@@ -32,7 +32,14 @@
 		type FolderRow
 	} from './folders.ts';
 
-	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
+	let {
+		dirty = $bindable(false),
+		onSaved
+	}: {
+		dirty?: boolean;
+		/** After a save the server accepted (the setup page reads what setup still needs). */
+		onSaved?: () => void;
+	} = $props();
 
 	let info = $state<LibraryFoldersInfo | null>(null);
 	let rows = $state<FolderRow[]>([]);
@@ -95,6 +102,7 @@
 		take(result.data);
 		detected = null;
 		toast('Library folders: Saved');
+		onSaved?.();
 	}
 
 	function revert() {

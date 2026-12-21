@@ -6,17 +6,17 @@
 	 *  folders card sits under Radarr's. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { Connection, PosterSources, SystemInfo } from '#lib/api/types.ts';
+	import type { Connection, SystemInfo } from '#lib/api/types.ts';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import { formatWhen } from '#lib/format.ts';
 	import { markConnections } from '#lib/stores/connections.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import { toast } from '#lib/stores/toast.ts';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import ConnectionCard from './ConnectionCard.svelte';
 	import LibraryFoldersCard from './LibraryFoldersCard.svelte';
 	import MediuxCard from './MediuxCard.svelte';
+	import { PosterSourceSwitches } from './posterSources.svelte.ts';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -30,37 +30,17 @@
 		fanart: false,
 		folders: false
 	});
-	let sources = $state<PosterSources | null>(null);
-	let sourcesSaving = $state(false);
-	let mediuxChecking = $state(false);
+	const switches = new PosterSourceSwitches();
+	const sources = $derived(switches.sources);
 
-	async function readSources() {
-		const result = await call(api.GET('/api/settings/poster-sources'));
-		if (result.ok) sources = result.data;
-	}
-
-	/** Turn a poster source on or off for the next runs; saved at once. */
 	async function setSource(which: 'fanart' | 'mediux', on: boolean) {
-		sourcesSaving = true;
-		const body =
-			which === 'fanart' ? { provider_fanart_enabled: on } : { provider_mediux_enabled: on };
-		const result = await call(api.PUT('/api/settings', { body }));
-		sourcesSaving = false;
-		if (!result.ok) {
-			error = result.message;
-			await readSources();
-			return;
-		}
-		await readSources();
-		toast(`${which === 'fanart' ? 'fanart.tv' : 'Mediux'}: ${on ? 'On' : 'Off'} for new runs`);
+		const refused = await switches.set(which, on);
+		if (refused) error = refused;
 	}
 
 	async function checkMediux() {
-		mediuxChecking = true;
-		const result = await call(api.POST('/api/settings/poster-sources/mediux/check'));
-		mediuxChecking = false;
-		if (result.ok) sources = result.data;
-		else error = result.message;
+		const refused = await switches.checkMediux();
+		if (refused) error = refused;
 	}
 
 	$effect(() => {
@@ -114,7 +94,7 @@
 		items = result.data.items;
 		markConnections(items);
 		void readSystem();
-		void readSources();
+		void switches.read();
 		await Promise.all(items.map(check));
 	}
 
@@ -178,7 +158,7 @@
 							<Switch
 								checked={sources.fanart_enabled}
 								label={sources.fanart_enabled ? 'On' : 'Off'}
-								disabled={sourcesSaving}
+								disabled={switches.saving}
 								onchange={(on) => setSource('fanart', on)}
 								testid="fanart-switch"
 							/>
@@ -204,8 +184,8 @@
 		{#if sources}
 			<MediuxCard
 				{sources}
-				checking={mediuxChecking}
-				saving={sourcesSaving}
+				checking={switches.mediuxChecking}
+				saving={switches.saving}
 				onCheck={checkMediux}
 				onSwitch={(on) => setSource('mediux', on)}
 			/>
