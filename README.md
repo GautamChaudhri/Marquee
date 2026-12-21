@@ -680,9 +680,25 @@ settings (`/api/connections`, `/api/settings`, `/api/settings/engine`, `/api/not
 `/api/backups`, `/api/retention/preview`, `/api/storage/thumbnails/clear`, `/api/health/check`,
 and `/api/system`); the jobs (`/api/jobs`, one job, its events, and a feed of every job's events
 after a cursor), cancel and retry, `POST /api/sync` to queue a sync, and `/api/worker`. Every
-`/api` request must carry the key in `API_KEY`, as
-`Authorization: Bearer <key>` or `X-Api-Key: <key>`; with no key configured the API answers
-503. The interactive documentation (`/docs`) and `/openapi.json` are served only while
+`/api` request must carry the API key (Settings, General, "API key"; or
+`marquee api-key show`) or a session made with it, as `Authorization: Bearer <key>` or
+`X-Api-Key: <key>`; when the key cannot be read (no database, or the data folder's key file
+was lost) the API answers 503.
+
+The web address takes the same header on `/api/*` and passes it on, so a script needs only
+the port the Compose stack publishes:
+
+```bash
+curl -H "X-Api-Key: <your API key>" http://<marquee host>:3000/api/worker
+curl -X POST -H "Authorization: Bearer <your API key>" -H "Content-Type: application/json" \
+  -d '{}' http://<marquee host>:3000/api/sync
+```
+
+A request that changes something must say `Content-Type: application/json`: the web server
+refuses a form post, or a change with no content type, that does not come from its own pages.
+When a header is sent, the browser's session cookie is not read, so a wrong key is refused
+even beside a valid session. Five wrong keys or tokens within a minute make that address wait
+(the sign-in page's limit, shared), and a key in a query string is never accepted. The interactive documentation (`/docs`) and `/openapi.json` are served only while
 developer mode is on (Settings, General), and only on the API's own port: the web server does
 not forward them. In the Compose stack that port is not published, so using them means
 publishing it (or opening them from inside the stack's network).
