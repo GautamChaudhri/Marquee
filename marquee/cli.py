@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -1501,39 +1501,25 @@ async def _engine_payload() -> dict[str, Any]:
 
 
 def _rescan_refusal() -> str | None:
-    """Why ``taste seed --rescan`` must not run, or ``None``.
-
-    Once Marquee has written a poster, the library holds the AI's picks beside the owner's,
-    so scanning it again would read Marquee's picks as the owner's. If the database cannot
-    be asked, that cannot be ruled out, and the rescan is refused too.
-    """
-    from sqlalchemy import func, select
+    """Why ``taste seed --rescan`` must not run, or ``None``
+    (:func:`marquee.taste.seed.library_written`). If the database cannot be asked, that
+    cannot be ruled out, and the rescan is refused too."""
     from sqlalchemy.exc import SQLAlchemyError
 
-    from marquee.db.engine import create_engine, create_session_factory
-    from marquee.db.models import Deployment
-
-    async def count() -> int:
-        engine = create_engine()
-        try:
-            async with create_session_factory(engine)() as session:
-                return int(await session.scalar(select(func.count()).select_from(Deployment)) or 0)
-        finally:
-            await engine.dispose()
+    from marquee.taste import seed
 
     try:
-        deployed = asyncio.run(count())
+        reason = asyncio.run(_ask_database(seed.library_written))
     except (SQLAlchemyError, OSError) as exc:
         return (
             f"--rescan needs the database to confirm Marquee has written no poster yet; "
             f"{_database_target()}: {_error_line(exc)}"
         )
-    if deployed:
+    if reason:
         from marquee.config import pipeline_settings
 
         return (
-            f"--rescan is refused: Marquee has written to the library ({deployed} deployment "
-            "row(s)), so it now holds the AI's picks beside yours. The staged set in "
+            f"--rescan is refused: {reason}. The staged set in "
             f"{pipeline_settings.TASTE_SEEDING_DIR} stays the record of your own picks; "
             "use --reuse to rebuild from it"
         )
@@ -1541,29 +1527,16 @@ def _rescan_refusal() -> str | None:
 
 
 def _exemplar_refusal() -> str | None:
-    """Why ``taste seed`` must not run in any form, or ``None``.
-
-    Once exemplar records exist, the profile is built from them; a seed would overwrite it
-    with one built from the staged set alone, losing every exemplar feedback added. A
-    database whose schema predates exemplars has none. If the database cannot be asked,
-    that cannot be ruled out, and the seed is refused.
-    """
-    from sqlalchemy import func, select
+    """Why ``taste seed`` must not run in any form, or ``None``
+    (:func:`marquee.taste.seed.exemplar_refusal`). A database whose schema predates
+    exemplars has none. If the database cannot be asked, that cannot be ruled out, and the
+    seed is refused."""
     from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
-    from marquee.db.engine import create_engine, create_session_factory
-    from marquee.db.models import Exemplar
-
-    async def count() -> int:
-        engine = create_engine()
-        try:
-            async with create_session_factory(engine)() as session:
-                return int(await session.scalar(select(func.count()).select_from(Exemplar)) or 0)
-        finally:
-            await engine.dispose()
+    from marquee.taste import seed
 
     try:
-        records = asyncio.run(count())
+        return asyncio.run(_ask_database(seed.exemplar_refusal))
     except ProgrammingError:
         return None  # no exemplars table yet
     except (SQLAlchemyError, OSError) as exc:
@@ -1571,12 +1544,17 @@ def _exemplar_refusal() -> str | None:
             "the seed needs the database to confirm no exemplar record exists yet; "
             f"{_database_target()}: {_error_line(exc)}"
         )
-    if records:
-        return (
-            f"the taste profile is built from exemplar records now ({records} of them), not "
-            "from the staged seed; use `marquee taste rebuild` instead"
-        )
-    return None
+
+
+async def _ask_database(question: Callable[[Any], Awaitable[str | None]]) -> str | None:
+    from marquee.db.engine import create_engine, create_session_factory
+
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            return await question(session)
+    finally:
+        await engine.dispose()
 
 
 async def _import_seed_async() -> int:

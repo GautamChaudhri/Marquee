@@ -32,13 +32,19 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import Any, Literal
 
-import cv2
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings
-from marquee.db.models import ARTWORK_POSTER, ORIGIN_LIBRARY, Artwork, Movie, TasteProfile
+from marquee.db.models import (
+    ARTWORK_POSTER,
+    ORIGIN_LIBRARY,
+    Artwork,
+    Deployment,
+    Movie,
+    TasteProfile,
+)
 from marquee.db.models import Exemplar as ExemplarRow
 from marquee.db.models.taste import (
     POLARITY_POSITIVE,
@@ -49,14 +55,22 @@ from marquee.db.models.taste import (
 from marquee.fs.paths import PathMapper, PathMappingError
 from marquee.library import app_settings, library_folders, poster_name
 from marquee.library.folders import MovieFolder, folder_label, read_movie_folder
-from marquee.ml.visual_features import STANDARD_WIDTH, standardize_width
 
 logger = logging.getLogger(__name__)
 
 LIBRARY = "movies"
+STANDARD_WIDTH = 500
+"""``marquee.ml.visual_features.STANDARD_WIDTH``, the width every exemplar is staged at.
+Repeated here so that this module imports no OpenCV: the worker reads the library and
+imports the result, and only the GPU child decodes images (a test holds the two equal)."""
 SEED_WEIGHT = 1.0
 RECORD_FORMAT = 2
 TITLE_BOX_FEATURE = "title_height_frac"
+
+PROGRESS_READING = "Reading library posters"
+PROGRESS_BUILDING = "Building the profile"
+"""The two messages a ``taste_seed`` job's progress carries; the web app tells its stages
+apart by them."""
 
 Mode = Literal["first", "rescan", "reuse"]
 ProfileBuilder = Callable[[Path, Mapping[str, float]], Path]
@@ -168,6 +182,11 @@ def required_models() -> dict[str, Path]:
     }
 
 
+def missing_models(models: Mapping[str, Path] | None = None) -> list[str]:
+    """The names of the models the trainer needs that are not on disk."""
+    return [name for name, path in (models or required_models()).items() if not path.exists()]
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -256,58 +275,130 @@ def read_library_from_settings() -> list[LibraryMovie]:
     return asyncio.run(read())
 
 
+async def recorded_posters(session: AsyncSession) -> list[int]:
+    """The movies a seed reads a poster of: every present movie with a file whose recorded
+    poster is a library poster, by id, in the order :func:`plan_seed` reads them."""
+    rows = await session.scalars(
+        select(Movie.id)
+        .join(Artwork, (Artwork.movie_id == Movie.id) & (Artwork.artwork_kind == ARTWORK_POSTER))
+        .where(
+            Movie.is_present.is_(True),
+            Movie.has_file.is_(True),
+            Artwork.origin == ORIGIN_LIBRARY,
+        )
+        .order_by(Movie.radarr_path)
+    )
+    return list(rows)
+
+
+# ── Refusals (the command and the job ask the same) ───────────────────────
+
+
+async def exemplar_refusal(session: AsyncSession) -> str | None:
+    """Why no seed may run, in any form, or ``None``.
+
+    Once exemplar records exist, the profile is built from them; a seed would overwrite it
+    with one built from the staged set alone, losing every exemplar feedback added.
+    """
+    records = int(await session.scalar(select(func.count()).select_from(ExemplarRow)) or 0)
+    if records:
+        return (
+            f"the taste profile is built from exemplar records now ({records} of them), not "
+            "from the staged seed; use `marquee taste rebuild` instead"
+        )
+    return None
+
+
+async def library_written(session: AsyncSession) -> str | None:
+    """Why the library must not be scanned for the owner's picks again, or ``None``.
+
+    Once Marquee has written a poster, the library holds the AI's picks beside the owner's,
+    so a scan could read Marquee's picks as the owner's. The command's ``--rescan`` and the
+    job's scan are refused for it.
+    """
+    deployed = int(await session.scalar(select(func.count()).select_from(Deployment)) or 0)
+    if deployed:
+        return (
+            f"Marquee has written to the library ({deployed} deployment row(s)), so it now "
+            "holds the AI's picks beside yours"
+        )
+    return None
+
+
 # ── Selection ──────────────────────────────────────────────────────────────
 
 
-def plan_seed(movies: Sequence[LibraryMovie]) -> SeedPlan:
-    """Decide what seeds, reading each recorded library poster but writing nothing."""
+def plan_seed(
+    movies: Sequence[LibraryMovie], on_read: Callable[[LibraryMovie], None] | None = None
+) -> SeedPlan:
+    """Decide what seeds, reading each recorded library poster but writing nothing.
+
+    ``on_read`` is called once for each movie whose recorded poster is a library poster
+    (:func:`recorded_posters` lists them, in this order), after it was considered, whatever
+    the outcome: a job reports its progress with it. It decides nothing.
+    """
     plan = SeedPlan(scanned=len(movies))
     by_sha: dict[str, Exemplar] = {}
     by_name: dict[str, Exemplar] = {}
     for movie in sorted(movies, key=lambda m: m.radarr_path):
-        folder = movie.folder
-        if folder is None:
-            plan.skipped.append(Skipped(movie, movie.problem or "its folder cannot be read"))
-            continue
-        if folder.has_file_named_image:
-            plan.file_named.append(movie)
-        if folder.poster is None:
-            others = f" (holds {len(folder.images)} other image(s))" if folder.images else ""
-            plan.skipped.append(Skipped(movie, f"no {movie.poster_file}{others}"))
-            continue
-        if movie.poster_origin is None:
-            plan.skipped.append(Skipped(movie, f"{movie.poster_file} is not recorded; run a sync"))
-            continue
-        if movie.poster_origin != ORIGIN_LIBRARY:
-            plan.skipped.append(Skipped(movie, f"{movie.poster_file} was written by Marquee"))
-            continue
-        image = cv2.imread(str(folder.poster), cv2.IMREAD_COLOR)
-        if image is None:
-            plan.skipped.append(Skipped(movie, f"{movie.poster_file} does not decode"))
-            continue
-        sha = _sha256(folder.poster)
-        if sha in by_sha:
-            kept = by_sha[sha].movie
-            plan.duplicates.append(Skipped(movie, f"byte-identical to {kept.label}"))
-            continue
-        if folder.name in by_name:
-            kept = by_name[folder.name].movie
-            plan.same_name.append(
-                Skipped(movie, f"same folder name as {kept.label}, different poster")
-            )
-            continue
-        height, width = image.shape[:2]
-        exemplar = Exemplar(movie, f"{folder.name}.png", sha, int(width), int(height))
-        by_sha[sha] = exemplar
-        by_name[folder.name] = exemplar
-        plan.exemplars.append(exemplar)
+        _plan_one(plan, movie, by_sha, by_name)
+        if on_read is not None and movie.poster_origin == ORIGIN_LIBRARY:
+            on_read(movie)
     return plan
+
+
+def _plan_one(
+    plan: SeedPlan,
+    movie: LibraryMovie,
+    by_sha: dict[str, Exemplar],
+    by_name: dict[str, Exemplar],
+) -> None:
+    folder = movie.folder
+    if folder is None:
+        plan.skipped.append(Skipped(movie, movie.problem or "its folder cannot be read"))
+        return
+    if folder.has_file_named_image:
+        plan.file_named.append(movie)
+    if folder.poster is None:
+        others = f" (holds {len(folder.images)} other image(s))" if folder.images else ""
+        plan.skipped.append(Skipped(movie, f"no {movie.poster_file}{others}"))
+        return
+    if movie.poster_origin is None:
+        plan.skipped.append(Skipped(movie, f"{movie.poster_file} is not recorded; run a sync"))
+        return
+    if movie.poster_origin != ORIGIN_LIBRARY:
+        plan.skipped.append(Skipped(movie, f"{movie.poster_file} was written by Marquee"))
+        return
+    import cv2
+
+    image = cv2.imread(str(folder.poster), cv2.IMREAD_COLOR)
+    if image is None:
+        plan.skipped.append(Skipped(movie, f"{movie.poster_file} does not decode"))
+        return
+    sha = _sha256(folder.poster)
+    if sha in by_sha:
+        kept = by_sha[sha].movie
+        plan.duplicates.append(Skipped(movie, f"byte-identical to {kept.label}"))
+        return
+    if folder.name in by_name:
+        kept = by_name[folder.name].movie
+        plan.same_name.append(Skipped(movie, f"same folder name as {kept.label}, different poster"))
+        return
+    height, width = image.shape[:2]
+    exemplar = Exemplar(movie, f"{folder.name}.png", sha, int(width), int(height))
+    by_sha[sha] = exemplar
+    by_name[folder.name] = exemplar
+    plan.exemplars.append(exemplar)
 
 
 # ── Staging ────────────────────────────────────────────────────────────────
 
 
 def _stage_one(exemplar: Exemplar, target_dir: Path) -> None:
+    import cv2
+
+    from marquee.ml.visual_features import standardize_width
+
     poster = exemplar.folder.poster
     assert poster is not None
     image = cv2.imread(str(poster), cv2.IMREAD_COLOR)
@@ -507,9 +598,7 @@ def run_seed(
                 "Use --reuse to rebuild the profile from it, or --rescan to scan the library "
                 "again and replace it."
             )
-        missing = [
-            name for name, path in (models or required_models()).items() if not path.exists()
-        ]
+        missing = missing_models(models)
         if missing:
             raise SeedError(
                 f"missing {', '.join(missing)}; run `marquee models fetch` first. "
