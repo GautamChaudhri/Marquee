@@ -132,6 +132,51 @@ describe('the proxy', () => {
 		expect(await down.json()).toEqual({ detail: 'API unreachable.' });
 	});
 
+	it('never writes the credential to the log or into an answer of its own', async () => {
+		const said = vi.fn();
+		const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) =>
+			vi.spyOn(console, name).mockImplementation(said)
+		);
+		try {
+			const secret = 'Secret-Value-0123456789';
+			const script = (upstream: unknown) => ({
+				apiUrl: API,
+				credential: secret,
+				fetch: upstream as typeof fetch
+			});
+			// Failures whose own messages carry the value, as a careless fetch might.
+			const answers = [
+				await forward(
+					new Request('http://localhost:3000/api/worker'),
+					'worker',
+					'',
+					script(vi.fn().mockRejectedValue(new TypeError(`fetch failed: ${secret}`)))
+				),
+				await forward(
+					new Request('http://localhost:3000/api/worker'),
+					'worker',
+					'',
+					script(vi.fn().mockRejectedValue(new DOMException(secret, 'TimeoutError')))
+				),
+				await forward(
+					new Request('http://localhost:3000/api/sync', {
+						method: 'POST',
+						body: 'x',
+						headers: { 'content-length': String(MAX_REQUEST_BODY_BYTES + 1) }
+					}),
+					'sync',
+					'',
+					script(vi.fn())
+				)
+			];
+			expect(answers.map((r) => r.status)).toEqual([502, 504, 413]);
+			for (const response of answers) expect(await response.text()).not.toContain(secret);
+			expect(JSON.stringify(said.mock.calls)).not.toContain(secret);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
 	it('refuses a malformed Content-Length', async () => {
 		const request = new Request('http://localhost:3000/api/sync', {
 			method: 'POST',

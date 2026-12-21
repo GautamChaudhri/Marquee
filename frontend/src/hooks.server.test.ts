@@ -325,6 +325,36 @@ describe('the hooks', () => {
 		}
 	});
 
+	it('never writes a header credential to the log or into an answer of its own', async () => {
+		visitor = '192.0.2.15';
+		const said = vi.fn();
+		const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((name) =>
+			vi.spyOn(console, name).mockImplementation(said)
+		);
+		try {
+			const secret = 'Secret-Value-0123456789';
+			const refused = () => Response.json({ detail: 'invalid credential' }, { status: 401 });
+			const answers: Response[] = [];
+			// Refused by the API, refused here as unusable (a control character, too long), and
+			// then waiting: every answer the web server writes itself, and anything it logs.
+			for (const value of [secret, `${secret}\u0007`, secret.repeat(30)]) {
+				const headerSets: Record<string, string>[] = [
+					{ 'x-api-key': value },
+					{ authorization: `Bearer ${value}` }
+				];
+				for (const headers of headerSets) {
+					const { response } = await run('/api/worker', { headers }, VALID, undefined, refused);
+					if (response) answers.push(response);
+				}
+			}
+			expect(answers.map((r) => r.status)).toContain(429);
+			for (const response of answers) expect(await response.text()).not.toContain(secret);
+			expect(JSON.stringify(said.mock.calls)).not.toContain(secret);
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+		}
+	});
+
 	it('serves the sign-in page without asking the API', async () => {
 		expect((await run('/signin', {}, VALID)).resolve).toHaveBeenCalledOnce();
 		expect(api.asked).toEqual([]);
