@@ -71,6 +71,11 @@ export async function resetBackend(
 		 *  folder gone, 4K missing two movie folders and not writable), `none`, `environment`
 		 *  (MOVIE_ROOTS sets them), or `noradarr` (Radarr does not answer). */
 		folders?: 'found' | 'missing' | 'none' | 'environment' | 'noradarr';
+		/** What the worker found for the Processor setting: `gpu` (a usable GeForce RTX 3070,
+		 *  the default), `cpu` (no usable GPU), or `unreported` (no worker has said yet). */
+		processorHost?: 'gpu' | 'cpu' | 'unreported';
+		/** The saved Processor setting (`auto` by default). */
+		processor?: 'auto' | 'nvidia' | 'cpu';
 		/** Alien's poster was restored automatically (`action: 'recover'`) from a Mediux pick. */
 		recoveredMediux?: boolean;
 	} = {}
@@ -103,6 +108,8 @@ export async function resetBackend(
 	if (options.batch) params.set('batch', options.batch);
 	if (options.folders) params.set('folders', options.folders);
 	if (options.recoveredMediux) params.set('recoveredMediux', '1');
+	if (options.processorHost) params.set('processorHost', options.processorHost);
+	if (options.processor) params.set('processor', options.processor);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

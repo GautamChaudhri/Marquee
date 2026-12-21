@@ -1,9 +1,9 @@
 <script lang="ts">
-	/** The Settings page's Engine tab: the text profile, the learned correction, and (behind
+	/** The Settings page's Engine tab: the processor, the text profile, the learned correction, and (behind
 	 *  Advanced) the ranking weights with an estimate from the newest blind evaluation, the
 	 *  filters, and the text reader's rules. Edits wait for Save; a save applies to runs
-	 *  started after it and starts nothing. The text profile is not part of Save or Reset: a
-	 *  change in its popup applies at once. */
+	 *  started after it and starts nothing. The processor and the text profile are not part of
+	 *  Save or Reset: a change to either applies at once. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { EngineEstimate, EngineSettingsInfo, EngineValues } from '#lib/api/types.ts';
@@ -16,6 +16,7 @@
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
+	import ProcessorCard from './ProcessorCard.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		engineChanges,
@@ -234,6 +235,7 @@
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
+		<ProcessorCard />
 		<section class="st-card" aria-labelledby="posters">
 			<div class="st-head"><h2 id="posters">Posters</h2></div>
 			<div class="st-row" data-testid="text-profile-row">

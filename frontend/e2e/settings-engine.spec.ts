@@ -213,3 +213,49 @@ test('Engine: with no usable evaluation the sliders still work', async ({ page }
 	await expect(page.getByTestId('weight-sharpness-value')).toHaveText('0.10');
 	await expect(page.getByTestId('save')).toBeEnabled();
 });
+
+test('Engine: the Processor offers the GPU by name and saves a change at once', async ({
+	page
+}) => {
+	await resetBackend();
+	await openEngine(page, false);
+	const processor = page.getByTestId('processor');
+	await expect(processor.getByRole('radio')).toHaveCount(3);
+	await expect(processor).toContainText('NVIDIA GPU (GeForce RTX 3070)');
+	await expect(page.getByTestId('processor-notes')).toHaveText(
+		'In use: NVIDIA GPU (GeForce RTX 3070)'
+	);
+	await page.getByTestId('processor-cpu').check();
+	await expect(page.getByTestId('processor-notes')).toHaveText('');
+	expect(await receivedBodies('/api/settings/processor')).toEqual([{ processor: 'cpu' }]);
+	// Not part of the tab's Save: nothing waits.
+	await expect(page.getByTestId('save-state')).toHaveText('No changes');
+	await page.reload();
+	await expect(page.getByTestId('processor-cpu')).toBeChecked();
+});
+
+test('Engine: without a usable GPU the Processor offers only Automatic and the CPU', async ({
+	page
+}) => {
+	await resetBackend({ processorHost: 'cpu' });
+	await openEngine(page, false);
+	await expect(page.getByTestId('processor').getByRole('radio')).toHaveCount(2);
+	await expect(page.getByTestId('processor-nvidia')).toHaveCount(0);
+	await expect(page.getByTestId('processor-notes')).toHaveText(
+		/In use: CPU\s*NVIDIA GPU: None found/
+	);
+});
+
+test('Engine: a saved GPU choice the host cannot run says why', async ({ page }) => {
+	await resetBackend({ processorHost: 'cpu', processor: 'nvidia' });
+	await openEngine(page, false);
+	await expect(page.getByTestId('processor-nvidia')).toBeChecked();
+	await expect(page.getByTestId('processor-notes').locator('.bad')).toHaveText(
+		'Not usable: no NVIDIA GPU visible (NVML found none)'
+	);
+	await page.getByTestId('processor-auto').check();
+	await expect(page.getByTestId('processor-nvidia')).toHaveCount(0);
+	await expect(page.getByTestId('processor-notes')).toHaveText(
+		/In use: CPU\s*NVIDIA GPU: None found/
+	);
+});

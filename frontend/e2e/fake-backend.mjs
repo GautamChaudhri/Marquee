@@ -318,6 +318,7 @@ function initialState() {
 		// The Settings page's store: the values in effect, each schedule's next due time, the
 		// database dumps, and the thumbnail cache's bytes.
 		appSettings: { ...DEFAULT_SETTINGS },
+		processorHost: 'gpu',
 		// The proxy's stored password: its last characters and the address it belongs to.
 		proxyPassword: null,
 		// The Engine tab's values, and the ones the newest blind evaluation ran with.
@@ -391,6 +392,7 @@ const DEFAULT_SETTINGS = {
 	retention_days: 90,
 	log_level: 'info',
 	run_diagnostics: false,
+	processor: 'auto',
 	gpu_idle_seconds: 300,
 	gpu_child_max_rss_mb: 4096,
 	developer_mode: false,
@@ -640,6 +642,36 @@ const EVALUATION_FIGURES = { top_pick: 77, first_three: 109, first_five: 121, to
 
 function sameEngine(a, b) {
 	return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** The Processor row as GET /api/settings/processor gives it. `state.processorHost`:
+ *  `gpu` (a usable GeForce RTX 3070, the default), `cpu` (none found), or `unreported` (no
+ *  worker has said yet). */
+function processorInfo() {
+	const host = state.processorHost;
+	const gpu = host === 'gpu';
+	const value = state.appSettings.processor;
+	const choices = [
+		{ value: 'auto', label: 'Automatic', available: true },
+		{
+			value: 'nvidia',
+			label: gpu ? 'NVIDIA GPU (GeForce RTX 3070)' : 'NVIDIA GPU',
+			available: gpu
+		},
+		{ value: 'cpu', label: 'CPU', available: true }
+	];
+	const reported = host !== 'unreported';
+	const unusable = reported && value === 'nvidia' && !gpu;
+	const backend = value === 'auto' ? (gpu ? 'nvidia' : 'cpu') : value;
+	return {
+		value,
+		choices,
+		effective: reported && !unusable ? choices.find((c) => c.value === backend).label : null,
+		error: unusable ? 'no NVIDIA GPU visible (NVML found none)' : null,
+		gpu_name: gpu ? 'GeForce RTX 3070' : null,
+		reported,
+		checked_at: reported ? iso(NOW) : null
+	};
 }
 
 function engineInfo() {
@@ -1171,6 +1203,17 @@ function routeSettings(req, res, path, method) {
 	if (notified !== null) return notified;
 	const health = routeHealth(req, res, path, method);
 	if (health !== null) return health;
+	if (path === '/api/settings/processor' && method === 'GET')
+		return send(res, 200, processorInfo());
+	if (path === '/api/settings/processor' && method === 'PUT') {
+		const wanted = req.body?.processor;
+		const choice = processorInfo().choices.find((c) => c.value === wanted);
+		if (!choice) return send(res, 422, { detail: 'processor: not one of auto, nvidia, cpu' });
+		if (!choice.available)
+			return send(res, 422, { detail: `processor: ${choice.label} is not usable on this host` });
+		state.appSettings.processor = wanted;
+		return send(res, 200, processorInfo());
+	}
 	if (path === '/api/settings/engine' && method === 'GET') return send(res, 200, engineInfo());
 	if (path === '/api/settings/engine' && method === 'PUT') {
 		const refusal = engineRefusal(req.body);
@@ -3738,6 +3781,9 @@ createServer((req, res) => {
 		// The Activity page: the worker's state, its GPU, two more issues, and a batch.
 		state.worker = url.searchParams.get('worker') ?? 'standby';
 		state.gpu = url.searchParams.get('gpu') ?? 'asleep';
+		state.processorHost = url.searchParams.get('processorHost') ?? 'gpu';
+		if (url.searchParams.get('processor'))
+			state.appSettings.processor = url.searchParams.get('processor');
 		state.healthIssue = url.searchParams.get('issues') === 'all';
 		state.backupIssue = url.searchParams.get('issues') === 'all';
 		if (url.searchParams.get('issues') === 'none')
