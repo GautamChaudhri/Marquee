@@ -16,7 +16,6 @@ from marquee.config.pipeline import PipelineSettings
 from marquee.integrations.tmdb.client import PosterCandidate
 from marquee.ml.artifact_codec import unicode_array, unicode_scalar
 from marquee.ml.colorfulness import hasler_susstrunk
-from marquee.ml.embedding import choose_execution_providers
 from marquee.ml.taste_store import NumpyTasteStore
 from marquee.pipeline import ocr_filter
 from marquee.pipeline.deduper import PosterDeduper
@@ -102,9 +101,14 @@ def test_pipeline_config_rejects_negative_weights():
         PipelineSettings(WEIGHT_FACE_AREA=-0.1)
 
 
-def test_pipeline_config_rejects_invalid_ocr_device():
-    with pytest.raises(ValueError, match="OCR_DEVICE"):
-        PipelineSettings(OCR_DEVICE="cuda")
+def test_the_retired_device_settings_are_gone():
+    """The processor is the Settings page's (marquee/library/processor.py) since the
+    compute backends; the two startup settings are not fields any more."""
+    assert "EXECUTION_PROVIDER" not in PipelineSettings.model_fields
+    assert "OCR_DEVICE" not in PipelineSettings.model_fields
+    snapshot = PipelineSettings(_env_file=None).snapshot()
+    assert "execution_provider" not in snapshot
+    assert "device" not in snapshot["ocr"]
 
 
 @pytest.mark.parametrize(
@@ -183,109 +187,6 @@ def test_colorfulness_distinguishes_gray_from_color():
 
     assert hasler_susstrunk(gray) == pytest.approx(0.0)
     assert hasler_susstrunk(color) > 0
-
-
-def test_provider_selection_skips_unavailable_openvino(monkeypatch: pytest.MonkeyPatch):
-    from marquee.ml import hardware
-
-    monkeypatch.setattr(
-        "marquee.ml.hardware.ort.get_available_providers",
-        lambda: ["CoreMLExecutionProvider", "CPUExecutionProvider"],
-    )
-    monkeypatch.setattr(hardware.pipeline_settings, "EXECUTION_PROVIDER", "auto")
-    hardware.detect_hardware.cache_clear()
-    try:
-        providers = choose_execution_providers()
-        assert providers == ["CoreMLExecutionProvider", "CPUExecutionProvider"]
-    finally:
-        hardware.detect_hardware.cache_clear()
-
-
-def test_hardware_profile_resolves_tiers(monkeypatch: pytest.MonkeyPatch):
-    from marquee.ml import hardware
-
-    monkeypatch.setattr(
-        "marquee.ml.hardware.ort.get_available_providers",
-        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
-    )
-    hardware.detect_hardware.cache_clear()
-    try:
-        profile = hardware.detect_hardware()
-        assert profile.tier == "cuda"
-        assert profile.providers[0] == "CUDAExecutionProvider"
-        assert profile.clip_batch_size == 32
-        assert profile.ocr_workers >= 1
-    finally:
-        hardware.detect_hardware.cache_clear()
-
-
-def test_effective_ocr_workers_honors_config_else_hardware_default(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """`effective_ocr_workers()` honors an explicit ``OCR_WORKERS`` (bounded to a
-    sane 16 ceiling) on every device/tier, and only falls back to the
-    hardware-tier default when unset. Deterministic via a fixed ``cpu_count``.
-
-    (Replaces the former ``caps_cuda_unless_gpu_forced`` test, which asserted a
-    device-conditional cap that the current policy does not implement and
-    compared against the host's live ``os.cpu_count()``.)"""
-    from marquee.ml import hardware
-
-    monkeypatch.setattr(
-        "marquee.ml.hardware.ort.get_available_providers",
-        lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"],
-    )
-    # Fix the core count so the CUDA auto default is deterministic:
-    # _auto_ocr_workers caps CUDA at min(3, cpu_count // 4) -> 3 for 16 cores.
-    monkeypatch.setattr("os.cpu_count", lambda: 16)
-    hardware.detect_hardware.cache_clear()
-    try:
-        # An explicit worker count wins on every device and is capped at 16.
-        for device in ("cpu", "gpu"):
-            monkeypatch.setattr(hardware.pipeline_settings, "OCR_DEVICE", device)
-            monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 10)
-            assert hardware.effective_ocr_workers() == 10
-            monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 99)
-            assert hardware.effective_ocr_workers() == 16  # sane upper bound
-
-        # Unset (0) falls back to the CUDA hardware-tier default (min(3, 16 // 4)).
-        monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 0)
-        hardware.detect_hardware.cache_clear()
-        assert hardware.detect_hardware().ocr_workers == 3
-        assert hardware.effective_ocr_workers() == 3
-    finally:
-        hardware.detect_hardware.cache_clear()
-
-
-def test_hardware_openvino_alias_forces_cpu_device(monkeypatch: pytest.MonkeyPatch):
-    from marquee.ml import hardware
-
-    monkeypatch.setattr(
-        "marquee.ml.hardware.ort.get_available_providers",
-        lambda: ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
-    )
-    hardware.detect_hardware.cache_clear()
-    try:
-        profile = hardware.detect_hardware("openvino-cpu")
-        assert profile.tier == "openvino-cpu"
-        assert profile.provider_options[0] == {"device_type": "CPU"}
-    finally:
-        hardware.detect_hardware.cache_clear()
-
-
-def test_hardware_explicit_unavailable_provider_raises(monkeypatch: pytest.MonkeyPatch):
-    from marquee.ml import hardware
-
-    monkeypatch.setattr(
-        "marquee.ml.hardware.ort.get_available_providers",
-        lambda: ["CPUExecutionProvider"],
-    )
-    hardware.detect_hardware.cache_clear()
-    try:
-        with pytest.raises(RuntimeError, match="unavailable"):
-            hardware.detect_hardware("cuda")
-    finally:
-        hardware.detect_hardware.cache_clear()
 
 
 def test_repeat_run_cleanup_retains_flat_downloads(tmp_path: Path):
@@ -761,7 +662,7 @@ def test_no_text_fallback_default_blocks_legacy_rescue(monkeypatch: pytest.Monke
     assert not results[0].accepted
 
 
-def test_load_ocr_respects_cpu_device_when_paddle_cuda_exists(
+def test_load_ocr_on_the_cpu_never_probes_cuda(
     monkeypatch: pytest.MonkeyPatch,
 ):
     created: dict[str, object] = {}
@@ -792,20 +693,14 @@ def test_load_ocr_respects_cpu_device_when_paddle_cuda_exists(
     fake_paddleocr = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", fake_paddleocr)
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "cpu")
 
-    ocr_filter._load_ocr()
+    ocr_filter._load_ocr("cpu")
 
     assert created["device"] == "cpu"
-    assert probe == {
-        "shape": [1],
-        "dtype": "float32",
-        "device": cuda_device,
-        "synchronized": cuda_device,
-    }
+    assert probe == {}
 
 
-def test_load_ocr_auto_uses_gpu_when_paddle_cuda_exists(
+def test_load_ocr_on_the_gpu_probes_it_first(
     monkeypatch: pytest.MonkeyPatch,
 ):
     created: dict[str, object] = {}
@@ -836,9 +731,8 @@ def test_load_ocr_auto_uses_gpu_when_paddle_cuda_exists(
     fake_paddleocr = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", fake_paddleocr)
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "auto")
 
-    ocr_filter._load_ocr()
+    ocr_filter._load_ocr("gpu:0")
 
     assert created["device"] == "gpu:0"
     assert probe == {
@@ -849,9 +743,11 @@ def test_load_ocr_auto_uses_gpu_when_paddle_cuda_exists(
     }
 
 
-def test_load_ocr_auto_falls_back_to_cpu_when_cuda_wheel_has_zero_devices(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-):
+def test_load_ocr_takes_the_active_backends_device(monkeypatch: pytest.MonkeyPatch):
+    """With no device named, the reader runs where this process's backend says; the CPU
+    backend never probes CUDA."""
+    from marquee.ml import backends
+
     created: dict[str, object] = {}
 
     class FakePaddleOCR:
@@ -866,15 +762,14 @@ def test_load_ocr_auto_falls_back_to_cpu_when_cuda_wheel_has_zero_devices(
     )
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", types.SimpleNamespace(PaddleOCR=FakePaddleOCR))
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "auto")
+    monkeypatch.setattr(backends.registry, "_active", backends.get("cpu"))
 
     ocr_filter._load_ocr()
 
     assert created["device"] == "cpu"
-    assert "zero usable CUDA devices" in caplog.text
 
 
-def test_load_ocr_rejects_forced_gpu_without_paddle_cuda(
+def test_load_ocr_refuses_a_gpu_paddle_cannot_use(
     monkeypatch: pytest.MonkeyPatch,
 ):
     class FakePaddleOCR:
@@ -887,13 +782,12 @@ def test_load_ocr_rejects_forced_gpu_without_paddle_cuda(
     fake_paddleocr = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", fake_paddleocr)
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "gpu")
 
-    with pytest.raises(RuntimeError, match="Paddle CUDA is unusable"):
-        ocr_filter._load_ocr()
+    with pytest.raises(RuntimeError, match="cannot use gpu:0: Paddle is not compiled with CUDA"):
+        ocr_filter._load_ocr("gpu:0")
 
 
-def test_load_ocr_rejects_forced_gpu_when_cuda_wheel_has_zero_devices(
+def test_load_ocr_never_moves_to_the_cpu_when_the_gpu_has_zero_devices(
     monkeypatch: pytest.MonkeyPatch,
 ):
     fake_paddle = types.SimpleNamespace(
@@ -904,10 +798,9 @@ def test_load_ocr_rejects_forced_gpu_when_cuda_wheel_has_zero_devices(
     )
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", types.SimpleNamespace(PaddleOCR=object))
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "gpu")
 
     with pytest.raises(RuntimeError, match="zero usable CUDA devices"):
-        ocr_filter._load_ocr()
+        ocr_filter._load_ocr("gpu:0")
 
 
 class _FakeWorker:
@@ -937,38 +830,6 @@ def test_join_workers_surfaces_forced_shutdown():
         ocr_filter.PosterTextFilter._join_workers([worker])
 
     assert worker.terminated
-
-
-def test_ocr_device_plan_reports_gpu_when_wheel_and_card_present(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """auto mode predicts the GPU from the wheel + NVML, and flags it unconfirmed."""
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "auto")
-    monkeypatch.setattr(ocr_filter, "paddle_gpu_build", lambda: True)
-    monkeypatch.setattr(
-        "marquee.host_metrics.gpu_inventory",
-        lambda: [{"index": 0, "name": "NVIDIA GeForce RTX 3070", "vram_total": 1, "vram_free": 1}],
-    )
-
-    plan = ocr_filter.ocr_device_plan()
-
-    assert plan["expected_device"] == "gpu:0"
-    assert plan["confirmed"] is False
-    assert plan["error"] is None
-    assert plan["gpus"][0]["name"] == "NVIDIA GeForce RTX 3070"
-
-
-def test_ocr_device_plan_surfaces_forced_gpu_without_a_card(monkeypatch: pytest.MonkeyPatch):
-    """OCR_DEVICE=gpu with nothing usable must report the error, not guess a device."""
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "gpu")
-    monkeypatch.setattr(ocr_filter, "paddle_gpu_build", lambda: False)
-    monkeypatch.setattr("marquee.host_metrics.gpu_inventory", lambda: [])
-
-    plan = ocr_filter.ocr_device_plan()
-
-    assert plan["expected_device"] is None
-    assert plan["error"] is not None
-    assert "OCR_DEVICE=gpu" in plan["error"]
 
 
 def test_normalize_official_family_ramp():

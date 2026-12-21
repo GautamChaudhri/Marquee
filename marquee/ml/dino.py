@@ -8,9 +8,10 @@ uses it as a second k-NN against DINOv2 embeddings of the same taste
 exemplars (``dino_knn``), never as a CLIP replacement: the aesthetic head
 and zero-shot axes stay on CLIP.
 
-Activation is hardware-tiered: ``DINO_ENABLED=auto`` turns it on for GPU
-tiers (cuda / openvino-gpu / coreml) and off for CPU-only hosts, where the
-extra ~200-300ms/poster is not worth it. The decision is logged every run.
+``DINO_ENABLED=auto`` turns it on with every supported backend (the NVIDIA GPU and the
+CPU), so a run ranks with the same features whichever processor it runs on; ``off`` saves
+its time on a slow CPU at the cost of the ``dino_knn`` feature. The decision is logged
+every run.
 
 Build the ONNX model with ``marquee models fetch`` (needs the export tools; it
 downloads ~88MB from Meta once).
@@ -27,11 +28,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from marquee.config.pipeline import pipeline_settings
-from marquee.ml.hardware import (
-    create_onnx_session,
-    detect_hardware,
-    effective_clip_batch_size,
-)
+from marquee.ml.hardware import active_backend, create_onnx_session, effective_clip_batch_size
 
 if TYPE_CHECKING:
     import torch
@@ -44,20 +41,18 @@ DINO_EMBED_DIM = 384  # ViT-S/14
 _DINO_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _DINO_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-_GPU_TIERS = {"cuda", "openvino-gpu", "coreml"}
-
 
 def dino_active(*, log: bool = False) -> bool:
-    """Resolve the DINO_ENABLED auto/on/off switch against the hardware tier."""
+    """Resolve the DINO_ENABLED auto/on/off switch: ``auto`` is on with every backend."""
     setting = pipeline_settings.DINO_ENABLED
-    tier = detect_hardware().tier
+    backend = active_backend().name
     if setting == "on":
         active, why = True, "forced on"
     elif setting == "off":
         active, why = False, "forced off"
     else:
-        active = tier in _GPU_TIERS
-        why = f"auto -> {'on' if active else 'off'} (tier={tier})"
+        active = True
+        why = f"auto -> on (processor={backend})"
     if log:
         logger.info(
             "DINO | enabled=%s | %s | model=%s",
@@ -85,11 +80,9 @@ class DinoImageEncoder:
         self,
         model_path: str | Path | None = None,
         *,
-        execution_provider: str | None = None,
         session: ort.InferenceSession | None = None,
     ):
         self._model_path = Path(model_path or pipeline_settings.DINO_MODEL_PATH)
-        self._execution_provider = execution_provider
         self._session = session
         self.model_name = self._model_path.stem
 
@@ -105,10 +98,7 @@ class DinoImageEncoder:
                     f"DINOv2 ONNX model not found: {self._model_path}. "
                     "Build it with `marquee models fetch`."
                 )
-            self._session = create_onnx_session(
-                self._model_path,
-                execution_provider=self._execution_provider,
-            )
+            self._session = create_onnx_session(self._model_path)
         return self._session
 
     @property

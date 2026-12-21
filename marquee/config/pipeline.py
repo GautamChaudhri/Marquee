@@ -32,11 +32,9 @@ class PipelineSettings(BaseSettings):
     """All tunable knobs for the GATE-then-RANK poster pipeline."""
 
     AI_MODEL: str = "clip-vit-b-32"
-    # "auto" selects the best provider for the current host.  Friendly aliases
-    # are accepted: cuda/nvidia, openvino/intel, openvino-cpu, coreml/apple,
-    # cpu, tensorrt — as well as raw ONNX Runtime provider names.
-    EXECUTION_PROVIDER: str = "auto"
-    # CLIP images per ONNX run. 0 = auto by hardware tier (GPU 32, CPU 8).
+    # Which processor the engine runs on is the Settings page's Processor setting, read per
+    # job (marquee/library/processor.py), not a setting here.
+    # CLIP images per ONNX run. 0 = the processor's default (marquee/ml/backends/).
     # Only takes effect with a dynamic-batch export; fixed-batch models loop.
     CLIP_BATCH_SIZE: int = 0
     # Lower is more permissive/multimodal/noisier; higher is smoother and
@@ -89,8 +87,8 @@ class PipelineSettings(BaseSettings):
     EMBEDDING_CACHE_DIR: Path = settings.embedding_cache_dir
 
     # ── Extended features (recs 1-6) ─────────────────────────────────
-    # DINOv2 second style opinion: "auto" enables it on GPU tiers (cuda,
-    # openvino-gpu, coreml) and disables it on CPU tiers; "on"/"off" force.
+    # DINOv2 second style opinion: "auto" enables it on every processor, so the CPU
+    # decides as the GPU does; "on"/"off" force.
     DINO_ENABLED: str = "auto"
     DINO_MODEL_PATH: Path = _MODELS_DIR / "dinov2-vits14.onnx"
     # Rec 5 master switch: quality-artifact metrics (blockiness + sensor
@@ -283,11 +281,8 @@ class PipelineSettings(BaseSettings):
     # "w500" (500 px wide, ~50-200 KB) is the default sweet spot.
     TMDB_POSTER_SIZE: str = "w500"
 
-    # "auto" keeps the intended GPU-first OCR path: PaddleOCR uses GPU when
-    # Paddle CUDA is available, otherwise CPU. Worker caps below keep that
-    # from spawning enough GPU contexts to strand VRAM on 8GB cards.
-    OCR_DEVICE: str = "auto"
-    # 0 = auto-size from the hardware profile (cpu_count based, capped).
+    # The text reader runs on the processor's device (marquee/ml/backends/).
+    # 0 = the processor's default count (cpu_count based, capped).
     OCR_WORKERS: int = 0
     # Run the extra top-strip and 2x-upscaled bottom-strip OCR passes.
     # Disable on very weak CPUs (e.g. Intel N150) to cut OCR time ~60% at the
@@ -430,8 +425,6 @@ class PipelineSettings(BaseSettings):
             raise ValueError("OCR_MAX_RESIDUAL_AREA_FRACTION must be in [0, 1]")
         if not 0 <= self.OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD <= 1:
             raise ValueError("OCR_TITLE_RECOVERY_CONFIDENCE_THRESHOLD must be in [0, 1]")
-        if self.OCR_DEVICE not in ("auto", "cpu", "gpu"):
-            raise ValueError("OCR_DEVICE must be 'auto', 'cpu', or 'gpu'")
         if self.TMDB_POSTER_SIZE not in _TMDB_SIZES:
             raise ValueError(f"TMDB_POSTER_SIZE must be one of {sorted(_TMDB_SIZES)}")
         if self.OCR_TEXT_MODE not in ("title_only", "textless", "custom"):
@@ -493,7 +486,6 @@ class PipelineSettings(BaseSettings):
         """Return the active knobs needed to reproduce a pipeline run."""
         return {
             "ai_model": self.AI_MODEL,
-            "execution_provider": self.EXECUTION_PROVIDER,
             "clip_batch_size": self.CLIP_BATCH_SIZE,
             "k_neighbors": self.K_NEIGHBORS,
             "knn_weighting": self.KNN_WEIGHTING,
@@ -516,7 +508,6 @@ class PipelineSettings(BaseSettings):
                 "fan_junk_max_resolution_mp": self.GATE_FAN_JUNK_MAX_RESOLUTION_MP,
             },
             "ocr": {
-                "device": self.OCR_DEVICE,
                 "workers": self.OCR_WORKERS,
                 "detail_passes": self.OCR_DETAIL_PASSES,
                 "max_residual_boxes": self.OCR_MAX_RESIDUAL_BOXES,
@@ -570,6 +561,23 @@ class PipelineSettings(BaseSettings):
 
 
 pipeline_settings = PipelineSettings()
+
+EMBEDDING_CACHE_FIRST_BACKEND = "nvidia"
+"""The backend the embedding cache's top folder belongs to: every entry made before the
+compute backends was made on an NVIDIA GPU. Another backend's entries live in a folder of
+their own, because CLIP on the CPU differs from CLIP on the GPU by more than the bar for
+sharing (cosine 0.9997 at worst; see the compute-backends report)."""
+
+
+def embedding_cache_file(sha256: str, backend: str, config: PipelineSettings) -> Path:
+    """The embedding cache file for the bytes ``sha256`` under ``config``'s model, made on
+    ``backend``: ``<model>/<sha256>.npz`` for the NVIDIA GPU, ``<model>/<backend>/...``
+    otherwise."""
+    folder = Path(config.EMBEDDING_CACHE_DIR) / config.AI_MODEL
+    if backend != EMBEDDING_CACHE_FIRST_BACKEND:
+        folder = folder / backend
+    return folder / f"{sha256}.npz"
+
 
 # ── Engine values the Settings page edits ──────────────────────────────────
 

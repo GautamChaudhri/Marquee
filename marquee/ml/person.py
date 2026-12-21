@@ -43,11 +43,9 @@ class PersonDetector:
         self,
         model_path: str | Path | None = None,
         *,
-        execution_provider: str | None = None,
         session: ort.InferenceSession | None = None,
     ):
         self.model_path = Path(model_path or pipeline_settings.PERSON_MODEL_PATH)
-        self._execution_provider = execution_provider
         self._session = session
 
     @property
@@ -62,10 +60,7 @@ class PersonDetector:
                     f"Person detector model not found: {self.model_path}. "
                     "Build it with `marquee models fetch`."
                 )
-            self._session = create_onnx_session(
-                self.model_path,
-                execution_provider=self._execution_provider,
-            )
+            self._session = create_onnx_session(self.model_path)
         return self._session
 
     def detect(self, image_bgr: np.ndarray) -> list[tuple[float, float, float, float]]:

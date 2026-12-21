@@ -64,6 +64,15 @@ def _forget_remembered_secrets() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _on_the_cpu_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test runs on the CPU backend unless it chooses another, whatever this host has:
+    unit tests use no GPU, and a test must not answer differently on a GPU host."""
+    from marquee.ml.backends import registry
+
+    monkeypatch.setattr(registry, "_active", registry.BACKENDS["cpu"])
+
+
+@pytest.fixture(autouse=True)
 def _restore_engine_values() -> Iterator[None]:
     """A test that runs a GPU child function sets engine values in this process (on the
     settings object and in the environment, as the child does); put both back after it."""

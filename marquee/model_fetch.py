@@ -609,15 +609,14 @@ def _ocr_probe() -> dict[str, object]:
         if event == "open" and args and isinstance(args[0], str | bytes | os.PathLike):
             opened.add(os.fsdecode(args[0]))
 
+    # Fetching only needs the reader to load once, wherever it can: the GPU when it works.
     cuda_ok, diagnostic = ocr_filter._paddle_cuda_probe(allow_import=True)
-    device = ocr_filter._resolve_ocr_device(
-        paddle_cuda_available=cuda_ok, cuda_diagnostic=diagnostic
-    )
+    device = "gpu:0" if cuda_ok else "cpu"
     import paddleocr
 
     logging.getLogger("paddlex").setLevel(logging.ERROR)
     sys.addaudithook(watch_opens)
-    ocr_filter._load_ocr()
+    ocr_filter._load_ocr(device)
 
     from paddlex.utils.cache import CACHE_DIR
 

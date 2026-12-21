@@ -61,6 +61,7 @@ from marquee.integrations.sources.candidate import (
 )
 from marquee.integrations.sources.renditions import working_copy
 from marquee.integrations.tmdb.client import TMDBClient
+from marquee.ml.hardware import active_backend
 from marquee.pipeline.deduper import DedupRemoval, PosterDeduper
 from marquee.pipeline.features import FeatureExtractor, file_sha256, load_cached_embedding
 from marquee.pipeline.gate import PosterGate
@@ -548,7 +549,8 @@ def build_run_payload(
         "error": error,
         "model_name": pipeline_settings.AI_MODEL,
         "taste_profile_hash": compute_taste_profile_hash(),  # For reproducibility
-        "config": pipeline_settings.snapshot(),
+        # The processor it ran on; an archive without ``backend`` was made on an NVIDIA GPU.
+        "config": {**pipeline_settings.snapshot(), "backend": active_backend().name},
         "stage_timings_seconds": timings,
         "total_duration_seconds": round(total_duration, 3),
         "diagnostic_ledger": {

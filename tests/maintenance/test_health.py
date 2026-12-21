@@ -12,7 +12,7 @@ def test_the_four_checks_in_the_doctors_order() -> None:
         "check_onnx_runtime",
         "check_gpu",
         "check_ocr",
-        "check_cuda_kernel_cache",
+        "check_backend",
     ]
 
 
@@ -26,12 +26,18 @@ def test_a_check_that_crashes_is_a_failed_row_and_the_rest_still_run(
         return health.CheckResult("GPU", "PASS", "a card")
 
     boom.__name__ = "check_onnx_runtime"
-    monkeypatch.setattr(health, "GPU_CHECKS", (boom, fine))
-    assert health.run_gpu_checks() == [
+
+    def several() -> list[health.CheckResult]:
+        return [health.CheckResult("CUDA kernel cache", "PASS", "small")]
+
+    monkeypatch.setattr(health, "GPU_CHECKS", (boom, fine, several))
+    monkeypatch.setattr(health, "use_processor", lambda choice: None)
+    assert health.run_gpu_checks("cpu") == [
         {
             "name": "check_onnx_runtime",
             "status": "FAIL",
             "detail": "check crashed: RuntimeError: no card",
         },
         {"name": "GPU", "status": "PASS", "detail": "a card"},
+        {"name": "CUDA kernel cache", "status": "PASS", "detail": "small"},
     ]

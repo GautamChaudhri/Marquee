@@ -28,14 +28,19 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from marquee.config.pipeline import PipelineSettings, pipeline_settings
+from marquee.config.pipeline import (
+    EMBEDDING_CACHE_FIRST_BACKEND,
+    PipelineSettings,
+    embedding_cache_file,
+    pipeline_settings,
+)
 from marquee.integrations.sources.candidate import PosterCandidate
 from marquee.ml.aesthetic import AestheticPredictor
 from marquee.ml.colorfulness import title_colorfulness
 from marquee.ml.dino import DinoImageEncoder, dino_active, preprocess_dino
 from marquee.ml.embedding import CLIPImageEncoder
 from marquee.ml.face import FaceDetector
-from marquee.ml.hardware import effective_clip_batch_size
+from marquee.ml.hardware import active_backend, effective_clip_batch_size
 from marquee.ml.namespaces import TasteNamespace
 from marquee.ml.person import PersonDetector
 from marquee.ml.preprocessing import preprocess_image
@@ -78,35 +83,48 @@ def file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def embedding_cache_path(sha256: str, config: PipelineSettings = pipeline_settings) -> Path:
-    """Where the embedding of the file with these bytes lives under the configured model.
+def embedding_cache_path(
+    sha256: str, config: PipelineSettings = pipeline_settings, backend: str | None = None
+) -> Path:
+    """Where the embedding of the file with these bytes lives under the configured model,
+    made on ``backend`` (default: this process's).
 
-    The key is the model name (the directory) plus the SHA-256 of the file's bytes, not
-    TMDB's file name: TMDB serves different bytes under one name, and a name key would mix
-    an embedding of one encoding with features measured on another.
+    The key is the model name (the directory), the backend, and the SHA-256 of the file's
+    bytes, not TMDB's file name: TMDB serves different bytes under one name, and a name key
+    would mix an embedding of one encoding with features measured on another. The backend
+    is part of it because the CPU's CLIP differs from the GPU's by more than the bar for
+    sharing (:func:`marquee.config.pipeline.embedding_cache_file`).
     """
-    return config.EMBEDDING_CACHE_DIR / config.AI_MODEL / f"{sha256}.npz"
+    return embedding_cache_file(sha256, backend or active_backend().name, config)
 
 
 def load_cached_embedding(
     sha256: str,
     config: PipelineSettings = pipeline_settings,
+    backend: str | None = None,
 ) -> np.ndarray | None:
     """Load the CLIP embedding of the file with these bytes from the on-disk cache.
 
     The pipeline persists every candidate's embedding here during the style
     stage, so the feedback path can add an approved poster to the taste
     profile without re-encoding on the GPU. Returns None if not cached, and
-    for an entry written under another model or for other bytes.
+    for an entry written under another model, on another backend, or for other bytes
+    (an entry that names no backend was made on the NVIDIA GPU).
     """
-    cache_path = embedding_cache_path(sha256, config)
+    backend = backend or active_backend().name
+    cache_path = embedding_cache_path(sha256, config, backend)
     if not cache_path.exists():
         return None
     try:
         with np.load(cache_path, allow_pickle=False) as cached:
             model_name = str(np.asarray(cached["model_name"]).item())
             cached_sha256 = str(np.asarray(cached["sha256"]).item())
-            if model_name == config.AI_MODEL and cached_sha256 == sha256:
+            made_on = (
+                str(np.asarray(cached["backend"]).item())
+                if "backend" in cached.files
+                else EMBEDDING_CACHE_FIRST_BACKEND
+            )
+            if model_name == config.AI_MODEL and cached_sha256 == sha256 and made_on == backend:
                 return np.asarray(cached["embedding"], dtype=np.float32)
     except (OSError, ValueError, KeyError):
         logger.warning("Discarding invalid embedding cache: %s", cache_path)
@@ -634,13 +652,15 @@ class FeatureExtractor:
         if not self.embedding_cache_enabled:
             self._memory_embeddings[sha256] = embedding
             return
-        cache_path = embedding_cache_path(sha256, self.config)
+        backend = active_backend().name
+        cache_path = embedding_cache_path(sha256, self.config, backend)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(
             cache_path,
             embedding=embedding,
             model_name=np.asarray(self.config.AI_MODEL),
             sha256=np.asarray(sha256),
+            backend=np.asarray(backend),
         )
 
     def _language_match(self, language: str | None) -> float:

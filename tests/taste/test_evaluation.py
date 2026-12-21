@@ -470,3 +470,36 @@ async def test_evaluable_movies_have_an_active_positive_and_can_run(
     await db_session.commit()
     assert await evaluation.evaluable_movie_ids(db_session) == [ids["movie"]]
     assert await evaluation.evaluable_movie_ids(db_session, [bare.id]) == []
+
+
+def test_a_runs_embeddings_are_read_from_the_backend_it_ran_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from marquee.artwork import runs
+    from marquee.config.pipeline import embedding_cache_file
+
+    monkeypatch.setattr(evaluation.pipeline_settings, "EMBEDDING_CACHE_DIR", tmp_path / "cache")
+    digest = "b" * 64
+    model = evaluation.pipeline_settings.AI_MODEL
+    for backend, value in (("nvidia", 1.0), ("cpu", 2.0)):
+        path = embedding_cache_file(digest, backend, evaluation.pipeline_settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(
+            path,
+            embedding=np.full(4, value, dtype=np.float32),
+            model_name=np.asarray(model),
+            sha256=np.asarray(digest),
+            backend=np.asarray(backend),
+        )
+    assert evaluation.cached_embedding(digest)[0] == 1.0
+    assert evaluation.cached_embedding(digest, "cpu")[0] == 2.0
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    assert evaluation._run_backend(folder) == "nvidia"  # no archive: made on the GPU
+    (folder / runs.RUN_ARCHIVE).write_text(json.dumps({"config": {"backend": "cpu"}}))
+    assert evaluation._run_backend(folder) == "cpu"
+    (folder / runs.RUN_ARCHIVE).write_text(json.dumps({"config": {}}))
+    assert evaluation._run_backend(folder) == "nvidia"

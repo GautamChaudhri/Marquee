@@ -13,6 +13,7 @@ from marquee.doctor import CheckResult
 from marquee.fs.paths import RootMapping
 from marquee.library import app_settings
 from marquee.maintenance import health
+from marquee.ml import backends
 
 
 @pytest.fixture(autouse=True)
@@ -597,57 +598,81 @@ def production(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", "production")
 
 
-@pytest.fixture
-def development(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", "development")
+@pytest.fixture(autouse=True)
+def _fresh_processor(monkeypatch: pytest.MonkeyPatch):
+    """Each test starts with no processor judged and none active in this process."""
+    monkeypatch.setattr(backends.registry, "_active", None)
+    token = health._selection.set(None)
+    yield
+    health._selection.reset(token)
 
 
-def test_inference_on_the_gpu_passes_everywhere(production: None) -> None:
-    assert health._provider_verdict(None, "CUDAExecutionProvider")[0] == "PASS"
+def _detected(*, gpu: bool) -> dict[str, backends.Detection]:
+    return {
+        "nvidia": backends.Detection(gpu, "GeForce RTX 3070" if gpu else None, "test"),
+        "cpu": backends.Detection(True, "a processor", "always"),
+    }
 
 
-def test_inference_on_the_cpu_fails_in_production(production: None) -> None:
-    for requested in (None, "CPUExecutionProvider"):
-        status, detail = health._provider_verdict(requested, "CPUExecutionProvider")
-        assert status == "FAIL"
-        assert "in production inference runs on the GPU" in detail
-
-
-def test_inference_on_the_cpu_only_warns_in_development(development: None) -> None:
-    assert health._provider_verdict(None, "CPUExecutionProvider")[0] == "WARN"
-    assert health._provider_verdict("CPUExecutionProvider", "CPUExecutionProvider") == (
-        "PASS",
-        "CPUExecutionProvider active as requested",
-    )
-    assert health._provider_verdict("CUDAExecutionProvider", "CPUExecutionProvider")[0] == "FAIL"
-
-
-def test_ocr_on_the_cpu_fails_in_production(production: None) -> None:
-    assert health._ocr_verdict("gpu:0", True, None) == ("PASS", "PaddleOCR loaded on gpu:0")
-    for gpu_visible in (True, False):
-        status, detail = health._ocr_verdict("cpu", gpu_visible, "no CUDA build")
-        assert status == "FAIL"
-        assert detail.startswith("PaddleOCR loaded on CPU (no CUDA build)")
-
-
-def test_ocr_on_the_cpu_warns_or_passes_in_development(development: None) -> None:
-    assert health._ocr_verdict("cpu", True, "OCR_DEVICE=cpu") == (
-        "WARN",
-        "PaddleOCR loaded on CPU on a CUDA host (OCR_DEVICE=cpu)",
-    )
-    assert health._ocr_verdict("cpu", False, None) == ("PASS", "PaddleOCR loaded on cpu")
-
-
-def test_no_gpu_fails_in_production_and_warns_in_development(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("environment", ["production", "development"])
+def test_the_cpu_by_choice_or_by_auto_passes_in_production_too(
+    monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
-    monkeypatch.setattr(health, "_nvidia_gpus", lambda: [])
-    monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", "production")
-    assert doctor.check_gpu() == CheckResult(
-        "GPU", "FAIL", "NVML unavailable or no NVIDIA GPU visible; production needs one"
+    monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", environment)
+    chosen = backends.select("cpu", _detected(gpu=True))
+    assert health.provider_verdict(chosen, "CPUExecutionProvider") == (
+        "PASS",
+        "CPUExecutionProvider active (Processor: CPU)",
     )
-    monkeypatch.setattr(doctor.settings, "MARQUEE_ENVIRONMENT", "development")
-    assert doctor.check_gpu().status == "WARN"
+    assert health.ocr_verdict(chosen, "cpu")[0] == "PASS"
+    found = backends.select("auto", _detected(gpu=False))
+    assert health.provider_verdict(found, "CPUExecutionProvider") == (
+        "PASS",
+        "CPUExecutionProvider active (Processor: Automatic: CPU)",
+    )
+
+
+def test_the_gpu_chosen_but_not_usable_fails() -> None:
+    selection = backends.select("nvidia", _detected(gpu=False))
+    assert selection.backend.name == "cpu" and selection.error is not None
+    status, detail = health.provider_verdict(selection, "CPUExecutionProvider")
+    assert status == "FAIL" and detail.startswith("Processor: NVIDIA GPU is chosen but not usable")
+    assert health.ocr_verdict(selection, "cpu")[0] == "FAIL"
+
+
+def test_the_gpu_backend_running_on_the_cpu_fails() -> None:
+    selection = backends.select("auto", _detected(gpu=True))
+    assert health.provider_verdict(selection, "CUDAExecutionProvider") == (
+        "PASS",
+        "CUDAExecutionProvider active (Processor: Automatic: NVIDIA GPU)",
+    )
+    status, detail = health.provider_verdict(selection, "CPUExecutionProvider")
+    assert status == "FAIL" and "not CUDAExecutionProvider" in detail
+
+
+def test_no_gpu_is_information_unless_the_gpu_is_chosen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health, "_nvidia_gpus", lambda: [])
+    monkeypatch.setattr(backends.registry, "_active", None)
+    health._selection.set(backends.select("auto", _detected(gpu=False)))
+    assert doctor.check_gpu() == CheckResult("GPU", "PASS", "none found; Processor: Automatic: CPU")
+    health._selection.set(backends.select("cpu", _detected(gpu=False)))
+    assert doctor.check_gpu().status == "PASS"
+    health._selection.set(backends.select("nvidia", _detected(gpu=False)))
+    assert doctor.check_gpu() == CheckResult(
+        "GPU", "FAIL", "none found; the Processor setting chooses the NVIDIA GPU"
+    )
+
+
+def test_the_doctor_judges_the_saved_processor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The doctor reads the Settings page's choice and judges the same way the health job
+    does: one set of checks, one selection."""
+    monkeypatch.setattr(doctor, "_saved_settings", lambda: {"processor": "cpu"})
+    monkeypatch.setattr(doctor, "CHECKS", (doctor.check_gpu,))
+    monkeypatch.setattr(health, "_nvidia_gpus", lambda: [])
+    monkeypatch.setattr(backends.registry, "_active", None)
+    results = doctor.run_checks("worker")
+    assert results == [CheckResult("GPU", "PASS", "none found; Processor: CPU")]
+    assert backends.active().name == "cpu"
 
 
 def _mountinfo(path: Path, *lines: str) -> Path:
@@ -760,22 +785,11 @@ def test_the_settings_line_names_the_environment_and_the_role(
     assert doctor.check_settings("worker").detail.endswith("environment production, role worker")
 
 
-def test_the_cuda_kernel_cache_against_its_limit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    cache = tmp_path / "cuda-jit"
-    monkeypatch.setattr(doctor.settings, "CUDA_CACHE_PATH", cache)
-    monkeypatch.setattr(doctor.settings, "CUDA_CACHE_MAXSIZE", 10_000)
-    empty = doctor.check_cuda_kernel_cache()
-    assert empty.status == "PASS" and "first run about four times slower" in empty.detail
-    (cache / "sm_120").mkdir(parents=True)
-    (cache / "sm_120" / "kernel").write_bytes(b"x" * 2048)
-    assert doctor.check_cuda_kernel_cache() == CheckResult(
-        "CUDA kernel cache", "PASS", f"{cache}: 2.0 KiB of a 9.8 KiB limit"
-    )
-    (cache / "index").write_bytes(b"x" * 7000)
-    near = doctor.check_cuda_kernel_cache()
-    assert near.status == "WARN" and "evicts kernels" in near.detail
+def test_the_cpu_backend_declares_no_kernel_cache_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    health._selection.set(backends.select("cpu", _detected(gpu=True)))
+    assert doctor.check_backend() == []
+    health._selection.set(backends.select("auto", _detected(gpu=True)))
+    assert [r.name for r in doctor.check_backend()] == ["CUDA kernel cache"]
 
 
 # ── Backups ───────────────────────────────────────────────────────────────
@@ -908,7 +922,7 @@ def test_the_doctor_still_runs_the_checks_that_moved_in_its_order() -> None:
         "check_onnx_runtime",
         "check_gpu",
         "check_ocr",
-        "check_cuda_kernel_cache",
+        "check_backend",
         "check_database",
         "check_backup_tools",
         "check_db_dumps",

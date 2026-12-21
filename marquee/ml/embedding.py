@@ -10,29 +10,20 @@ import onnxruntime as ort
 from PIL import Image
 
 from marquee.config.pipeline import pipeline_settings
-from marquee.ml.hardware import (
-    choose_execution_providers,  # noqa: F401 - re-exported for compatibility
-    effective_clip_batch_size,
-)
-from marquee.ml.hardware import (
-    create_onnx_session as _create_hardware_session,
-)
+from marquee.ml.hardware import create_onnx_session as _create_hardware_session
+from marquee.ml.hardware import effective_clip_batch_size
 from marquee.ml.preprocessing import preprocess_image
 
 logger = logging.getLogger(__name__)
 
 
-def create_onnx_session(
-    model_path: str | Path | None = None,
-    *,
-    execution_provider: str | None = None,
-) -> ort.InferenceSession:
+def create_onnx_session(model_path: str | Path | None = None) -> ort.InferenceSession:
     path = Path(model_path or pipeline_settings.CLIP_MODEL_PATH)
     if not path.exists():
         raise FileNotFoundError(
             f"CLIP ONNX model not found: {path}. Build it with `marquee models fetch`."
         )
-    return _create_hardware_session(path, execution_provider=execution_provider)
+    return _create_hardware_session(path)
 
 
 class CLIPImageEncoder:
@@ -50,21 +41,16 @@ class CLIPImageEncoder:
         self,
         model_path: str | Path | None = None,
         *,
-        execution_provider: str | None = None,
         session: ort.InferenceSession | None = None,
     ):
         self._model_path = Path(model_path or pipeline_settings.CLIP_MODEL_PATH)
-        self._execution_provider = execution_provider
         self._session = session
         self.model_name = self._model_path.stem
 
     @property
     def session(self) -> ort.InferenceSession:
         if self._session is None:
-            self._session = create_onnx_session(
-                self._model_path,
-                execution_provider=self._execution_provider,
-            )
+            self._session = create_onnx_session(self._model_path)
         return self._session
 
     @property

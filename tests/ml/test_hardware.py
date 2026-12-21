@@ -33,3 +33,45 @@ def test_paddlex_cache_points_at_the_data_directory(tmp_path: Path) -> None:
 def test_paddlex_cache_respects_an_explicit_setting(tmp_path: Path) -> None:
     explicit = str(tmp_path / "elsewhere")
     assert _paddlex_cache_home(tmp_path, PADDLE_PDX_CACHE_HOME=explicit) == explicit
+
+
+def test_the_counts_are_the_settings_else_the_active_backends(monkeypatch) -> None:
+    from marquee.ml import backends, hardware
+
+    monkeypatch.setattr(backends.registry, "_active", backends.get("nvidia"))
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
+    monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 10)
+    assert hardware.effective_ocr_workers() == 10
+    monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 99)
+    assert hardware.effective_ocr_workers() == hardware.OCR_MAX_WORKERS
+    monkeypatch.setattr(hardware.pipeline_settings, "OCR_WORKERS", 0)
+    assert hardware.effective_ocr_workers() == 3  # NVIDIA: min(3, 16 // 4)
+    monkeypatch.setattr(hardware.pipeline_settings, "CLIP_BATCH_SIZE", 0)
+    assert hardware.effective_clip_batch_size() == 32
+    monkeypatch.setattr(backends.registry, "_active", backends.get("cpu"))
+    plan = backends.get("cpu").ocr_plan(16)
+    assert hardware.effective_ocr_workers() == plan.workers
+    assert hardware.effective_ocr_omp_threads(plan.workers) == plan.threads
+    assert hardware.effective_clip_batch_size() == backends.get("cpu").clip_batch_size()
+    monkeypatch.setattr(hardware.pipeline_settings, "CLIP_BATCH_SIZE", 4)
+    assert hardware.effective_clip_batch_size() == 4
+
+
+def test_every_session_runs_on_the_active_backend(monkeypatch, tmp_path: Path) -> None:
+    from marquee.ml import backends, hardware
+
+    seen: list = []
+
+    class Session:
+        def __init__(self, path: str, providers: list) -> None:
+            seen.append(providers)
+
+        def get_providers(self) -> list:
+            return ["CPUExecutionProvider"]
+
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"")
+    monkeypatch.setattr(hardware.ort, "InferenceSession", Session)
+    monkeypatch.setattr(backends.registry, "_active", backends.get("cpu"))
+    hardware.create_onnx_session(model)
+    assert seen == [["CPUExecutionProvider"]]

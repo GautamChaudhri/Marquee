@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
 from marquee.config import pipeline_settings, settings
+from marquee.config.pipeline import EMBEDDING_CACHE_FIRST_BACKEND, embedding_cache_file
 from marquee.db.models import (
     Evaluation,
     EvaluationResult,
@@ -333,28 +334,46 @@ def _profile_rows(sha256: str) -> dict[str, np.ndarray]:
     return dict(zip(names, vectors, strict=True))
 
 
-def cached_embedding(sha256: str) -> np.ndarray | None:
-    """A candidate's CLIP embedding from the engine's cache, or ``None``. Blocking.
+def cached_embedding(
+    sha256: str, backend: str = EMBEDDING_CACHE_FIRST_BACKEND
+) -> np.ndarray | None:
+    """A candidate's CLIP embedding from the engine's cache, made on ``backend``, or
+    ``None``. Blocking.
 
     The cache is the engine's (``pipeline/features.py::embedding_cache_path``): one file per
-    model and file hash, which records both. It is read here rather than imported, so the
-    worker does not load the engine to record a result.
+    model, backend, and file hash, which records them. It is read here rather than imported,
+    so the worker does not load the engine to record a result.
     """
-    path = (
-        Path(pipeline_settings.EMBEDDING_CACHE_DIR) / pipeline_settings.AI_MODEL / f"{sha256}.npz"
-    )
+    path = embedding_cache_file(sha256, backend, pipeline_settings)
     if not path.is_file():
         return None
     try:
         with np.load(path, allow_pickle=False) as cached:
+            made_on = (
+                str(np.asarray(cached["backend"]).item())
+                if "backend" in cached.files
+                else EMBEDDING_CACHE_FIRST_BACKEND
+            )
             if (
                 str(np.asarray(cached["model_name"]).item()) == pipeline_settings.AI_MODEL
                 and str(np.asarray(cached["sha256"]).item()) == sha256
+                and made_on == backend
             ):
                 return np.asarray(cached["embedding"], dtype=np.float32)
     except (OSError, ValueError, KeyError):
         logger.warning("EVAL | discarding an unreadable embedding cache entry %s", path.name)
     return None
+
+
+def _run_backend(folder: Path) -> str:
+    """The backend a run was made on, from its archive; one that does not say was made on
+    the NVIDIA GPU. Blocking."""
+    try:
+        payload = json.loads((folder / runs.RUN_ARCHIVE).read_text(encoding="utf-8"))
+        backend = payload["config"].get("backend")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return EMBEDDING_CACHE_FIRST_BACKEND
+    return backend if isinstance(backend, str) and backend else EMBEDDING_CACHE_FIRST_BACKEND
 
 
 def _duplicates(folder: Path) -> dict[str, str]:
@@ -382,10 +401,14 @@ def _gather(
             vector = _profile_rows(run.profile_sha256).get(exemplar.staged_name)
         except (rebuild.ProfileError, OSError, KeyError, ValueError) as exc:
             logger.warning("EVAL | run %d: the profile cannot be read: %s", run.id, exc)
+    try:
+        backend = _run_backend(runs.run_dir(run.run_folder))
+    except runs.RunRecordError:
+        backend = EMBEDDING_CACHE_FIRST_BACKEND
     embeddings = {
         c.sha256: found
         for c in candidates
-        if c.sha256 is not None and (found := cached_embedding(c.sha256)) is not None
+        if c.sha256 is not None and (found := cached_embedding(c.sha256, backend)) is not None
     }
     try:
         duplicates = _duplicates(runs.run_dir(run.run_folder))

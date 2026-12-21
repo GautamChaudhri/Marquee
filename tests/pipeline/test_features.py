@@ -329,25 +329,21 @@ def test_select_scorer_auto_prefers_valid_residual(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_dino_auto_activation_by_tier(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("backend", ["nvidia", "cpu"])
+def test_dino_auto_is_on_with_every_backend(monkeypatch: pytest.MonkeyPatch, backend: str):
+    """A run ranks with the same features on either processor: ``auto`` turns DINOv2 on for
+    the CPU too (it was off for the old CPU tier)."""
+    from marquee.ml import backends
     from marquee.ml import dino as dino_module
-    from marquee.ml.hardware import HardwareProfile
 
-    def fake_profile(tier: str):
-        return HardwareProfile(tier=tier, providers=["CPUExecutionProvider"], provider_options=[{}])
-
-    monkeypatch.setattr(dino_module, "detect_hardware", lambda: fake_profile("cuda"))
+    monkeypatch.setattr(backends.registry, "_active", backends.get(backend))
     monkeypatch.setattr(dino_module.pipeline_settings, "DINO_ENABLED", "auto")
     assert dino_module.dino_active() is True
-
-    monkeypatch.setattr(dino_module, "detect_hardware", lambda: fake_profile("cpu"))
-    assert dino_module.dino_active() is False
 
     monkeypatch.setattr(dino_module.pipeline_settings, "DINO_ENABLED", "on")
     assert dino_module.dino_active() is True
 
     monkeypatch.setattr(dino_module.pipeline_settings, "DINO_ENABLED", "off")
-    monkeypatch.setattr(dino_module, "detect_hardware", lambda: fake_profile("cuda"))
     assert dino_module.dino_active() is False
 
 
@@ -423,7 +419,7 @@ def _extractor(config: PipelineSettings, encoder: _CountingEncoder) -> FeatureEx
 
 
 def _entries(config: PipelineSettings) -> list[Path]:
-    return sorted((config.EMBEDDING_CACHE_DIR / CACHE_MODEL).glob("*.npz"))
+    return sorted(config.EMBEDDING_CACHE_DIR.rglob("*.npz"))
 
 
 def test_same_name_with_different_bytes_gets_two_entries(tmp_path: Path) -> None:
@@ -495,6 +491,49 @@ def test_entry_recording_other_bytes_is_not_returned(tmp_path: Path) -> None:
     target = embedding_cache_path(file_sha256(second), config)
     shutil.copyfile(embedding_cache_path(file_sha256(first), config), target)
     assert load_cached_embedding(file_sha256(second), config) is None
+
+
+def test_each_backend_keeps_its_own_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CPU and GPU embeddings differ by more than the bar for sharing, so each backend reads
+    only its own; the NVIDIA GPU's stay where every entry before the backends was."""
+    from marquee.ml.backends import registry
+
+    config = PipelineSettings(EMBEDDING_CACHE_DIR=tmp_path / "cache", AI_MODEL=CACHE_MODEL)
+    poster = _poster(tmp_path / "run" / "poster.jpg", (40, 80, 160))
+    digest = file_sha256(poster)
+    monkeypatch.setattr(registry, "_active", registry.BACKENDS["cpu"])
+    _extractor(config, _CountingEncoder()).extract_style_batch([(poster, _candidate("poster.jpg"))])
+    assert _entries(config) == [config.EMBEDDING_CACHE_DIR / CACHE_MODEL / "cpu" / f"{digest}.npz"]
+    assert load_cached_embedding(digest, config, "nvidia") is None
+
+    monkeypatch.setattr(registry, "_active", registry.BACKENDS["nvidia"])
+    encoder = _CountingEncoder()
+    _extractor(config, encoder).extract_style_batch([(poster, _candidate("poster.jpg"))])
+    assert encoder.encoded == 1
+    assert embedding_cache_path(digest, config) == (
+        config.EMBEDDING_CACHE_DIR / CACHE_MODEL / f"{digest}.npz"
+    )
+    assert load_cached_embedding(digest, config) is not None
+    assert load_cached_embedding(digest, config, "cpu") is not None
+
+    # A CPU entry moved where the GPU looks is refused: it records its backend.
+    shutil.copyfile(
+        embedding_cache_path(digest, config, "cpu"), embedding_cache_path(digest, config)
+    )
+    assert load_cached_embedding(digest, config, "nvidia") is None
+
+
+def test_an_entry_from_before_the_backends_was_made_on_the_gpu(tmp_path: Path) -> None:
+    config = PipelineSettings(EMBEDDING_CACHE_DIR=tmp_path / "cache", AI_MODEL=CACHE_MODEL)
+    digest = "a" * 64
+    path = embedding_cache_path(digest, config, "nvidia")
+    path.parent.mkdir(parents=True)
+    vector = np.ones(512, dtype=np.float32)
+    np.savez(path, embedding=vector, model_name=np.asarray(CACHE_MODEL), sha256=np.asarray(digest))
+    assert np.array_equal(load_cached_embedding(digest, config, "nvidia"), vector)
+    assert load_cached_embedding(digest, config, "cpu") is None
 
 
 def test_name_unknown_to_the_current_run_has_no_embedding(tmp_path: Path) -> None:

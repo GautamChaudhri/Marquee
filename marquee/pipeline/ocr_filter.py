@@ -16,7 +16,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -28,7 +27,7 @@ from marquee.config.pipeline import OCR_DOCUMENT_PREPROCESSOR, pipeline_settings
 
 if TYPE_CHECKING:
     from marquee.pipeline.text_profiles import TextProfile
-from marquee.ml.hardware import effective_ocr_omp_threads, effective_ocr_workers
+from marquee.ml.hardware import active_backend, effective_ocr_omp_threads, effective_ocr_workers
 from marquee.pipeline.types import BoundingBox, OCRCandidateResult, OCRTextBox
 
 
@@ -125,6 +124,9 @@ _DIGIT_WORDS = {
 }
 
 _worker_ocr = None
+_worker_device: str | None = None
+"""In a text-reader process: the device its spawner's backend named (``None``: this
+process's own backend's)."""
 _worker_title_text = ""
 _worker_title_tokens: set[str] = set()
 _worker_director_tokens: set[str] = set()
@@ -796,21 +798,6 @@ def _add_digit_words(tokens: set[str]) -> None:
             tokens.add(digit)
 
 
-def _resolve_ocr_device(
-    *, paddle_cuda_available: bool, cuda_diagnostic: str = "no usable CUDA device or driver"
-) -> str:
-    requested = pipeline_settings.OCR_DEVICE
-    if requested == "cpu":
-        return "cpu"
-    if requested == "gpu":
-        if not paddle_cuda_available:
-            raise RuntimeError(
-                "OCR_DEVICE=gpu requested but Paddle CUDA is unusable: " + cuda_diagnostic
-            )
-        return "gpu:0"
-    return "gpu:0" if paddle_cuda_available else "cpu"
-
-
 def _paddle_cuda_probe(*, allow_import: bool = False) -> tuple[bool, str]:
     if not allow_import and "paddle" not in sys.modules:
         return False, "Paddle is not imported in this process"
@@ -830,72 +817,6 @@ def _paddle_cuda_probe(*, allow_import: bool = False) -> tuple[bool, str]:
     except Exception as exc:
         return False, f"Paddle CUDA probe failed: {type(exc).__name__}: {exc}"
     return True, f"Paddle CUDA device 0 is usable ({device_count} detected)"
-
-
-def paddle_cuda_available(*, allow_import: bool = False) -> bool:
-    return _paddle_cuda_probe(allow_import=allow_import)[0]
-
-
-@lru_cache(maxsize=1)
-def paddle_gpu_build() -> bool:
-    """Whether the installed Paddle wheel is the CUDA build.
-
-    A cheap stand-in for the real CUDA probe: importing paddle costs seconds, so
-    an API process that only wants to *describe* the OCR device reads the wheel
-    name instead. The in-worker probe in ``_load_ocr`` still has the final word.
-    """
-    try:
-        from importlib.metadata import distributions
-
-        return any(
-            (dist.metadata["Name"] or "").lower() == "paddlepaddle-gpu" for dist in distributions()
-        )
-    except Exception as exc:  # noqa: BLE001 - a metadata read must never 500 a page
-        logger.debug("Could not read Paddle distribution metadata: %s", exc)
-        return False
-
-
-def ocr_device_plan() -> dict[str, Any]:
-    """Describe the device the next OCR run will use, without importing paddle.
-
-    Resolution deliberately goes through ``_resolve_ocr_device`` — the same
-    function ``_load_ocr`` calls — so an operator-facing readout can never
-    disagree with what the pool actually does.
-    """
-    from marquee.host_metrics import gpu_inventory
-    from marquee.ml.hardware import detect_hardware
-
-    requested = pipeline_settings.OCR_DEVICE
-    gpus = gpu_inventory()
-    gpu_build = paddle_gpu_build()
-    # What OCR_WORKERS=0 resolves to. `effective_workers` cannot stand in for this:
-    # once an explicit count is stored it returns that instead, and the UI still
-    # needs to know which number means "auto".
-    try:
-        auto_workers = detect_hardware().ocr_workers
-    except Exception as exc:  # noqa: BLE001 - an explicit unavailable provider raises
-        logger.debug("Could not resolve the auto OCR worker count: %s", exc)
-        auto_workers = None
-    plan: dict[str, Any] = {
-        "requested": requested,
-        "gpu_build": gpu_build,
-        "gpus": gpus,
-        "auto_workers": auto_workers,
-        "expected_device": None,
-        "error": None,
-        # "auto" defers to a run-time CUDA probe this process will not pay for,
-        # so auto is a prediction from the wheel plus NVML — not an observation.
-        "confirmed": requested in ("cpu", "gpu"),
-    }
-    try:
-        plan["expected_device"] = _resolve_ocr_device(
-            paddle_cuda_available=gpu_build and bool(gpus)
-        )
-    except RuntimeError as exc:
-        # OCR_DEVICE=gpu with no usable card: report it rather than guessing, because
-        # every run will fail here until the operator changes the setting.
-        plan["error"] = str(exc)
-    return plan
 
 
 def active_worker_status() -> dict:
@@ -942,7 +863,10 @@ def _unregister_worker(worker: Any) -> None:
     )
 
 
-def _load_ocr() -> object:
+def _load_ocr(device: str | None = None) -> object:
+    """PaddleOCR as the engine reads with it, on ``device`` (default: the active backend's
+    text-reader device). A GPU device that does not work is an error, never a quiet move
+    to the CPU: the backend was chosen because the GPU was usable."""
     from paddleocr import PaddleOCR
 
     # engine="paddle_dynamic" uses eager execution (safetensors weights) instead of
@@ -952,12 +876,12 @@ def _load_ocr() -> object:
     # model is ~15× slower in dynamic mode on CPU with no meaningful accuracy improvement
     # for the title-detection task. On GPU the difference is smaller but mobile is still
     # the better choice for throughput across many workers.
-    cuda_available, cuda_diagnostic = _paddle_cuda_probe(allow_import=True)
-    device = _resolve_ocr_device(
-        paddle_cuda_available=cuda_available, cuda_diagnostic=cuda_diagnostic
-    )
-    if pipeline_settings.OCR_DEVICE == "auto" and not cuda_available:
-        logger.warning("Paddle CUDA auto probe failed; falling back to CPU: %s", cuda_diagnostic)
+    if device is None:
+        device = active_backend().paddle_device()
+    if device != "cpu":
+        cuda_available, cuda_diagnostic = _paddle_cuda_probe(allow_import=True)
+        if not cuda_available:
+            raise RuntimeError(f"the text reader cannot use {device}: {cuda_diagnostic}")
     logger.info("Loading PaddleOCR on device=%s", device)
     # Without the document preprocessor nothing turns or unwarps the poster before it is
     # read, so every box is in the poster's own frame (see OCR_DOCUMENT_PREPROCESSOR).
@@ -2103,7 +2027,7 @@ def _init_worker(
     # tokens once per exemplar (every poster has a different title) and must
     # not reload PaddleOCR 430 times. Workers only ever call this once.
     if _worker_ocr is None:
-        _worker_ocr = _load_ocr()
+        _worker_ocr = _load_ocr(_worker_device)
 
 
 def _stop_quietly_on_sigterm() -> None:
@@ -2129,7 +2053,11 @@ def _worker_main(
     title_tokens: set[str],
     director_tokens: set[str],
     omp_threads: int = 0,
+    paddle_device: str | None = None,
 ) -> NoReturn:
+    global _worker_device
+    # The spawning process's backend decides the device; this process never resolves one.
+    _worker_device = paddle_device
     # Grow GPU memory on demand instead of pre-reserving most of the card, so
     # OCR workers can start even when other GPU jobs are resident (set before
     # paddle is imported in this spawned process).
@@ -3382,6 +3310,7 @@ class PosterTextFilter:
         wanted = num_workers or effective_ocr_workers()
         worker_count = max(1, wanted)
         omp_threads = effective_ocr_omp_threads(worker_count)
+        paddle_device = active_backend().paddle_device()
         context = multiprocessing.get_context("spawn")
         task_queue = context.Queue()
         result_queue = context.Queue()
@@ -3390,7 +3319,7 @@ class PosterTextFilter:
             for index in range(worker_count):
                 worker = context.Process(
                     target=_worker_main,
-                    args=(task_queue, result_queue, set(), set(), omp_threads),
+                    args=(task_queue, result_queue, set(), set(), omp_threads, paddle_device),
                     name=f"poster-ocr-{index + 1}",
                 )
                 pool.workers.append(worker)

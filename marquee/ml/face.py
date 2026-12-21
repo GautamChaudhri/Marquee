@@ -23,11 +23,9 @@ class FaceDetector:
         model_path: str | Path | None = None,
         *,
         input_size: tuple[int, int] = (640, 640),
-        execution_provider: str | None = None,
     ):
         self.model_path = Path(model_path or pipeline_settings.FACE_MODEL_PATH)
         self.input_size = input_size
-        self.execution_provider = execution_provider
         self._session: ort.InferenceSession | None = None
         self._center_cache: dict[tuple[int, int, int], np.ndarray] = {}
 
@@ -36,10 +34,7 @@ class FaceDetector:
         if self._session is None:
             if not self.model_path.exists():
                 raise FileNotFoundError(f"SCRFD model not found: {self.model_path}")
-            self._session = create_onnx_session(
-                self.model_path,
-                execution_provider=self.execution_provider,
-            )
+            self._session = create_onnx_session(self.model_path)
         return self._session
 
     def detect(self, image_bgr: np.ndarray) -> list[tuple[float, float, float, float]]:

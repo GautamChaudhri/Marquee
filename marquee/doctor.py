@@ -6,10 +6,12 @@ listings only (never by writing to them), and no secret is ever printed: setting
 reported by name and by whether they are set.
 
 What is checked depends on the role (``MARQUEE_ROLE``, or ``--role``): the ``api`` service
-runs no GPU work, so the engine's checks are left out, and a read-only library is right for
-it; the ``worker`` must be able to write posters. In production (``MARQUEE_ENVIRONMENT`` is
-``production``) a fall-back to the CPU, a missing GPU, and a library the worker cannot
-write are failures, not warnings.
+runs no engine work, so the engine's checks are left out, and a read-only library is right
+for it; the ``worker`` must be able to write posters. The engine's checks judge the
+processor the Settings page's Processor setting chose: the CPU, chosen or found by
+``auto``, passes; an NVIDIA GPU chosen but not usable fails. In production
+(``MARQUEE_ENVIRONMENT`` is ``production``) a library the worker cannot write is a
+failure, not a warning.
 """
 
 from __future__ import annotations
@@ -38,10 +40,11 @@ from marquee.maintenance.health import (  # the checks that touch CUDA live ther
     _error_text,
     _scrub,
     _size,
-    check_cuda_kernel_cache,
+    check_backend,
     check_gpu,
     check_ocr,
     check_onnx_runtime,
+    use_processor,
 )
 
 Role = Literal["all", "api", "worker"]
@@ -787,7 +790,7 @@ CHECKS: tuple[Callable[[], CheckResult], ...] = (
     check_onnx_runtime,
     check_gpu,
     check_ocr,
-    check_cuda_kernel_cache,
+    check_backend,
     check_database,
     check_backup_tools,
     check_db_dumps,
@@ -798,7 +801,7 @@ CHECKS: tuple[Callable[[], CheckResult], ...] = (
     check_path_mapping,
 )
 # The engine's checks; the api service runs no GPU work and has no GPU.
-ENGINE_CHECKS = frozenset({check_onnx_runtime, check_gpu, check_ocr, check_cuda_kernel_cache})
+ENGINE_CHECKS = frozenset({check_onnx_runtime, check_gpu, check_ocr, check_backend})
 # Checks whose answer depends on the role.
 ROLE_CHECKS = frozenset({check_settings, check_media_roots, check_backup_tools})
 
@@ -808,13 +811,16 @@ def run_checks(role: Role | None = None, *, engine: bool = True) -> list[CheckRe
     checks that touch CUDA, which the Settings page's health check runs in the worker."""
     role = role or settings.MARQUEE_ROLE
     token = _run_cache.set({})
-    results = []
+    results: list[CheckResult] = []
     try:
+        if role != "api" and engine:
+            use_processor(_cached("saved_settings", _saved_settings).get("processor", "auto"))
         for check in CHECKS:
             if (role == "api" or not engine) and check in ENGINE_CHECKS:
                 continue
             try:
-                results.append(check(role) if check in ROLE_CHECKS else check())  # type: ignore[call-arg]
+                found = check(role) if check in ROLE_CHECKS else check()  # type: ignore[call-arg]
+                results.extend(found if isinstance(found, list) else [found])
             except Exception as exc:  # noqa: BLE001 - one broken check must not hide the rest
                 results.append(
                     CheckResult(check.__name__, "FAIL", f"check crashed: {_error_text(exc)}")

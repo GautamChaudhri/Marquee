@@ -45,9 +45,8 @@ def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setitem(sys.modules, "paddleocr", types.SimpleNamespace(PaddleOCR=FakePaddleOCR))
     monkeypatch.setattr(ocr_filter, "_paddle_cuda_probe", lambda **_: (False, "not in tests"))
-    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_DEVICE", "cpu")
 
-    ocr_filter._load_ocr()
+    ocr_filter._load_ocr("cpu")
 
     assert created == {
         "use_doc_orientation_classify": False,
