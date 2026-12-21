@@ -10,7 +10,7 @@ import type { Actions } from './$types';
 const WRONG = 'Invalid username or password.';
 
 export const actions: Actions = {
-	default: async ({ request, cookies, url, getClientAddress }) => {
+	default: async ({ request, cookies, url, locals, getClientAddress }) => {
 		// Per visitor first: behind this server every visitor reaches the API from one
 		// address, so the API's own limit cannot tell them apart.
 		const client = getClientAddress();
@@ -46,6 +46,9 @@ export const actions: Actions = {
 			});
 		}
 		keepSession(cookies, url, answer);
+		// The browser follows this answer without asking the server again (the app renders
+		// in the browser), so setup not yet finished is decided here, as the hook would.
+		if (locals.setup && !locals.setup.setupComplete) redirect(303, '/setup');
 		redirect(303, safeNext(url.searchParams.get('next')));
 	}
 };

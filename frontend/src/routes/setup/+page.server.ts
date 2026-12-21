@@ -67,7 +67,7 @@ export const actions: Actions = {
 		const made = await createAccount(username, password, credential);
 		if (made.ok) {
 			keepSession(cookies, url, made);
-			redirect(303, setup.setupComplete ? '/' : '/setup');
+			redirect(303, setup.setupComplete ? '/' : '/setup?step=library');
 		}
 		switch (made.reason) {
 			case 'refused':

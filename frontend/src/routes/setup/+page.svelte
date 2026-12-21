@@ -1,40 +1,130 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	/** First-run setup: the sign, then one step at a time (Welcome, then five numbered steps).
+	 *  The step is in the address (`?step=`) so Back and a link work; a reload lands on the
+	 *  step asked for only when every step before it is done, else on the first whose needs
+	 *  are unmet. An installation set up before accounts existed sees the account step only.
+	 *  Edits a card has not saved are asked about before moving to another step or away.
+	 *
+	 *  Who reaches this page is decided in hooks.server.ts. */
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { untrack } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { SetupState } from '#lib/api/types.ts';
+	import '#lib/features/settings/settings-rows.css';
+	import AccountStep from '#lib/features/setup/AccountStep.svelte';
+	import LibraryStep from '#lib/features/setup/LibraryStep.svelte';
+	import MarqueeSign from '#lib/features/setup/MarqueeSign.svelte';
+	import PostersStep from '#lib/features/setup/PostersStep.svelte';
+	import SourcesStep from '#lib/features/setup/SourcesStep.svelte';
+	import SyncStep from '#lib/features/setup/SyncStep.svelte';
+	import WelcomeStep from '#lib/features/setup/WelcomeStep.svelte';
+	import {
+		boardLine,
+		hrefFor,
+		landing,
+		next,
+		previous,
+		REQUIREMENTS,
+		stepFromParam,
+		stepIndex,
+		type Requirement,
+		type SetupStep
+	} from '#lib/features/setup/steps.ts';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
-	let busy = $state(false);
-	let setupState = $state<SetupState | null>(null);
-	let message = $state<string | null>(null);
 
-	const keyNeeded = $derived(data.keyNeeded || (form?.keyNeeded ?? false));
-	const MISSING: Record<string, string> = {
-		account: 'Account',
-		radarr: 'Radarr connection',
-		library_folders: 'Library folders',
-		tmdb: 'TMDB connection'
-	};
+	let missing = $state<Requirement[] | null>(null);
+	let stateError = $state<string | null>(null);
+	let dirty = $state(false);
+	/** Where to go once the visitor agrees to lose the edits; null while nothing is asked. */
+	let pending = $state<string | null>(null);
+	let chase = $state(0);
+	let shownIndex = -1;
 
+	const asked = $derived(stepFromParam(page.url.searchParams.get('step')));
+	const step = $derived<SetupStep | null>(
+		data.updatedInstall ? 'account' : missing === null ? null : landing(asked, missing)
+	);
+	const board = $derived(data.updatedInstall ? 'Account' : boardLine(step ?? 'welcome'));
+
+	/** Read what setup still needs. Before the account exists nothing can be read, and
+	 *  nothing past the account step can open anyway. */
 	async function readState() {
+		if (!data.accountExists) {
+			missing = [...REQUIREMENTS];
+			return;
+		}
 		const result = await call(api.GET('/api/setup/state'));
-		if (result.ok) setupState = result.data;
-		else message = result.message;
+		if (result.ok) {
+			missing = result.data.missing;
+			stateError = null;
+		} else {
+			stateError = result.message;
+		}
 	}
 
-	async function finish() {
-		busy = true;
-		const result = await call(api.POST('/api/setup/complete'));
-		busy = false;
-		if (result.ok) window.location.assign('/');
-		else message = result.message;
-	}
-
-	// Once the account exists (made here, the page stays mounted), read what setup lacks.
+	// Again whenever the account comes to exist (made here: the page stays mounted). What
+	// was read before no longer holds, and must not decide the step meanwhile.
 	$effect(() => {
-		if (data.accountExists) void readState();
+		void data.accountExists;
+		untrack(() => {
+			missing = null;
+			void readState();
+		});
 	});
+
+	// The address names the step shown, so a reload and Back agree with the page.
+	$effect(() => {
+		const shown = step;
+		if (shown === null || data.updatedInstall) return;
+		untrack(() => {
+			if (asked !== shown) void goto(hrefFor(shown), { replace: true, reset: false });
+		});
+	});
+
+	// The bulbs chase again each time a step is completed (the page moves forward).
+	$effect(() => {
+		const index = step === null ? -1 : stepIndex(step);
+		untrack(() => {
+			if (shownIndex >= 0 && index > shownIndex) chase += 1;
+			shownIndex = index;
+		});
+	});
+
+	function go(target: SetupStep | null) {
+		if (target) void goto(hrefFor(target));
+	}
+
+	function forward() {
+		if (step) go(next(step));
+	}
+
+	function back() {
+		if (step) go(previous(step));
+	}
+
+	beforeNavigate((navigation) => {
+		if (!dirty || pending !== null) return;
+		if (navigation.type === 'leave') {
+			// Closing or reloading the page: only the browser's own question can ask.
+			navigation.cancel();
+			return;
+		}
+		const to = navigation.to?.url;
+		if (!to) return;
+		navigation.cancel();
+		pending = `${to.pathname}${to.search}`;
+	});
+
+	async function discard() {
+		const target = pending;
+		dirty = false;
+		pending = null;
+		if (target) await goto(target);
+	}
 </script>
 
 <svelte:head>
@@ -42,142 +132,63 @@
 </svelte:head>
 
 <main class="setup">
-	{#if !data.accountExists}
-		<form
-			method="POST"
-			action="?/account"
-			class="card mq-rise"
-			use:enhance={() => {
-				busy = true;
-				return async ({ update }) => {
-					await update({ reset: false });
-					busy = false;
-				};
-			}}
-		>
-			<h1>Administrator account</h1>
-			<label for="username">Username</label>
-			<input
-				id="username"
-				name="username"
-				type="text"
-				autocomplete="username"
-				autocapitalize="none"
-				spellcheck="false"
-				maxlength="64"
-				value={form?.username ?? ''}
-				required
+	<div class="column">
+		<MarqueeSign {board} {chase} />
+
+		{#if stateError}
+			<Notice tone="bad" message="Failed to load: {stateError}" />
+		{:else if step === null || missing === null}
+			<Notice tone="loading" message="Loading…" />
+		{:else if step === 'welcome'}
+			<WelcomeStep onNext={forward} />
+		{:else if step === 'account'}
+			<AccountStep
+				accountExists={data.accountExists}
+				keyNeeded={data.keyNeeded}
+				refusal={form ?? null}
+				onBack={data.updatedInstall ? null : back}
+				onNext={forward}
 			/>
-			<label for="password">Password</label>
-			<input
-				id="password"
-				name="password"
-				type="password"
-				autocomplete="new-password"
-				maxlength="256"
-				aria-describedby="password-note"
-				required
-			/>
-			<label for="confirm">Confirm password</label>
-			<input
-				id="confirm"
-				name="confirm"
-				type="password"
-				autocomplete="new-password"
-				maxlength="256"
-				required
-			/>
-			<p class="note" id="password-note">Password: 8 characters minimum.</p>
-			{#if keyNeeded}
-				<label for="key">API key</label>
-				<input id="key" name="key" type="password" autocomplete="off" required />
-			{/if}
-			{#if form?.message}
-				<p class="message bad" role="alert">{form.message}</p>
-			{/if}
-			{#if form?.exists}
-				<a href="/signin">Sign in</a>
-			{:else}
-				<button type="submit" disabled={busy}>Create account</button>
-			{/if}
-		</form>
-	{:else}
-		<section class="card">
-			<h1>Setup</h1>
-			{#if setupState}
-				<p class="note">
-					Missing: {setupState.missing.length
-						? setupState.missing.map((item: string) => MISSING[item] ?? item).join(', ')
-						: 'None'}
-				</p>
-				<button type="button" disabled={busy || setupState.missing.length > 0} onclick={finish}>
-					Open Marquee
-				</button>
-			{/if}
-			{#if message}<p class="message bad" role="alert">{message}</p>{/if}
-		</section>
-	{/if}
+		{:else if step === 'library'}
+			<LibraryStep {missing} bind:dirty onChanged={readState} onBack={back} onNext={forward} />
+		{:else if step === 'sources'}
+			<SourcesStep {missing} bind:dirty onChanged={readState} onBack={back} onNext={forward} />
+		{:else if step === 'posters'}
+			<PostersStep bind:dirty onBack={back} onNext={forward} />
+		{:else}
+			<SyncStep onBack={back} />
+		{/if}
+	</div>
 </main>
+
+<ConfirmDialog
+	open={pending !== null}
+	title="Discard changes?"
+	message="Unsaved changes will be lost."
+	confirmLabel="Discard"
+	cancelLabel="Keep editing"
+	tone="bad"
+	onConfirm={discard}
+	onCancel={() => (pending = null)}
+/>
 
 <style>
 	.setup {
 		min-height: 100vh;
-		display: grid;
-		place-items: center;
-		padding: 16px;
+		padding: 32px 16px 56px;
 	}
-	.card {
+	/* One column: a step reads top to bottom, and its cards are the Settings page's own. */
+	.column {
 		width: 100%;
-		max-width: 380px;
+		max-width: 760px;
+		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-		padding: 24px;
-		background: var(--panel);
-		border: 1px solid var(--line2);
-		border-radius: var(--radius);
-		box-shadow: 0 24px 60px var(--shadow);
+		gap: 16px;
 	}
-	h1 {
-		margin: 0 0 4px;
-		font-size: 18px;
-		font-weight: 650;
-	}
-	label {
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	input {
-		padding: 9px 11px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line2);
-		background: var(--ink2);
-		color: var(--text);
-		font: inherit;
-	}
-	.note {
-		margin: 0;
-		color: var(--muted);
-		font-size: 12.5px;
-	}
-	button {
-		margin-top: 4px;
-		padding: 9px 16px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--gold-deep);
-		background: linear-gradient(180deg, var(--gold), var(--gold-deep));
-		color: var(--on-gold);
-		font-weight: 600;
-	}
-	button:disabled {
-		opacity: 0.6;
-		cursor: progress;
-	}
-	.message {
-		margin: 0;
-		font-size: 13px;
-	}
-	.bad {
-		color: var(--bad);
+	@media (max-width: 480px) {
+		.setup {
+			padding: 14px 12px 40px;
+		}
 	}
 </style>

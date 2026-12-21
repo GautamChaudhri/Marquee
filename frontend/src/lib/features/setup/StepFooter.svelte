@@ -1,0 +1,62 @@
+<script lang="ts">
+	/** The foot of a setup step: Back on the left; on the right what the step still needs, and
+	 *  the button that moves on. A step with a form of its own passes `type="submit"` and no
+	 *  `onNext`. */
+	import Button from '#lib/ui/Button.svelte';
+
+	let {
+		label,
+		onNext,
+		onBack,
+		disabled = false,
+		busy = false,
+		note = null,
+		type = 'button',
+		testid = 'setup-next'
+	}: {
+		label: string;
+		onNext?: () => void;
+		onBack?: (() => void) | null;
+		disabled?: boolean;
+		busy?: boolean;
+		/** "Missing: TMDB connection." beside the button while it is disabled. */
+		note?: string | null;
+		type?: 'button' | 'submit';
+		testid?: string;
+	} = $props();
+</script>
+
+<div class="foot">
+	{#if onBack}
+		<Button onclick={onBack} data-testid="setup-back">Back</Button>
+	{/if}
+	<span class="end">
+		{#if note}<span class="note" data-testid="setup-note">{note}</span>{/if}
+		<Button variant="primary" {type} {disabled} {busy} onclick={onNext} data-testid={testid}
+			>{label}</Button
+		>
+	</span>
+</div>
+
+<style>
+	.foot {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 10px 14px;
+		padding-top: 16px;
+		border-top: 1px solid var(--line);
+	}
+	.end {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 8px 14px;
+	}
+	.note {
+		color: var(--muted);
+		font-size: 13px;
+	}
+</style>

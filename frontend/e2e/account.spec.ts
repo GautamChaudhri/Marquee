@@ -25,20 +25,26 @@ test('a fresh instance sends every page to setup, where the first visitor makes 
 	await resetBackend({ setup: 'fresh' });
 	for (const path of ['/', '/activity', '/signin']) {
 		await page.goto(path);
-		await expect(page, path).toHaveURL(/\/setup$/);
+		await expect(page, path).toHaveURL(/\/setup(\?step=welcome)?$/);
 	}
+	await expect(page.getByTestId('reader-board')).toHaveText('Setup');
+	await page.getByTestId('setup-begin').click();
+	await expect(page).toHaveURL(/\/setup\?step=account$/);
+	await expect(page.getByTestId('reader-board')).toHaveText('Step 1 of 5: Account');
 	await expect(page.getByLabel('API key')).toHaveCount(0);
 
 	await fillAccount(page, 'projectionist', 'a long password', 'a long passwore');
 	await expect(page.getByRole('alert')).toHaveText('Confirm password: does not match.');
 	await expect(page.getByLabel('Username')).toHaveValue('projectionist');
+	await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
 	await fillAccount(page, 'projectionist', 'short');
 	await expect(page.getByRole('alert')).toHaveText('Password: 8 characters minimum.');
 
 	const before = await sessionCount();
 	await fillAccount(page, 'projectionist', 'a long password');
 	// Signed in by making it: setup goes on in the same browser.
-	await expect(page.getByRole('button', { name: 'Open Marquee' })).toBeVisible();
+	await expect(page).toHaveURL(/\/setup\?step=library$/);
+	await expect(page.getByTestId('reader-board')).toHaveText('Step 2 of 5: Library');
 	expect(await sessionCount()).toBe(before + 1);
 
 	// The door has closed: another browser is sent to sign-in, never to setup.
@@ -47,17 +53,17 @@ test('a fresh instance sends every page to setup, where the first visitor makes 
 	await expect(other).toHaveURL(/\/signin$/);
 	await other.close();
 
-	await page.getByRole('button', { name: 'Open Marquee' }).click();
-	await expect(page).toHaveURL(/\/$/);
-	await page.goto('/setup');
-	await expect(page).toHaveURL(/\/$/);
+	// Back on the account step, the account is shown, not made again.
+	await page.getByTestId('setup-back').click();
+	await expect(page.getByTestId('setup-username')).toHaveText('projectionist');
+	await expect(page.getByRole('button', { name: 'Create account' })).toHaveCount(0);
 });
 
 test('a second visitor whose page was open before the account was made is refused', async ({
 	page
 }) => {
 	await resetBackend({ setup: 'fresh' });
-	await page.goto('/setup');
+	await page.goto('/setup?step=account');
 	await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible();
 	// Someone else makes the account first.
 	const made = await fetch(`${FAKE_URL}/api/setup/account`, {
@@ -70,10 +76,17 @@ test('a second visitor whose page was open before the account was made is refuse
 	await expect(page).toHaveURL(/\/signin$/);
 });
 
-test('an installation set up before accounts asks for the API key', async ({ page }) => {
+test('an installation set up before accounts shows the account step only, and asks for the API key', async ({
+	page
+}) => {
 	await resetBackend({ setup: 'updated' });
 	await page.goto('/review');
 	await expect(page).toHaveURL(/\/setup$/);
+	await expect(page.getByTestId('reader-board')).toHaveText('Account');
+	await expect(page.getByTestId('setup-back')).toHaveCount(0);
+	// The step in the address changes nothing: there is only this one.
+	await page.goto('/setup?step=sync');
+	await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible();
 	await page.getByLabel('API key').fill('not-the-key');
 	await fillAccount(page, 'owner', 'a long password');
 	await expect(page.getByRole('alert')).toHaveText('Invalid API key.');

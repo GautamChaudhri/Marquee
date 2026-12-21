@@ -127,6 +127,20 @@ function routeAuth(req, res, url, value) {
 	return true;
 }
 
+/** The newest library sync, as `GET /api/system` reports it; null before the first. */
+function lastSync() {
+	const job = state.jobs.filter((j) => j.kind === 'library_sync').sort((a, b) => b.id - a.id)[0];
+	if (!job) return null;
+	const shown = publicJob(job);
+	return {
+		job_id: shown.id,
+		state: shown.state,
+		created_at: shown.created_at,
+		started_at: shown.started_at,
+		finished_at: shown.finished_at
+	};
+}
+
 function newSession() {
 	const token = `mqs_${randomToken()}`;
 	sessions.add(token);
@@ -3128,13 +3142,7 @@ function systemInfo() {
 				}
 			]
 		},
-		last_sync: {
-			job_id: 31,
-			state: 'failed',
-			created_at: iso(NOW - 600_000),
-			started_at: iso(NOW - 590_000),
-			finished_at: iso(NOW - 580_000)
-		},
+		last_sync: lastSync(),
 		backups: {
 			interval_hours: state.appSettings.db_backup_interval_hours,
 			keep: state.appSettings.db_backup_keep,
@@ -3885,6 +3893,8 @@ createServer((req, res) => {
 		state = initialState();
 		apiKey = KEY;
 		resetAccount(url.searchParams.get('setup') ?? 'complete');
+		// An installation not yet set up has never synced.
+		if (setupCompletedAt === null) state.jobs = state.jobs.filter((j) => j.kind !== 'library_sync');
 		state.setupChecks = setupChecksState(url.searchParams.get('checks') ?? 'passing');
 		if (url.searchParams.get('review') === 'none') {
 			for (const id of Object.keys(state.runs)) if (Number(id) !== 11) delete state.runs[id];

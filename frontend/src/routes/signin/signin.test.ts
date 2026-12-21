@@ -25,7 +25,8 @@ async function submit(
 	origin: string,
 	client: string,
 	username = 'owner',
-	password = 'the password'
+	password = 'the password',
+	locals: App.Locals = { setup: { accountExists: true, setupComplete: true } }
 ) {
 	const url = new URL(`${origin}/signin`);
 	const body = new FormData();
@@ -33,18 +34,22 @@ async function submit(
 	body.set('password', password);
 	const set = vi.fn();
 	let result: unknown;
+	let location: string | null = null;
 	try {
 		result = await actions.default({
 			request: new Request(url, { method: 'POST', body }),
 			cookies: { set },
 			url,
+			locals,
 			getClientAddress: () => client
 		} as never);
 	} catch (err) {
 		if (!isRedirect(err)) throw err;
+		location = err.location;
 	}
 	return {
 		set,
+		location,
 		result: result as { status: number; data: { message: string; username: string } } | undefined
 	};
 }
@@ -74,6 +79,15 @@ describe('the session cookie', () => {
 });
 
 describe('signing in', () => {
+	it('goes on to setup while setup is not finished, and to the library after', async () => {
+		const unfinished = await submit('http://marquee.lan', '192.0.2.30', 'owner', 'pw', {
+			setup: { accountExists: true, setupComplete: false }
+		});
+		expect(unfinished.set).toHaveBeenCalledOnce();
+		expect(unfinished.location).toBe('/setup');
+		expect((await submit('http://marquee.lan', '192.0.2.31')).location).toBe('/');
+	});
+
 	it('sends the username and password to the API and says when they are wrong', async () => {
 		answer.mockResolvedValue({ ok: false, reason: 'invalid' });
 		const { set, result } = await submit('http://marquee.lan', '192.0.2.10', ' owner ', ' pw ');
