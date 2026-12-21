@@ -16,7 +16,9 @@ Only a hash of the password is kept: the standard library's scrypt with a random
 older hashes still check; a password that checks against an older cost is hashed again at
 the current one. A check is one scrypt whatever the outcome (no account, another username,
 another password), so the time it takes says nothing. Hashing takes about a third of a
-second and 128 MiB, and always runs off the event loop.
+second and 128 MiB, and always runs off the event loop, on threads of its own: at most
+:data:`HASHES_AT_ONCE` at the same moment in a process, with :data:`HASHES_WAITING` more
+waiting their turn and :class:`BusyError` past that.
 
 Nothing here logs a password or puts one in an error.
 """
@@ -29,7 +31,10 @@ import hashlib
 import hmac
 import logging
 import secrets
+import threading
 import unicodedata
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -51,6 +56,12 @@ PASSWORD_MIN = 8
 PASSWORD_MAX = 256
 SALT_BYTES = 16
 HASH_BYTES = 32
+
+HASHES_AT_ONCE = 2
+"""How many passwords one process hashes at the same moment: 256 MiB at the current cost."""
+
+HASHES_WAITING = 16
+"""How many more may wait for a turn: under three seconds of hashing at the current cost."""
 
 # pg_advisory_xact_lock key for making the account, so two at once make one.
 CREATE_LOCK = 0x4D51_2300
@@ -94,6 +105,10 @@ class NoAccountError(Exception):
 
 class WrongPasswordError(Exception):
     """The current password given is not the account's."""
+
+
+class BusyError(Exception):
+    """Too many passwords are waiting to be hashed already; nothing was checked or changed."""
 
 
 @dataclass(frozen=True)
@@ -207,6 +222,22 @@ def _dummy_hash() -> str:
     return _dummy[cost]
 
 
+# Neither belongs to an event loop: the API has one loop, each command makes its own.
+_hashing = ThreadPoolExecutor(HASHES_AT_ONCE, thread_name_prefix="password-hash")
+_places = threading.BoundedSemaphore(HASHES_AT_ONCE + HASHES_WAITING)
+
+
+async def _off_loop[T](work: Callable[..., T], *args: object) -> T:
+    """``work(*args)``, which hashes a password, on one of the hashing threads. Every hash of
+    the account goes through here. :class:`BusyError` at once when no place is left."""
+    if not _places.acquire(blocking=False):
+        raise BusyError
+    future = _hashing.submit(work, *args)
+    # Also when the caller gave up waiting: a cancelled future is done, and never runs.
+    future.add_done_callback(lambda _done: _places.release())
+    return await asyncio.wrap_future(future)
+
+
 # ── The account ───────────────────────────────────────────────────────────
 
 
@@ -230,12 +261,13 @@ async def get(session: AsyncSession) -> AccountView | None:
 async def create(session: AsyncSession, username: str, password: str) -> AccountView:
     """Make the account. :class:`AccountExistsError` once one exists, also when two requests
     race (an advisory lock lets one through). :class:`AccountError` for a username or
-    password it refuses. It commits."""
+    password it refuses. :class:`BusyError` when too many are waiting. It commits."""
     name = check_username(username)
     check_password(password, name)
     if await exists(session):
         raise AccountExistsError
-    hashed = await asyncio.to_thread(hash_password, password)
+    await session.commit()  # no connection is held while the hash waits its turn
+    hashed = await _off_loop(hash_password, password)
     await session.execute(select(func.pg_advisory_xact_lock(CREATE_LOCK)))
     inserted = (
         await session.execute(
@@ -259,15 +291,19 @@ async def create(session: AsyncSession, username: str, password: str) -> Account
 
 async def verify(session: AsyncSession, username: str, password: str) -> bool:
     """Whether ``username`` and ``password`` are the account's. One scrypt whatever the
-    answer. A match made with an older cost is hashed again at the current one."""
+    answer. A match made with an older cost is hashed again at the current one, or at a
+    later sign-in when too many are waiting. :class:`BusyError` when nothing was checked."""
     row = await _row(session)
     await session.commit()
-    stored = row.password_hash if row is not None else await asyncio.to_thread(_dummy_hash)
-    matches = await asyncio.to_thread(password_matches, password, stored)
+    stored = row.password_hash if row is not None else await _off_loop(_dummy_hash)
+    matches = await _off_loop(password_matches, password, stored)
     if row is None or not matches or not same_username(username, row.username):
         return False
     if needs_rehash(stored):
-        hashed = await asyncio.to_thread(hash_password, password)
+        try:
+            hashed = await _off_loop(hash_password, password)
+        except BusyError:
+            return True
         await session.execute(
             update(Account)
             .where(Account.id == ACCOUNT_ROW, Account.password_hash == stored)
@@ -279,7 +315,7 @@ async def verify(session: AsyncSession, username: str, password: str) -> bool:
 
 
 async def _store_password(session: AsyncSession, password: str, keep: bytes | None) -> int:
-    hashed = await asyncio.to_thread(hash_password, password)
+    hashed = await _off_loop(hash_password, password)
     await session.execute(
         update(Account)
         .where(Account.id == ACCOUNT_ROW)
@@ -300,14 +336,14 @@ async def change_password(
 ) -> int:
     """Change the password, given the current one; every session but the one whose token's
     SHA-256 is ``keep`` is signed out. Returns how many were. :class:`NoAccountError`,
-    :class:`WrongPasswordError`, :class:`AccountError`. It commits."""
+    :class:`WrongPasswordError`, :class:`AccountError`, :class:`BusyError`. It commits."""
     row = await _row(session)
     if row is None:
-        await asyncio.to_thread(_dummy_hash)
+        await _off_loop(_dummy_hash)
         raise NoAccountError
     username, stored = row.username, row.password_hash
     await session.commit()
-    if not await asyncio.to_thread(password_matches, current, stored):
+    if not await _off_loop(password_matches, current, stored):
         raise WrongPasswordError
     check_password(new, username)
     return await _store_password(session, new, keep)

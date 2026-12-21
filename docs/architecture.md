@@ -1667,15 +1667,17 @@ credential, as `Authorization: Bearer <value>` or `X-Api-Key: <value>`: the API 
 session token. **The account** (`marquee/library/account.py`, migration `0023`) is one row:
 the administrator's username and a scrypt hash of the password (n = 2^17, r = 8, p = 1, a
 16-byte random salt, a 32-byte result, the parameters stored with the hash; compared with
-`hmac.compare_digest`, and hashed off the event loop). The password is never logged, sent
-back, or put in an error, and a 422 never repeats a request body. The first visitor of a
-fresh installation makes it (`POST /api/setup/account`, with no credential); from then on
-that route refuses. An installation that already held movies when the migration ran is
-marked set up, so its account page needs the API key or a session. `marquee account create`
-and `reset-password` do the same from the command line. **Setup is finished** when its
-mark is set (`POST /api/setup/complete`, refused until the account, a stored Radarr
-connection, library folders, and a stored TMDB connection exist). **The key** lives in the
-database (migration `0021`), encrypted like a connection's secret
+`hmac.compare_digest`, and hashed off the event loop). One hash takes about 128 MiB and a
+third of a second, so a process makes at most two at once and lets sixteen more wait; past
+that the answer is 429, nothing is checked, and no limiter counts it. The password is never
+logged, sent back, or put in an error, and a 422 never repeats a request body. The first
+visitor of a fresh installation makes it (`POST /api/setup/account`, with no credential);
+from then on that route refuses. An installation that already held movies when the
+migration ran is marked set up, so its account page needs the API key or a session.
+`marquee account create` and `reset-password` do the same from the command line. **Setup is
+finished** when its mark is set (`POST /api/setup/complete`, refused until the account, a
+stored Radarr connection, library folders, and a stored TMDB connection exist). **The key**
+lives in the database (migration `0021`), encrypted like a connection's secret
 (`marquee/library/api_access.py`): the first process to need it stores `API_KEY` from the
 environment, or a new random key when that is empty, and the environment is not read again.
 `marquee api-key show` prints it and `marquee api-key regenerate` replaces it; the Settings

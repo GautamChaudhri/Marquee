@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -112,6 +114,40 @@ async def test_a_wrong_password_signs_nothing_in_and_counts(
         assert "retry-after" in right.headers
         clock.now += 61
         assert (await client.post("/api/auth/sessions", json=_pair(admin))).status_code == 201
+
+
+async def test_a_burst_past_the_queue_is_429_and_counts_as_no_wrong_password(
+    database_url: str, admin: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limiter, passwords = WrongKeyLimiter(), WrongKeyLimiter()
+    release = threading.Event()
+    real = account._derive
+
+    def held(password: str, salt: bytes, cost: account.Cost) -> bytes:
+        assert release.wait(30)
+        return real(password, salt, cost)
+
+    async for client in _from(database_url, limiter, passwords=passwords):
+        monkeypatch.setattr(account, "_derive", held)
+        places = account.HASHES_AT_ONCE + account.HASHES_WAITING
+        burst = [
+            asyncio.create_task(client.post("/api/auth/sessions", json=_pair(admin)))
+            for _ in range(places + 5)
+        ]
+        try:
+            # Those with no place are answered while the rest still wait.
+            first = asyncio.as_completed(burst, timeout=30)
+            refused = [await next(first) for _ in range(5)]
+        finally:
+            release.set()
+        answers = await asyncio.gather(*burst)
+        assert [answer.status_code for answer in refused] == [429] * 5
+        assert all(answer.headers["Retry-After"] == "3" for answer in refused)
+        assert refused[0].json() == {
+            "detail": "Too many passwords are being checked. Try again shortly."
+        }
+        assert [answer.status_code for answer in answers].count(201) == places
+        assert len(limiter) == len(passwords) == 0
 
 
 async def test_the_username_is_not_case_sensitive(

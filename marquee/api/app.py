@@ -64,12 +64,16 @@ from marquee.api.routes import (
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
+from marquee.library import account as account_store
 from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
 from marquee.logging import set_level
 
 logger = logging.getLogger(__name__)
 request_log = logging.getLogger("marquee.api.requests")
+
+PASSWORDS_WAITING = "Too many passwords are being checked. Try again shortly."
+PASSWORDS_RETRY_S = 3  # about what a full queue of hashes takes
 
 
 async def _worker_present(session: AsyncSession) -> tuple[bool, int]:
@@ -197,6 +201,15 @@ def create_app(
             for error in exc.errors()
         ]
         return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+    @app.exception_handler(account_store.BusyError)
+    async def too_many_passwords_waiting(_request: Request, _exc: Exception) -> JSONResponse:
+        # No password was checked, so neither limiter counts it.
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"detail": PASSWORDS_WAITING},
+            headers={"Retry-After": str(PASSWORDS_RETRY_S)},
+        )
 
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_json(request: Request) -> JSONResponse:

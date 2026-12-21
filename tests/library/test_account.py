@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -205,6 +209,186 @@ async def test_verify_runs_one_scrypt_whatever_the_answer(
         await account.verify(db_session, username, password)
         assert len(calls) == 1
         calls.clear()
+
+
+class _Derivations:
+    """Counts the derivations running at the same moment, each made to last a while."""
+
+    def __init__(self, real: Callable[[str, bytes, account.Cost], bytes]) -> None:
+        self._real = real
+        self._lock = threading.Lock()
+        self._running = 0
+        self.most = 0
+        self.total = 0
+
+    def __call__(self, password: str, salt: bytes, cost: account.Cost) -> bytes:
+        with self._lock:
+            self._running += 1
+            self.total += 1
+            self.most = max(self.most, self._running)
+        try:
+            time.sleep(0.02)
+            return self._real(password, salt, cost)
+        finally:
+            with self._lock:
+                self._running -= 1
+
+
+@pytest.fixture
+def derivations(monkeypatch: pytest.MonkeyPatch) -> _Derivations:
+    counted = _Derivations(account._derive)
+    monkeypatch.setattr(account, "_derive", counted)
+    return counted
+
+
+@pytest.mark.db
+async def test_never_more_than_two_passwords_are_hashed_at_once(
+    db_engine: AsyncEngine, derivations: _Derivations
+) -> None:
+    factory = create_session_factory(db_engine)
+
+    async def alone(work: Callable[..., object], *args: object) -> None:
+        refusals = (account.AccountExistsError, account.WrongPasswordError)
+        async with factory() as session:
+            with contextlib.suppress(*refusals):
+                await work(session, *args)  # type: ignore[misc]
+
+    async def together(*calls: tuple[object, ...]) -> tuple[int, int]:
+        derivations.most = derivations.total = 0
+        await asyncio.gather(*(alone(*call) for call in calls))  # type: ignore[arg-type]
+        return derivations.most, derivations.total
+
+    assert account.HASHES_AT_ONCE == 2
+    # No account: every check is against the dummy hash, which the first ones make.
+    account._dummy.clear()
+    most, total = await together(*[(account.verify, "owner", PASSWORD)] * 8)
+    assert most == 2
+    assert total > 8
+    assert await together(*[(account.create, "owner", PASSWORD)] * 8) == (2, 8)
+    # Every match is hashed again: the stored hash has an older cost.
+    async with factory() as session:
+        row = await session.get(Account, 1)
+        assert row is not None
+        row.password_hash = account.hash_password(PASSWORD, account.Cost(n=2**8, r=8, p=1))
+        await session.commit()
+    most, total = await together(*[(account.verify, "owner", PASSWORD)] * 8)
+    assert most == 2
+    assert total > 8
+    assert await together(
+        *[(account.verify, "owner", "wrong password")] * 4,
+        *[(account.verify, "someone", PASSWORD)] * 4,
+        *[(account.change_password, "wrong password", "a new password")] * 4,
+    ) == (2, 12)
+    assert await together(*[(account.set_password, "a new password")] * 8) == (2, 8)
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Derivations wait until this is set."""
+    release = threading.Event()
+    real = account._derive
+
+    def waiting(password: str, salt: bytes, cost: account.Cost) -> bytes:
+        assert release.wait(30)
+        return real(password, salt, cost)
+
+    monkeypatch.setattr(account, "_derive", waiting)
+    return release
+
+
+async def test_waiting_for_a_hash_leaves_the_default_threads_free(held: threading.Event) -> None:
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(2))
+    checks = [
+        asyncio.create_task(account._off_loop(account.hash_password, PASSWORD)) for _ in range(10)
+    ]
+    try:
+        await asyncio.sleep(0)
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 10) == "free"
+    finally:
+        held.set()
+        await asyncio.gather(*checks)
+
+
+def test_hashes_wait_their_turn_on_any_event_loop(derivations: _Derivations) -> None:
+    async def several() -> None:
+        await asyncio.gather(
+            *(account._off_loop(account.hash_password, PASSWORD) for _ in range(6))
+        )
+
+    # A semaphore of asyncio's would belong to the first loop that waited on it.
+    for _ in range(3):
+        asyncio.run(several())
+    assert (derivations.most, derivations.total) == (2, 18)
+
+
+async def test_past_the_queue_a_password_is_refused_and_a_place_comes_back(
+    held: threading.Event,
+) -> None:
+    places = account.HASHES_AT_ONCE + account.HASHES_WAITING
+    checks = [
+        asyncio.create_task(account._off_loop(account.hash_password, PASSWORD))
+        for _ in range(places)
+    ]
+    try:
+        await asyncio.sleep(0)
+        with pytest.raises(account.BusyError):
+            await account._off_loop(account.hash_password, PASSWORD)
+        # One that gave up waiting leaves its place to another.
+        checks.pop().cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        checks.append(asyncio.create_task(account._off_loop(account.hash_password, PASSWORD)))
+        await asyncio.sleep(0)
+        with pytest.raises(account.BusyError):
+            await account._off_loop(account.hash_password, PASSWORD)
+    finally:
+        held.set()
+        done = await asyncio.gather(*checks)
+    assert len(done) == places
+    assert await account._off_loop(account.hash_password, PASSWORD)
+
+
+@pytest.mark.db
+async def test_no_database_connection_is_held_while_a_hash_waits(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[int] = []
+    real = account._derive
+
+    def looking(password: str, salt: bytes, cost: account.Cost) -> bytes:
+        held.append(db_engine.pool.checkedout())  # type: ignore[attr-defined]
+        return real(password, salt, cost)
+
+    monkeypatch.setattr(account, "_derive", looking)
+    async with create_session_factory(db_engine)() as session:
+        await account.create(session, "owner", PASSWORD)
+        await account.verify(session, "owner", PASSWORD)
+        await account.change_password(session, PASSWORD, "a new password")
+    assert held == [0, 0, 0, 0]
+
+
+@pytest.mark.db
+async def test_a_match_signs_in_even_when_its_hash_cannot_be_renewed_now(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await account.create(db_session, "owner", PASSWORD)
+    row = await db_session.get(Account, 1)
+    assert row is not None
+    older = account.hash_password(PASSWORD, account.Cost(n=2**8, r=8, p=1))
+    row.password_hash = older
+    await db_session.commit()
+    real = account._off_loop
+
+    async def full_for_a_new_hash(work: Callable[..., object], *args: object) -> object:
+        if work is account.hash_password:
+            raise account.BusyError
+        return await real(work, *args)
+
+    monkeypatch.setattr(account, "_off_loop", full_for_a_new_hash)
+    assert await account.verify(db_session, "owner", PASSWORD)
+    kept = await db_session.get(Account, 1, populate_existing=True)
+    assert kept is not None
+    assert kept.password_hash == older
 
 
 @pytest.mark.db
