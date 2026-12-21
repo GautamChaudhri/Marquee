@@ -1,8 +1,8 @@
 <script lang="ts">
-	/** Step 5: the first library sync, followed to its end, then what it found; the API key
-	 *  for scripts; and "Open Marquee", which marks setup finished. A sync already running
+	/** Step 5: the first library sync, followed to its end, then what it found; the first
+	 *  taste profile; the API key for scripts; and "Open Marquee", which marks setup finished. A sync already running
 	 *  when the page opens (a reload) is followed, not queued again. */
-	import { onDestroy, onMount, type Snippet } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { SystemInfo } from '#lib/api/types.ts';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
@@ -12,15 +12,9 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import StepFooter from './StepFooter.svelte';
+	import TastePanel from './TastePanel.svelte';
 
-	let {
-		onBack,
-		taste
-	}: {
-		onBack: () => void;
-		/** The taste profile's panel, once the sync is done. */
-		taste?: Snippet<[{ synced: boolean }]>;
-	} = $props();
+	let { onBack }: { onBack: () => void } = $props();
 
 	let system = $state<SystemInfo | null>(null);
 	let keyHint = $state<string | null>(null);
@@ -128,7 +122,7 @@
 	{/if}
 </section>
 
-{@render taste?.({ synced })}
+<TastePanel {synced} />
 
 {#if keyHint !== null}
 	<ApiKeyCard hint={keyHint} hidden={$developerMode} />

@@ -3255,11 +3255,80 @@ let state = initialState();
 state.setupChecks = setupChecksState('passing');
 const WORKER_DELAY_MS = Number(process.env.FAKE_WORKER_DELAY_MS ?? 0);
 
+/** A seed job reads the library's posters in a few steps, builds, then imports them as
+ *  exemplars, as the worker's job does (its two progress messages are the API's). Returns
+ *  true when it moved the job. */
+const SEED_READING = 'Reading library posters';
+const SEED_BUILDING = 'Building the profile';
+function advanceSeed(job, now) {
+	const ids = seedMovieIds();
+	const total = ids.length;
+	if (job.state === 'queued') {
+		Object.assign(job, {
+			state: 'running',
+			attempt: job.attempt + 1,
+			started_at: now,
+			updated_at: now,
+			progress: { current: 0, total, message: SEED_READING }
+		});
+		addEvent(state, job.id, 'started');
+		return true;
+	}
+	if (job.state !== 'running') return false;
+	const progress = job.progress ?? { current: 0, total, message: SEED_READING };
+	if (progress.message === SEED_READING && progress.current < total) {
+		const step = Math.max(1, Math.ceil(total / 3));
+		job.progress = { ...progress, current: Math.min(total, progress.current + step) };
+	} else if (progress.message === SEED_READING) {
+		job.progress = { current: 0, total: total, message: SEED_BUILDING };
+	} else {
+		Object.assign(job, {
+			state: 'succeeded',
+			finished_at: now,
+			updated_at: now,
+			progress: null,
+			result: { skipped: null, reused: false, exemplars: total, profile_id: 1 }
+		});
+		state.seeded = total;
+		addEvent(state, job.id, 'succeeded');
+	}
+	job.updated_at = now;
+	return true;
+}
+
+/** The movies a seed reads a poster of: those with a library poster, by Radarr's path (the
+ *  fake has none: by title). */
+function seedMovieIds() {
+	return state.movies
+		.filter((m) => m.has_file && m.poster_origin === 'library')
+		.sort((a, b) => a.title.localeCompare(b.title))
+		.map((m) => m.id);
+}
+
+function seedPreview() {
+	const ids = seedMovieIds();
+	const job = state.jobs.filter((j) => j.kind === 'taste_seed').sort((a, b) => b.id - a.id)[0];
+	const exemplars = state.seeded ?? 0;
+	let refusal = null;
+	if (exemplars)
+		refusal = `the taste profile is built from exemplar records now (${exemplars} of them), not from the staged seed; use \`marquee taste rebuild\` instead`;
+	else if (ids.length === 0) refusal = 'no library poster is recorded; nothing to seed';
+	return {
+		posters: ids.length,
+		movie_ids: ids,
+		staged: null,
+		exemplars,
+		refusal,
+		job: job ? publicJob(job) : null
+	};
+}
+
 // Jobs made through the API move on by themselves, like a worker would run them.
 setInterval(() => {
 	for (const job of state.jobs) {
 		if (!job.auto) continue;
 		const now = new Date().toISOString();
+		if (job.kind === 'taste_seed' && advanceSeed(job, now)) continue;
 		if (job.state === 'queued') {
 			Object.assign(job, {
 				state: 'running',
@@ -3637,6 +3706,16 @@ function route(req, res, url) {
 	}
 	if (path === '/api/feedback' && method === 'GET') return send(res, 200, feedbackList(query));
 	if (path === '/api/taste' && method === 'GET') return send(res, 200, tasteStatus());
+	if (path === '/api/taste/seed/preview' && method === 'GET') {
+		return send(res, 200, seedPreview());
+	}
+	if (path === '/api/taste/seed' && method === 'POST') {
+		const found = seedPreview();
+		if (found.job && ['queued', 'running'].includes(found.job.state))
+			return send(res, 200, found.job);
+		if (found.refusal) return send(res, 409, { detail: found.refusal });
+		return send(res, 202, publicJob(addJob(state, 'taste_seed', {})));
+	}
 	if (path === '/api/taste/rebuild' && method === 'POST') {
 		const active = state.jobs.find(
 			(j) => j.kind === 'taste_rebuild' && ['queued', 'running'].includes(j.state)
@@ -3893,6 +3972,9 @@ createServer((req, res) => {
 		state = initialState();
 		apiKey = KEY;
 		resetAccount(url.searchParams.get('setup') ?? 'complete');
+		state.seeded = setupCompletedAt === null ? 0 : 147;
+		if (url.searchParams.get('posters') === 'none')
+			for (const movie of state.movies) Object.assign(movie, { poster: null, poster_origin: null });
 		// An installation not yet set up has never synced.
 		if (setupCompletedAt === null) state.jobs = state.jobs.filter((j) => j.kind !== 'library_sync');
 		state.setupChecks = setupChecksState(url.searchParams.get('checks') ?? 'passing');

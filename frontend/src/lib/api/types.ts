@@ -55,6 +55,7 @@ export type AuthState = Schemas['AuthState'];
 export type AccountInfo = Schemas['AccountInfo'];
 export type SetupChecks = Schemas['SetupChecks'];
 export type SetupCheck = Schemas['SetupCheck'];
+export type SeedPreview = Schemas['SeedPreview'];
 export type SetupState = Schemas['SetupState'];
 export type PosterSources = Schemas['PosterSourcesInfo'];
 export type SourceCheck = Schemas['SourceCheck'];

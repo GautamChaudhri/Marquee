@@ -76,6 +76,8 @@ export async function resetBackend(
 		/** How far setup has come: `complete` by default; `fresh` (no account), `incomplete`
 		 *  (the account only), or `updated` (set up before accounts existed: no account). */
 		setup?: 'complete' | 'fresh' | 'incomplete' | 'updated';
+		/** `none`: no movie has a poster, so a seed has nothing to read. */
+		posters?: 'none';
 		/** The Welcome page's system check: all passing, or `problems` (the worker not
 		 *  running, model files missing, no GPU, library folders not set). */
 		checks?: 'passing' | 'problems';
@@ -110,6 +112,7 @@ export async function resetBackend(
 	if (options.folders) params.set('folders', options.folders);
 	if (options.recoveredMediux) params.set('recoveredMediux', '1');
 	if (options.setup) params.set('setup', options.setup);
+	if (options.posters) params.set('posters', options.posters);
 	if (options.checks) params.set('checks', options.checks);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);

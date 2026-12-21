@@ -293,6 +293,10 @@ export function resultLine(
 				const movies = num(r.movies);
 				return movies === null ? '' : `Posters: ${movies}`;
 			}
+			case 'taste_seed': {
+				const exemplars = num(r.exemplars);
+				return exemplars === null ? '' : `Posters: ${exemplars}`;
+			}
 			case 'taste_map': {
 				const rows = num(r.rows);
 				return rows === null ? '' : `Posters: ${rows}`;
