@@ -74,14 +74,22 @@ test('the session cookie is HttpOnly, SameSite=Strict, and lasts 30 days', async
 	expect(await page.evaluate(() => document.cookie)).not.toContain('marquee_session');
 });
 
-test('the proxy presents the session; a credential the browser sends never passes', async ({
+test('the proxy presents the session, or in its place a header credential the request sent', async ({
 	page
 }) => {
 	await signIn(page);
+	const plain = await page.evaluate(async () => (await fetch('/api/worker')).status);
+	expect(plain).toBe(200);
+	expect(await lastBackendRequest('/api/worker')).toEqual({
+		method: 'GET',
+		path: '/api/worker',
+		credential: 'session',
+		cookie_forwarded: false,
+		api_key_header: false
+	});
+	// A header credential goes on as Bearer; the session cookie beside it is not used.
 	const answer = await page.evaluate(async (key) => {
-		const response = await fetch('/api/worker', {
-			headers: { authorization: `Bearer ${key}`, 'x-api-key': key }
-		});
+		const response = await fetch('/api/worker', { headers: { 'x-api-key': key } });
 		return { status: response.status, body: await response.json() };
 	}, E2E_API_KEY);
 	expect(answer.status).toBe(200);
@@ -89,7 +97,7 @@ test('the proxy presents the session; a credential the browser sends never passe
 	expect(await lastBackendRequest('/api/worker')).toEqual({
 		method: 'GET',
 		path: '/api/worker',
-		credential: 'session',
+		credential: 'key',
 		cookie_forwarded: false,
 		api_key_header: false
 	});

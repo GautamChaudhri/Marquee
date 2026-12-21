@@ -8,6 +8,9 @@ declare global {
 			sessionToken?: string;
 			/** No valid session, and none is needed: developer mode is on. */
 			open?: boolean;
+			/** A script's credential from an `/api/*` request's own header, passed on as it is
+			 *  for the API to decide; the cookie is not read then. */
+			scriptCredential?: string;
 		}
 		interface LibraryHeader {
 			title: string;

@@ -21,6 +21,9 @@ vi.mock('#lib/server/auth.ts', () => ({
 
 const { handle } = await import('./hooks.server');
 
+// Each test that counts failures uses a visitor of its own: the limiter outlives a test.
+let visitor = '192.0.2.1';
+
 function event(
 	path: string,
 	init: RequestInit = {},
@@ -28,19 +31,27 @@ function event(
 	origin = 'http://localhost:3000'
 ) {
 	const url = new URL(`${origin}${path}`);
+	const client = visitor;
 	return {
 		url,
 		locals: {} as App.Locals,
 		request: new Request(url, init),
 		cookies: {
-			get: (name: string) => (name === SESSION_COOKIE ? cookie : undefined),
+			get: vi.fn((name: string) => (name === SESSION_COOKIE ? cookie : undefined)),
 			delete: vi.fn()
-		}
+		},
+		getClientAddress: () => client
 	};
 }
 
-async function run(path: string, init: RequestInit = {}, cookie?: string, origin?: string) {
-	const resolve = vi.fn().mockResolvedValue(new Response('page'));
+async function run(
+	path: string,
+	init: RequestInit = {},
+	cookie?: string,
+	origin?: string,
+	answer: () => Response = () => new Response('page')
+) {
+	const resolve = vi.fn(async () => answer());
 	const given = event(path, init, cookie, origin);
 	try {
 		const response = (await handle({ event: given, resolve } as never)) as Response;
@@ -172,6 +183,73 @@ describe('the hooks', () => {
 			cookie
 		);
 		expect(ours.resolve).toHaveBeenCalledOnce();
+	});
+
+	it('passes a script header credential on without the origin check or the cookie', async () => {
+		visitor = '192.0.2.10';
+		const headerSets: Record<string, string>[] = [
+			{ 'x-api-key': 'some-key' },
+			{ authorization: 'Bearer some-key' }
+		];
+		for (const headers of headerSets) {
+			// A change with no Origin, beside a valid cookie.
+			const {
+				response,
+				resolve,
+				event: given
+			} = await run('/api/sync', { method: 'POST', headers }, VALID);
+			expect(resolve).toHaveBeenCalledOnce();
+			expect(given.locals.scriptCredential).toBe('some-key');
+			expect(given.locals.sessionToken).toBeUndefined();
+			expect(given.cookies.get).not.toHaveBeenCalled();
+			expect(response?.headers.get('x-frame-options')).toBe('DENY');
+		}
+		expect(api.asked).toEqual([]);
+	});
+
+	it('leaves pages to the session, whatever header they carry', async () => {
+		visitor = '192.0.2.11';
+		const { redirect, resolve } = await run('/', { headers: { 'x-api-key': 'some-key' } });
+		expect(resolve).not.toHaveBeenCalled();
+		expect(redirect?.location).toBe('/signin');
+	});
+
+	it('refuses a header that cannot be a credential, without asking the API', async () => {
+		visitor = '192.0.2.12';
+		const { response, resolve } = await run('/api/worker', {
+			headers: { authorization: 'Basic d3Jvbmc6d3Jvbmc=' }
+		});
+		expect(resolve).not.toHaveBeenCalled();
+		expect(response?.status).toBe(401);
+		expect(response?.headers.get('www-authenticate')).toBe('Bearer');
+	});
+
+	it("counts the API's refusals; a visitor waits after five, before the API is asked", async () => {
+		visitor = '192.0.2.13';
+		const refused = () => Response.json({ detail: 'invalid credential' }, { status: 401 });
+		for (let i = 0; i < 4; i++) {
+			const { response } = await run(
+				'/api/worker',
+				{ headers: { 'x-api-key': `wrong-${i}` } },
+				undefined,
+				undefined,
+				refused
+			);
+			expect(response?.status).toBe(401);
+		}
+		// The fifth, sent another way and not even asked about, counts the same.
+		expect((await run('/api/worker', { headers: { 'x-api-key': '' } })).response?.status).toBe(401);
+		const waiting = await run('/api/worker', { headers: { 'x-api-key': 'the-right-one' } });
+		expect(waiting.resolve).not.toHaveBeenCalled();
+		expect(waiting.response?.status).toBe(429);
+		expect(Number(waiting.response?.headers.get('retry-after'))).toBeGreaterThan(0);
+		expect(await waiting.response?.text()).not.toContain('the-right-one');
+		// Another visitor is not slowed, and an answer that is not a 401 counts nothing.
+		visitor = '192.0.2.14';
+		for (let i = 0; i < 6; i++) {
+			const { response } = await run('/api/worker', { headers: { 'x-api-key': 'right' } });
+			expect(response?.status).toBe(200);
+		}
 	});
 
 	it('serves the sign-in page without asking the API', async () => {

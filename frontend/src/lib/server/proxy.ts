@@ -1,8 +1,9 @@
 /** The same-origin proxy: the browser calls `/api/*` on this server, which forwards the
  *  request to the backend with the browser's session token attached as
  *  `Authorization: Bearer`, so the token never reaches page scripts (its cookie is HttpOnly).
+ *  A script's own header credential, when it sent one, goes on the same way instead.
  *
- *  It drops hop-by-hop headers, the browser's cookies, and any credential the browser sent;
+ *  It drops hop-by-hop headers, the browser's cookies, and the credential headers as sent;
  *  limits a request body to 1 MB; gives up after 45 s; and streams the answer back with its
  *  status, ETag, and Cache-Control unchanged (a 304 stays a 304). The same-origin check for
  *  requests that change something happens in `hooks.server.ts`, before this runs. */
@@ -42,8 +43,8 @@ const DROPPED_RESPONSE_HEADERS = [
 
 export interface ProxyTarget {
 	apiUrl: string;
-	/** The session token to present; never a credential the browser sent itself. None while
-	 *  developer mode lets the request in without one. */
+	/** The credential to present: the session token, or a script's header credential. None
+	 *  while developer mode lets the request in without one. */
 	credential?: string;
 	fetch: typeof fetch;
 }

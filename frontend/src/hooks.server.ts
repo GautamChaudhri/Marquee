@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import type { RequestEvent } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 
 /** Every request passes here first.
@@ -12,11 +13,19 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    session the API still knows (`#lib/server/auth.ts`): a page without one goes to sign-in
  *    and forgets the cookie, `/api/*` answers 401. While the API does not answer, a page
  *    answers 503 and `/api/*` 502.
+ *  - A script may use `/api/*` here as at the API: with `Authorization: Bearer <value>` or
+ *    `X-Api-Key: <value>` (`#lib/server/credential.ts`), passed on for the API to decide.
+ *    Such a request is never checked for its origin (a page on another site cannot set
+ *    either header: that needs a CORS preflight, and this server grants none), and its
+ *    cookie is neither read nor sent, even when the header's value is wrong. Wrong ones
+ *    count against the visitor with the sign-in page's failures, before the API is asked.
  *
  *  Static assets (the built client files and `static/`) are served before this runs. */
 import { checkSession } from '#lib/server/auth.ts';
+import { type HeaderCredential, headerCredential } from '#lib/server/credential.ts';
 import { securityHeaders } from '#lib/server/headers.ts';
 import { isSafeMethod, isSameOrigin } from '#lib/server/origin.ts';
+import { signInFailures } from '#lib/server/rate-limit.ts';
 import { SESSION_COOKIE } from '#lib/server/session.ts';
 
 const OPEN_PATHS = new Set(['/signin', '/signin/']);
@@ -42,8 +51,43 @@ function withSecurityHeaders(response: Response, url: URL): Response {
 	return response;
 }
 
+/** `/api/*` with a header credential: the visitor's wait first, then the value's shape; the
+ *  API decides the rest, and a 401 from it counts one failure. */
+async function scriptRequest(
+	event: RequestEvent,
+	resolve: (event: RequestEvent) => Promise<Response>,
+	presented: NonNullable<HeaderCredential>
+): Promise<Response> {
+	const client = event.getClientAddress();
+	const waitMs = signInFailures.retryAfterMs(client, Date.now());
+	if (waitMs > 0) {
+		const seconds = Math.ceil(waitMs / 1000);
+		return Response.json(
+			{ detail: `Too many attempts. Try again in ${seconds} s.` },
+			{ status: 429, headers: { 'retry-after': String(seconds) } }
+		);
+	}
+	if (presented.value === null) {
+		signInFailures.fail(client, Date.now());
+		return Response.json(
+			{ detail: 'Invalid credential.' },
+			{ status: 401, headers: { 'www-authenticate': 'Bearer' } }
+		);
+	}
+	event.locals.scriptCredential = presented.value;
+	const response = await resolve(event);
+	if (response.status === 401) signInFailures.fail(client, Date.now());
+	return response;
+}
+
 export const handle: Handle = async ({ event, resolve }) => {
 	const { pathname } = event.url;
+	if (isApi(pathname)) {
+		const presented = headerCredential(event.request.headers);
+		if (presented !== null) {
+			return withSecurityHeaders(await scriptRequest(event, resolve, presented), event.url);
+		}
+	}
 	if (!isSafeMethod(event.request.method) && !isSameOrigin(event.request, event.url)) {
 		return withSecurityHeaders(
 			refuse(pathname, 403, 'Cross-site requests are not allowed.'),
