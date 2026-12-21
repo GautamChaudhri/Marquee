@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { LibraryFoldersInfo, LibraryRootFolder } from '#lib/api/types.ts';
 import {
 	checkedAt,
+	environmentNote,
 	isDirty,
+	originOf,
+	refusalOf,
+	resetValue,
 	matching,
 	pairsToSave,
 	pickerQuery,
@@ -20,6 +24,8 @@ function root(over: Partial<LibraryRootFolder> = {}): LibraryRootFolder {
 		movies_found: 412,
 		writable: true,
 		writable_checked_at: '2026-12-20T12:00:00Z',
+		origin: 'page',
+		environment_local: null,
 		...over
 	};
 }
@@ -28,9 +34,11 @@ function info(over: Partial<LibraryFoldersInfo> = {}): LibraryFoldersInfo {
 	return {
 		source: 'settings',
 		pairs: [{ radarr: '/data/movies', local: '/media/movies' }],
+		movie_roots: [],
 		roots: [root(), root({ radarr: '/data/movies/1080p', local: null, state: 'not_set' })],
 		radarr_note: null,
 		unreported: [],
+		ignored: [],
 		example: null,
 		in_container: false,
 		...over
@@ -49,7 +57,13 @@ describe('rows and summary', () => {
 	it('falls back to the pairs when Radarr did not answer', () => {
 		const rows = rowsOf(info({ roots: null }));
 		expect(rows).toEqual([
-			{ radarr: '/data/movies', local: '/media/movies', saved: '/media/movies', root: null }
+			{
+				radarr: '/data/movies',
+				local: '/media/movies',
+				saved: '/media/movies',
+				root: null,
+				environment: null
+			}
 		]);
 		expect(summary(info({ roots: null }))).toBe('');
 		expect(statusLine(null, false)).toEqual({
@@ -125,6 +139,96 @@ describe('saving', () => {
 		const rows = rowsOf(info());
 		expect(isDirty(rows, 0)).toBe(false);
 		expect(isDirty(rows, 1)).toBe(true);
+	});
+});
+
+describe('under the environment', () => {
+	const env = (over: Partial<LibraryFoldersInfo> = {}) =>
+		info({
+			source: 'environment',
+			movie_roots: ['/lib/Movies'],
+			roots: [
+				root({
+					radarr: '/radarr-side/movies/1080p',
+					local: '/lib/Movies/1080p',
+					origin: 'environment',
+					environment_local: '/lib/Movies/1080p'
+				}),
+				root({
+					radarr: '/radarr-side/movies/4K',
+					local: '/lib/Movies/UHD',
+					origin: 'page',
+					environment_local: '/lib/Movies/4K'
+				}),
+				root({
+					radarr: '/radarr-side/tv',
+					local: null,
+					state: 'not_set',
+					origin: null,
+					environment_local: null
+				})
+			],
+			...over
+		});
+
+	it('tags each row by where its folder comes from, and none without a folder', () => {
+		const rows = rowsOf(env());
+		expect(rows.map(originOf)).toEqual(['environment', 'page', null]);
+		// Typing over the environment's folder makes it the page's; typing it back, the
+		// environment's again.
+		rows[0].local = '/lib/Movies/Other';
+		expect(originOf(rows[0])).toBe('page');
+		rows[0].local = ' /lib/Movies/1080p ';
+		expect(originOf(rows[0])).toBe('environment');
+		rows[2].local = '/lib/Movies/TV';
+		expect(originOf(rows[2])).toBe('page');
+	});
+
+	it("shows the environment's folder once under a page row that differs from it", () => {
+		const rows = rowsOf(env());
+		expect(rows.map(environmentNote)).toEqual([null, 'Environment: /lib/Movies/4K', null]);
+	});
+
+	it("puts the environment's folder back on Reset, or empties a row it gives none", () => {
+		const rows = rowsOf(env());
+		expect(resetValue(rows[1])).toBe('/lib/Movies/4K');
+		expect(resetValue(rows[2])).toBe('');
+		rows[1].local = resetValue(rows[1]);
+		expect(originOf(rows[1])).toBe('environment');
+		expect(isDirty(rows, 0)).toBe(true);
+	});
+
+	it("sends only the page's mappings", () => {
+		const rows = rowsOf(env());
+		const ignored = { radarr: '/radarr-side/movies/4K', local: '/gone/UHD' };
+		const unreported = { radarr: '/radarr-side/old', local: '/lib/Movies/old' };
+		expect(pairsToSave(rows, [unreported, ignored], true)).toEqual([
+			{ radarr: '/radarr-side/movies/4K', local: '/lib/Movies/UHD' },
+			unreported
+		]);
+		// Reset and emptied rows whose root has an environment folder send nothing.
+		rows[1].local = '';
+		expect(pairsToSave(rows, [], true)).toEqual([]);
+		rows[2].local = '/lib/Movies/TV';
+		expect(pairsToSave(rows, [ignored], true)).toEqual([
+			{ radarr: '/radarr-side/tv', local: '/lib/Movies/TV' },
+			ignored
+		]);
+		// Settings mode sends every row with a folder, as it always has.
+		expect(pairsToSave(rowsOf(env()), [], false)).toHaveLength(2);
+	});
+
+	it('places a refusal on the pair its row number names', () => {
+		const sent = [
+			{ radarr: '/radarr-side/movies/4K', local: '/lib/Movies/UHD' },
+			{ radarr: '/radarr-side/tv', local: '/elsewhere' }
+		];
+		expect(refusalOf('Row 2: Folder in Marquee is outside MOVIE_ROOTS.', sent)).toEqual({
+			radarr: '/radarr-side/tv',
+			reason: 'Folder in Marquee is outside MOVIE_ROOTS.'
+		});
+		expect(refusalOf('Row 3: Folder in Radarr appears twice.', sent)).toBeNull();
+		expect(refusalOf('At most 50 library folders can be saved.', sent)).toBeNull();
 	});
 });
 

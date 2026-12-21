@@ -14,8 +14,16 @@
 		value = $bindable(''),
 		label,
 		disabled = false,
-		testid
-	}: { value?: string; label: string; disabled?: boolean; testid?: string } = $props();
+		testid,
+		start = '/'
+	}: {
+		value?: string;
+		label: string;
+		disabled?: boolean;
+		testid?: string;
+		/** Where the popup opens when the field holds no path. */
+		start?: string;
+	} = $props();
 
 	const uid = $props.id();
 	const id = `folder-picker-${uid}`;
@@ -102,8 +110,7 @@
 	function startBrowsing() {
 		open = false;
 		browsing = true;
-		const start = value.trim().startsWith('/') ? value.trim() : '/';
-		void browseTo(start);
+		void browseTo(value.trim().startsWith('/') ? value.trim() : start);
 	}
 
 	function useListed() {

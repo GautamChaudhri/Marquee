@@ -1412,23 +1412,29 @@ const ADDRESS_CHANGED = 'Address changed. Enter the API key again.';
 // Radarr reports two root folders; the machine has a small tree of folders. Modes, from
 // /__fake/reset?folders=: found (both saved and found), missing (4K found with two movie
 // folders missing and not writable, 1080p's folder gone), none (nothing saved), environment
-// (MOVIE_ROOTS sets them), noradarr (Radarr does not answer).
+// (MOVIE_ROOTS=/media paired with /data, with two mappings saved on the page: 4K to
+// /media/uhd, used, and 3D to /mnt/share/Movies, outside MOVIE_ROOTS and so not used),
+// noradarr (Radarr does not answer).
 const RADARR_ROOTS = [
 	{ radarr: '/data/movies/1080p', total: 62 },
 	{ radarr: '/data/movies/4K', total: 94 }
 ];
 const FOLDER_TREE = {
 	'/': ['media', 'mnt', 'srv'],
-	'/media': ['movies'],
+	'/media': ['movies', 'uhd'],
 	'/media/movies': ['1080p', '4K'],
 	'/media/movies/1080p': ['Alien (1979)', 'Heat (1995)'],
 	'/media/movies/4K': ['Arrival (2016)', 'Moon (2009)'],
+	'/media/uhd': ['Arrival (2016)', 'Moon (2009)'],
 	'/mnt': ['share'],
 	'/mnt/share': ['Movies'],
 	'/mnt/share/Movies': [],
 	'/srv': []
 };
 const FOLDER_CHECKED = iso(NOW - 600_000);
+const ENV_ROOTS = ['/media'];
+const ENV_PAIRS = [{ radarr: '/data', local: '/media' }];
+const EXAMPLE_MOVIE = '/data/movies/1080p/Heat (1995)';
 
 function foldersState(mode) {
 	const both = [
@@ -1439,23 +1445,57 @@ function foldersState(mode) {
 		mode,
 		source: mode === 'none' ? 'none' : mode === 'environment' ? 'environment' : 'settings',
 		pairs:
-			mode === 'none'
+			mode === 'none' || mode === 'environment'
 				? []
 				: mode === 'missing'
 					? [{ ...both[0], local: '/mnt/gone' }, both[1]]
 					: both,
+		mappings:
+			mode === 'environment'
+				? [
+						{ radarr: '/data/movies/4K', local: '/media/uhd' },
+						{ radarr: '/data/movies/3D', local: '/mnt/share/Movies' }
+					]
+				: [],
 		radarr: mode !== 'noradarr'
 	};
 }
 
+const isUnder = (path, root) => path === root || path.startsWith(root === '/' ? '/' : `${root}/`);
+const insideRoots = (local) => ENV_ROOTS.some((root) => isUnder(local, root));
+
+/** The most specific pair that covers a Radarr path, as PathMapper picks it. */
+function covering(pairs, radarr) {
+	return pairs
+		.filter((pair) => isUnder(radarr, pair.radarr))
+		.sort((a, b) => b.radarr.length - a.radarr.length)[0];
+}
+
+function translate(pairs, radarr) {
+	const pair = covering(pairs, radarr);
+	return pair ? pair.local + radarr.slice(pair.radarr.length) : null;
+}
+
+/** The pairs that apply, and under the environment which mappings are used. */
+function appliedFolders() {
+	const folders = state.folders;
+	if (folders.source !== 'environment') return { pairs: folders.pairs, used: [], ignored: [] };
+	const used = folders.mappings.filter((pair) => insideRoots(pair.local));
+	const ignored = folders.mappings.filter((pair) => !insideRoots(pair.local));
+	const pairs = [...ENV_PAIRS.filter((e) => !used.some((u) => u.radarr === e.radarr)), ...used];
+	return { pairs, used, ignored };
+}
+
 function folderAnswer() {
 	const folders = state.folders;
-	const localOf = (radarr) => folders.pairs.find((pair) => pair.radarr === radarr)?.local ?? null;
+	const environment = folders.source === 'environment';
+	const { pairs, used, ignored } = appliedFolders();
 	const roots = folders.radarr
 		? RADARR_ROOTS.map(({ radarr, total }) => {
-				const local = localOf(radarr);
+				const local = translate(pairs, radarr);
 				const found = local !== null && local in FOLDER_TREE;
 				const missing = folders.mode === 'missing' && found ? 2 : 0;
+				const pair = covering(pairs, radarr);
 				return {
 					radarr,
 					local,
@@ -1463,21 +1503,23 @@ function folderAnswer() {
 					movies_total: total,
 					movies_found: found ? total - missing : null,
 					writable: found ? folders.mode !== 'missing' : null,
-					writable_checked_at: found ? FOLDER_CHECKED : null
+					writable_checked_at: found ? FOLDER_CHECKED : null,
+					origin: !pair ? null : environment && !used.includes(pair) ? 'environment' : 'page',
+					environment_local: environment ? translate(ENV_PAIRS, radarr) : null
 				};
 			})
 		: null;
-	const example = localOf('/data/movies/1080p');
+	const example = translate(pairs, EXAMPLE_MOVIE);
+	const page = environment ? used : folders.pairs;
 	return {
 		source: folders.source,
-		pairs: folders.pairs,
+		pairs,
+		movie_roots: environment ? ENV_ROOTS : [],
 		roots,
 		radarr_note: folders.radarr ? null : 'Radarr did not answer. Showing the saved folders only.',
-		unreported: folders.pairs.filter((pair) => !RADARR_ROOTS.some((r) => r.radarr === pair.radarr)),
-		example: {
-			radarr: '/data/movies/1080p/Heat (1995)',
-			local: example === null ? null : `${example}/Heat (1995)`
-		},
+		unreported: page.filter((pair) => !RADARR_ROOTS.some((r) => isUnder(r.radarr, pair.radarr))),
+		ignored,
+		example: { radarr: EXAMPLE_MOVIE, local: example },
 		in_container: Boolean(state.production)
 	};
 }
@@ -1485,27 +1527,32 @@ function folderAnswer() {
 function routeFolders(req, res, path, method, query) {
 	if (path === '/api/library-folders' && method === 'GET') return send(res, 200, folderAnswer());
 	if (path === '/api/library-folders' && method === 'PUT') {
-		if (state.folders.source === 'environment')
-			return send(res, 409, { detail: 'Set by MOVIE_ROOTS in the environment.' });
-		const pairs = req.body?.pairs ?? [];
+		const environment = state.folders.source === 'environment';
+		const pairs = (req.body?.pairs ?? []).map((pair) => ({
+			radarr: pair.radarr,
+			local: String(pair.local).replace(/(.)\/+$/, '$1')
+		}));
 		for (const [index, pair] of pairs.entries()) {
-			const local = String(pair.local).replace(/(.)\/+$/, '$1');
-			if (!local.startsWith('/'))
-				return send(res, 422, {
-					detail: `Row ${index + 1}: Folder in Marquee is not an absolute path.`
-				});
-			if (!(local in FOLDER_TREE))
-				return send(res, 422, {
-					detail: `Row ${index + 1}: Folder in Marquee does not exist on this machine.`
-				});
+			const refuse = (reason) =>
+				send(res, 422, { detail: `Row ${index + 1}: Folder in Marquee ${reason}` });
+			if (!pair.local.startsWith('/')) return refuse('is not an absolute path.');
+			if (environment && !insideRoots(pair.local)) return refuse('is outside MOVIE_ROOTS.');
+			if (!(pair.local in FOLDER_TREE)) return refuse('does not exist on this machine.');
+		}
+		if (environment) {
+			// A mapping that says what the environment already says is not stored.
+			state.folders = {
+				...state.folders,
+				mode: 'saved',
+				mappings: pairs.filter((pair) => translate(ENV_PAIRS, pair.radarr) !== pair.local)
+			};
+			return send(res, 200, folderAnswer());
 		}
 		state.folders = {
 			mode: 'saved',
 			source: pairs.length ? 'settings' : 'none',
-			pairs: pairs.map((pair) => ({
-				radarr: pair.radarr,
-				local: String(pair.local).replace(/(.)\/+$/, '$1')
-			})),
+			pairs,
+			mappings: [],
 			radarr: state.folders.radarr
 		};
 		return send(res, 200, folderAnswer());

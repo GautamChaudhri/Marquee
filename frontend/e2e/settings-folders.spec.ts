@@ -111,18 +111,79 @@ test('Library folders: a refused folder names its row and nothing is saved', asy
 	await expect(rows.nth(1).getByTestId('folder-input')).toHaveValue('');
 });
 
-test('Library folders: set by the environment, read-only', async ({ page }) => {
+test('Library folders: under the environment each row says where its folder comes from', async ({
+	page
+}) => {
 	await resetBackend({ folders: 'environment' });
 	await signIn(page);
 	await page.goto('/settings?tab=connections');
 	const card = page.getByTestId('library-folders');
 	await expect(card.getByTestId('folders-env')).toHaveText(
-		'Set by MOVIE_ROOTS in the environment.'
+		'Location: set by MOVIE_ROOTS in the environment. Mappings: editable inside it.'
 	);
-	await expect(card.getByTestId('folder-input')).toHaveCount(0);
-	await expect(card.getByTestId('folder-local').first()).toHaveText('/media/movies/1080p');
-	await expect(card.getByTestId('folders-detect')).toHaveCount(0);
-	await expect(card.getByTestId('save')).toHaveCount(0);
+	await expect(card.getByTestId('folders-summary')).toHaveText('Found: 2 of 2');
+	const rows = card.getByTestId('folder-row');
+	await expect(rows.nth(0).getByTestId('folder-input')).toHaveValue('/media/movies/1080p');
+	await expect(rows.nth(0).getByTestId('folder-origin')).toHaveText('Environment');
+	await expect(rows.nth(0).getByTestId('folder-reset')).toHaveCount(0);
+	await expect(rows.nth(0).getByTestId('folder-environment')).toHaveCount(0);
+	await expect(rows.nth(1).getByTestId('folder-input')).toHaveValue('/media/uhd');
+	await expect(rows.nth(1).getByTestId('folder-origin')).toHaveText('This page');
+	await expect(rows.nth(1).getByTestId('folder-environment')).toHaveText(
+		'Environment: /media/movies/4K'
+	);
+	await expect(card.getByTestId('folders-ignored')).toContainText('/mnt/share/Movies');
+	await expect(card.getByTestId('folders-detect')).toBeEnabled();
+	await expect(card.getByTestId('save-state')).toHaveText('No changes');
+});
+
+test('Library folders: under the environment a mapping is edited, reset, and saved', async ({
+	page
+}) => {
+	await resetBackend({ folders: 'environment' });
+	await signIn(page);
+	await page.goto('/settings?tab=connections');
+	const card = page.getByTestId('library-folders');
+	const rows = card.getByTestId('folder-row');
+
+	// Reset puts the environment's folder back, and the row is no longer sent.
+	await rows.nth(1).getByTestId('folder-reset').click();
+	await expect(rows.nth(1).getByTestId('folder-input')).toHaveValue('/media/movies/4K');
+	await expect(rows.nth(1).getByTestId('folder-origin')).toHaveText('Environment');
+	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
+		'Changed: save to check it.'
+	);
+
+	// A folder outside MOVIE_ROOTS is refused on its own row, and nothing is saved.
+	await rows.nth(0).getByTestId('folder-input').fill('/mnt/share/Movies');
+	await expect(rows.nth(0).getByTestId('folder-origin')).toHaveText('This page');
+	await card.getByTestId('folders-ignored-remove').click();
+	await card.getByTestId('save').click();
+	await expect(rows.nth(0).getByTestId('folder-refusal')).toHaveText(
+		'Folder in Marquee is outside MOVIE_ROOTS.'
+	);
+	await expect(card.getByTestId('folders-error')).toHaveCount(0);
+	await expect(card.getByTestId('save-state')).toHaveText('Unsaved changes');
+
+	// The picker opens at the first MOVIE_ROOTS folder for an emptied row.
+	await rows.nth(0).getByTestId('folder-input').fill('');
+	await rows.nth(0).getByTestId('folder-browse').click();
+	const modal = page.getByTestId('folder-modal');
+	await expect(modal.getByTestId('folder-path')).toHaveText('/media');
+	await modal.getByTestId('folder-child').filter({ hasText: 'uhd' }).click();
+	await modal.getByTestId('folder-use').click();
+	await expect(rows.nth(0).getByTestId('folder-input')).toHaveValue('/media/uhd');
+
+	await card.getByTestId('save').click();
+	await expect(page.getByText('Library folders: Saved')).toBeVisible();
+	expect((await receivedBodies('/api/library-folders')).at(-1)).toEqual({
+		pairs: [{ radarr: '/data/movies/1080p', local: '/media/uhd' }]
+	});
+	await expect(card.getByTestId('folders-ignored')).toHaveCount(0);
+	await expect(rows.nth(0).getByTestId('folder-origin')).toHaveText('This page');
+	await expect(rows.nth(1).getByTestId('folder-origin')).toHaveText('Environment');
+	await expect(card.getByTestId('folders-example')).toContainText('/media/uhd/Heat (1995)');
+	await expect(card.getByTestId('save-state')).toHaveText('No changes');
 });
 
 test('Library folders: without Radarr the saved folders are shown with a note', async ({

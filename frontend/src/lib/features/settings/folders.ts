@@ -1,16 +1,22 @@
 /** The Library folders card's logic: one row per root folder Radarr reports, the line under
  *  each, the header's summary, what a save sends, and how the folder picker reads a typed
- *  path. Kept here so it is tested without a page. */
+ *  path. While MOVIE_ROOTS in the environment sets the library folders, each row is also
+ *  tagged with where its folder comes from, and a save sends only the page's mappings.
+ *  Kept here so it is tested without a page. */
 import type { LibraryFoldersInfo, LibraryRootFolder } from '#lib/api/types.ts';
 
 /** One editable row: Radarr's folder and the folder typed or chosen here. `root` is what the
- *  API found for that row; a saved pair Radarr does not report has none. */
+ *  API found for that row; a saved pair Radarr does not report has none. `environment` is
+ *  the folder the environment's pairs alone give it (null when they give none). */
 export type FolderRow = {
 	radarr: string;
 	local: string;
 	saved: string;
 	root: LibraryRootFolder | null;
+	environment: string | null;
 };
+
+type Pair = { radarr: string; local: string };
 
 export type Tone = 'good' | 'bad' | 'muted';
 export type StatusLine = { tone: Tone; text: string };
@@ -23,15 +29,51 @@ export function rowsOf(info: LibraryFoldersInfo): FolderRow[] {
 			const local = root.local ?? '';
 			// The pair that covers this root may be its parent; the field shows the root's
 			// own folder here, which is what a save then stores for it.
-			return { radarr: root.radarr, local, saved: local, root };
+			return {
+				radarr: root.radarr,
+				local,
+				saved: local,
+				root,
+				environment: root.environment_local ?? null
+			};
 		});
 	}
 	return info.pairs.map((pair) => ({
 		radarr: pair.radarr,
 		local: pair.local,
 		saved: pair.local,
-		root: null
+		root: null,
+		environment: null
 	}));
+}
+
+export type Origin = 'environment' | 'page';
+
+/** Where a row's folder comes from as it stands in the field, under the environment: the
+ *  environment's pairs when it is their folder, otherwise this page. Null for a row with no
+ *  folder, and for a row the API has not placed (Radarr did not answer). */
+export function originOf(row: FolderRow): Origin | null {
+	const local = row.local.trim();
+	if (local === '') return null;
+	if (row.environment !== null && local === row.environment) return 'environment';
+	if (!row.root) return null;
+	return 'page';
+}
+
+export const ORIGIN_LABEL: Record<Origin, string> = {
+	environment: 'Environment',
+	page: 'This page'
+};
+
+/** What Reset puts back: the environment's folder, or nothing when it gives none. */
+export function resetValue(row: FolderRow): string {
+	return row.environment ?? '';
+}
+
+/** The environment's folder, shown once under a "This page" row that differs from it. */
+export function environmentNote(row: FolderRow): string | null {
+	if (originOf(row) !== 'page' || row.environment === null) return null;
+	return `Environment: ${row.environment}`;
 }
 
 /** "Found: 2 of 3", counting the root folders found here. Empty when Radarr did not say. */
@@ -89,17 +131,30 @@ export function checkedAt(root: LibraryRootFolder | null): string | null {
 }
 
 /** What a save sends: one pair per row with a folder, then the saved pairs Radarr does not
- *  report that were kept. A typed path is sent as typed, apart from surrounding spaces. */
-export function pairsToSave(
-	rows: FolderRow[],
-	kept: { radarr: string; local: string }[]
-): { radarr: string; local: string }[] {
-	return [
-		...rows
-			.map((row) => ({ radarr: row.radarr, local: row.local.trim() }))
-			.filter((pair) => pair.local !== ''),
-		...kept
-	];
+ *  report that were kept. A typed path is sent as typed, apart from surrounding spaces.
+ *  Under the environment only the page's mappings: a row that holds the environment's own
+ *  folder (or is empty) is left out, and a kept mapping a row now replaces is dropped. */
+export function pairsToSave(rows: FolderRow[], kept: Pair[], fromEnvironment = false): Pair[] {
+	const sent = rows
+		.map((row) => ({ radarr: row.radarr, local: row.local.trim(), environment: row.environment }))
+		.filter((pair) => pair.local !== '')
+		.filter((pair) => !fromEnvironment || pair.local !== pair.environment)
+		.map(({ radarr, local }) => ({ radarr, local }));
+	if (!fromEnvironment) return [...sent, ...kept];
+	const named = new Set(sent.map((pair) => pair.radarr));
+	return [...sent, ...kept.filter((pair) => !named.has(pair.radarr))];
+}
+
+/** A refusal ("Row 2: Folder in Marquee is outside MOVIE_ROOTS.") placed on the pair it
+ *  names: its Radarr folder and the reason alone. Null when it names no row sent. */
+export function refusalOf(
+	message: string,
+	sent: Pair[]
+): { radarr: string; reason: string } | null {
+	const match = /^Row (\d+): (.*)$/s.exec(message);
+	if (!match) return null;
+	const pair = sent[Number(match[1]) - 1];
+	return pair ? { radarr: pair.radarr, reason: match[2] } : null;
 }
 
 export function isDirty(rows: FolderRow[], removed: number): boolean {
