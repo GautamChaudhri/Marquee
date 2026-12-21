@@ -501,16 +501,33 @@ def _stored_folders() -> tuple[Any, ...] | None:
         return None
 
 
+def _stored_mappings() -> tuple[Any, ...] | None:
+    """The mappings saved on the Settings page on top of the environment's pairs; ``None``
+    when the database cannot say (the Database check says why)."""
+    import asyncio
+
+    from marquee.library.library_folders import MAPPINGS_KEY, stored_with_own_engine
+
+    try:
+        return asyncio.run(stored_with_own_engine(MAPPINGS_KEY))
+    except Exception:  # noqa: BLE001 - doctor reports, never raises
+        return None
+
+
 def _library_folders() -> Any:
-    """The library folders that apply (:mod:`marquee.library.library_folders`): the
-    environment's when ``MOVIE_ROOTS`` is set, otherwise the saved ones. ``None`` when only
-    the database could say and it does not answer. A mistake in the environment's pairs
-    raises :class:`~marquee.fs.paths.PathMappingError`."""
-    from marquee.fs.paths import SOURCE_ENVIRONMENT, SOURCE_SETTINGS, PathMapper
-    from marquee.library.library_folders import SOURCE_NONE, Folders
+    """The library folders that apply, combined as the resolver combines them
+    (:mod:`marquee.library.library_folders`): the environment's pairs with the page's
+    mappings on top when ``MOVIE_ROOTS`` is set (its pairs alone when the database does not
+    answer), otherwise the saved ones. ``None`` when only the database could say and it
+    does not answer. A mistake in the environment's pairs raises
+    :class:`~marquee.fs.paths.PathMappingError`."""
+    from marquee.fs.paths import SOURCE_SETTINGS, PathMapper
+    from marquee.library.library_folders import SOURCE_NONE, Folders, combine
 
     if settings.MOVIE_ROOTS:
-        return Folders(SOURCE_ENVIRONMENT, PathMapper.from_settings(settings).pairs)
+        environment = PathMapper.from_settings(settings).pairs
+        saved = _cached("library_folder_mappings", _stored_mappings)
+        return combine(environment, saved or (), settings.MOVIE_ROOTS)
     stored = _cached("library_folders", _stored_folders)
     if stored is None:
         return None
@@ -520,8 +537,16 @@ def _library_folders() -> Any:
 def check_media_roots(role: Role = "all") -> CheckResult:
     from marquee.fs.paths import NOT_SET, PathMappingError
 
+    unused = 0
     if settings.MOVIE_ROOTS:
-        roots = list(settings.MOVIE_ROOTS)
+        try:
+            folders = _library_folders()
+        except PathMappingError:
+            # The Path mapping check names the mistake; the folders are still worth looking at.
+            roots = list(settings.MOVIE_ROOTS)
+        else:
+            roots = list(folders.local_roots)
+            unused = len(folders.ignored)
     else:
         try:
             folders = _library_folders()
@@ -545,6 +570,12 @@ def check_media_roots(role: Role = "all") -> CheckResult:
             status, detail = "FAIL", f"{root}: {_error_text(exc)} (share unreachable?)"
         statuses.append(status)
         details.append(detail)
+    if unused:
+        statuses.append("WARN")
+        details.append(
+            f"{unused} saved {'mapping' if unused == 1 else 'mappings'} not used: outside "
+            "MOVIE_ROOTS"
+        )
     worst: Status = "FAIL" if "FAIL" in statuses else "WARN" if "WARN" in statuses else "PASS"
     return CheckResult("Media roots", worst, "; ".join(details))
 

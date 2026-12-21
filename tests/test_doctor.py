@@ -21,6 +21,7 @@ def _no_stored_connections(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_stored_connections", lambda: (None, None))
     # Nor library folders saved on the Settings page.
     monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
+    monkeypatch.setattr(doctor, "_stored_mappings", lambda: ())
     # Nor the Settings page's values: with nothing saved, the environment's apply.
     monkeypatch.setattr(doctor, "_saved_settings", app_settings.fallbacks)
     # Nor the outbound proxy saved there.
@@ -103,6 +104,41 @@ def test_path_mapping_reads_the_library_folders_saved_on_the_page(
     assert "Settings page" in result.detail and "RADARR_MOVIE_ROOTS" not in result.detail
     monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
     assert doctor.check_path_mapping().detail == "Library folders are not set"
+
+
+def test_the_doctor_judges_the_pairs_that_apply_under_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from marquee.library.connections import RadarrDetails
+
+    library = tmp_path / "library"
+    _make_library(library / "Movies")
+    _make_library(library / "UHD")
+    stored = RadarrDetails(1, "http://radarr.invalid:7878", "radarr-key")
+    monkeypatch.setattr(doctor, "_stored_connections", lambda: (stored, None))
+    monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [library / "Movies"])
+    monkeypatch.setattr(doctor.settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
+    monkeypatch.setattr(
+        doctor, "_radarr_root_folders", lambda _radarr: [{"path": "/data/movies/UHD"}]
+    )
+    # The environment alone finds no UHD folder.
+    assert doctor.check_path_mapping().status == "FAIL"
+
+    # A mapping inside MOVIE_ROOTS is used...
+    inside = (RootMapping(PurePosixPath("/data/movies/UHD"), library / "Movies" / "4K"),)
+    monkeypatch.setattr(doctor, "_stored_mappings", lambda: inside)
+    assert doctor.check_path_mapping().status == "PASS"
+    result = doctor.check_media_roots()
+    assert result.status != "FAIL" and "4K: 1 folder (C (2003))" in result.detail
+
+    # ...and one outside is not, and the media roots say so without its path.
+    outside = (RootMapping(PurePosixPath("/data/movies/UHD"), library / "UHD"),)
+    monkeypatch.setattr(doctor, "_stored_mappings", lambda: outside)
+    assert doctor.check_path_mapping().status == "FAIL"
+    result = doctor.check_media_roots()
+    assert result.status == "WARN"
+    assert "1 saved mapping not used: outside MOVIE_ROOTS" in result.detail
+    assert str(library / "UHD") not in result.detail
 
 
 def test_run_with_timeout_gives_up_on_a_hung_call() -> None:
