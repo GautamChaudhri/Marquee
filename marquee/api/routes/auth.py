@@ -1,8 +1,10 @@
 """Signing in and out, and the API key.
 
 ``POST /api/auth/sessions`` and ``GET /api/auth/state`` need no credential: one takes the
-key in its body, the other says whether a credential is needed and whether the one
-presented is valid, and nothing else. The other three need one, like every other route.
+administrator's username and password in its body, the other says whether a credential is
+needed, whether the one presented is valid, whether the account exists, and whether
+first-run setup is finished, and nothing else. The other three need one, like every other
+route. The API key no longer signs in: it is for scripts that send it in a header.
 
 ``GET /api/auth/api-key`` and ``POST /api/auth/api-key/regenerate`` are the only answers in
 the API that carry a secret. Both are sent with ``Cache-Control: no-store``.
@@ -10,28 +12,43 @@ the API that carry a secret. Both are sent with ``Cache-Control: no-store``.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy.exc import SQLAlchemyError
 
 from marquee.api import auth
 from marquee.api.auth import Caller, Presented
 from marquee.api.schemas.auth import ApiKeyValue, AuthState, SessionCreate, SessionCreated
 from marquee.api.sessions import Session
-from marquee.library import api_access
+from marquee.library import account, api_access
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _WRONG_KEY = {401: {"description": "Wrong key"}, 429: {"description": "Too many wrong keys"}}
+_SIGN_IN = {
+    401: {"description": "Wrong username or password"},
+    409: {"description": "No account exists yet"},
+    429: {"description": "Too many wrong attempts"},
+}
+WRONG_SIGN_IN = "Invalid username or password."
+NO_ACCOUNT = "No account exists. Finish setup first."
+NO_DATABASE = "the database does not answer"
 _NO_STORE = "no-store"
 
 
-@router.post("/sessions", status_code=status.HTTP_201_CREATED, responses=_WRONG_KEY)
+@router.post("/sessions", status_code=status.HTTP_201_CREATED, responses=_SIGN_IN)
 async def create_session(body: SessionCreate, request: Request, session: Session) -> SessionCreated:
-    """Sign in: a new session for the API key in the body. The token is shown this once; only
-    its SHA-256 is kept. A wrong key is 401 and counts as a wrong key; the right key is never
-    slowed."""
-    key = await request.app.state.api_keys.current(request.app.state.sessions)
-    if not api_access.key_matches(body.key, key):
-        raise auth.refuse(request, "invalid API key")
+    """Sign in: a new session for the administrator's username and password. The token is
+    shown this once; only its SHA-256 is kept. A wrong pair is 401 and counts as a wrong
+    key and as a wrong password. While an address must wait after wrong passwords, no
+    password from it is checked, not even the right one, so the wait slows guessing; wrong
+    keys alone never stop a sign-in. 409 while no account exists."""
+    if (wait := auth.password_wait(request)) is not None:
+        raise wait
+    if not await account.exists(session):
+        await session.commit()
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_ACCOUNT)
+    if not await account.verify(session, body.username, body.password):
+        raise auth.wrong_password(request, WRONG_SIGN_IN)
     token, expires = await api_access.create_session(session)
     return SessionCreated(token=token, expires_at=expires)
 
@@ -48,11 +65,19 @@ async def end_session(session: Session, value: Presented) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/state", responses={429: {"description": "Too many wrong keys"}})
+@router.get(
+    "/state",
+    responses={
+        429: {"description": "Too many wrong keys"},
+        503: {"description": "The database does not answer"},
+    },
+)
 async def state(request: Request, value: Presented) -> AuthState:
-    """Whether a credential is needed (not while developer mode is on), and whether the one
-    presented is valid. A wrong one counts as a wrong key, so this is no faster a way to try
-    keys than any other route; in developer mode it is not counted."""
+    """Whether a credential is needed (not while developer mode is on), whether the one
+    presented is valid, whether the administrator account exists, and whether first-run
+    setup is finished. A wrong credential counts as a wrong key, so this is no faster a way
+    to try keys than any other route; in developer mode it is not counted. 503 while the
+    database does not answer: the web server cannot tell which page to send."""
     required = not await auth.developer_mode(request)
     valid = False
     if value is not None:
@@ -61,7 +86,14 @@ async def state(request: Request, value: Presented) -> AuthState:
             refusal = auth.refuse(request)
             if refusal.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
                 raise refusal
-    return AuthState(required=required, valid=valid)
+    try:
+        async with request.app.state.sessions() as session:
+            exists = await account.exists(session)
+            complete = await account.setup_complete(session)
+            await session.commit()
+    except (SQLAlchemyError, OSError) as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NO_DATABASE) from exc
+    return AuthState(required=required, valid=valid, account_exists=exists, setup_complete=complete)
 
 
 @router.get("/api-key")

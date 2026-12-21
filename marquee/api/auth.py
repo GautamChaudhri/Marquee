@@ -1,4 +1,8 @@
-"""The credential every ``/api`` route requires: the API key, or a session made with it.
+"""The credential every ``/api`` route requires: the API key, or a session.
+
+A session is made by signing in with the administrator's username and password
+(:mod:`marquee.library.account`); sessions made with the key before there were accounts
+stay valid until they end.
 
 A credential is presented as ``Authorization: Bearer <value>`` or ``X-Api-Key: <value>``,
 never in a query string (query strings end up in logs). The value is the API key, compared
@@ -25,6 +29,11 @@ address, that address gets 429 with ``Retry-After`` until the minute has passed
 Behind the web server every browser arrives from one address, so a run of wrong ones makes
 other wrong ones wait, and never a right one. The health probes are outside ``/api`` and
 are not counted.
+
+A wrong password (at sign-in, or as the current password when changing it) counts as a
+wrong key, and also in a count of its own (``app.state.wrong_passwords``, the same limits).
+While that count makes an address wait, no password from it is checked at all
+(:func:`password_wait`): a password can be guessed, a key cannot.
 """
 
 from __future__ import annotations
@@ -207,18 +216,25 @@ async def check(request: Request, value: str) -> Credential | None:
     return None
 
 
-def refuse(request: Request, detail: str = "missing or invalid API key") -> HTTPException:
-    """Count one wrong or missing credential from the request's address, and the answer to
-    give: 429 while that address must wait, else 401."""
+def waiting(request: Request) -> HTTPException | None:
+    """429 while the request's address must wait after too many wrong credentials, without
+    counting anything; None when it may try."""
     limiter: WrongKeyLimiter = request.app.state.wrong_keys
-    client = _client_address(request)
-    wait = limiter.retry_after(client)
+    wait = limiter.retry_after(_client_address(request))
     if wait > 0:
         return HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="too many requests with a missing or wrong API key; try again later",
             headers={"Retry-After": str(max(1, math.ceil(wait)))},
         )
+    return None
+
+
+def count_failure(request: Request) -> None:
+    """Count one wrong or missing credential (or a refused attempt that is as good as one)
+    from the request's address."""
+    limiter: WrongKeyLimiter = request.app.state.wrong_keys
+    client = _client_address(request)
     if limiter.fail(client):
         logger.warning(
             "API | %d requests with a missing or wrong key from %s within %.0f s; "
@@ -227,10 +243,61 @@ def refuse(request: Request, detail: str = "missing or invalid API key") -> HTTP
             client,
             limiter.window_seconds,
         )
+
+
+TOO_MANY_PASSWORDS = "Too many wrong passwords. Try again later."
+
+
+def password_wait(request: Request) -> HTTPException | None:
+    """429 while the request's address must wait after too many wrong passwords; None when
+    a password from it may be checked. Its own count, apart from wrong keys: a run of
+    forged session cookies (which count as wrong keys) never stops the owner signing in,
+    while guessing a password is slowed even for a guess that would be right."""
+    limiter: WrongKeyLimiter = request.app.state.wrong_passwords
+    wait = limiter.retry_after(_client_address(request))
+    if wait > 0:
+        return HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=TOO_MANY_PASSWORDS,
+            headers={"Retry-After": str(max(1, math.ceil(wait)))},
+        )
+    return None
+
+
+def wrong_password(request: Request, detail: str) -> HTTPException:
+    """Count a wrong password, both as a wrong password and as a wrong key, and the answer
+    to give: 401 without ``WWW-Authenticate`` (the request's own credential, if any, was
+    fine), or 429 once either count makes the address wait."""
+    limiter: WrongKeyLimiter = request.app.state.wrong_passwords
+    client = _client_address(request)
+    if limiter.fail(client):
+        logger.warning(
+            "API | %d wrong passwords from %s within %.0f s; no password from it is checked "
+            "until that time has passed",
+            limiter.max_failures,
+            client,
+            limiter.window_seconds,
+        )
+    return refuse(request, detail, challenge=False)
+
+
+def refuse(
+    request: Request,
+    detail: str = "missing or invalid API key",
+    *,
+    challenge: bool = True,
+) -> HTTPException:
+    """Count one wrong or missing credential from the request's address, and the answer to
+    give: 429 while that address must wait, else 401. ``challenge`` False leaves out
+    ``WWW-Authenticate``: for a wrong password that is not the request's credential."""
+    wait = waiting(request)
+    if wait is not None:
+        return wait
+    count_failure(request)
     return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail=detail,
-        headers={"WWW-Authenticate": "Bearer"},
+        headers={"WWW-Authenticate": "Bearer"} if challenge else None,
     )
 
 
@@ -260,3 +327,6 @@ async def require_access(request: Request, value: Presented) -> Credential:
 
 Caller = Annotated[Credential, Depends(require_credential)]
 Access = Annotated[Credential, Depends(require_access)]
+AccessDependency = Depends(require_access)
+"""For a route mounted outside the protected router that needs what every other route
+needs."""

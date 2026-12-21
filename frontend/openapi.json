@@ -65,7 +65,7 @@
           "auth"
         ],
         "summary": "Create Session",
-        "description": "Sign in: a new session for the API key in the body. The token is shown this once; only\nits SHA-256 is kept. A wrong key is 401 and counts as a wrong key; the right key is never\nslowed.",
+        "description": "Sign in: a new session for the administrator's username and password. The token is\nshown this once; only its SHA-256 is kept. A wrong pair is 401 and counts as a wrong\nkey and as a wrong password. While an address must wait after wrong passwords, no\npassword from it is checked, not even the right one, so the wait slows guessing; wrong\nkeys alone never stop a sign-in. 409 while no account exists.",
         "operationId": "create_session_api_auth_sessions_post",
         "requestBody": {
           "content": {
@@ -89,10 +89,13 @@
             }
           },
           "401": {
-            "description": "Wrong key"
+            "description": "Wrong username or password"
+          },
+          "409": {
+            "description": "No account exists yet"
           },
           "429": {
-            "description": "Too many wrong keys"
+            "description": "Too many wrong attempts"
           },
           "422": {
             "description": "Validation Error",
@@ -136,7 +139,7 @@
           "auth"
         ],
         "summary": "State",
-        "description": "Whether a credential is needed (not while developer mode is on), and whether the one\npresented is valid. A wrong one counts as a wrong key, so this is no faster a way to try\nkeys than any other route; in developer mode it is not counted.",
+        "description": "Whether a credential is needed (not while developer mode is on), whether the one\npresented is valid, whether the administrator account exists, and whether first-run\nsetup is finished. A wrong credential counts as a wrong key, so this is no faster a way\nto try keys than any other route; in developer mode it is not counted. 503 while the\ndatabase does not answer: the web server cannot tell which page to send.",
         "operationId": "state_api_auth_state_get",
         "responses": {
           "200": {
@@ -151,6 +154,9 @@
           },
           "429": {
             "description": "Too many wrong keys"
+          },
+          "503": {
+            "description": "The database does not answer"
           }
         },
         "security": [
@@ -211,6 +217,283 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/setup/checks": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Checks",
+        "description": "The Welcome page's system check: Database, Worker, Model files, Processor, Library\nmount. Looks only; starts nothing.",
+        "operationId": "checks_api_setup_checks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupChecks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A credential is needed once the account exists"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/setup/account": {
+      "post": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Create Account",
+        "description": "Make the administrator account and sign in: the answer is a session, as sign-in's\nis. No credential on a fresh installation; the API key or a session on one set up\nbefore accounts existed.",
+        "operationId": "create_account_api_setup_account_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "An installation set up before accounts needs the API key"
+          },
+          "409": {
+            "description": "An account exists already"
+          },
+          "422": {
+            "description": "A username or password the account refuses"
+          },
+          "429": {
+            "description": "Too many refused attempts"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/setup/state": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Setup State",
+        "description": "Whether setup is finished, and which of its four requirements are not met yet: the\naccount, a stored Radarr connection, library folders, a stored TMDB connection.",
+        "operationId": "setup_state_api_setup_state_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/setup/complete": {
+      "post": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Complete",
+        "description": "Finish setup. 409 naming what is missing. Calling it again changes nothing.",
+        "operationId": "complete_api_setup_complete_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A requirement is not met"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/account": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Account",
+        "description": "The username and when the password last changed.",
+        "operationId": "get_account_api_account_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account exists"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Rename Account",
+        "description": "Give the account another username. Sessions stay signed in.",
+        "operationId": "rename_account_api_account_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account exists"
+          },
+          "422": {
+            "description": "A username the account refuses"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/account/password": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change Password",
+        "description": "Change the password, given the current one. Every session but the caller's is\nsigned out. While the address must wait after wrong passwords, the current password is\nnot checked.",
+        "operationId": "change_password_api_account_password_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordChanged"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong current password"
+          },
+          "404": {
+            "description": "No account exists"
+          },
+          "422": {
+            "description": "A password the account refuses"
+          },
+          "429": {
+            "description": "Too many wrong attempts"
           }
         },
         "security": [
@@ -5013,6 +5296,62 @@
   },
   "components": {
     "schemas": {
+      "AccountCreate": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "AccountCreate"
+      },
+      "AccountInfo": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "password_changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Password Changed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "password_changed_at"
+        ],
+        "title": "AccountInfo"
+      },
+      "AccountRename": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Username"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "title": "AccountRename"
+      },
       "AgreementItem": {
         "properties": {
           "blind": {
@@ -5659,12 +5998,24 @@
             "type": "boolean",
             "title": "Valid",
             "description": "Whether the credential this request presented is valid"
+          },
+          "account_exists": {
+            "type": "boolean",
+            "title": "Account Exists",
+            "description": "Whether the administrator account exists"
+          },
+          "setup_complete": {
+            "type": "boolean",
+            "title": "Setup Complete",
+            "description": "Whether first-run setup is finished"
           }
         },
         "type": "object",
         "required": [
           "required",
-          "valid"
+          "valid",
+          "account_exists",
+          "setup_complete"
         ],
         "title": "AuthState"
       },
@@ -11615,6 +11966,42 @@
         ],
         "title": "NotificationsInfo"
       },
+      "PasswordChange": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChange"
+      },
+      "PasswordChanged": {
+        "properties": {
+          "signed_out": {
+            "type": "integer",
+            "title": "Signed Out",
+            "description": "Sessions signed out: every one but the caller's"
+          }
+        },
+        "type": "object",
+        "required": [
+          "signed_out"
+        ],
+        "title": "PasswordChanged"
+      },
       "PendingItem": {
         "properties": {
           "movie_id": {
@@ -13336,17 +13723,23 @@
       },
       "SessionCreate": {
         "properties": {
-          "key": {
+          "username": {
             "type": "string",
-            "maxLength": 512,
+            "maxLength": 128,
             "minLength": 1,
-            "title": "Key",
-            "description": "The API key"
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password"
           }
         },
         "type": "object",
         "required": [
-          "key"
+          "username",
+          "password"
         ],
         "title": "SessionCreate"
       },
@@ -13412,6 +13805,104 @@
           "data_dir"
         ],
         "title": "SettingsInfo"
+      },
+      "SetupCheck": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "warning",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "line": {
+            "type": "string",
+            "title": "Line",
+            "description": "One line for the page"
+          },
+          "blocking": {
+            "type": "boolean",
+            "title": "Blocking",
+            "description": "Whether setup waits for this check to pass"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "state",
+          "line",
+          "blocking"
+        ],
+        "title": "SetupCheck"
+      },
+      "SetupChecks": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SetupCheck"
+            },
+            "type": "array",
+            "title": "Checks"
+          },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "Whether every blocking check passed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "checks",
+          "ready"
+        ],
+        "title": "SetupChecks"
+      },
+      "SetupState": {
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "missing": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "account",
+                "radarr",
+                "library_folders",
+                "tmdb"
+              ]
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "What setup needs before it can finish"
+          }
+        },
+        "type": "object",
+        "required": [
+          "complete",
+          "completed_at",
+          "missing"
+        ],
+        "title": "SetupState"
       },
       "SourceCheck": {
         "properties": {
