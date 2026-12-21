@@ -211,11 +211,12 @@ jobs:
           mkdir -p data library
           sudo chown 1000:1000 data
           sed -i -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${password}|" \
-            -e "s|^API_KEY=.*|API_KEY=${key}|" \
+            -e "s|^#\?API_KEY=.*|API_KEY=${key}|" \
             -e "s|^MOVIE_LIBRARY_HOST_PATH=.*|MOVIE_LIBRARY_HOST_PATH=${PWD}/library|" \
             -e "s|^MOVIE_ROOTS=.*|MOVIE_ROOTS=${PWD}/library|" \
             -e "s|^MARQUEE_WEB_ORIGIN=.*|MARQUEE_WEB_ORIGIN=http://127.0.0.1:3000|" \
             -e "s|^MARQUEE_WEB_BIND=.*|MARQUEE_WEB_BIND=127.0.0.1|" .env
+          grep -q '^API_KEY=.' .env
           docker compose --profile app up -d --no-build db migrate api web
           health=starting
           for attempt in $(seq 1 60); do
