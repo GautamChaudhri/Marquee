@@ -10,7 +10,13 @@
 	<span class="title">{title}</span>
 	<div class="actions">
 		{#if actions}{@render actions()}{/if}
-		<button class="icon" onclick={toggleTheme} title="Toggle theme" aria-label="Toggle theme">
+		<button
+			class="icon"
+			onclick={() => toggleTheme($theme)}
+			title={$theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
+			aria-label={$theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
+			data-testid="theme-toggle"
+		>
 			<Icon name={$theme === 'dark' ? 'sun' : 'moon'} size={17} />
 		</button>
 		<form method="POST" action="/signout">

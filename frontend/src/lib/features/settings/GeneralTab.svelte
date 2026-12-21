@@ -1,9 +1,10 @@
 <script lang="ts">
-	/** The Settings page's General tab: the API key, developer mode, what this installation
-	 *  writes to its log, how long the GPU process lives, and the outbound proxy. Edits wait
-	 *  for Save (one request with what changed); a saved value applies without a restart.
-	 *  The key and developer mode cards act at once. */
-	import { onMount } from 'svelte';
+	/** The Settings page's General tab: the API key, developer mode, how the pages look and
+	 *  write times, what this installation writes to its log, how long the GPU process lives,
+	 *  and the outbound proxy. Edits wait for Save (one request with what changed); a saved
+	 *  value applies without a restart. The key and developer mode cards act at once. */
+	import { onMount, untrack } from 'svelte';
+	import { get } from 'svelte/store';
 	import { api, call } from '#lib/api/client.ts';
 	import type { AppSettings, AppSettingsInfo } from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
@@ -12,8 +13,10 @@
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import { developerMode } from '#lib/stores/access.ts';
+	import { applyInterface, themeChoice } from '#lib/stores/theme.ts';
 	import ApiKeyCard from './ApiKeyCard.svelte';
 	import DeveloperModeCard from './DeveloperModeCard.svelte';
+	import InterfaceCard from './InterfaceCard.svelte';
 	import NetworkCard from './NetworkCard.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
@@ -50,6 +53,19 @@
 	$effect(() => {
 		dirty = Object.keys(update).length > 0;
 	});
+	// The top bar's theme button saves at once: follow a change it makes, unless the card's
+	// theme is being edited.
+	let seenChoice = get(themeChoice);
+	$effect(() => {
+		const choice = $themeChoice;
+		if (choice === seenChoice) return;
+		seenChoice = choice;
+		untrack(() => {
+			if (!stored || !form || stored.theme === choice) return;
+			if (form.theme === stored.theme) form.theme = choice;
+			stored = { ...stored, theme: choice };
+		});
+	});
 	const idleValid = $derived(form ? validNumber('gpu_idle_seconds', form.gpu_idle_seconds) : true);
 	const memoryValid = $derived(
 		form ? validNumber('gpu_child_max_rss_mb', form.gpu_child_max_rss_mb) : true
@@ -79,6 +95,7 @@
 			return;
 		}
 		apply(result.data);
+		applyInterface(result.data.values);
 		toast('Saved', 'good');
 	}
 
@@ -102,6 +119,7 @@
 	<div class="st-cards">
 		<ApiKeyCard hint={keyHint} hidden={$developerMode} />
 		<DeveloperModeCard onsaved={(info) => (keyHint = info.api_key_hint)} />
+		<InterfaceCard bind:form />
 
 		<section class="st-card" aria-labelledby="logging" data-testid="logging-card">
 			<div class="st-head"><h2 id="logging">Logging</h2></div>

@@ -8,7 +8,15 @@ const EXPIRED = 'mqs_' + 'e'.repeat(43);
 const api = vi.hoisted(() => ({
 	reachable: true,
 	open: false,
-	asked: [] as (string | undefined)[]
+	asked: [] as (string | undefined)[],
+	// What the API answers for the page's preferences (null: no answer), and who asked.
+	prefs: null as null | {
+		theme: 'dark' | 'light' | 'auto';
+		time: '12' | '24';
+		date: 'mdy' | 'dmy' | 'ymd';
+	},
+	prefsAsked: [] as (string | undefined)[],
+	themeCookie: undefined as string | undefined
 }));
 vi.mock('#lib/server/auth.ts', () => ({
 	checkSession: async (token: string | undefined) => {
@@ -19,7 +27,16 @@ vi.mock('#lib/server/auth.ts', () => ({
 	}
 }));
 
+vi.mock('#lib/server/interface.ts', async (original) => ({
+	...(await original<typeof import('#lib/server/interface.ts')>()),
+	storedPrefs: async (token: string | undefined) => {
+		api.prefsAsked.push(token);
+		return api.prefs;
+	}
+}));
+
 const { handle } = await import('./hooks.server');
+const { HTML_TAG, THEME_COOKIE } = await import('#lib/server/interface.ts');
 
 // Each test that counts failures uses a visitor of its own: the limiter outlives a test.
 let visitor = '192.0.2.1';
@@ -37,7 +54,10 @@ function event(
 		locals: {} as App.Locals,
 		request: new Request(url, init),
 		cookies: {
-			get: vi.fn((name: string) => (name === SESSION_COOKIE ? cookie : undefined)),
+			get: vi.fn((name: string) =>
+				name === SESSION_COOKIE ? cookie : name === THEME_COOKIE ? api.themeCookie : undefined
+			),
+			set: vi.fn(),
 			delete: vi.fn()
 		},
 		getClientAddress: () => client
@@ -67,6 +87,59 @@ describe('the hooks', () => {
 		api.reachable = true;
 		api.open = false;
 		api.asked = [];
+		api.prefs = null;
+		api.prefsAsked = [];
+		api.themeCookie = undefined;
+	});
+
+	/** The `<html>` tag the page went out with. */
+	function tagOf(resolve: ReturnType<typeof vi.fn>): string {
+		const options = resolve.mock.calls[0]?.[1] as
+			{ transformPageChunk?: (input: { html: string; done: boolean }) => string } | undefined;
+		const html = `${HTML_TAG}<head></head></html>`;
+		return options?.transformPageChunk?.({ html, done: true }).split('<head>')[0] ?? html;
+	}
+
+	it("writes the owner's theme and formats on a page, and keeps the theme cookie", async () => {
+		api.prefs = { theme: 'auto', time: '24', date: 'ymd' };
+		const { resolve, event } = await run('/settings', {}, VALID);
+		expect(api.prefsAsked).toEqual([VALID]);
+		expect(tagOf(resolve)).toBe(
+			'<html lang="en" data-theme="dark" data-theme-choice="auto" data-time-format="24"' +
+				' data-date-format="ymd">'
+		);
+		expect(event.cookies.set).toHaveBeenCalledWith(
+			THEME_COOKIE,
+			'auto',
+			expect.objectContaining({ path: '/', httpOnly: false, sameSite: 'strict' })
+		);
+		// A cookie already in step is not sent again; light renders light at once.
+		api.prefs = { theme: 'light', time: '12', date: 'mdy' };
+		api.themeCookie = 'light';
+		const again = await run('/', {}, VALID);
+		expect(tagOf(again.resolve)).toContain('data-theme="light" data-theme-choice="light"');
+		expect(again.event.cookies.set).not.toHaveBeenCalled();
+	});
+
+	it('sign-in follows the theme cookie, else dark, and asks the API nothing', async () => {
+		api.themeCookie = 'light';
+		expect(tagOf((await run('/signin')).resolve)).toBe(
+			'<html lang="en" data-theme="light" data-theme-choice="light" data-time-format="12"' +
+				' data-date-format="mdy">'
+		);
+		api.themeCookie = 'sepia';
+		expect(tagOf((await run('/signin')).resolve)).toContain('data-theme="dark"');
+		expect(api.prefsAsked).toEqual([]);
+	});
+
+	it("keeps the cookie's theme when the API does not answer, and leaves /api alone", async () => {
+		api.themeCookie = 'light';
+		const page = await run('/activity', {}, VALID);
+		expect(tagOf(page.resolve)).toContain('data-theme="light"');
+		expect(page.event.cookies.set).not.toHaveBeenCalled();
+		const proxied = await run('/api/movies', {}, VALID);
+		expect(proxied.resolve.mock.calls[0]).toHaveLength(1);
+		expect(api.prefsAsked).toEqual([VALID]);
 	});
 
 	it('sends HSTS when the site is served over https, and only then', async () => {

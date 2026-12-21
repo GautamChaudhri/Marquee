@@ -209,7 +209,7 @@ test.describe('the taste map', () => {
 		await expect(canvasOf(page)).toHaveAttribute('data-selected', String(target.exemplar_id));
 		await page.mouse.move(at.x + 3, at.y + 3);
 		await page.setViewportSize({ width: 1100, height: 760 });
-		await page.getByRole('button', { name: 'Toggle theme' }).click();
+		await page.getByTestId('theme-toggle').click();
 		// The narrower window can wrap the toolbar and move the canvas down (it does with
 		// Ubuntu's default font), so the corner is measured again, not taken from before.
 		const resized = (await canvas.boundingBox())!;

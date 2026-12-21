@@ -19,11 +19,23 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    either header: that needs a CORS preflight, and this server grants none), and its
  *    cookie is neither read nor sent, even when the header's value is wrong. Wrong ones
  *    count against the visitor with the sign-in page's failures, before the API is asked.
+ *  - A page is sent with the owner's theme, time format, and date format on `<html>`
+ *    (`#lib/server/interface.ts`): read from the API with the browser's session, or, on the
+ *    sign-in page, the theme from the `marquee_theme` cookie (dark without one).
  *
  *  Static assets (the built client files and `static/`) are served before this runs. */
 import { checkSession } from '#lib/server/auth.ts';
 import { type HeaderCredential, headerCredential } from '#lib/server/credential.ts';
 import { securityHeaders } from '#lib/server/headers.ts';
+import {
+	DEFAULT_PREFS,
+	HTML_TAG,
+	htmlTag,
+	type InterfacePrefs,
+	storedPrefs,
+	THEME_COOKIE,
+	themeOf
+} from '#lib/server/interface.ts';
 import { isSafeMethod, isSameOrigin } from '#lib/server/origin.ts';
 import { signInFailures } from '#lib/server/rate-limit.ts';
 import { SESSION_COOKIE } from '#lib/server/session.ts';
@@ -126,5 +138,33 @@ export const handle: Handle = async ({ event, resolve }) => {
 		// Developer mode: no sign-in, and the proxy forwards without a credential.
 		else event.locals.open = true;
 	}
-	return withSecurityHeaders(await resolve(event), event.url);
+	if (isApi(pathname)) return withSecurityHeaders(await resolve(event), event.url);
+	const prefs = await pagePrefs(event);
+	return withSecurityHeaders(
+		await resolve(event, {
+			transformPageChunk: ({ html }) => html.replace(HTML_TAG, htmlTag(prefs))
+		}),
+		event.url
+	);
 };
+
+/** The preferences a page is sent with. A signed-in page (or any, in developer mode) asks
+ *  the API and keeps the theme cookie in step; the sign-in page, or an API that does not
+ *  answer, uses the cookie's theme. */
+async function pagePrefs(event: RequestEvent): Promise<InterfacePrefs> {
+	const remembered = themeOf(event.cookies.get(THEME_COOKIE));
+	const fallback = { ...DEFAULT_PREFS, theme: remembered ?? DEFAULT_PREFS.theme };
+	if (!event.locals.sessionToken && !event.locals.open) return fallback;
+	const stored = await storedPrefs(event.locals.sessionToken);
+	if (!stored) return fallback;
+	if (stored.theme !== remembered) {
+		event.cookies.set(THEME_COOKIE, stored.theme, {
+			path: '/',
+			httpOnly: false,
+			sameSite: 'strict',
+			secure: event.url.protocol === 'https:',
+			maxAge: 60 * 60 * 24 * 365
+		});
+	}
+	return stored;
+}

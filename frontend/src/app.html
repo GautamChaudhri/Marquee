@@ -5,14 +5,15 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
 		<script nonce="%sveltekit.nonce%">
-			// Apply the saved theme before first paint to avoid a flash.
+			// The server wrote the owner's theme on <html>. "Auto" follows the system's colours,
+			// settled here before the first paint.
 			try {
-				var t = localStorage.getItem('marquee:theme');
-				if (t) {
-					try {
-						t = JSON.parse(t);
-					} catch (e) {}
-					document.documentElement.dataset.theme = t;
+				var root = document.documentElement;
+				if (
+					root.dataset.themeChoice === 'auto' &&
+					matchMedia('(prefers-color-scheme: light)').matches
+				) {
+					root.dataset.theme = 'light';
 				}
 			} catch (e) {}
 		</script>
