@@ -1,9 +1,13 @@
 """The HTTP API: the app factory and the server ``marquee api`` runs.
 
 The lifespan builds the database engine and disposes of it; nothing connects at import time.
-``/health/live`` and ``/health/ready`` need no key. Everything under ``/api`` needs the API
-key (:mod:`marquee.api.auth`), and an address that keeps sending a wrong one is slowed. The interactive documentation and ``/openapi.json`` exist only
-when ``MARQUEE_ENVIRONMENT`` is ``development``.
+At start it reads the API key, storing it first when the database has none
+(:mod:`marquee.library.api_access`). ``/health/live`` and ``/health/ready`` need no key.
+Everything under ``/api`` needs the API key or a session made with it
+(:mod:`marquee.api.auth`), but for signing in and asking whether a credential is needed
+(:mod:`marquee.api.routes.auth`); an address that keeps sending a wrong one is slowed. The
+interactive documentation and ``/openapi.json`` exist only when ``MARQUEE_ENVIRONMENT`` is
+``development``.
 
 Requests are logged as method, path, status, and time taken: never a header, and never a
 query string. Uvicorn's own access log, which prints the query string, is off.
@@ -26,10 +30,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee import __version__
-from marquee.api.auth import require_api_key
+from marquee.api.auth import KeyCache, require_credential
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.api.routes import (
     app_settings,
+    auth,
     connections,
     deployments,
     engine_settings,
@@ -53,8 +58,8 @@ from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
+from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
-from marquee.library import notifications
 from marquee.logging import set_level
 
 request_log = logging.getLogger("marquee.api.requests")
@@ -77,16 +82,31 @@ async def _apply_stored_log_level(sessions: async_sessionmaker[AsyncSession]) ->
     set_level(level)
 
 
+async def _store_key(sessions: async_sessionmaker[AsyncSession], keys: KeyCache) -> None:
+    """Read the API key, storing it first when there is none. A database that does not
+    answer yet is not fatal: the first request that presents a credential tries again."""
+    try:
+        async with sessions() as session:
+            keys.set(await api_access.ensure_key(session))
+    except (SQLAlchemyError, OSError, api_access.KeyUnavailableError) as exc:
+        logging.getLogger(__name__).warning(
+            "API | the API key was not read at start (%s); it is read on first use",
+            type(exc).__name__,
+        )
+
+
 def create_app(
     *,
     database_url: str | None = None,
     wrong_keys: WrongKeyLimiter | None = None,
+    api_keys: KeyCache | None = None,
     background: bool = False,
     manage_logging: bool | None = None,
 ) -> FastAPI:
     """The API, on ``database_url`` or the configured database.
 
     ``wrong_keys`` counts requests with a missing or wrong key; each app has its own.
+    ``api_keys`` holds the API key once read; a test may give one that never reads.
     ``manage_logging`` (default: as ``background``, so the served API) sets the process's
     log level to the Settings page's at start and whenever a save changes it.
     """
@@ -98,6 +118,8 @@ def create_app(
         app.state.engine = engine
         app.state.sessions = create_session_factory(engine)
         app.state.head_revision = migrate.head_revision()
+        if api_keys is None:
+            await _store_key(app.state.sessions, app.state.api_keys)
         if manage_logging:
             await _apply_stored_log_level(app.state.sessions)
         # The served API sends notifications too, and watches the worker: a stopped worker
@@ -126,6 +148,7 @@ def create_app(
         openapi_url="/openapi.json" if development else None,
     )
     app.state.wrong_keys = wrong_keys if wrong_keys is not None else WrongKeyLimiter()
+    app.state.api_keys = api_keys if api_keys is not None else KeyCache()
     app.state.manage_logging = manage_logging
 
     @app.middleware("http")
@@ -158,7 +181,9 @@ def create_app(
         return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
     app.include_router(health.router)
-    api = APIRouter(prefix="/api", dependencies=[Depends(require_api_key)])
+    # Signing in needs no credential yet; its routes require one where they need it.
+    app.include_router(auth.router, prefix="/api")
+    api = APIRouter(prefix="/api", dependencies=[Depends(require_credential)])
     api.include_router(library.router)
     api.include_router(jobs.router)
     api.include_router(runs.router)

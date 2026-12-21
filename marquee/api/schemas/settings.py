@@ -132,6 +132,9 @@ class ScheduleState(BaseModel):
 class AppSettingsInfo(BaseModel):
     values: AppSettingsValues
     schedules: list[ScheduleState]
+    api_key_hint: str = Field(
+        description="The API key's last four characters; empty for a key of eight or fewer"
+    )
 
 
 class BackupDump(BaseModel):

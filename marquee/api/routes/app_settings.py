@@ -35,7 +35,7 @@ from marquee.api.sessions import Session
 from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
 from marquee.jobs import schedules
 from marquee.jobs.registry import default_registry
-from marquee.library import app_settings, notifications
+from marquee.library import api_access, app_settings, notifications
 from marquee.logging import set_level
 from marquee.maintenance import dumps, retention, storage
 
@@ -70,7 +70,9 @@ async def _schedule_states(session: AsyncSession, values: dict[str, Any]) -> lis
 
 async def _info(session: AsyncSession, values: dict[str, Any]) -> AppSettingsInfo:
     info = AppSettingsInfo(
-        values=AppSettingsValues(**values), schedules=await _schedule_states(session, values)
+        values=AppSettingsValues(**values),
+        schedules=await _schedule_states(session, values),
+        api_key_hint=await api_access.hint(session),
     )
     await session.commit()
     return info

@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from marquee.api.app import create_app
+from marquee.api.auth import KeyCache
 from marquee.config import settings
 
 API_KEY = "test-api-key-value"
@@ -30,8 +31,10 @@ def api_key(monkeypatch: pytest.MonkeyPatch) -> str:
     return API_KEY
 
 
-async def _client(database_url: str) -> AsyncIterator[AsyncClient]:
-    app = create_app(database_url=database_url)
+async def _client(
+    database_url: str, api_keys: KeyCache | None = None
+) -> AsyncIterator[AsyncClient]:
+    app = create_app(database_url=database_url, api_keys=api_keys)
     # httpx's ASGI transport does not run the lifespan; run it around the client.
     async with (
         app.router.lifespan_context(app),
@@ -42,8 +45,9 @@ async def _client(database_url: str) -> AsyncIterator[AsyncClient]:
 
 @pytest.fixture
 async def offline_client(api_key: str) -> AsyncIterator[AsyncClient]:
-    """The API with a database that does not answer: for what needs no rows."""
-    async for client in _client(UNREACHABLE_DATABASE):
+    """The API with a database that does not answer: for what needs no rows. It holds the
+    key as if it had read it from the database."""
+    async for client in _client(UNREACHABLE_DATABASE, KeyCache(fixed=api_key)):
         yield client
 
 

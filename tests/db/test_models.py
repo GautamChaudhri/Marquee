@@ -44,6 +44,8 @@ def test_only_the_library_job_run_taste_and_learning_tables_exist() -> None:
         "worker_gpu",
         "text_profiles",
         "movie_text_settings",
+        "api_keys",
+        "auth_sessions",
     }
 
 

@@ -10,6 +10,7 @@ from marquee.db.models.artwork import (
     SUBJECT_MOVIE,
     Artwork,
 )
+from marquee.db.models.auth import ApiKey, AuthSession
 from marquee.db.models.connection import Connection
 from marquee.db.models.deployment import Deployment
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
@@ -27,8 +28,10 @@ __all__ = [
     "ORIGIN_LIBRARY",
     "ORIGIN_MARQUEE",
     "SUBJECT_MOVIE",
+    "ApiKey",
     "AppSetting",
     "Artwork",
+    "AuthSession",
     "Connection",
     "Deployment",
     "Evaluation",

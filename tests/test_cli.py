@@ -349,15 +349,19 @@ def test_api_defaults_to_the_configured_address(monkeypatch: pytest.MonkeyPatch)
     assert served == [("127.0.0.1", 8000), ("0.0.0.0", 9000)]
 
 
-def test_api_warns_when_no_key_is_configured(
+def test_api_starts_without_an_environment_key(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # The key lives in the database; with none there and no API_KEY, the API makes one.
     from marquee.api import app
 
-    monkeypatch.setattr(app, "serve", lambda host, port: None)
+    served: list[tuple[str, int]] = []
+    monkeypatch.setattr(app, "serve", lambda host, port: served.append((host, port)))
+    monkeypatch.setattr(cli, "_stored_log_level", lambda: "info")
     monkeypatch.setattr(settings, "API_KEY", None)
     assert cli.main(["api"]) == 0
-    assert "API_KEY is not set" in capsys.readouterr().err
+    assert served == [(settings.API_HOST, settings.API_PORT)]
+    assert "API_KEY" not in capsys.readouterr().err
 
 
 # ── marquee api-schema ────────────────────────────────────────────────────
@@ -1246,3 +1250,85 @@ def test_worker_health_passes_only_while_a_worker_holds_the_lock(
         assert cli.main(["worker", "--health"]) == 0
     assert capsys.readouterr().out == "a worker holds the queue's lock\n"
     assert cli.main(["worker", "--health"]) == 1  # the lock went with the connection
+
+
+# ── marquee api-key ──────────────────────────────────────────────────────
+
+
+def _new_session() -> str:
+    import asyncio
+
+    from marquee.db.engine import create_engine, create_session_factory
+    from marquee.library import api_access
+
+    async def make() -> str:
+        engine = create_engine()
+        try:
+            async with create_session_factory(engine)() as session:
+                return (await api_access.create_session(session))[0]
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(make())
+
+
+def _session_valid(token: str) -> bool:
+    import asyncio
+
+    from marquee.db.engine import create_engine, create_session_factory
+    from marquee.library import api_access
+
+    async def check() -> bool:
+        engine = create_engine()
+        try:
+            async with create_session_factory(engine)() as session:
+                return await api_access.session_valid(session, token)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(check())
+
+
+@pytest.mark.db
+def test_api_key_show_prints_the_key_alone(
+    jobs_database: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(settings, "API_KEY", SecretStr("a-cli-environment-key"))
+    assert cli.main(["api-key", "show"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "a-cli-environment-key\n"
+    assert "a-cli-environment-key" not in out.err
+    # Stored now: the environment's line is not read again.
+    monkeypatch.setattr(settings, "API_KEY", None)
+    assert cli.main(["api-key", "show"]) == 0
+    assert capsys.readouterr().out == "a-cli-environment-key\n"
+
+
+@pytest.mark.db
+def test_api_key_regenerate_prints_a_new_key_and_signs_every_browser_out(
+    jobs_database: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(settings, "API_KEY", SecretStr("a-cli-environment-key"))
+    assert cli.main(["api-key", "show"]) == 0
+    capsys.readouterr()
+    token = _new_session()
+    assert cli.main(["api-key", "regenerate"]) == 0
+    out = capsys.readouterr()
+    new = out.out.strip()
+    assert new and new != "a-cli-environment-key"
+    assert "Sessions signed out: 1." in out.err
+    assert new not in out.err
+    assert not _session_valid(token)
+    assert cli.main(["api-key", "show"]) == 0
+    assert capsys.readouterr().out.strip() == new
+
+
+def test_api_key_without_a_database_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(settings, "POSTGRES_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "POSTGRES_PORT", 1)
+    assert cli.main(["api-key", "show"]) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err.startswith("marquee api-key: the database does not answer")

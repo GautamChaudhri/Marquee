@@ -59,6 +59,170 @@
         }
       }
     },
+    "/api/auth/sessions": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create Session",
+        "description": "Sign in: a new session for the API key in the body. The token is shown this once; only\nits SHA-256 is kept. A wrong key is 401 and counts as a wrong key; the right key is never\nslowed.",
+        "operationId": "create_session_api_auth_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong key"
+          },
+          "429": {
+            "description": "Too many wrong keys"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/sessions/current": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "End Session",
+        "description": "Sign out the session this request presented. Presenting the key ends nothing.",
+        "operationId": "end_session_api_auth_sessions_current_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/auth/state": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "State",
+        "description": "Whether a credential is needed, and whether the one presented is valid. A wrong one\ncounts as a wrong key, so this is no faster a way to try keys than any other route.",
+        "operationId": "state_api_auth_state_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthState"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong keys"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/auth/api-key": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Api Key",
+        "description": "The API key. One of the two answers in the API that carry a secret.",
+        "operationId": "api_key_api_auth_api_key_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyValue"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/auth/api-key/regenerate": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Regenerate Api Key",
+        "description": "A new API key, shown this once; the old one stops working at once. Every session but\nthe caller's is signed out. One of the two answers in the API that carry a secret.",
+        "operationId": "regenerate_api_key_api_auth_api_key_regenerate_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyValue"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/movies": {
       "get": {
         "tags": [
@@ -4848,6 +5012,20 @@
         ],
         "title": "AgreementItem"
       },
+      "ApiKeyValue": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "The API key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "ApiKeyValue"
+      },
       "AppSettingsInfo": {
         "properties": {
           "values": {
@@ -4859,12 +5037,18 @@
             },
             "type": "array",
             "title": "Schedules"
+          },
+          "api_key_hint": {
+            "type": "string",
+            "title": "Api Key Hint",
+            "description": "The API key's last four characters; empty for a key of eight or fewer"
           }
         },
         "type": "object",
         "required": [
           "values",
-          "schedules"
+          "schedules",
+          "api_key_hint"
         ],
         "title": "AppSettingsInfo"
       },
@@ -5177,6 +5361,26 @@
         ],
         "title": "AppSettingsValues",
         "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."
+      },
+      "AuthState": {
+        "properties": {
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "description": "Whether /api needs a credential"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid",
+            "description": "Whether the credential this request presented is valid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "required",
+          "valid"
+        ],
+        "title": "AuthState"
       },
       "BackupDump": {
         "properties": {
@@ -12659,6 +12863,42 @@
         ],
         "title": "ScorePartItem"
       },
+      "SessionCreate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Key",
+            "description": "The API key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "SessionCreate"
+      },
+      "SessionCreated": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token",
+            "description": "The session token, shown this once. Present it as the API key is presented: Authorization: Bearer <token> or X-Api-Key: <token>."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "title": "SessionCreated"
+      },
       "SettingsInfo": {
         "properties": {
           "deploy_policy": {
@@ -13825,12 +14065,12 @@
     "securitySchemes": {
       "HTTPBearer": {
         "type": "http",
-        "description": "Authorization: Bearer <API_KEY>",
+        "description": "Authorization: Bearer <the API key or a session token>",
         "scheme": "bearer"
       },
       "APIKeyHeader": {
         "type": "apiKey",
-        "description": "The API key",
+        "description": "The API key or a session token",
         "in": "header",
         "name": "X-Api-Key"
       }

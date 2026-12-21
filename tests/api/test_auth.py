@@ -1,5 +1,6 @@
-"""The API key. Lifted from the old auth tests; the debug bypass, the loopback bypass, and the
-query-string key went with those features."""
+"""The credential every /api route needs: the API key or a session. Lifted from the old auth
+tests; the debug bypass, the loopback bypass, and the query-string key went with those
+features. The sign-in routes have their own tests (routes/test_auth.py)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from marquee.api.app import create_app
+from marquee.api.auth import KeyCache
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.config import settings
 
@@ -52,12 +54,16 @@ async def test_a_key_in_the_query_string_is_refused(
         assert response.status_code == 401
 
 
-async def test_no_configured_key_answers_503(
-    offline_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, api_key: str
-) -> None:
-    monkeypatch.setattr(settings, "API_KEY", None)
-    response = await offline_client.get(PROTECTED, headers={"X-Api-Key": api_key})
-    assert response.status_code == 503
+async def test_a_key_that_cannot_be_read_answers_503(api_key: str) -> None:
+    # No key in memory and a database that does not answer: a presented credential cannot
+    # be checked. Nothing presented is still a plain 401.
+    async for client in _client_with(UNREACHABLE_DATABASE, WrongKeyLimiter(), fixed_key=None):
+        response = await client.get(PROTECTED, headers={"X-Api-Key": api_key})
+        assert response.status_code == 503
+        assert response.json() == {
+            "detail": "the API key cannot be read: the database does not answer"
+        }
+        assert (await client.get(PROTECTED)).status_code == 401
 
 
 async def test_debug_mode_bypasses_nothing(
@@ -87,9 +93,15 @@ class _Clock:
 
 
 async def _client_with(
-    database_url: str, limiter: WrongKeyLimiter, address: str = "203.0.113.7"
+    database_url: str,
+    limiter: WrongKeyLimiter,
+    address: str = "203.0.113.7",
+    fixed_key: str | None = "test-api-key-value",
 ) -> AsyncIterator[AsyncClient]:
-    app = create_app(database_url=database_url, wrong_keys=limiter)
+    """The API from ``address``; on the unreachable database it holds ``fixed_key`` as if
+    read, so wrong keys are told from right ones without a database."""
+    keys = KeyCache(fixed=fixed_key) if database_url == UNREACHABLE_DATABASE and fixed_key else None
+    app = create_app(database_url=database_url, wrong_keys=limiter, api_keys=keys)
     transport = ASGITransport(app=app, client=(address, 40000))
     async with (
         app.router.lifespan_context(app),
@@ -136,14 +148,12 @@ async def test_another_address_is_not_slowed(api_key: str) -> None:
         assert (await client.get(PROTECTED)).status_code == 401
 
 
-async def test_no_configured_key_is_not_counted(
-    api_key: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_key_that_cannot_be_read_is_not_counted(api_key: str) -> None:
     limiter = WrongKeyLimiter(clock=_Clock())
-    monkeypatch.setattr(settings, "API_KEY", None)
-    async for client in _client_with(UNREACHABLE_DATABASE, limiter):
+    async for client in _client_with(UNREACHABLE_DATABASE, limiter, fixed_key=None):
         for _ in range(12):
-            assert (await client.get(PROTECTED)).status_code == 503
+            response = await client.get(PROTECTED, headers={"X-Api-Key": api_key})
+            assert response.status_code == 503
     assert len(limiter) == 0
 
 

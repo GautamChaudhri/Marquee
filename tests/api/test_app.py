@@ -39,14 +39,23 @@ async def test_every_api_route_requires_the_key(
         await _every_route_answers_401(schema, offline_client)
 
 
+# Signing in, and asking whether a credential is needed: the only routes under /api that
+# answer without one.
+OPEN = {("post", "/api/auth/sessions"), ("get", "/api/auth/state")}
+
+
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    # 68 paths and 80 operations: the library folders card added GET and PUT
-    # /api/library-folders, POST /api/library-folders/detect, and GET /api/filesystem.
-    assert len(api_paths) == 68
+    # 73 paths and 85 operations: signing in added /api/auth/sessions (POST),
+    # /api/auth/sessions/current (DELETE), /api/auth/state, /api/auth/api-key, and
+    # /api/auth/api-key/regenerate.
+    assert len(api_paths) == 73
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 80
+    assert len(operations) == 85
+    assert set(operations) >= OPEN
     for method, path in operations:
+        if (method, path) in OPEN:
+            continue
         operation = schema["paths"][path][method]
         assert {name for req in operation["security"] for name in req} == {
             "HTTPBearer",

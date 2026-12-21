@@ -317,10 +317,35 @@ def _build_parser() -> argparse.ArgumentParser:
         "api",
         help="serve the HTTP API",
         description="Serve the HTTP API under uvicorn until interrupted. Every /api route "
-        "needs API_KEY; /health/live and /health/ready do not.",
+        "needs the API key (marquee api-key show) or a session made with it; signing in, "
+        "/health/live, and /health/ready do not.",
     )
     api.add_argument("--host", help="address to listen on (default: API_HOST)")
     api.add_argument("--port", type=int, help="port to listen on (default: API_PORT)")
+
+    api_key = commands.add_parser(
+        "api-key",
+        help="show or regenerate the API key",
+        description="The API key every /api request and every sign-in needs. It is kept in "
+        "the database, encrypted; the first start stores API_KEY from the environment, or a "
+        "generated key when that is not set.",
+    )
+    api_key_commands = api_key.add_subparsers(
+        dest="api_key_command", required=True, metavar="command"
+    )
+    api_key_commands.add_parser(
+        "show",
+        help="print the API key",
+        description="Print the API key alone on standard output, storing one first when the "
+        "database has none.",
+    )
+    api_key_commands.add_parser(
+        "regenerate",
+        help="make a new API key and sign every browser out",
+        description="Store a new random API key and print it. The old key stops working "
+        "within a few seconds, and every session is signed out: sign in again with the new "
+        "key.",
+    )
 
     api_schema = commands.add_parser(
         "api-schema",
@@ -553,11 +578,33 @@ def _api(args: argparse.Namespace) -> int:
     from marquee.logging import setup_logging
 
     setup_logging(level=_stored_log_level())
-    if settings.API_KEY is None:
-        print(
-            "marquee api: API_KEY is not set; every /api request will answer 503", file=sys.stderr
-        )
     serve(args.host or settings.API_HOST, args.port or settings.API_PORT)
+    return 0
+
+
+def _api_key(args: argparse.Namespace) -> int:
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from marquee.library import api_access
+
+    try:
+        if args.api_key_command == "show":
+            print(asyncio.run(api_access.show_with_own_engine()))
+            return 0
+        key, signed_out = asyncio.run(api_access.regenerate_with_own_engine())
+    except api_access.KeyUnavailableError as exc:
+        print(f"marquee api-key: {exc}", file=sys.stderr)
+        return 1
+    except (SQLAlchemyError, OSError) as exc:
+        print(
+            f"marquee api-key: the database does not answer ({type(exc).__name__})", file=sys.stderr
+        )
+        return 1
+    print(key)
+    print(
+        f"The old key stops working within a few seconds. Sessions signed out: {signed_out}.",
+        file=sys.stderr,
+    )
     return 0
 
 
@@ -2067,6 +2114,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _sync(args)
     if args.command == "api":
         return _api(args)
+    if args.command == "api-key":
+        return _api_key(args)
     if args.command == "api-schema":
         return _api_schema(args)
     if args.command == "worker":
