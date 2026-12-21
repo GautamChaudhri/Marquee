@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Job } from '#lib/api/types.ts';
-	import { formatWhen } from '#lib/format.ts';
+	import { formatClock, formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
@@ -55,10 +55,7 @@
 
 	function started(job: Job): string {
 		if (!job.started_at) return job.state === 'queued' ? 'Queued' : '—';
-		return new Date(job.started_at).toLocaleTimeString(undefined, {
-			hour: 'numeric',
-			minute: '2-digit'
-		});
+		return formatClock(job.started_at);
 	}
 
 	function duration(job: Job): string {

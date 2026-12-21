@@ -1,17 +1,91 @@
-/** How dates, sizes, and scores read on the pages. */
+/** How dates, sizes, and scores read on the pages. Every date and time a page shows is
+ *  written here, in the owner's time and date formats (the General tab's Interface card). */
 
-/** A moment in the reader's own time zone, to the minute. */
-export function formatWhen(iso: string | null | undefined, locale?: string): string {
-	if (!iso) return '—';
+export type TimeFormat = '12' | '24';
+export type DateFormat = 'mdy' | 'dmy' | 'ymd';
+export interface FormatPrefs {
+	time: TimeFormat;
+	date: DateFormat;
+}
+
+/** What the pages showed before the formats could be chosen. */
+export const DEFAULT_FORMATS: FormatPrefs = { time: '12', date: 'mdy' };
+
+/** The formats in effect: the ones the server wrote on `<html>` (and the Interface card
+ *  updates on a save), else the defaults. */
+export function formatPrefs(): FormatPrefs {
+	if (typeof document === 'undefined') return DEFAULT_FORMATS;
+	const { timeFormat, dateFormat } = document.documentElement.dataset;
+	return {
+		time: timeFormat === '24' ? '24' : '12',
+		date: dateFormat === 'dmy' || dateFormat === 'ymd' ? dateFormat : 'mdy'
+	};
+}
+
+function parsed(iso: string | null | undefined): Date | null {
+	if (!iso) return null;
 	const date = new Date(iso);
-	if (Number.isNaN(date.getTime())) return '—';
-	return date.toLocaleString(locale, {
-		year: 'numeric',
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function pad(value: number): string {
+	return String(value).padStart(2, '0');
+}
+
+/** A calendar date in the chosen format, in `timeZone` (the reader's own by default):
+ *  "Dec 20, 2026", "20 Dec 2026", or "2026-12-20". Without the year, the first two drop it
+ *  ("Dec 20", "20 Dec"); the third always keeps it. */
+export function formatDate(
+	date: Date,
+	prefs: FormatPrefs = formatPrefs(),
+	options: { year?: boolean; timeZone?: string } = {}
+): string {
+	const { year = true, timeZone } = options;
+	if (prefs.date === 'ymd') {
+		const parts = new Intl.DateTimeFormat('en-CA', {
+			timeZone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		}).formatToParts(date);
+		const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+		return `${get('year')}-${get('month')}-${get('day')}`;
+	}
+	return date.toLocaleDateString(prefs.date === 'dmy' ? 'en-GB' : 'en-US', {
+		timeZone,
 		month: 'short',
 		day: 'numeric',
-		hour: '2-digit',
-		minute: '2-digit'
+		...(year ? { year: 'numeric' } : {})
 	});
+}
+
+/** A time of day to the minute, in the chosen format: "6:47 PM" or "18:47". */
+export function formatTime(date: Date, prefs: FormatPrefs = formatPrefs()): string {
+	if (prefs.time === '24') {
+		return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+	}
+	return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+/** A moment in the reader's own time zone, to the minute: "Dec 20, 2026, 6:47 PM",
+ *  "20 Dec 2026 18:47", "2026-12-20 18:47". */
+export function formatWhen(
+	iso: string | null | undefined,
+	prefs: FormatPrefs = formatPrefs()
+): string {
+	const date = parsed(iso);
+	if (!date) return '—';
+	const separator = prefs.date === 'mdy' ? ', ' : ' ';
+	return `${formatDate(date, prefs)}${separator}${formatTime(date, prefs)}`;
+}
+
+/** The time of day a moment falls at, alone: "6:47 PM" or "18:47". */
+export function formatClock(
+	iso: string | null | undefined,
+	prefs: FormatPrefs = formatPrefs()
+): string {
+	const date = parsed(iso);
+	return date ? formatTime(date, prefs) : '—';
 }
 
 /** How long something took, from two moments. */
@@ -59,15 +133,23 @@ export function formatScore(score: number | null | undefined): string {
 /** A day, short: "Nov 26", with the year only when it is not this one. */
 export function formatDay(
 	iso: string | null | undefined,
-	locale?: string,
+	prefs: FormatPrefs = formatPrefs(),
 	now = new Date()
 ): string {
-	if (!iso) return '—';
-	const date = new Date(iso);
-	if (Number.isNaN(date.getTime())) return '—';
-	return date.toLocaleDateString(locale, {
-		month: 'short',
-		day: 'numeric',
-		...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' })
-	});
+	const date = parsed(iso);
+	if (!date) return '—';
+	return formatDate(date, prefs, { year: date.getFullYear() !== now.getFullYear() });
+}
+
+/** A calendar day given as "YYYY-MM-DD" (no time zone of its own), short like
+ *  :func:`formatDay`; with `year`, always with its year. */
+export function formatDayKey(
+	day: string,
+	prefs: FormatPrefs = formatPrefs(),
+	options: { year?: boolean } = {}
+): string {
+	const [year, month, date] = day.split('-').map(Number);
+	const value = new Date(Date.UTC(year, month - 1, date, 12));
+	if (Number.isNaN(value.getTime())) return '—';
+	return formatDate(value, prefs, { year: options.year ?? false, timeZone: 'UTC' });
 }

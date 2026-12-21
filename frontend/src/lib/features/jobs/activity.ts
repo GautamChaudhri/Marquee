@@ -2,7 +2,7 @@
  *  colour, each job's result, a batch's name, durations, day headers, and the issues. Pure
  *  functions, so each wording has a unit test. */
 import type { Job, JobChildren, JobState, WorkerInfo, WorkerIssue } from '#lib/api/types.ts';
-import { formatBytes } from '#lib/format.ts';
+import { formatBytes, formatDay, formatDayKey } from '#lib/format.ts';
 import { kindLabel, subjectLabel } from './jobs';
 
 // ── The worker's state ──────────────────────────────────────────────────
@@ -393,14 +393,7 @@ export function dayHeader(day: string, now: Date = new Date(), timeZone?: string
 	const yesterday = localDay(new Date(now.getTime() - 86_400_000).toISOString(), timeZone);
 	if (day === today) return 'Today';
 	if (day === yesterday) return 'Yesterday';
-	const [year, month, date] = day.split('-').map(Number);
-	const value = new Date(Date.UTC(year, month - 1, date, 12));
-	return value.toLocaleDateString(undefined, {
-		timeZone: 'UTC',
-		month: 'short',
-		day: 'numeric',
-		...(today.startsWith(String(year)) ? {} : { year: 'numeric' })
-	});
+	return formatDayKey(day, undefined, { year: !today.startsWith(day.slice(0, 4)) });
 }
 
 /** The day a job sits under: when it started, or when it was queued. */
@@ -444,8 +437,7 @@ export type IssueAction = 'general' | 'connections' | 'retry_dismiss' | 'health'
 /** An issue in one line, and which buttons it offers. */
 export function issueLine(
 	issue: WorkerIssue,
-	formatDate: (iso: string) => string = (iso) =>
-		new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+	formatDate: (iso: string) => string = (iso) => formatDay(iso)
 ): { text: string; action: IssueAction } {
 	switch (issue.kind) {
 		case 'connection':

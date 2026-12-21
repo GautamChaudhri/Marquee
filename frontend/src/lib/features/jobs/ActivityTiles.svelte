@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { JobSummary } from '#lib/api/types.ts';
+	import { formatDayKey } from '#lib/format.ts';
 	import StatCard from '#lib/ui/StatCard.svelte';
 	import { formatSeconds } from './activity';
 
@@ -11,12 +12,7 @@
 	const typical = $derived(summary.typical_seconds['poster_run']);
 
 	function dayLabel(day: string): string {
-		const [y, m, d] = day.split('-').map(Number);
-		return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString(undefined, {
-			timeZone: 'UTC',
-			month: 'short',
-			day: 'numeric'
-		});
+		return formatDayKey(day);
 	}
 </script>
 

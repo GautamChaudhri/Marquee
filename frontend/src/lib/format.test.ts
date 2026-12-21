@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+	DEFAULT_FORMATS,
 	formatBytes,
+	formatClock,
 	formatDay,
+	formatDayKey,
+	formatPrefs,
 	formatDuration,
 	formatEstimate,
 	formatScore,
@@ -9,18 +13,52 @@ import {
 } from './format';
 
 describe('formatting', () => {
-	it('dates, and nothing for none', () => {
-		expect(formatWhen('2026-11-24T12:00:00Z', 'en-GB')).toMatch(/24 Nov 2026/);
+	// A local moment, so the expectations hold in any time zone.
+	const evening = new Date(2026, 11, 20, 18, 47).toISOString();
+	const morning = new Date(2026, 11, 20, 6, 5).toISOString();
+
+	it('moments in each date and time format, and nothing for none', () => {
+		expect(formatWhen(evening)).toBe('Dec 20, 2026, 6:47 PM');
+		expect(formatWhen(evening, { date: 'mdy', time: '24' })).toBe('Dec 20, 2026, 18:47');
+		expect(formatWhen(evening, { date: 'dmy', time: '24' })).toBe('20 Dec 2026 18:47');
+		expect(formatWhen(evening, { date: 'ymd', time: '24' })).toBe('2026-12-20 18:47');
+		expect(formatWhen(morning, { date: 'ymd', time: '12' })).toBe('2026-12-20 6:05 AM');
+		expect(formatClock(morning, { date: 'mdy', time: '24' })).toBe('06:05');
+		expect(formatClock(morning)).toBe('6:05 AM');
 		expect(formatWhen(null)).toBe('—');
 		expect(formatWhen('not a date')).toBe('—');
+		expect(formatClock(null)).toBe('—');
 	});
 
-	it('days, with the year only when it is another one', () => {
-		const now = new Date('2026-11-28T12:00:00Z');
-		expect(formatDay('2026-11-26T12:00:00Z', 'en-US', now)).toBe('Nov 26');
-		expect(formatDay('2025-11-26T12:00:00Z', 'en-US', now)).toBe('Nov 26, 2025');
+	it('follows the formats the server wrote on the page', () => {
+		const dataset: Record<string, string> = { timeFormat: '24', dateFormat: 'dmy' };
+		vi.stubGlobal('document', { documentElement: { dataset } });
+		try {
+			expect(formatPrefs()).toEqual({ time: '24', date: 'dmy' });
+			expect(formatWhen(evening)).toBe('20 Dec 2026 18:47');
+			dataset.dateFormat = 'nonsense';
+			expect(formatPrefs()).toEqual({ time: '24', date: 'mdy' });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+		expect(formatPrefs()).toEqual(DEFAULT_FORMATS);
+	});
+
+	it('days, with the year only when it is another one (always in the ISO form)', () => {
+		const now = new Date(2026, 10, 28, 12);
+		const thisYear = new Date(2026, 10, 26, 12).toISOString();
+		const lastYear = new Date(2025, 10, 26, 12).toISOString();
+		expect(formatDay(thisYear, DEFAULT_FORMATS, now)).toBe('Nov 26');
+		expect(formatDay(lastYear, DEFAULT_FORMATS, now)).toBe('Nov 26, 2025');
+		expect(formatDay(thisYear, { date: 'dmy', time: '12' }, now)).toBe('26 Nov');
+		expect(formatDay(thisYear, { date: 'ymd', time: '12' }, now)).toBe('2026-11-26');
 		expect(formatDay(null)).toBe('—');
 		expect(formatDay('not a date')).toBe('—');
+		expect(formatDayKey('2026-12-14')).toBe('Dec 14');
+		expect(formatDayKey('2026-12-14', { date: 'dmy', time: '12' }, { year: true })).toBe(
+			'14 Dec 2026'
+		);
+		expect(formatDayKey('2026-12-14', { date: 'ymd', time: '12' })).toBe('2026-12-14');
 	});
 
 	it('durations and estimates', () => {
