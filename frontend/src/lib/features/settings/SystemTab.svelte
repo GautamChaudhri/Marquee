@@ -103,10 +103,10 @@
 			<table data-testid="settings">
 				<tbody>
 					<tr>
-						<th>Movie folders{inContainers ? ' (container)' : ''}</th>
+						<th>Library folders{inContainers ? ' (container)' : ''}</th>
 						<td>
-							{#each system.settings.movie_roots as root (root)}<code>{root}</code><br
-								/>{:else}None{/each}
+							{#each system.settings.movie_roots as root (root)}<code>{root}</code><br />{:else}Not
+								set{/each}
 						</td>
 					</tr>
 					<tr>

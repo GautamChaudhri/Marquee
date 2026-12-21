@@ -238,6 +238,7 @@ function initialState() {
 		// The connections: what is stored (never a key: the hint only), what the next test,
 		// save, or check of a connection finds, and every answer the connection routes sent.
 		connections: connectionsState('connected'),
+		folders: foldersState('found'),
 		connectionOutcome: 'connected',
 		answered: {},
 		// The Settings page's store: the values in effect, each schedule's next due time, the
@@ -1229,6 +1230,154 @@ function sameOrigin(first, second) {
 	}
 }
 const ADDRESS_CHANGED = 'Address changed. Enter the API key again.';
+
+// ── Library folders ─────────────────────────────────────────────────────────
+// Radarr reports two root folders; the machine has a small tree of folders. Modes, from
+// /__fake/reset?folders=: found (both saved and found), missing (4K found with two movie
+// folders missing and not writable, 1080p's folder gone), none (nothing saved), environment
+// (MOVIE_ROOTS sets them), noradarr (Radarr does not answer).
+const RADARR_ROOTS = [
+	{ radarr: '/plunder/movies/1080p', total: 62 },
+	{ radarr: '/plunder/movies/4K', total: 94 }
+];
+const FOLDER_TREE = {
+	'/': ['media', 'mnt', 'srv'],
+	'/media': ['movies'],
+	'/media/movies': ['1080p', '4K'],
+	'/media/movies/1080p': ['Alien (1979)', 'Heat (1995)'],
+	'/media/movies/4K': ['Arrival (2016)', 'Moon (2009)'],
+	'/mnt': ['share'],
+	'/mnt/share': ['Movies'],
+	'/mnt/share/Movies': [],
+	'/srv': []
+};
+const FOLDER_CHECKED = iso(NOW - 600_000);
+
+function foldersState(mode) {
+	const both = [
+		{ radarr: '/plunder/movies/1080p', local: '/media/movies/1080p' },
+		{ radarr: '/plunder/movies/4K', local: '/media/movies/4K' }
+	];
+	return {
+		mode,
+		source: mode === 'none' ? 'none' : mode === 'environment' ? 'environment' : 'settings',
+		pairs:
+			mode === 'none'
+				? []
+				: mode === 'missing'
+					? [{ ...both[0], local: '/mnt/gone' }, both[1]]
+					: both,
+		radarr: mode !== 'noradarr'
+	};
+}
+
+function folderAnswer() {
+	const folders = state.folders;
+	const localOf = (radarr) => folders.pairs.find((pair) => pair.radarr === radarr)?.local ?? null;
+	const roots = folders.radarr
+		? RADARR_ROOTS.map(({ radarr, total }) => {
+				const local = localOf(radarr);
+				const found = local !== null && local in FOLDER_TREE;
+				const missing = folders.mode === 'missing' && found ? 2 : 0;
+				return {
+					radarr,
+					local,
+					state: local === null ? 'not_set' : found ? 'found' : 'not_found',
+					movies_total: total,
+					movies_found: found ? total - missing : null,
+					writable: found ? folders.mode !== 'missing' : null,
+					writable_checked_at: found ? FOLDER_CHECKED : null
+				};
+			})
+		: null;
+	const example = localOf('/plunder/movies/1080p');
+	return {
+		source: folders.source,
+		pairs: folders.pairs,
+		roots,
+		radarr_note: folders.radarr ? null : 'Radarr did not answer. Showing the saved folders only.',
+		unreported: folders.pairs.filter((pair) => !RADARR_ROOTS.some((r) => r.radarr === pair.radarr)),
+		example: {
+			radarr: '/plunder/movies/1080p/Heat (1995)',
+			local: example === null ? null : `${example}/Heat (1995)`
+		},
+		in_container: Boolean(state.production)
+	};
+}
+
+function routeFolders(req, res, path, method, query) {
+	if (path === '/api/library-folders' && method === 'GET') return send(res, 200, folderAnswer());
+	if (path === '/api/library-folders' && method === 'PUT') {
+		if (state.folders.source === 'environment')
+			return send(res, 409, { detail: 'Set by MOVIE_ROOTS in the environment.' });
+		const pairs = req.body?.pairs ?? [];
+		for (const [index, pair] of pairs.entries()) {
+			const local = String(pair.local).replace(/(.)\/+$/, '$1');
+			if (!local.startsWith('/'))
+				return send(res, 422, {
+					detail: `Row ${index + 1}: Folder in Marquee is not an absolute path.`
+				});
+			if (!(local in FOLDER_TREE))
+				return send(res, 422, {
+					detail: `Row ${index + 1}: Folder in Marquee does not exist on this machine.`
+				});
+		}
+		state.folders = {
+			mode: 'saved',
+			source: pairs.length ? 'settings' : 'none',
+			pairs: pairs.map((pair) => ({
+				radarr: pair.radarr,
+				local: String(pair.local).replace(/(.)\/+$/, '$1')
+			})),
+			radarr: state.folders.radarr
+		};
+		return send(res, 200, folderAnswer());
+	}
+	if (path === '/api/library-folders/detect' && method === 'POST') {
+		if (!state.folders.radarr)
+			return send(res, 200, {
+				proposals: [],
+				complete: true,
+				note: 'Radarr did not answer. Showing the saved folders only.'
+			});
+		const open = folderAnswer().roots.filter((root) => root.state !== 'found');
+		return send(res, 200, {
+			proposals: open.map((root) => ({
+				radarr: root.radarr,
+				local: root.radarr.replace('/plunder/movies', '/media/movies')
+			})),
+			complete: true,
+			note: null
+		});
+	}
+	if (path === '/api/filesystem' && method === 'GET') {
+		const wanted = query.get('path') ?? '/';
+		if (!wanted.startsWith('/'))
+			return send(res, 200, {
+				path: wanted,
+				parent: null,
+				children: [],
+				truncated: false,
+				error: 'not_absolute'
+			});
+		const folder = wanted.length > 1 ? wanted.replace(/\/+$/, '') : wanted;
+		const parent = folder === '/' ? null : folder.slice(0, folder.lastIndexOf('/')) || '/';
+		if (!(folder in FOLDER_TREE))
+			return send(res, 200, {
+				path: wanted,
+				parent,
+				children: [],
+				truncated: false,
+				error: 'not_found'
+			});
+		const children = FOLDER_TREE[folder].map((name) => ({
+			name,
+			path: folder === '/' ? `/${name}` : `${folder}/${name}`
+		}));
+		return send(res, 200, { path: wanted, parent, children, truncated: false, error: null });
+	}
+	return null;
+}
 
 function routeConnections(req, res, path, method) {
 	const body = req.body ?? {};
@@ -2811,6 +2960,7 @@ function workerInfo() {
 		if (!state.connections.some((item) => item.kind === kind))
 			issues.push({ kind: 'connection', connection_kind: kind, connection_status: 'not_set' });
 	}
+	if (state.folders.source === 'none') issues.push({ kind: 'library_folders' });
 	if (state.healthIssue) issues.push({ kind: 'health_check', failed_checks: 2 });
 	if (state.backupIssue)
 		issues.push({ kind: 'backup', backup_newest_at: iso(NOW - 2 * 86_400_000) });
@@ -3156,6 +3306,10 @@ function route(req, res, url) {
 		const answered = routeConnections(req, res, path, method);
 		if (answered !== null) return answered;
 	}
+	if (path.startsWith('/api/library-folders') || path === '/api/filesystem') {
+		const answered = routeFolders(req, res, path, method, query);
+		if (answered !== null) return answered;
+	}
 	if (path === '/api/deployments' && method === 'GET') {
 		const movieId = query.get('movie_id');
 		const items = state.deployments
@@ -3378,6 +3532,7 @@ createServer((req, res) => {
 			});
 		state.residual = url.searchParams.get('residual') ?? 'none';
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');
+		state.folders = foldersState(url.searchParams.get('folders') ?? 'found');
 		state.retentionRefused = url.searchParams.get('retentionRefused') === '1';
 		state.engineEvaluation = url.searchParams.get('noEvaluation') !== '1';
 		if (url.searchParams.get('notifyWebhook') === '1')

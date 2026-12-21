@@ -67,6 +67,10 @@ export async function resetBackend(
 		batch?: 'running' | 'done';
 		/** No run awaiting review can be re-sorted from its record: each needs a rerun. */
 		rerunRequired?: boolean;
+		/** The library folders: `found` by default (both saved and found); `missing` (1080p's
+		 *  folder gone, 4K missing two movie folders and not writable), `none`, `environment`
+		 *  (MOVIE_ROOTS sets them), or `noradarr` (Radarr does not answer). */
+		folders?: 'found' | 'missing' | 'none' | 'environment' | 'noradarr';
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -95,6 +99,7 @@ export async function resetBackend(
 	if (options.gpu) params.set('gpu', options.gpu);
 	if (options.issues) params.set('issues', options.issues);
 	if (options.batch) params.set('batch', options.batch);
+	if (options.folders) params.set('folders', options.folders);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

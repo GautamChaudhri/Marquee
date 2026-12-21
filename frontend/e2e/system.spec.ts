@@ -78,7 +78,7 @@ test('The System tab says the paths are the containers’ in the Compose stack',
 	await signIn(page);
 	await page.goto('/settings?tab=system');
 	const settings = page.getByTestId('settings');
-	await expect(settings).toContainText('Movie folders (container)');
+	await expect(settings).toContainText('Library folders (container)');
 	await expect(settings).toContainText('Data directory (container)');
 	await expect(settings).toContainText('/media/movies/4K');
 	await expect(page.getByTestId('paths-note')).toHaveText(

@@ -2,7 +2,8 @@
 	/** The Settings page's Connections tab: one card per kind of outside service. Opening it
 	 *  checks every stored connection again; Radarr's card also shows the library's counts and
 	 *  the last sync, and starts a sync. fanart.tv and Mediux are poster sources beside TMDB:
-	 *  each card holds the switch that lets runs ask it, saved when pressed. */
+	 *  each card holds the switch that lets runs ask it, saved when pressed. The Library
+	 *  folders card sits under Radarr's. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Connection, PosterSources, SystemInfo } from '#lib/api/types.ts';
@@ -14,6 +15,7 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import ConnectionCard from './ConnectionCard.svelte';
+	import LibraryFoldersCard from './LibraryFoldersCard.svelte';
 	import MediuxCard from './MediuxCard.svelte';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
@@ -22,7 +24,12 @@
 	let system = $state<SystemInfo | null>(null);
 	let error = $state<string | null>(null);
 	let checking = $state<Set<number>>(new Set());
-	let dirtyByKind = $state<Record<string, boolean>>({ radarr: false, tmdb: false, fanart: false });
+	let dirtyByKind = $state<Record<string, boolean>>({
+		radarr: false,
+		tmdb: false,
+		fanart: false,
+		folders: false
+	});
 	let sources = $state<PosterSources | null>(null);
 	let sourcesSaving = $state(false);
 	let mediuxChecking = $state(false);
@@ -190,6 +197,9 @@
 					{/if}
 				{/snippet}
 			</ConnectionCard>
+			{#if item.kind === 'radarr'}
+				<LibraryFoldersCard bind:dirty={dirtyByKind.folders} />
+			{/if}
 		{/each}
 		{#if sources}
 			<MediuxCard
@@ -205,9 +215,11 @@
 
 <style>
 	/* Two side by side when each has room for its edit form (Radarr and TMDB, then the two
-	   poster sources), else one above the other. */
+	   poster sources), else one above the other. The Library folders card follows Radarr's
+	   and spans the row; dense placement lets TMDB's card fill the place beside Radarr's. */
 	.cards {
 		display: grid;
+		grid-auto-flow: row dense;
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(460px, calc(50% - 7px))), 1fr));
 		align-items: start;
 		gap: 14px;
