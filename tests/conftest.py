@@ -81,6 +81,25 @@ def _restore_engine_values() -> Iterator[None]:
             os.environ[name] = value
 
 
+@pytest.fixture(autouse=True)
+def _cheap_password_hashing(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Password hashes made by a test cost little (scrypt n=2**10, not 2**17), so a test
+    that makes an account or signs in takes milliseconds, not a third of a second each. The
+    cost is part of every stored hash, so nothing else changes; a test marked
+    ``real_password_cost`` keeps the real one."""
+    from marquee.library import account
+
+    if request.node.get_closest_marker("real_password_cost") is not None:
+        yield
+        return
+    real = account.COST
+    account.COST = account.Cost(n=2**10, r=8, p=1)
+    try:
+        yield
+    finally:
+        account.COST = real
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
     from marquee.config import settings
 

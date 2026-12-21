@@ -1,4 +1,8 @@
-"""The API key and the sessions signed in with it.
+"""The administrator account, the API key, and the sessions signed in with them.
+
+``accounts`` holds at most one row: the administrator's username and the scrypt hash of the
+password (:mod:`marquee.library.account`), never the password. The browser signs in with
+them; the API key is for scripts.
 
 ``api_keys`` holds one row: the key every ``/api`` request may present, encrypted with the
 key in the data directory (:mod:`marquee.fs.secrets`), never the plain value;
@@ -6,7 +10,8 @@ key in the data directory (:mod:`marquee.fs.secrets`), never the plain value;
 decrypts. ``origin`` says where it came from: imported from the environment's ``API_KEY``,
 generated at the first start without one, or regenerated since.
 
-``auth_sessions`` holds one row per signed-in browser: the SHA-256 of its token, never the
+``auth_sessions`` holds one row per signed-in browser (or per sign-in with the key, from
+before there were accounts): the SHA-256 of its token, never the
 token, and when it expires. A session lasts 30 days and is not extended by use.
 """
 
@@ -35,6 +40,22 @@ ORIGINS = (ORIGIN_ENVIRONMENT, ORIGIN_GENERATED, ORIGIN_REGENERATED)
 
 # The one row's id.
 API_KEY_ROW = 1
+ACCOUNT_ROW = 1
+
+
+class Account(TimestampMixin, Base):
+    """The administrator: one row at most, made by the first visitor or ``marquee account
+    create``."""
+
+    __tablename__ = "accounts"
+    __table_args__ = (CheckConstraint(f"id = {ACCOUNT_ROW}", name="one_row"),)
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    username: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ApiKey(TimestampMixin, Base):
