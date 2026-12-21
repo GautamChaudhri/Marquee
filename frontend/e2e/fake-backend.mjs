@@ -3352,6 +3352,18 @@ createServer((req, res) => {
 		if (url.searchParams.get('deployedBy') === 'owner') {
 			state.deployments.find((d) => d.id === 3).initiated_by = 'owner';
 		}
+		if (url.searchParams.get('recoveredMediux') === '1') {
+			const alien = state.movies.find((m) => m.id === 2);
+			const dep = state.deployments.find((d) => d.id === 3);
+			alien.poster.sha256 = dep.new_sha256;
+			alien.poster.version = dep.new_sha256.slice(0, 12);
+			Object.assign(dep, {
+				action: 'recover',
+				source_file: 'mediux-a1.jpg',
+				provider: 'mediux',
+				creator: 'sexten'
+			});
+		}
 		seedEvaluations(state, url.searchParams.get('evaluations') ?? 'none');
 		// The taste map: its mode, how many points, and the job a mode starts with.
 		state.map = {

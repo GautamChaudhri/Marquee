@@ -127,6 +127,12 @@ async def test_run_now_queues_once_and_does_not_move_the_due_time(
         )
     assert due == NOON
 
+    recovery_first = await client.post("/api/schedules/poster_recovery/run")
+    recovery_again = await client.post("/api/schedules/poster_recovery/run")
+    assert recovery_first.status_code == 202 and recovery_again.status_code == 200
+    assert recovery_first.json()["id"] == recovery_again.json()["id"]
+    assert recovery_first.json()["kind"] == "poster_recovery"
+
 
 async def test_run_now_of_an_unknown_schedule_is_404(client: AsyncClient) -> None:
     assert (await client.post("/api/schedules/nope/run")).status_code == 404

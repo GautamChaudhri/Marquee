@@ -490,3 +490,129 @@ async def test_failed_poster_recovery_job_records_failed_write_notification(
     assert len(messages) == 1
     assert messages[0].title == "Poster restoration failed"
     assert messages[0].body == "Reason: Permission denied"
+
+
+@pytest.mark.db
+async def test_recovers_from_inplace_filename_fallback_and_historical_rollback_backup(
+    env: tuple[Path, Path], sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    root, _ = env
+    async with sessions() as session:
+        await app_settings.save(session, {"poster_file_name": "{filename}"})
+
+    # Movie 1: in-place video upgrade left the old {filename}.jpg on disk, with no deployed backup yet.
+    m1, f1 = await _add_movie(sessions, root, 1, "Collateral", video_name="Collateral [2160p].mkv")
+    old_name = "Collateral [1080p].jpg"
+    (f1 / old_name).write_bytes(PICK_ONE)
+    sha1 = backup.sha256_of(PICK_ONE)
+
+    # Movie 2: folder wiped before deployed backups existed, but bytes sit in backups/posters/.
+    m2, f2 = await _add_movie(sessions, root, 2, "Miami Vice", video_name="Miami Vice [2160p].mkv")
+    sha2 = backup.sha256_of(PICK_TWO)
+    backup.store(PICK_TWO, m2.id)
+
+    async with sessions() as session:
+        session.add_all(
+            [
+                Deployment(
+                    movie_id=m1.id,
+                    artwork_kind="poster",
+                    action="deploy",
+                    initiated_by="owner",
+                    file_name=old_name,
+                    new_sha256=sha1,
+                    new_size_bytes=len(PICK_ONE),
+                ),
+                Deployment(
+                    movie_id=m2.id,
+                    artwork_kind="poster",
+                    action="deploy",
+                    initiated_by="policy",
+                    file_name="Miami Vice [1080p].jpg",
+                    new_sha256=sha2,
+                    new_size_bytes=len(PICK_TWO),
+                ),
+            ]
+        )
+        await session.commit()
+
+    report = await recovery.recover_posters(sessions)
+
+    assert (report.checked, report.restored, report.backfilled) == (2, 2, 2)
+    assert (f1 / "Collateral [2160p].jpg").read_bytes() == PICK_ONE
+    assert (f2 / "Miami Vice [2160p].jpg").read_bytes() == PICK_TWO
+    assert backup.exists_deployed(m1.id, sha1)
+    assert backup.exists_deployed(m2.id, sha2)
+
+
+@pytest.mark.db
+async def test_manual_restore_of_earlier_marquee_poster_stays_protected_and_cli_text_output(
+    env: tuple[Path, Path],
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    database_url: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root, _ = env
+    movie, folder = await _add_movie(sessions, root, 1, "Thief", video_name="Thief.mkv")
+    await deploy.write_poster(
+        sessions,
+        deploy.Write(
+            movie=movie,
+            new=PICK_ONE,
+            new_origin="marquee",
+            action="deploy",
+            initiated_by="owner",
+            job_id=None,
+        ),
+    )
+    second = await deploy.write_poster(
+        sessions,
+        deploy.Write(
+            movie=movie,
+            new=PICK_TWO,
+            new_origin="marquee",
+            action="deploy",
+            initiated_by="owner",
+            job_id=None,
+        ),
+    )
+    # Manually restore back to before deployment 2 (which was PICK_ONE, origin 'marquee').
+    await deploy.write_poster(
+        sessions,
+        deploy.Write(
+            movie=movie,
+            new=PICK_ONE,
+            new_origin="marquee",
+            action="restore",
+            initiated_by="owner",
+            job_id=None,
+            restores_deployment_id=second.deployment_id,
+        ),
+    )
+    assert backup.exists_deployed(movie.id, backup.sha256_of(PICK_ONE))
+    assert not backup.exists_deployed(movie.id, backup.sha256_of(PICK_TWO))
+
+    # Wipe folder poster and run CLI dry-run + real recovery + list in human-readable text mode.
+    (folder / "poster.jpg").unlink()
+    parsed = make_url(database_url)
+    monkeypatch.setattr(settings, "POSTGRES_USER", parsed.username)
+    monkeypatch.setattr(settings, "POSTGRES_PASSWORD", SecretStr(parsed.password or ""))
+    monkeypatch.setattr(settings, "POSTGRES_HOST", parsed.host)
+    monkeypatch.setattr(settings, "POSTGRES_PORT", parsed.port)
+    monkeypatch.setattr(settings, "POSTGRES_DB", parsed.database)
+    monkeypatch.setattr(cli, "_quiet_logging", lambda level="ERROR": None)
+
+    assert await asyncio.to_thread(cli.main, ["deployments", "recover", "--dry-run"]) == 0
+    dry_out = capsys.readouterr().out
+    assert "would restore 1" in dry_out and "dry run   nothing was written" in dry_out
+    assert not (folder / "poster.jpg").exists()
+
+    assert await asyncio.to_thread(cli.main, ["deployments", "recover"]) == 0
+    real_out = capsys.readouterr().out
+    assert "restored 1" in real_out
+    assert (folder / "poster.jpg").read_bytes() == PICK_ONE
+
+    assert await asyncio.to_thread(cli.main, ["deployments", "list"]) == 0
+    list_out = capsys.readouterr().out
+    assert "recover" in list_out

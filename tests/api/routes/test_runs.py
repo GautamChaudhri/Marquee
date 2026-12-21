@@ -641,16 +641,40 @@ async def test_deployments_list_and_restore(
         restores_deployment_id=first.id,
     )
     db_session.add(second)
+    await db_session.flush()
+    third = Deployment(
+        movie_id=ids["movie"],
+        artwork_kind="poster",
+        action="recover",
+        initiated_by="policy",
+        run_id=ids["run"],
+        candidate_id=ids["pick"],
+        source_file="mediux-pick.jpg",
+        provider="mediux",
+        provider_ref="asset-9",
+        provider_meta={"creator_username": "sexten"},
+        file_name="poster.jpg",
+        new_sha256=sha,
+        new_size_bytes=4,
+    )
+    db_session.add(third)
     await db_session.commit()
 
     listing = (await client.get("/api/deployments", headers=headers)).json()
-    assert [d["id"] for d in listing["items"]] == [second.id, first.id]
-    assert listing["items"][0]["backup_file"] == f"posters/{ids['movie']}/{sha}.jpg"
+    assert [d["id"] for d in listing["items"]] == [third.id, second.id, first.id]
+    assert (
+        listing["items"][0]["action"],
+        listing["items"][0]["initiated_by"],
+        listing["items"][0]["provider"],
+        listing["items"][0]["creator"],
+        listing["items"][0]["backup_image_url"],
+    ) == ("recover", "policy", "mediux", "sexten", None)
+    assert listing["items"][1]["backup_file"] == f"posters/{ids['movie']}/{sha}.jpg"
     assert (await client.get("/api/deployments", headers=headers, params={"movie_id": 999})).json()[
         "total"
     ] == 0
 
-    # Any deployment can be restored, not only the newest.
+    # Any deployment can be restored, not only the newest (including a recover deployment).
     old = await client.post(f"/api/deployments/{first.id}/restore", headers=headers)
     assert old.status_code == 202
     assert old.json()["kind"] == "poster_restore"
@@ -661,6 +685,9 @@ async def test_deployments_list_and_restore(
     newest = await client.post(f"/api/deployments/{second.id}/restore", headers=headers)
     assert newest.status_code == 202
     assert newest.json()["id"] > old.json()["id"]
+    recovered = await client.post(f"/api/deployments/{third.id}/restore", headers=headers)
+    assert recovered.status_code == 202
+    assert recovered.json()["payload"] == {"deployment_id": third.id, "movie_id": ids["movie"]}
     assert (await client.post("/api/deployments/999/restore", headers=headers)).status_code == 404
 
 

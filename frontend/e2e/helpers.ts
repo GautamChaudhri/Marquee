@@ -67,6 +67,8 @@ export async function resetBackend(
 		batch?: 'running' | 'done';
 		/** No run awaiting review can be re-sorted from its record: each needs a rerun. */
 		rerunRequired?: boolean;
+		/** Alien's poster was restored automatically (`action: 'recover'`) from a Mediux pick. */
+		recoveredMediux?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -95,6 +97,7 @@ export async function resetBackend(
 	if (options.gpu) params.set('gpu', options.gpu);
 	if (options.issues) params.set('issues', options.issues);
 	if (options.batch) params.set('batch', options.batch);
+	if (options.recoveredMediux) params.set('recoveredMediux', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }
