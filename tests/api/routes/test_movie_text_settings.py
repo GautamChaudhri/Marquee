@@ -127,7 +127,9 @@ async def test_get_answers_the_settings_the_policy_and_the_run(
     signed_in: AsyncClient, db_engine: AsyncEngine, fake_run, data: Path
 ) -> None:
     ids = await _movie_with_run(db_engine, fake_run, 1)
-    body = (await signed_in.get(f"/api/movies/{ids['movie']}/text-settings")).json()
+    answer = await signed_in.get(f"/api/movies/{ids['movie']}/text-settings")
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
     assert (body["profile_id"], body["extra_allowed"]) == (None, [])
     assert body["effective"]["key"] == body["active"]["key"] == "title_only"
     assert body["run"] == {

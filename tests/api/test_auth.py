@@ -5,7 +5,8 @@ features. The sign-in routes have their own tests (routes/test_auth.py)."""
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -171,3 +172,21 @@ async def test_the_right_key_is_never_slowed_and_clears_nothing(
             right = await client.get("/api/movies", headers={"X-Api-Key": api_key})
             assert right.status_code == 200
         assert (await client.get("/api/movies")).status_code == 429
+
+
+async def test_a_data_folder_chosen_after_the_client_starts_still_reads_the_key(
+    client: AsyncClient,
+    api_key: str,
+    age_key: Callable[[float], None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Route tests point DATA_DIR at their own folder after ``client`` started the API (as
+    their fixtures do). The key must still read once the cached one is old: it is stored
+    under the folder in use at the first request, not the one in use at start."""
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    headers = {"X-Api-Key": api_key}
+    assert (await client.get(PROTECTED, headers=headers)).status_code == 404
+    age_key(60.0)
+    response = await client.get(PROTECTED, headers=headers)
+    assert response.status_code == 404, response.text
