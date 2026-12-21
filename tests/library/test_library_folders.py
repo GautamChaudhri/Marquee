@@ -126,10 +126,10 @@ async def test_none_then_saved_then_the_environment_wins(
     # MOVIE_ROOTS in the environment wins, and the page can no longer save.
     env = _folder(tmp_path, "env")
     monkeypatch.setattr(settings, "MOVIE_ROOTS", [env])
-    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/plunder")])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies")])
     folders = await library_folders.resolve(db_session)
     assert folders.source == "environment"
-    assert folders.pairs == (RootMapping(PurePosixPath("/plunder"), env),)
+    assert folders.pairs == (RootMapping(PurePosixPath("/data/movies"), env),)
     assert (await library_folders.mapper(db_session)).source == "environment"
     with pytest.raises(library_folders.FromEnvironmentError, match="MOVIE_ROOTS"):
         await library_folders.save(db_session, pairs)

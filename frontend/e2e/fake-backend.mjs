@@ -1313,8 +1313,8 @@ const ADDRESS_CHANGED = 'Address changed. Enter the API key again.';
 // folders missing and not writable, 1080p's folder gone), none (nothing saved), environment
 // (MOVIE_ROOTS sets them), noradarr (Radarr does not answer).
 const RADARR_ROOTS = [
-	{ radarr: '/plunder/movies/1080p', total: 62 },
-	{ radarr: '/plunder/movies/4K', total: 94 }
+	{ radarr: '/data/movies/1080p', total: 62 },
+	{ radarr: '/data/movies/4K', total: 94 }
 ];
 const FOLDER_TREE = {
 	'/': ['media', 'mnt', 'srv'],
@@ -1331,8 +1331,8 @@ const FOLDER_CHECKED = iso(NOW - 600_000);
 
 function foldersState(mode) {
 	const both = [
-		{ radarr: '/plunder/movies/1080p', local: '/media/movies/1080p' },
-		{ radarr: '/plunder/movies/4K', local: '/media/movies/4K' }
+		{ radarr: '/data/movies/1080p', local: '/media/movies/1080p' },
+		{ radarr: '/data/movies/4K', local: '/media/movies/4K' }
 	];
 	return {
 		mode,
@@ -1366,7 +1366,7 @@ function folderAnswer() {
 				};
 			})
 		: null;
-	const example = localOf('/plunder/movies/1080p');
+	const example = localOf('/data/movies/1080p');
 	return {
 		source: folders.source,
 		pairs: folders.pairs,
@@ -1374,7 +1374,7 @@ function folderAnswer() {
 		radarr_note: folders.radarr ? null : 'Radarr did not answer. Showing the saved folders only.',
 		unreported: folders.pairs.filter((pair) => !RADARR_ROOTS.some((r) => r.radarr === pair.radarr)),
 		example: {
-			radarr: '/plunder/movies/1080p/Heat (1995)',
+			radarr: '/data/movies/1080p/Heat (1995)',
 			local: example === null ? null : `${example}/Heat (1995)`
 		},
 		in_container: Boolean(state.production)
@@ -1420,7 +1420,7 @@ function routeFolders(req, res, path, method, query) {
 		return send(res, 200, {
 			proposals: open.map((root) => ({
 				radarr: root.radarr,
-				local: root.radarr.replace('/plunder/movies', '/media/movies')
+				local: root.radarr.replace('/data/movies', '/media/movies')
 			})),
 			complete: true,
 			note: null

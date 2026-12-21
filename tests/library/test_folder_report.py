@@ -91,17 +91,17 @@ def test_detection_finds_the_folder_holding_most_of_the_sample(tmp_path: Path, d
     before = _snapshot(disk)
     found = detect_folders(
         {
-            "/plunder/movies/4K": _sample("A (2001)", "B (2002)", "C (2003)"),
-            "/plunder/movies/1080p": _sample("D (2004)", "E (2005)"),
-            "/plunder/movies/none": _sample("Z (2026)"),
+            "/data/movies/4K": _sample("A (2001)", "B (2002)", "C (2003)"),
+            "/data/movies/1080p": _sample("D (2004)", "E (2005)"),
+            "/data/movies/none": _sample("Z (2026)"),
         },
         data,
         start=disk,
     )
     assert found.proposals == {
-        "/plunder/movies/4K": str(disk / "mnt" / "share" / "Movies" / "4K"),
-        "/plunder/movies/1080p": str(disk / "mnt" / "share" / "Movies" / "1080p"),
-        "/plunder/movies/none": None,
+        "/data/movies/4K": str(disk / "mnt" / "share" / "Movies" / "4K"),
+        "/data/movies/1080p": str(disk / "mnt" / "share" / "Movies" / "1080p"),
+        "/data/movies/none": None,
     }
     assert found.complete is True
     assert _snapshot(disk) == before
@@ -186,7 +186,7 @@ def _movie(radarr_id: int, radarr_path: str, **values: object) -> Movie:
 
 @pytest.fixture
 def radarr_roots(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    answer: dict[str, object] = {"roots": ["/plunder/4K", "/plunder/1080p"], "note": None}
+    answer: dict[str, object] = {"roots": ["/data/movies/4K", "/data/movies/1080p"], "note": None}
 
     async def fake(session: AsyncSession) -> tuple[list[str] | None, str | None]:
         return answer["roots"], answer["note"]  # type: ignore[return-value]
@@ -203,18 +203,18 @@ async def test_the_report_counts_found_folders_per_root(
     elsewhere = _library(tmp_path / "old", [])
     db_session.add_all(
         [
-            _movie(1, "/plunder/4K/A (2001)"),
-            _movie(2, "/plunder/4K/B (2002)"),
-            _movie(3, "/plunder/4K/C (2003)"),
-            _movie(4, "/plunder/4K/Wanted (2026)", has_file=False),
-            _movie(5, "/plunder/1080p/D (2004)"),
+            _movie(1, "/data/movies/4K/A (2001)"),
+            _movie(2, "/data/movies/4K/B (2002)"),
+            _movie(3, "/data/movies/4K/C (2003)"),
+            _movie(4, "/data/movies/4K/Wanted (2026)", has_file=False),
+            _movie(5, "/data/movies/1080p/D (2004)"),
         ]
     )
     await db_session.commit()
     await library_folders.save(
         db_session,
         library_folders.check_pairs(
-            [("/plunder/4K", str(four_k)), ("/gone/movies", str(elsewhere))]
+            [("/data/movies/4K", str(four_k)), ("/gone/movies", str(elsewhere))]
         ),
     )
     db_session.add(
@@ -236,13 +236,13 @@ async def test_the_report_counts_found_folders_per_root(
     assert found.folders.source == "settings"
     assert found.roots is not None
     by_root = {item.radarr: item for item in found.roots}
-    four = by_root["/plunder/4K"]
+    four = by_root["/data/movies/4K"]
     assert (four.local, four.state, four.movies_found, four.movies_total) == (four_k, "found", 2, 3)
     assert (four.writable, four.writable_checked_at) == (True, NOW)
-    ten = by_root["/plunder/1080p"]
+    ten = by_root["/data/movies/1080p"]
     assert (ten.local, ten.state, ten.movies_found, ten.movies_total) == (None, "not_set", None, 1)
     assert found.unreported == [RootMapping(PurePosixPath("/gone/movies"), elsewhere)]
-    assert found.example == ("/plunder/4K/A (2001)", four_k / "A (2001)")
+    assert found.example == ("/data/movies/4K/A (2001)", four_k / "A (2001)")
     assert _snapshot(tmp_path / "share") == before
 
 
@@ -262,14 +262,14 @@ async def test_a_missing_folder_reads_not_found(
 ) -> None:
     gone = _library(tmp_path / "gone", [])
     await library_folders.save(
-        db_session, library_folders.check_pairs([("/plunder/4K", str(gone))])
+        db_session, library_folders.check_pairs([("/data/movies/4K", str(gone))])
     )
     gone.rmdir()
     found = await folder_report.report(db_session)
     assert found.roots is not None
     assert [(r.radarr, r.state) for r in found.roots] == [
-        ("/plunder/4K", "not_found"),
-        ("/plunder/1080p", "not_set"),
+        ("/data/movies/4K", "not_found"),
+        ("/data/movies/1080p", "not_set"),
     ]
 
 
@@ -285,26 +285,26 @@ async def test_detect_proposes_for_open_roots_only(
     _library(tmp_path / "share" / "1080p", ["D (2004)", "E (2005)"])
     db_session.add_all(
         [
-            _movie(1, "/plunder/4K/A (2001)"),
-            _movie(5, "/plunder/1080p/D (2004)"),
-            _movie(6, "/plunder/1080p/E (2005)"),
+            _movie(1, "/data/movies/4K/A (2001)"),
+            _movie(5, "/data/movies/1080p/D (2004)"),
+            _movie(6, "/data/movies/1080p/E (2005)"),
         ]
     )
     await db_session.commit()
     await library_folders.save(
-        db_session, library_folders.check_pairs([("/plunder/4K", str(four_k))])
+        db_session, library_folders.check_pairs([("/data/movies/4K", str(four_k))])
     )
     walked = folder_report.detect_folders
 
     def from_tmp(samples, data_dir):  # noqa: ANN001, ANN202
-        assert set(samples) == {"/plunder/1080p"}
+        assert set(samples) == {"/data/movies/1080p"}
         return walked(samples, data_dir, start=tmp_path)
 
     monkeypatch.setattr(folder_report, "detect_folders", from_tmp)
     detection, note = await folder_report.detect(db_session)
     assert note is None and detection is not None
-    assert detection.proposals == {"/plunder/1080p": str(tmp_path / "share" / "1080p")}
+    assert detection.proposals == {"/data/movies/1080p": str(tmp_path / "share" / "1080p")}
     # Nothing was saved.
     assert await library_folders.stored(db_session) == (
-        RootMapping(PurePosixPath("/plunder/4K"), four_k),
+        RootMapping(PurePosixPath("/data/movies/4K"), four_k),
     )

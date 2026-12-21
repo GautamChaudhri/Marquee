@@ -11,15 +11,13 @@ test('Library folders: each root folder, what was found there, and an example', 
 	await expect(card.getByTestId('folders-summary')).toHaveText('Found: 2 of 2');
 	const rows = card.getByTestId('folder-row');
 	await expect(rows).toHaveCount(2);
-	await expect(rows.nth(0).getByTestId('folder-radarr')).toHaveText('/plunder/movies/1080p');
+	await expect(rows.nth(0).getByTestId('folder-radarr')).toHaveText('/data/movies/1080p');
 	await expect(rows.nth(0).getByTestId('folder-input')).toHaveValue('/media/movies/1080p');
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText(
 		'Movie folders: 62 of 62 found. Writable.'
 	);
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText('Checked:');
-	await expect(card.getByTestId('folders-example')).toContainText(
-		'/plunder/movies/1080p/Heat (1995)'
-	);
+	await expect(card.getByTestId('folders-example')).toContainText('/data/movies/1080p/Heat (1995)');
 	await expect(card.getByTestId('folders-example')).toContainText(
 		'/media/movies/1080p/Heat (1995)'
 	);
@@ -90,8 +88,8 @@ test('Library folders: Detect proposes, the picker browses, and Save sends every
 	expect(await receivedBodies('/api/library-folders')).toEqual([
 		{
 			pairs: [
-				{ radarr: '/plunder/movies/1080p', local: '/media/movies/1080p' },
-				{ radarr: '/plunder/movies/4K', local: '/media/movies/4K' }
+				{ radarr: '/data/movies/1080p', local: '/media/movies/1080p' },
+				{ radarr: '/data/movies/4K', local: '/media/movies/4K' }
 			]
 		}
 	]);

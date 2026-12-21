@@ -37,7 +37,7 @@ def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 @pytest.fixture
 def radarr(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    answer: dict[str, object] = {"roots": ["/plunder/4K"], "note": None}
+    answer: dict[str, object] = {"roots": ["/data/movies/4K"], "note": None}
 
     async def fake(session: AsyncSession) -> tuple[list[str] | None, str | None]:
         return answer["roots"], answer["note"]  # type: ignore[return-value]
@@ -64,7 +64,7 @@ async def test_get_then_save_then_read_back(
                 radarr_id=1,
                 title="Heat",
                 sort_title="heat",
-                radarr_path="/plunder/4K/Heat (1995)",
+                radarr_path="/data/movies/4K/Heat (1995)",
                 has_file=True,
                 genres=[],
                 last_seen_at=NOW,
@@ -76,7 +76,7 @@ async def test_get_then_save_then_read_back(
     assert before["source"] == "none" and before["pairs"] == []
     assert before["roots"] == [
         {
-            "radarr": "/plunder/4K",
+            "radarr": "/data/movies/4K",
             "local": None,
             "state": "not_set",
             "movies_total": 1,
@@ -85,19 +85,19 @@ async def test_get_then_save_then_read_back(
             "writable_checked_at": None,
         }
     ]
-    assert before["example"] == {"radarr": "/plunder/4K/Heat (1995)", "local": None}
+    assert before["example"] == {"radarr": "/data/movies/4K/Heat (1995)", "local": None}
 
     saved = await client.put(
-        "/api/library-folders", json={"pairs": [{"radarr": "/plunder/4K", "local": str(local)}]}
+        "/api/library-folders", json={"pairs": [{"radarr": "/data/movies/4K", "local": str(local)}]}
     )
     assert saved.status_code == 200
     body = saved.json()
     assert body["source"] == "settings"
-    assert body["pairs"] == [{"radarr": "/plunder/4K", "local": str(local)}]
+    assert body["pairs"] == [{"radarr": "/data/movies/4K", "local": str(local)}]
     (root,) = body["roots"]
     assert (root["state"], root["movies_found"], root["movies_total"]) == ("found", 1, 1)
     assert body["example"]["local"] == str(local / "Heat (1995)")
-    assert await _stored(db_engine) == [{"radarr": "/plunder/4K", "local": str(local)}]
+    assert await _stored(db_engine) == [{"radarr": "/data/movies/4K", "local": str(local)}]
 
 
 async def test_a_refused_pair_saves_nothing_and_names_its_row(
@@ -109,8 +109,8 @@ async def test_a_refused_pair_saves_nothing_and_names_its_row(
         "/api/library-folders",
         json={
             "pairs": [
-                {"radarr": "/plunder/4K", "local": str(good)},
-                {"radarr": "/plunder/1080p", "local": str(tmp_path / "missing")},
+                {"radarr": "/data/movies/4K", "local": str(good)},
+                {"radarr": "/data/movies/1080p", "local": str(tmp_path / "missing")},
             ]
         },
     )
@@ -130,12 +130,12 @@ async def test_a_save_is_refused_while_the_environment_sets_them(
     env = tmp_path / "env"
     env.mkdir()
     monkeypatch.setattr(settings, "MOVIE_ROOTS", [env])
-    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/plunder/4K")])
+    monkeypatch.setattr(settings, "RADARR_MOVIE_ROOTS", [PurePosixPath("/data/movies/4K")])
     body = (await client.get("/api/library-folders")).json()
     assert body["source"] == "environment"
-    assert body["pairs"] == [{"radarr": "/plunder/4K", "local": str(env)}]
+    assert body["pairs"] == [{"radarr": "/data/movies/4K", "local": str(env)}]
     response = await client.put(
-        "/api/library-folders", json={"pairs": [{"radarr": "/plunder/4K", "local": str(env)}]}
+        "/api/library-folders", json={"pairs": [{"radarr": "/data/movies/4K", "local": str(env)}]}
     )
     assert response.status_code == 409
     assert response.json()["detail"] == "Set by MOVIE_ROOTS in the environment."
@@ -170,7 +170,7 @@ async def test_detect_proposes_and_saves_nothing(
                 radarr_id=1,
                 title="Heat",
                 sort_title="heat",
-                radarr_path="/plunder/4K/Heat (1995)",
+                radarr_path="/data/movies/4K/Heat (1995)",
                 has_file=True,
                 genres=[],
                 last_seen_at=NOW,
@@ -185,7 +185,7 @@ async def test_detect_proposes_and_saves_nothing(
     )
     response = await client.post("/api/library-folders/detect")
     assert response.json() == {
-        "proposals": [{"radarr": "/plunder/4K", "local": str(tmp_path / "mnt" / "4K")}],
+        "proposals": [{"radarr": "/data/movies/4K", "local": str(tmp_path / "mnt" / "4K")}],
         "complete": True,
         "note": None,
     }

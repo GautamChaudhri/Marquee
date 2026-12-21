@@ -13,7 +13,7 @@ import {
 
 function root(over: Partial<LibraryRootFolder> = {}): LibraryRootFolder {
 	return {
-		radarr: '/plunder/4K',
+		radarr: '/data/movies/4K',
 		local: '/media/movies/4K',
 		state: 'found',
 		movies_total: 412,
@@ -27,8 +27,8 @@ function root(over: Partial<LibraryRootFolder> = {}): LibraryRootFolder {
 function info(over: Partial<LibraryFoldersInfo> = {}): LibraryFoldersInfo {
 	return {
 		source: 'settings',
-		pairs: [{ radarr: '/plunder', local: '/media/movies' }],
-		roots: [root(), root({ radarr: '/plunder/1080p', local: null, state: 'not_set' })],
+		pairs: [{ radarr: '/data/movies', local: '/media/movies' }],
+		roots: [root(), root({ radarr: '/data/movies/1080p', local: null, state: 'not_set' })],
 		radarr_note: null,
 		unreported: [],
 		example: null,
@@ -40,8 +40,8 @@ function info(over: Partial<LibraryFoldersInfo> = {}): LibraryFoldersInfo {
 describe('rows and summary', () => {
 	it('has one row per root folder Radarr reports, each with its own folder', () => {
 		expect(rowsOf(info()).map((row) => [row.radarr, row.local])).toEqual([
-			['/plunder/4K', '/media/movies/4K'],
-			['/plunder/1080p', '']
+			['/data/movies/4K', '/media/movies/4K'],
+			['/data/movies/1080p', '']
 		]);
 		expect(summary(info())).toBe('Found: 1 of 2');
 	});
@@ -49,7 +49,7 @@ describe('rows and summary', () => {
 	it('falls back to the pairs when Radarr did not answer', () => {
 		const rows = rowsOf(info({ roots: null }));
 		expect(rows).toEqual([
-			{ radarr: '/plunder', local: '/media/movies', saved: '/media/movies', root: null }
+			{ radarr: '/data/movies', local: '/media/movies', saved: '/media/movies', root: null }
 		]);
 		expect(summary(info({ roots: null }))).toBe('');
 		expect(statusLine(null, false)).toEqual({
@@ -115,8 +115,8 @@ describe('saving', () => {
 		rows[1].local = '  /media/movies/1080p/ ';
 		expect(isDirty(rows, 0)).toBe(true);
 		expect(pairsToSave(rows, [{ radarr: '/old', local: '/srv/old' }])).toEqual([
-			{ radarr: '/plunder/4K', local: '/media/movies/4K' },
-			{ radarr: '/plunder/1080p', local: '/media/movies/1080p/' },
+			{ radarr: '/data/movies/4K', local: '/media/movies/4K' },
+			{ radarr: '/data/movies/1080p', local: '/media/movies/1080p/' },
 			{ radarr: '/old', local: '/srv/old' }
 		]);
 	});
