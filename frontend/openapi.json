@@ -3251,6 +3251,72 @@
         ]
       }
     },
+    "/api/taste/seed/preview": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Seed Preview",
+        "description": "What the first taste profile would be built from: the library posters the last sync\nrecorded, and why the seed cannot run, if it cannot. Reads only.",
+        "operationId": "seed_preview_api_taste_seed_preview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeedPreview"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/taste/seed": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Queue Seed",
+        "description": "Queue the job that builds the first taste profile from the library's posters, as\n`marquee taste seed` and `marquee taste import-seed` do.",
+        "operationId": "queue_seed_api_taste_seed_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobItem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A seed was already queued or running; that job"
+          },
+          "409": {
+            "description": "The seed cannot run; the detail says why"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/taste/exemplars": {
       "get": {
         "tags": [
@@ -13720,6 +13786,74 @@
           "value"
         ],
         "title": "ScorePartItem"
+      },
+      "SeedPreview": {
+        "properties": {
+          "posters": {
+            "type": "integer",
+            "title": "Posters",
+            "description": "Library posters the seed reads: movie_ids' length"
+          },
+          "movie_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Movie Ids",
+            "description": "The movies whose library poster the seed reads, in the order it reads them (a job's progress counts through them)"
+          },
+          "staged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staged",
+            "description": "Exemplars of a staged set already on disk, which the seed builds from without reading the library; null when there is none"
+          },
+          "exemplars": {
+            "type": "integer",
+            "title": "Exemplars",
+            "description": "Exemplar records; the profile is built from them once any exist"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal",
+            "description": "Why the seed cannot run; null when it can"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest taste_seed job, whatever its state"
+          }
+        },
+        "type": "object",
+        "required": [
+          "posters",
+          "movie_ids",
+          "staged",
+          "exemplars",
+          "refusal",
+          "job"
+        ],
+        "title": "SeedPreview",
+        "description": "What the first taste profile would be built from (``POST /api/taste/seed``)."
       },
       "SessionCreate": {
         "properties": {

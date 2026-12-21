@@ -27,6 +27,8 @@ ROUTES = [
     ("GET", "/api/feedback"),
     ("GET", "/api/taste"),
     ("POST", "/api/taste/rebuild"),
+    ("GET", "/api/taste/seed/preview"),
+    ("POST", "/api/taste/seed"),
     ("GET", "/api/taste/exemplars"),
     ("GET", "/api/taste/exemplars/1/image"),
     ("GET", "/api/taste/exemplars?q=alien&source=seed"),
@@ -347,6 +349,81 @@ async def test_taste_status_and_rebuild(
     assert first.status_code == 202 and again.status_code == 200
     assert first.json()["kind"] == "taste_rebuild" and again.json()["id"] == first.json()["id"]
     assert first.json()["payload"]["force"] is True
+
+
+async def test_the_seed_preview_says_what_it_reads_and_the_seed_is_queued_once(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pathlib import PurePosixPath
+
+    from marquee.config import pipeline_settings
+    from marquee.fs.paths import PathMapper, RootMapping
+    from marquee.jobs.handlers import taste_seed
+    from marquee.taste import seed
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_DIR", data_dir / "ml" / "seed")
+    monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
+
+    async def mapper(_session: AsyncSession) -> PathMapper:
+        return PathMapper([RootMapping(PurePosixPath("/radarr"), data_dir)])
+
+    monkeypatch.setattr(taste_seed.library_folders, "mapper", mapper)
+
+    empty = await client.get("/api/taste/seed/preview", headers=headers)
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "posters": 0,
+        "movie_ids": [],
+        "staged": None,
+        "exemplars": 0,
+        "refusal": "the database holds no movies; run a library sync first",
+        "job": None,
+    }
+    refused = await client.post("/api/taste/seed", headers=headers)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "the database holds no movies; run a library sync first"
+
+    ids = []
+    for n, title in enumerate(["Heat (1995)", "Alien (1979)"], start=1):
+        movie = Movie(
+            radarr_id=n,
+            title=title,
+            sort_title=title.lower(),
+            radarr_path=f"/radarr/{title}",
+            has_file=True,
+            last_seen_at=NOW,
+        )
+        db_session.add(movie)
+        await db_session.flush()
+        ids.append(movie.id)
+        db_session.add(
+            Artwork(
+                movie_id=movie.id,
+                artwork_kind="poster",
+                file_name="poster.jpg",
+                sha256=f"{n}" * 64,
+                size_bytes=1,
+                file_modified_at=NOW,
+                origin="library",
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+            )
+        )
+    await db_session.commit()
+
+    ready = (await client.get("/api/taste/seed/preview", headers=headers)).json()
+    assert (ready["posters"], ready["movie_ids"], ready["refusal"]) == (2, ids[::-1], None)
+    first = await client.post("/api/taste/seed", headers=headers)
+    again = await client.post("/api/taste/seed", headers=headers)
+    assert first.status_code == 202 and again.status_code == 200
+    assert first.json()["kind"] == "taste_seed" and again.json()["id"] == first.json()["id"]
+    following = (await client.get("/api/taste/seed/preview", headers=headers)).json()
+    assert following["job"]["id"] == first.json()["id"]
+    assert following["job"]["state"] == "queued"
 
 
 async def test_an_exemplar_says_whose_it_is_and_what_ended_it(
