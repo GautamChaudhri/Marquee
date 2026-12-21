@@ -34,7 +34,10 @@ from marquee.jobs.registry import BATCH, JobKind
 from marquee.jobs.store import FRESH, add_event, check_json, notify
 from marquee.library import notifications
 
-_ACTIVE = text(f"state IN ({', '.join(repr(state) for state in ACTIVE_STATES)})")
+# The dedupe index's predicate, written out. As bound values it fails: an expanding IN
+# cannot be used with executemany, and once the server plans a prepared statement
+# without its values it can no longer match them to the partial index.
+ACTIVE = text(f"state IN ({', '.join(repr(state) for state in ACTIVE_STATES)})")
 
 
 async def enqueue_batch(
@@ -91,8 +94,7 @@ async def enqueue_batch(
     if rows:
         statement = (
             pg_insert(Job)
-            # A literal predicate: an expanding IN cannot be used with executemany.
-            .on_conflict_do_nothing(index_elements=[Job.dedupe_key], index_where=_ACTIVE)
+            .on_conflict_do_nothing(index_elements=[Job.dedupe_key], index_where=ACTIVE)
             .returning(Job)
         )
         inserted = await session.scalars(

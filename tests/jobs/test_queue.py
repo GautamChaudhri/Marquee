@@ -192,6 +192,20 @@ async def test_dedupe_returns_the_active_job(session: AsyncSession) -> None:
     assert created_fresh and fresh.id != first.id
 
 
+async def test_dedupe_keeps_working_on_one_connection(session: AsyncSession) -> None:
+    # The driver prepares a statement it has sent five times, and after five more runs
+    # the server plans it without its values. A partial index named by values the plan
+    # does not know cannot be matched then, so the predicate must be written out.
+    seen = set()
+    for _ in range(15):
+        job, created = await queue.enqueue(session, SINGLE)
+        assert created
+        seen.add(job.id)
+        await session.execute(update(Job).where(Job.id == job.id).values(state="cancelled"))
+        await session.commit()
+    assert len(seen) == 15
+
+
 async def test_the_dedupe_index_allows_one_active_job_per_key(session: AsyncSession) -> None:
     await queue.enqueue(session, NET, dedupe_key="k")
     session.add(Job(kind="x", job_class="network", state="queued", dedupe_key="k"))

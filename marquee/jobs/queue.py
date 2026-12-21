@@ -98,7 +98,7 @@ async def add_job(
     statement = insert(Job).values(**values)
     if key is not None:
         statement = statement.on_conflict_do_nothing(
-            index_elements=[Job.dedupe_key], index_where=Job.state.in_(ACTIVE_STATES)
+            index_elements=[Job.dedupe_key], index_where=batch.ACTIVE
         )
     # The active job a conflict found may finish before it is read; then insert again.
     for _ in range(3):
