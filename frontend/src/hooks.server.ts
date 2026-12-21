@@ -52,7 +52,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	if (!OPEN_PATHS.has(pathname)) {
 		const token = event.cookies.get(SESSION_COOKIE);
-		const state = token ? await checkSession(token) : 'invalid';
+		const state = await checkSession(token);
 		if (state === 'unreachable') {
 			return withSecurityHeaders(
 				isApi(pathname)
@@ -78,7 +78,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 			const next = `${pathname}${event.url.search}`;
 			redirect(303, next === '/' ? '/signin' : `/signin?next=${encodeURIComponent(next)}`);
 		}
-		event.locals.sessionToken = token;
+		if (state === 'valid') event.locals.sessionToken = token;
+		// Developer mode: no sign-in, and the proxy forwards without a credential.
+		else event.locals.open = true;
 	}
 	return withSecurityHeaders(await resolve(event), event.url);
 };

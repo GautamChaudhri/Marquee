@@ -50,16 +50,18 @@ async def end_session(session: Session, value: Presented) -> Response:
 
 @router.get("/state", responses={429: {"description": "Too many wrong keys"}})
 async def state(request: Request, value: Presented) -> AuthState:
-    """Whether a credential is needed, and whether the one presented is valid. A wrong one
-    counts as a wrong key, so this is no faster a way to try keys than any other route."""
+    """Whether a credential is needed (not while developer mode is on), and whether the one
+    presented is valid. A wrong one counts as a wrong key, so this is no faster a way to try
+    keys than any other route; in developer mode it is not counted."""
+    required = not await auth.developer_mode(request)
     valid = False
     if value is not None:
         valid = await auth.check(request, value) is not None
-        if not valid:
+        if not valid and required:
             refusal = auth.refuse(request)
             if refusal.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
                 raise refusal
-    return AuthState(required=True, valid=valid)
+    return AuthState(required=required, valid=valid)
 
 
 @router.get("/api-key")

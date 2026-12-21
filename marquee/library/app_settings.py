@@ -121,6 +121,9 @@ SPECS: dict[str, Spec] = {
         Spec("gpu_idle_seconds", "GPU_IDLE_SECONDS", "int", low=0, high=86400),
         # Replace the GPU process after a GPU job once it holds more than this; 0: no limit.
         Spec("gpu_child_max_rss_mb", "GPU_CHILD_MAX_RSS_MB", "int", low=0, high=65536),
+        # The API needs no key and the web app no sign-in. Stored only: no environment
+        # variable can turn it on, so it is always the owner's act on the Settings page.
+        Spec("developer_mode", None, "bool", default=False),
     )
 }
 KEYS: tuple[str, ...] = tuple(SPECS)

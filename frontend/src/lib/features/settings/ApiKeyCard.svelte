@@ -5,14 +5,17 @@
 	 *  The key lives only in this component's state while it is on screen: never in page
 	 *  data, a load function, or the browser's storage. Copy works on plain http too, where
 	 *  the clipboard API does not exist: it falls back to copying a selection, and when that
-	 *  fails as well it shows the key selected for the owner to copy. */
+	 *  fails as well it shows the key selected for the owner to copy.
+	 *
+	 *  While developer mode is on the card shows no key and offers nothing: whoever reaches
+	 *  the page then needs no sign-in, and the key must not be one click away. */
 	import { api, call } from '#lib/api/client.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import { copyText, maskedKey } from './apiKey.ts';
 
-	let { hint: storedHint }: { hint: string } = $props();
+	let { hint: storedHint, hidden = false }: { hint: string; hidden?: boolean } = $props();
 
 	let key = $state<string | null>(null);
 	let revealed = $state(false);
@@ -80,35 +83,46 @@
 
 <section class="st-card" aria-labelledby="api-key" data-testid="api-key-card">
 	<div class="st-head"><h2 id="api-key">API key</h2></div>
-	<div class="st-row">
-		<label class="st-label" for="api-key-value">Key</label>
-		<div class="st-value">
-			<input
-				id="api-key-value"
-				class="control st-mono key"
-				type="text"
-				readonly
-				spellcheck="false"
-				autocomplete="off"
-				value={shown}
-				bind:this={field}
-				aria-describedby="api-key-line"
-				data-testid="api-key-value"
-			/>
-			<p class="st-note line" id="api-key-line">
-				Scripts send it as Authorization: Bearer or X-Api-Key.
-			</p>
+	{#if hidden}
+		<div class="st-row">
+			<span class="st-label">Key</span>
+			<span class="st-value" data-testid="api-key-hidden">Hidden while developer mode is on.</span>
 		</div>
-		<span class="st-end">
-			<Button busy={loading && !revealed} onclick={toggle} data-testid="api-key-show">
-				{revealed ? 'Hide' : 'Show'}
-			</Button>
-			<Button onclick={copy} data-testid="api-key-copy">Copy</Button>
-			<Button variant="danger" onclick={() => (confirming = true)} data-testid="api-key-regenerate">
-				Regenerate
-			</Button>
-		</span>
-	</div>
+	{:else}
+		<div class="st-row">
+			<label class="st-label" for="api-key-value">Key</label>
+			<div class="st-value">
+				<input
+					id="api-key-value"
+					class="control st-mono key"
+					type="text"
+					readonly
+					spellcheck="false"
+					autocomplete="off"
+					value={shown}
+					bind:this={field}
+					aria-describedby="api-key-line"
+					data-testid="api-key-value"
+				/>
+				<p class="st-note line" id="api-key-line">
+					Scripts send it as Authorization: Bearer or X-Api-Key.
+				</p>
+			</div>
+			<span class="st-end">
+				<Button busy={loading && !revealed} onclick={toggle} data-testid="api-key-show">
+					{revealed ? 'Hide' : 'Show'}
+				</Button>
+				<Button onclick={copy} data-testid="api-key-copy">Copy</Button>
+				<Button
+					variant="danger"
+					onclick={() => (confirming = true)}
+					data-testid="api-key-regenerate"
+				>
+					Regenerate
+				</Button>
+			</span>
+		</div>
+	{/if}
 </section>
 
 <ConfirmDialog

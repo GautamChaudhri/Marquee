@@ -51,6 +51,7 @@ export type ConnectionTestResult = Schemas['ConnectionTestResult'];
 export type ConnectionKind = Connection['kind'];
 export type ConnectionStatus = Connection['status'];
 export type AppSettingsInfo = Schemas['AppSettingsInfo'];
+export type AuthState = Schemas['AuthState'];
 export type PosterSources = Schemas['PosterSourcesInfo'];
 export type SourceCheck = Schemas['SourceCheck'];
 export type AppSettings = Schemas['AppSettingsValues'];

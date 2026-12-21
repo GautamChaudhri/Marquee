@@ -97,7 +97,7 @@ async def test_a_check_runs_its_api_half_here_and_its_gpu_half_as_a_job(
     assert started.status_code == 202
     await _settle()
     body = (await client.get("/api/health/check")).json()["check"]
-    assert body["total"] == 21 and body["running"] is True
+    assert body["total"] == 22 and body["running"] is True
     gpu = [row for row in body["rows"] if row["check"] in health_check.GPU_NAMES]
     async with create_session_factory(db_engine)() as session:
         job = await session.scalar(select(Job).where(Job.kind == "health_check"))
@@ -133,7 +133,7 @@ async def test_a_check_runs_its_api_half_here_and_its_gpu_half_as_a_job(
         await session.commit()
     done = (await client.get("/api/health/check")).json()["check"]
     assert done["running"] is False and done["finished_at"] is not None
-    assert done["passed"] == 18 and done["total"] == 21
+    assert done["passed"] == 19 and done["total"] == 22
     cache = next(r for r in done["rows"] if r["check"] == "CUDA kernel cache")
     assert cache["state"] == "warning" and SECRET_PATH not in cache["line"]
     # The worker judged the library folders: none are set here, and the page says so.

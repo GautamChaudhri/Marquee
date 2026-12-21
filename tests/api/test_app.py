@@ -6,18 +6,29 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from marquee.api.app import create_app
+from marquee.api.auth import ModeCache
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.config import settings
 
 
-async def test_documentation_only_in_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    for environment, expected in (("development", 200), ("production", 404)):
+async def test_documentation_only_while_developer_mode_is_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whatever MARQUEE_ENVIRONMENT says; a database that does not answer reads as off."""
+    for environment in ("development", "production"):
         monkeypatch.setattr(settings, "MARQUEE_ENVIRONMENT", environment)
-        app = create_app(database_url="postgresql+psycopg://u:p@127.0.0.1:1/x")
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-            assert (await c.get("/openapi.json")).status_code == expected
-            assert (await c.get("/docs")).status_code == expected
-            assert (await c.get("/redoc")).status_code == 404
+        for mode, expected in ((ModeCache(fixed=True), 200), (None, 404)):
+            app = create_app(
+                database_url="postgresql+psycopg://u:p@127.0.0.1:1/x", developer_mode=mode
+            )
+            transport = ASGITransport(app=app)
+            async with (
+                app.router.lifespan_context(app),
+                AsyncClient(transport=transport, base_url="http://test") as c,
+            ):
+                assert (await c.get("/openapi.json")).status_code == expected
+                assert (await c.get("/docs")).status_code == expected
+                assert (await c.get("/redoc")).status_code == 404
 
 
 async def test_every_api_route_requires_the_key(

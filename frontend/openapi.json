@@ -136,7 +136,7 @@
           "auth"
         ],
         "summary": "State",
-        "description": "Whether a credential is needed, and whether the one presented is valid. A wrong one\ncounts as a wrong key, so this is no faster a way to try keys than any other route.",
+        "description": "Whether a credential is needed (not while developer mode is on), and whether the one\npresented is valid. A wrong one counts as a wrong key, so this is no faster a way to try\nkeys than any other route; in developer mode it is not counted.",
         "operationId": "state_api_auth_state_get",
         "responses": {
           "200": {
@@ -3851,7 +3851,7 @@
           "settings"
         ],
         "summary": "Put Settings",
-        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob.",
+        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob. Developer mode applies to this process at once.",
         "operationId": "put_settings_api_settings_put",
         "requestBody": {
           "content": {
@@ -5041,7 +5041,7 @@
           "api_key_hint": {
             "type": "string",
             "title": "Api Key Hint",
-            "description": "The API key's last four characters; empty for a key of eight or fewer"
+            "description": "The API key's last four characters; empty for a key of eight or fewer, and while developer mode is on (no credential is needed to read this)"
           }
         },
         "type": "object",
@@ -5247,6 +5247,18 @@
               }
             ],
             "title": "Gpu Child Max Rss Mb"
+          },
+          "developer_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Developer Mode",
+            "description": "Turning it on needs a credential; turning it off, while it is on, does not"
           }
         },
         "additionalProperties": false,
@@ -5339,6 +5351,11 @@
             "type": "integer",
             "title": "Gpu Child Max Rss Mb",
             "description": "The GPU process is replaced after a job once it holds more; 0: no limit"
+          },
+          "developer_mode": {
+            "type": "boolean",
+            "title": "Developer Mode",
+            "description": "The API needs no credential and serves /docs; never from the environment"
           }
         },
         "type": "object",
@@ -5357,7 +5374,8 @@
           "log_level",
           "run_diagnostics",
           "gpu_idle_seconds",
-          "gpu_child_max_rss_mb"
+          "gpu_child_max_rss_mb",
+          "developer_mode"
         ],
         "title": "AppSettingsValues",
         "description": "The effective values: saved on the page, else the environment's or the code's\ndefault."
@@ -13971,6 +13989,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "developer_mode",
               "connection",
               "library_folders",
               "failed_job",

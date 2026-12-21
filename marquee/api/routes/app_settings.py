@@ -1,5 +1,5 @@
 """The Settings page's editable settings, schedules, dumps, retention preview, and
-thumbnail clear. Needs the API key.
+thumbnail clear. Needs a credential, unless developer mode is on.
 
 No answer carries a local path, a database URL, or a secret: dumps are named by file name,
 and the retention preview gives counts and bytes per rule.
@@ -8,6 +8,7 @@ and the retention preview gives counts and bytes per rule.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
@@ -15,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.api import system
+from marquee.api.auth import DEVELOPER_MODE_ON
 from marquee.api.routes.jobs import job_item
 from marquee.api.schemas.jobs import JobItem
 from marquee.api.schemas.settings import (
@@ -39,6 +41,7 @@ from marquee.library import api_access, app_settings, notifications
 from marquee.logging import set_level
 from marquee.maintenance import dumps, retention, storage
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["settings"])
 
 
@@ -72,7 +75,8 @@ async def _info(session: AsyncSession, values: dict[str, Any]) -> AppSettingsInf
     info = AppSettingsInfo(
         values=AppSettingsValues(**values),
         schedules=await _schedule_states(session, values),
-        api_key_hint=await api_access.hint(session),
+        # Without a credential while developer mode is on, so not even the key's end.
+        api_key_hint="" if values["developer_mode"] else await api_access.hint(session),
     )
     await session.commit()
     return info
@@ -93,7 +97,7 @@ async def put_settings(
     schedule turned on from off is next due one interval from now. A changed poster file
     name renames nothing: from then on the sync looks for, and a deploy writes, the new
     name. A changed log level applies to this process at once and to the worker by its next
-    job."""
+    job. Developer mode applies to this process at once."""
     changes = body.model_dump(exclude_unset=True)
     try:
         values = await app_settings.save(session, changes)
@@ -103,6 +107,13 @@ async def put_settings(
         ) from exc
     if "log_level" in changes and request.app.state.manage_logging:
         set_level(values["log_level"])
+    if "developer_mode" in changes:
+        was_on = request.app.state.developer_mode.cached
+        request.app.state.developer_mode.set(values["developer_mode"])
+        if values["developer_mode"] and not was_on:
+            logger.warning(DEVELOPER_MODE_ON)
+        elif not values["developer_mode"] and was_on:
+            logger.info("AUTH | developer mode is off: every /api request needs a credential")
     return await _info(session, values)
 
 

@@ -8,7 +8,7 @@ const PREFIX = '/api/';
 
 const handler: RequestHandler = async ({ request, url, locals }) => {
 	const token = locals.sessionToken;
-	if (!token) return Response.json({ detail: 'Sign in first.' }, { status: 401 });
+	if (!token && !locals.open) return Response.json({ detail: 'Sign in first.' }, { status: 401 });
 	// The path as the browser sent it, still percent-encoded, and only ever under /api/.
 	const path = url.pathname.slice(PREFIX.length);
 	const base = apiUrl();

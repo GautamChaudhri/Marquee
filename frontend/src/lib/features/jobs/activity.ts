@@ -439,7 +439,7 @@ const CONNECTION_STATUS: Record<string, string> = {
 	key_unreadable: 'Key unreadable'
 };
 
-export type IssueAction = 'connections' | 'retry_dismiss' | 'health' | 'backups' | null;
+export type IssueAction = 'general' | 'connections' | 'retry_dismiss' | 'health' | 'backups' | null;
 
 /** An issue in one line, and which buttons it offers. */
 export function issueLine(
@@ -455,6 +455,8 @@ export function issueLine(
 				}`,
 				action: 'connections'
 			};
+		case 'developer_mode':
+			return { text: 'Developer mode: On', action: 'general' };
 		case 'library_folders':
 			return { text: 'Library folders: Not set', action: 'connections' };
 		case 'failed_job':

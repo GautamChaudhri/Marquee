@@ -191,7 +191,8 @@ describe('the Automation and Backups tabs', () => {
 		log_level: 'info',
 		run_diagnostics: false,
 		gpu_idle_seconds: 300,
-		gpu_child_max_rss_mb: 4096
+		gpu_child_max_rss_mb: 4096,
+		developer_mode: false
 	};
 
 	it('opens each new tab from the address', () => {

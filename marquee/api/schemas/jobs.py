@@ -152,7 +152,13 @@ class JobSummary(BaseModel):
 
 
 IssueKind = Literal[
-    "connection", "library_folders", "failed_job", "retry_waiting", "health_check", "backup"
+    "developer_mode",
+    "connection",
+    "library_folders",
+    "failed_job",
+    "retry_waiting",
+    "health_check",
+    "backup",
 ]
 
 

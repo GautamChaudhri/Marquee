@@ -25,22 +25,40 @@ function sent(fn: ReturnType<typeof vi.fn>, call = 0): { url: string; init: Requ
 beforeEach(() => forgetAll());
 
 describe('a session cookie', () => {
-	it('has the shape of a token or is not asked about', async () => {
+	it('has the shape of a token or is never sent', async () => {
 		expect(looksLikeSession(TOKEN)).toBe(true);
-		const fetch = upstream();
-		for (const value of [
+		const values = [
 			undefined,
 			'',
 			'mqs_short',
 			`${TOKEN}x`,
 			'x'.repeat(47),
 			'mqs_' + '+'.repeat(43)
-		]) {
+		];
+		const fetch = upstream(...values.map(() => Response.json({ required: true, valid: false })));
+		for (const value of values) {
 			expect(await checkSession(value, NOW, fetch)).toBe('invalid');
 		}
 		// Every browser reaches the API from this server's address: a cookie that cannot be a
-		// token never costs the others a wrong attempt there.
-		expect(fetch).not.toHaveBeenCalled();
+		// token never costs the others a wrong attempt there. Only whether one is needed is
+		// asked, with no credential.
+		for (let call = 0; call < values.length; call += 1) {
+			expect(new Headers(sent(fetch, call).init.headers).get('authorization')).toBeNull();
+		}
+	});
+
+	it('is not needed while developer mode is on, and that answer is never kept', async () => {
+		const fetch = upstream(
+			Response.json({ required: false, valid: false }),
+			Response.json({ required: true, valid: false }),
+			Response.json({ required: false, valid: true })
+		);
+		expect(await checkSession(undefined, NOW, fetch)).toBe('open');
+		expect(await checkSession(undefined, NOW + 1, fetch)).toBe('invalid');
+		// A valid session is still a session, and is kept as one.
+		expect(await checkSession(TOKEN, NOW, fetch)).toBe('valid');
+		expect(await checkSession(TOKEN, NOW + 1, fetch)).toBe('valid');
+		expect(fetch).toHaveBeenCalledTimes(3);
 	});
 
 	it('is checked by asking the API with the token as the credential', async () => {

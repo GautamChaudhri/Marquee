@@ -59,7 +59,11 @@ def test_the_settings_and_their_bounds() -> None:
         "run_diagnostics",
         "gpu_idle_seconds",
         "gpu_child_max_rss_mb",
+        "developer_mode",
     )
+    # Developer mode has no environment variable of any kind.
+    assert app_settings.SPECS["developer_mode"].env is None
+    assert app_settings.fallback("developer_mode") is False
     bounds = {
         key: (spec.low, spec.high) for key, spec in app_settings.SPECS.items() if spec.kind == "int"
     }

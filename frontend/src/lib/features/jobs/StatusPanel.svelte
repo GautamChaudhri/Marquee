@@ -41,6 +41,7 @@
 	const offline = $derived(view.word === 'Offline');
 
 	const ISSUE_LINKS = {
+		general: { href: '/settings?tab=general', label: 'Open general' },
 		connections: { href: '/settings?tab=connections', label: 'Open connections' },
 		health: { href: '/settings?tab=system', label: 'Open health check' },
 		backups: { href: '/settings?tab=backups', label: 'Open backups' }

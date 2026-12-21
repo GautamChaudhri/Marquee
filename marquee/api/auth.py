@@ -12,6 +12,13 @@ time; one regenerated through the API applies at once. When the key cannot be re
 database does not answer, or the key file was replaced), a request that presents a
 credential answers 503.
 
+Developer mode (:mod:`marquee.library.app_settings`, stored only) lets a request without a
+valid credential in, except one from another site (:func:`cross_site`), which answers 403:
+without a key, that is what stops a page the owner visits from driving Marquee. It is read
+the same way as the key (kept for :data:`KEY_CACHE_SECONDS`, at once when switched through
+the API), and a database that does not answer reads as off. Showing or regenerating the key
+needs a credential whatever the mode (:func:`require_credential`).
+
 After ten requests with a missing or wrong credential within a minute from one client
 address, that address gets 429 with ``Retry-After`` until the minute has passed
 (:mod:`marquee.api.rate_limit`). A right credential is checked first and is never slowed.
@@ -28,6 +35,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -35,7 +43,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.api.rate_limit import WrongKeyLimiter
-from marquee.library import api_access
+from marquee.library import api_access, app_settings
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +58,11 @@ _api_key_header = APIKeyHeader(
 )
 
 NO_DATABASE = "the API key cannot be read: the database does not answer"
+DEVELOPER_MODE_ON = (
+    "AUTH | developer mode is on: /api needs no credential and /docs is served. Anyone who "
+    "can reach this address can use Marquee. Turn it off on the Settings page, General tab"
+)
+CROSS_SITE = "a request from another site needs a credential while developer mode is on"
 
 
 class KeyCache:
@@ -86,11 +99,72 @@ class KeyCache:
         self._at = self._clock()
 
 
+class ModeCache:
+    """Whether developer mode is on, read again once older than ``ttl``. A read that fails
+    is off and is not kept."""
+
+    def __init__(
+        self,
+        ttl: float = KEY_CACHE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+        fixed: bool | None = None,
+    ) -> None:
+        self._ttl = ttl
+        self._clock = clock
+        self._fixed = fixed is not None
+        self._value: bool | None = fixed
+        self._at = clock()
+
+    @property
+    def cached(self) -> bool:
+        """What was last read, without reading."""
+        return bool(self._value)
+
+    async def current(self, sessions: async_sessionmaker[AsyncSession]) -> bool:
+        if self._value is not None and (self._fixed or self._clock() - self._at < self._ttl):
+            return self._value
+        try:
+            async with sessions() as session:
+                value = bool(await app_settings.read(session, "developer_mode"))
+        except (SQLAlchemyError, OSError):
+            return False
+        self.set(value)
+        return value
+
+    def set(self, value: bool) -> None:
+        self._value = value
+        self._at = self._clock()
+
+
+async def developer_mode(request: Request) -> bool:
+    return await request.app.state.developer_mode.current(request.app.state.sessions)
+
+
+def cross_site(request: Request) -> bool:
+    """The browser says the request comes from another site: ``Sec-Fetch-Site`` other than
+    ``same-origin`` or ``none``, or an ``Origin`` whose host and port are not the request's
+    own. A client that sends neither (a script, ``curl``) is not another site. The web
+    server drops ``Origin`` when it forwards (it checks it itself) and keeps
+    ``Sec-Fetch-Site``, which says the same through it."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site.strip().lower() not in {"same-origin", "none"}:
+        return True
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    own = (request.headers.get("host") or "").strip().lower()
+    try:
+        theirs = urlsplit(origin.strip()).netloc.lower()
+    except ValueError:
+        return True
+    return not theirs or theirs != own
+
+
 @dataclass(frozen=True)
 class Credential:
-    """What a request presented and was let in with."""
+    """What a request presented and was let in with; ``open`` is none, in developer mode."""
 
-    kind: Literal["key", "session"]
+    kind: Literal["key", "session", "open"]
     token_sha256: bytes | None = None
     """For a session, its token's SHA-256 (what a regenerate keeps)."""
 
@@ -161,7 +235,7 @@ def refuse(request: Request, detail: str = "missing or invalid API key") -> HTTP
 
 
 async def require_credential(request: Request, value: Presented) -> Credential:
-    """Allow the request only with the key or a live session."""
+    """Allow the request only with the key or a live session, whatever the mode."""
     if value is not None:
         credential = await check(request, value)
         if credential is not None:
@@ -169,4 +243,20 @@ async def require_credential(request: Request, value: Presented) -> Credential:
     raise refuse(request)
 
 
+async def require_access(request: Request, value: Presented) -> Credential:
+    """Every other ``/api`` route: the key or a live session, or, while developer mode is
+    on, nothing, unless the request comes from another site (403). In developer mode a wrong
+    credential is not counted: there is nothing to refuse."""
+    if value is not None:
+        credential = await check(request, value)
+        if credential is not None:
+            return credential
+    if await developer_mode(request):
+        if cross_site(request):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, CROSS_SITE)
+        return Credential("open")
+    raise refuse(request)
+
+
 Caller = Annotated[Credential, Depends(require_credential)]
+Access = Annotated[Credential, Depends(require_access)]

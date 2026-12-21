@@ -66,6 +66,7 @@ const CHECK_LINKS: Record<string, { href: string; label: string }> = {
 	Radarr: { href: '/settings?tab=connections', label: 'Connections' },
 	'Path mapping': { href: '/settings?tab=connections', label: 'Connections' },
 	'Library folders': { href: '/settings?tab=connections', label: 'Connections' },
+	'Developer mode': { href: '/settings?tab=general', label: 'General' },
 	Worker: { href: '/activity', label: 'View in Activity' },
 	'Database dumps': { href: '/activity', label: 'View in Activity' }
 };

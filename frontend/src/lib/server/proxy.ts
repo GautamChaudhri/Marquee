@@ -42,8 +42,9 @@ const DROPPED_RESPONSE_HEADERS = [
 
 export interface ProxyTarget {
 	apiUrl: string;
-	/** The session token to present; never a credential the browser sent itself. */
-	credential: string;
+	/** The session token to present; never a credential the browser sent itself. None while
+	 *  developer mode lets the request in without one. */
+	credential?: string;
 	fetch: typeof fetch;
 }
 
@@ -82,7 +83,7 @@ export async function forward(
 	}
 
 	const headers = withoutHopByHop(request.headers, DROPPED_REQUEST_HEADERS);
-	headers.set('authorization', `Bearer ${target.credential}`);
+	if (target.credential) headers.set('authorization', `Bearer ${target.credential}`);
 
 	const abort = new AbortController();
 	const init: RequestInit & { duplex?: 'half' } = {

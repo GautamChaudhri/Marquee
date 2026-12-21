@@ -343,6 +343,10 @@ describe('issues', () => {
 			text: 'Library folders: Not set',
 			action: 'connections'
 		});
+		expect(lines({ kind: 'developer_mode' })).toEqual({
+			text: 'Developer mode: On',
+			action: 'general'
+		});
 		expect(
 			lines({
 				kind: 'failed_job',

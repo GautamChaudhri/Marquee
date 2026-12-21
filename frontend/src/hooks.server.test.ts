@@ -7,14 +7,15 @@ const VALID = 'mqs_' + 'v'.repeat(43);
 const EXPIRED = 'mqs_' + 'e'.repeat(43);
 const api = vi.hoisted(() => ({
 	reachable: true,
-	asked: [] as string[]
+	open: false,
+	asked: [] as (string | undefined)[]
 }));
 vi.mock('#lib/server/auth.ts', () => ({
 	checkSession: async (token: string | undefined) => {
-		if (!token) return 'invalid';
 		api.asked.push(token);
 		if (!api.reachable) return 'unreachable';
-		return token === VALID ? 'valid' : 'invalid';
+		if (token === VALID) return 'valid';
+		return api.open ? 'open' : 'invalid';
 	}
 }));
 
@@ -53,6 +54,7 @@ async function run(path: string, init: RequestInit = {}, cookie?: string, origin
 describe('the hooks', () => {
 	beforeEach(() => {
 		api.reachable = true;
+		api.open = false;
 		api.asked = [];
 	});
 
@@ -116,11 +118,26 @@ describe('the hooks', () => {
 			SESSION_COOKIE,
 			expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict' })
 		);
-		// No cookie: nothing to forget, and the API is not asked.
+		// No cookie: nothing to forget; the API is still asked whether a sign-in is needed.
 		api.asked = [];
 		const none = await run('/activity');
 		expect(none.event.cookies.delete).not.toHaveBeenCalled();
-		expect(api.asked).toEqual([]);
+		expect(api.asked).toEqual([undefined]);
+	});
+
+	it('with developer mode on, pages and /api need no session', async () => {
+		api.open = true;
+		const page = await run('/activity');
+		expect(page.resolve).toHaveBeenCalledOnce();
+		expect(page.event.locals).toEqual({ open: true });
+		const proxied = await run('/api/movies');
+		expect(proxied.resolve).toHaveBeenCalledOnce();
+		// A session still goes along when there is one.
+		const signedIn = await run('/api/movies', {}, VALID);
+		expect(signedIn.event.locals).toEqual({ sessionToken: VALID });
+		// The same-origin refusal stays.
+		const attack = { method: 'POST', headers: { origin: 'http://attacker.test' } };
+		expect((await run('/api/sync', attack)).response?.status).toBe(403);
 	});
 
 	it('lets a signed-in request through, with its session for the proxy', async () => {

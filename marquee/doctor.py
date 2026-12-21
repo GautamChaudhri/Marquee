@@ -674,9 +674,22 @@ def check_path_mapping() -> CheckResult:
     return CheckResult(name, "PASS", f"{checked} Radarr root folders map to folders here")
 
 
+def check_developer_mode() -> CheckResult:
+    """Developer mode, a stored switch: while on, the API needs no credential."""
+    if _cached("saved_settings", _saved_settings).get("developer_mode"):
+        return CheckResult(
+            "Developer mode",
+            "WARN",
+            "on: the API needs no key or session and serves /docs; turn it off on the "
+            "Settings page, General tab",
+        )
+    return CheckResult("Developer mode", "PASS", "off")
+
+
 CHECKS: tuple[Callable[[], CheckResult], ...] = (
     check_python,
     check_settings,
+    check_developer_mode,
     check_data_dir,
     check_backups,
     check_core_models,

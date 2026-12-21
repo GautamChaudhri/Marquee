@@ -132,11 +132,15 @@ test('a cookie the API does not know goes to sign-in and is forgotten', async ({
 	]);
 	await page.goto('/activity');
 	await expect(page).toHaveURL(/\/signin\?next=%2Factivity$/);
+	// Forgotten because the API said no: the sign-in page's data (read after the page shows)
+	// then asks with no cookie at all.
 	expect(await sessionCookie(page)).toBeUndefined();
-	expect(await lastBackendRequest('/api/auth/state')).toMatchObject({ credential: 'wrong' });
+	await expect
+		.poll(async () => (await lastBackendRequest('/api/auth/state')).credential)
+		.toBe('none');
 });
 
-test('a cookie that cannot be a session never reaches the API', async ({ page }) => {
+test('a cookie that cannot be a session is never sent to the API', async ({ page }) => {
 	await page
 		.context()
 		.addCookies([
@@ -144,7 +148,8 @@ test('a cookie that cannot be a session never reaches the API', async ({ page })
 		]);
 	await page.goto('/activity');
 	await expect(page).toHaveURL(/\/signin/);
-	expect(await lastBackendRequest('/api/auth/state')).toEqual({});
+	// Only whether a sign-in is needed was asked, with no credential.
+	expect(await lastBackendRequest('/api/auth/state')).toMatchObject({ credential: 'none' });
 });
 
 test('sign-in says when the API cannot be reached', async ({ page }) => {

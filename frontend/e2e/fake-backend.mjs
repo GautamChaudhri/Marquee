@@ -58,7 +58,10 @@ function routeAuth(req, res, url, value) {
 		return true;
 	}
 	if (path === '/api/auth/state' && req.method === 'GET') {
-		send(res, 200, { required: true, valid: kind === 'key' || kind === 'session' });
+		send(res, 200, {
+			required: !state.appSettings.developer_mode,
+			valid: kind === 'key' || kind === 'session'
+		});
 		return true;
 	}
 	if (!path.startsWith('/api/auth/')) return false;
@@ -387,7 +390,8 @@ const DEFAULT_SETTINGS = {
 	log_level: 'info',
 	run_diagnostics: false,
 	gpu_idle_seconds: 300,
-	gpu_child_max_rss_mb: 4096
+	gpu_child_max_rss_mb: 4096,
+	developer_mode: false
 };
 const DEFAULT_NOTIFY_EVENTS = {
 	failed_run: true,
@@ -739,7 +743,8 @@ function settingsInfo() {
 			}
 		};
 	});
-	return { values: { ...state.appSettings }, schedules, api_key_hint: apiKey.slice(-4) };
+	const hint = state.appSettings.developer_mode ? '' : apiKey.slice(-4);
+	return { values: { ...state.appSettings }, schedules, api_key_hint: hint };
 }
 
 /** The server's rule for a poster file name pattern (marquee/library/poster_name.py). */
@@ -3031,6 +3036,7 @@ function workerInfo() {
 		if (!state.connections.some((item) => item.kind === kind))
 			issues.push({ kind: 'connection', connection_kind: kind, connection_status: 'not_set' });
 	}
+	if (state.appSettings.developer_mode) issues.unshift({ kind: 'developer_mode' });
 	if (state.folders.source === 'none') issues.push({ kind: 'library_folders' });
 	if (state.healthIssue) issues.push({ kind: 'health_check', failed_checks: 2 });
 	if (state.backupIssue)
@@ -3659,7 +3665,11 @@ createServer((req, res) => {
 	const open =
 		(url.pathname === '/api/auth/sessions' && req.method === 'POST') ||
 		(url.pathname === '/api/auth/state' && req.method === 'GET');
-	if (!open && kind !== 'key' && kind !== 'session')
+	// Developer mode lets everything in but the key's own routes, as the API does (the
+	// API's refusal of other sites has its own tests there).
+	const keyRoute = url.pathname.startsWith('/api/auth/') && !open;
+	const developer = state.appSettings.developer_mode && !keyRoute;
+	if (!open && !developer && kind !== 'key' && kind !== 'session')
 		return send(res, 401, { detail: 'missing or invalid API key' });
 	const chunks = [];
 	req.on('data', (chunk) => chunks.push(chunk));

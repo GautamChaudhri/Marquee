@@ -5,7 +5,9 @@ import { SESSION_COOKIE, SESSION_SECONDS, safeNext } from '#lib/server/session.t
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, url }) => {
-	if ((await checkSession(cookies.get(SESSION_COOKIE))) === 'valid') {
+	// Signed in already, or no sign-in is needed (developer mode).
+	const state = await checkSession(cookies.get(SESSION_COOKIE));
+	if (state === 'valid' || state === 'open') {
 		redirect(303, safeNext(url.searchParams.get('next')));
 	}
 	return {};

@@ -854,10 +854,12 @@ def test_paddles_own_warnings_are_turned_down_before_it_loads(
 
 def test_the_doctor_still_runs_the_checks_that_moved_in_its_order() -> None:
     """The checks that touch CUDA live in marquee.maintenance.health now; the doctor's list,
-    its order, and so its output and exit codes are what they were."""
+    its order, and so its output and exit codes are what they were, with developer mode
+    after the settings."""
     assert [check.__name__ for check in doctor.CHECKS] == [
         "check_python",
         "check_settings",
+        "check_developer_mode",
         "check_data_dir",
         "check_backups",
         "check_core_models",
@@ -923,3 +925,14 @@ def test_run_checks_caches_connections_within_one_pass(monkeypatch: pytest.Monke
     results = doctor.run_checks("all")
     assert len(results) == 3
     assert calls == 1
+
+
+def test_developer_mode_warns_while_it_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert (doctor.check_developer_mode().status, doctor.check_developer_mode().detail) == (
+        "PASS",
+        "off",
+    )
+    monkeypatch.setattr(doctor, "_saved_settings", lambda: {"developer_mode": True})
+    result = doctor.check_developer_mode()
+    assert (result.name, result.status) == ("Developer mode", "WARN")
+    assert "needs no key" in result.detail

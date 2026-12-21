@@ -6,6 +6,8 @@ declare global {
 		interface Locals {
 			/** The session token the request's cookie carries, once the API has said it is valid. */
 			sessionToken?: string;
+			/** No valid session, and none is needed: developer mode is on. */
+			open?: boolean;
 		}
 		interface LibraryHeader {
 			title: string;

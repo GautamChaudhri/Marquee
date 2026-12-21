@@ -5,9 +5,13 @@
  *  A session is checked by asking the API (`GET /api/auth/state`). A positive answer is kept
  *  for at most VALID_CACHE_MS per token, so a page load does not ask twice; a session ended
  *  elsewhere (signed out, or the key regenerated) is refused by the API at once and by page
- *  loads here within that time. A cookie that cannot be a token is refused without asking:
- *  every browser reaches the API from this server's one address, where wrong credentials
- *  count against all of them.
+ *  loads here within that time. A cookie that cannot be a token is never sent: every browser
+ *  reaches the API from this server's one address, where wrong credentials count against
+ *  all of them.
+ *
+ *  While developer mode is on the API needs no credential, and the same question says so
+ *  (`required: false`): a request without a valid session is then `open`. That answer is
+ *  never kept, so turning the mode off signs such browsers out at their next request.
  *
  *  Uses the global `fetch`, never SvelteKit's (which would forward the browser's cookies). */
 import { createHash } from 'node:crypto';
@@ -22,7 +26,8 @@ export type SignIn =
 	| { ok: true; token: string; expiresAt: Date }
 	| { ok: false; reason: 'invalid' | 'limited' | 'unreachable'; retryAfterS?: number };
 
-export type SessionState = 'valid' | 'invalid' | 'unreachable';
+/** `open`: no valid session, and none is needed (developer mode). */
+export type SessionState = 'valid' | 'open' | 'invalid' | 'unreachable';
 
 /** Whether a cookie's value has the shape of a session token. */
 export function looksLikeSession(value: string | undefined | null): value is string {
@@ -91,15 +96,17 @@ export async function checkSession(
 	now: number = Date.now(),
 	upstream: typeof fetch = fetch
 ): Promise<SessionState> {
-	if (!looksLikeSession(token)) return 'invalid';
-	const key = cacheKey(token);
-	const until = validUntil.get(key);
-	if (until !== undefined && until > now) return 'valid';
-	validUntil.delete(key);
+	const session = looksLikeSession(token) ? token : null;
+	const key = session === null ? null : cacheKey(session);
+	if (key !== null) {
+		const until = validUntil.get(key);
+		if (until !== undefined && until > now) return 'valid';
+		validUntil.delete(key);
+	}
 	let response: Response;
 	try {
 		response = await upstream(`${apiUrl()}/api/auth/state`, {
-			headers: { ...bearer(token), accept: 'application/json' },
+			headers: { ...(session === null ? {} : bearer(session)), accept: 'application/json' },
 			redirect: 'manual',
 			signal: AbortSignal.timeout(AUTH_TIMEOUT_MS)
 		});
@@ -116,8 +123,8 @@ export async function checkSession(
 		await response.body?.cancel();
 		return 'unreachable';
 	}
-	const body = (await response.json()) as { valid?: unknown };
-	if (body.valid !== true) return 'invalid';
+	const body = (await response.json()) as { valid?: unknown; required?: unknown };
+	if (body.valid !== true || key === null) return body.required === false ? 'open' : 'invalid';
 	if (validUntil.size >= MAX_CACHED) {
 		// Forget the oldest rather than grow without bound.
 		validUntil.delete(validUntil.keys().next().value!);

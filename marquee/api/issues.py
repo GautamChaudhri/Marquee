@@ -2,7 +2,7 @@
 open issues.
 
 An issue clears itself when its cause is gone, except a failed job, which the owner may
-also dismiss. The issues are: library folders that are not set, a connection that is not set
+also dismiss. The issues are: developer mode switched on, library folders that are not set, a connection that is not set
 or fails its check (fanart.tv and Mediux, optional poster sources, only when switched on and
 failing; never Offline), a failed job that still counts (:func:`marquee.jobs.queries.counts_as_issue`), a job waiting for a
 retry, a failed row in the newest finished health check, and an overdue database backup.
@@ -100,6 +100,12 @@ async def connection_issues(session: AsyncSession) -> list[WorkerIssue]:
     return found
 
 
+async def developer_mode_issue(session: AsyncSession) -> WorkerIssue | None:
+    """Developer mode is on: the API needs no credential (the General tab turns it off)."""
+    on = await app_settings.read(session, "developer_mode")
+    return WorkerIssue(kind="developer_mode") if on else None
+
+
 async def library_folders_issue(session: AsyncSession) -> WorkerIssue | None:
     """The library folders are not set: no run can be deployed and no sync can read the
     library until they are (the Connections tab). Reads the database only."""
@@ -144,6 +150,9 @@ async def worker_info(session: AsyncSession) -> WorkerInfo:
             gpu, gpu_since = "asleep", status.since
 
     issues = await connection_issues(session)
+    developer = await developer_mode_issue(session)
+    if developer is not None:
+        issues.insert(0, developer)
     for one in (
         await library_folders_issue(session),
         await health_check_issue(session),

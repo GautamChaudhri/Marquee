@@ -1,7 +1,8 @@
 <script lang="ts">
-	/** The Settings page's General tab: the API key, what this installation writes to its
-	 *  log, and how long the GPU process lives. Edits wait for Save (one request with what
-	 *  changed); a saved value applies without a restart. The key card acts at once. */
+	/** The Settings page's General tab: the API key, developer mode, what this installation
+	 *  writes to its log, and how long the GPU process lives. Edits wait for Save (one request
+	 *  with what changed); a saved value applies without a restart. The key and developer
+	 *  mode cards act at once. */
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { AppSettings, AppSettingsInfo } from '#lib/api/types.ts';
@@ -10,7 +11,9 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
+	import { developerMode } from '#lib/stores/access.ts';
 	import ApiKeyCard from './ApiKeyCard.svelte';
+	import DeveloperModeCard from './DeveloperModeCard.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		changes,
@@ -83,7 +86,8 @@
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="st-cards">
-		<ApiKeyCard hint={keyHint} />
+		<ApiKeyCard hint={keyHint} hidden={$developerMode} />
+		<DeveloperModeCard onsaved={(info) => (keyHint = info.api_key_hint)} />
 
 		<section class="st-card" aria-labelledby="logging" data-testid="logging-card">
 			<div class="st-head"><h2 id="logging">Logging</h2></div>

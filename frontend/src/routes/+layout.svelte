@@ -4,6 +4,9 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import WorkerBadge from '#lib/features/jobs/WorkerBadge.svelte';
+	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
+	import { tabFromParam } from '#lib/features/settings/settings.ts';
+	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
 	import { pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
 	import Nav from '#lib/ui/Nav.svelte';
@@ -26,6 +29,10 @@
 	};
 
 	const bare = $derived(page.route.id === '/signin' || page.route.id === null);
+	// The General tab's developer mode card says what the banner says; once is enough.
+	const onGeneral = $derived(
+		page.route.id === '/settings' && tabFromParam(page.url.searchParams.get('tab')) === 'general'
+	);
 	const route = $derived<string>(page.route.id ?? '');
 	const nav = $derived([
 		{
@@ -61,6 +68,7 @@
 		untrack(() => {
 			void refreshPendingReviews();
 			void refreshConnections();
+			void refreshAccess();
 		});
 	});
 </script>
@@ -74,7 +82,10 @@
 			<TopBar title={TITLES[route] ?? 'Marquee'}>
 				{#snippet actions()}<WorkerBadge />{/snippet}
 			</TopBar>
-			<main>{@render children()}</main>
+			<main>
+				{#if $developerMode && !onGeneral}<DeveloperModeBanner />{/if}
+				{@render children()}
+			</main>
 		</div>
 	</div>
 {/if}

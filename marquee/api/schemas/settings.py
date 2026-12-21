@@ -56,6 +56,9 @@ class AppSettingsValues(BaseModel):
     gpu_child_max_rss_mb: int = Field(
         description="The GPU process is replaced after a job once it holds more; 0: no limit"
     )
+    developer_mode: bool = Field(
+        description="The API needs no credential and serves /docs; never from the environment"
+    )
 
 
 class AppSettingsUpdate(BaseModel):
@@ -90,6 +93,10 @@ class AppSettingsUpdate(BaseModel):
     run_diagnostics: StrictBool | None = None
     gpu_idle_seconds: StrictInt | None = Field(default=None, **_bounds("gpu_idle_seconds"))
     gpu_child_max_rss_mb: StrictInt | None = Field(default=None, **_bounds("gpu_child_max_rss_mb"))
+    developer_mode: StrictBool | None = Field(
+        default=None,
+        description="Turning it on needs a credential; turning it off, while it is on, does not",
+    )
 
 
 class PosterNameInfo(BaseModel):
@@ -133,7 +140,8 @@ class AppSettingsInfo(BaseModel):
     values: AppSettingsValues
     schedules: list[ScheduleState]
     api_key_hint: str = Field(
-        description="The API key's last four characters; empty for a key of eight or fewer"
+        description="The API key's last four characters; empty for a key of eight or fewer, "
+        "and while developer mode is on (no credential is needed to read this)"
     )
 
 

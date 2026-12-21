@@ -49,6 +49,7 @@ _STATE_OF = {"PASS": "passed", "WARN": "warning", "FAIL": "failed"}
 PAGE: dict[str, tuple[str, str]] = {
     "Python": ("Python", "Requires Python 3.12. Reinstall the image or environment."),
     "Settings": ("Settings", "Missing or invalid setting. Run marquee doctor for details."),
+    "Developer mode": ("Developer mode", "Developer mode: authentication is off."),
     "Data directory": (
         "Data folder",
         "Data folder is not writable.",
@@ -110,6 +111,7 @@ _ORDER = {
         [
             "Python",
             "Settings",
+            "Developer mode",
             "Data directory",
             "Backups",
             "Core models",

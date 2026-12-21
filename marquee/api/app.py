@@ -22,15 +22,17 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee import __version__
-from marquee.api.auth import KeyCache, require_credential
+from marquee.api import auth as auth_dependency
+from marquee.api.auth import DEVELOPER_MODE_ON, KeyCache, ModeCache, require_access
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.api.routes import (
     app_settings,
@@ -54,7 +56,6 @@ from marquee.api.routes import (
 from marquee.api.routes import (
     notifications as notification_routes,
 )
-from marquee.config import settings
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
@@ -62,6 +63,7 @@ from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
 from marquee.logging import set_level
 
+logger = logging.getLogger(__name__)
 request_log = logging.getLogger("marquee.api.requests")
 
 
@@ -77,7 +79,7 @@ async def _apply_stored_log_level(sessions: async_sessionmaker[AsyncSession]) ->
             level = await app_settings_store.read(session, "log_level")
             await session.commit()
     except (SQLAlchemyError, OSError) as exc:
-        logging.getLogger(__name__).warning("API | log level not read: %s", type(exc).__name__)
+        logger.warning("API | log level not read: %s", type(exc).__name__)
         return
     set_level(level)
 
@@ -89,7 +91,7 @@ async def _store_key(sessions: async_sessionmaker[AsyncSession], keys: KeyCache)
         async with sessions() as session:
             keys.set(await api_access.ensure_key(session))
     except (SQLAlchemyError, OSError, api_access.KeyUnavailableError) as exc:
-        logging.getLogger(__name__).warning(
+        logger.warning(
             "API | the API key was not read at start (%s); it is read on first use",
             type(exc).__name__,
         )
@@ -100,13 +102,16 @@ def create_app(
     database_url: str | None = None,
     wrong_keys: WrongKeyLimiter | None = None,
     api_keys: KeyCache | None = None,
+    developer_mode: ModeCache | None = None,
     background: bool = False,
     manage_logging: bool | None = None,
 ) -> FastAPI:
     """The API, on ``database_url`` or the configured database.
 
     ``wrong_keys`` counts requests with a missing or wrong key; each app has its own.
-    ``api_keys`` holds the API key once read; a test may give one that never reads.
+    ``api_keys`` holds the API key once read, ``developer_mode`` whether that mode is on;
+    a test may give either one that never reads. ``/docs`` and ``/openapi.json`` are served
+    only while developer mode is on, decided per request.
     ``manage_logging`` (default: as ``background``, so the served API) sets the process's
     log level to the Settings page's at start and whenever a save changes it.
     """
@@ -122,6 +127,8 @@ def create_app(
             await _store_key(app.state.sessions, app.state.api_keys)
         if manage_logging:
             await _apply_stored_log_level(app.state.sessions)
+        if await app.state.developer_mode.current(app.state.sessions):
+            logger.warning(DEVELOPER_MODE_ON)
         # The served API sends notifications too, and watches the worker: a stopped worker
         # cannot say so itself.
         tasks = (
@@ -138,17 +145,17 @@ def create_app(
             await notifications.stop_tasks(tasks)
             await engine.dispose()
 
-    development = settings.MARQUEE_ENVIRONMENT == "development"
     app = FastAPI(
         title="Marquee",
         version=__version__,
         lifespan=lifespan,
-        docs_url="/docs" if development else None,
+        docs_url=None,
         redoc_url=None,
-        openapi_url="/openapi.json" if development else None,
+        openapi_url=None,
     )
     app.state.wrong_keys = wrong_keys if wrong_keys is not None else WrongKeyLimiter()
     app.state.api_keys = api_keys if api_keys is not None else KeyCache()
+    app.state.developer_mode = developer_mode if developer_mode is not None else ModeCache()
     app.state.manage_logging = manage_logging
 
     @app.middleware("http")
@@ -180,10 +187,22 @@ def create_app(
         ]
         return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
+    @app.get("/openapi.json", include_in_schema=False)
+    async def openapi_json(request: Request) -> JSONResponse:
+        if not await auth_dependency.developer_mode(request):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+        return JSONResponse(app.openapi())
+
+    @app.get("/docs", include_in_schema=False)
+    async def docs(request: Request) -> HTMLResponse:
+        if not await auth_dependency.developer_mode(request):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+        return get_swagger_ui_html(openapi_url="/openapi.json", title="Marquee API")
+
     app.include_router(health.router)
     # Signing in needs no credential yet; its routes require one where they need it.
     app.include_router(auth.router, prefix="/api")
-    api = APIRouter(prefix="/api", dependencies=[Depends(require_credential)])
+    api = APIRouter(prefix="/api", dependencies=[Depends(require_access)])
     api.include_router(library.router)
     api.include_router(jobs.router)
     api.include_router(runs.router)
@@ -204,8 +223,8 @@ def create_app(
 
 def openapi_document() -> str:
     """The API's OpenAPI document as JSON text, as ``marquee api-schema`` writes it for the
-    web app's generated types. It needs no database and no key, and it is the same whatever
-    ``MARQUEE_ENVIRONMENT`` says (that only decides whether the API serves it)."""
+    web app's generated types. It needs no database and no key, and it is the same whether
+    or not developer mode is on (that only decides whether the API serves it)."""
     return json.dumps(create_app().openapi(), indent=2, ensure_ascii=False) + "\n"
 
 
