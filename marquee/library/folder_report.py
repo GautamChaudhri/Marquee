@@ -110,21 +110,28 @@ class Report:
 # ── Radarr's root folders ──────────────────────────────────────────────────
 
 
-async def radarr_root_folders(session: AsyncSession) -> tuple[list[str] | None, str | None]:
-    """The root folders Radarr reports (its paths), asked with the stored details; or
-    ``None`` and a note saying why they are not known."""
-    try:
-        details = await connections.resolve_radarr(session)
-    except connections.UnreadableError:
-        return None, "Radarr's key cannot be read. Showing the saved folders only."
-    except connections.ConnectionDetailsError:
-        return None, "Radarr is not set. Showing the saved folders only."
+async def _radarr_client(session: AsyncSession) -> RadarrClient:
+    """A client for the stored Radarr, through the outbound proxy; raises
+    :class:`connections.ConnectionDetailsError` when Radarr is not set or its key cannot be
+    read."""
+    details = await connections.resolve_radarr(session)
     proxy = await proxy_settings.current(session)
-    client = RadarrClient(
+    return RadarrClient(
         details.address,
         details.api_key,
         transport=http_proxy.transport(proxy, verify=details.verify_tls),
     )
+
+
+async def radarr_root_folders(session: AsyncSession) -> tuple[list[str] | None, str | None]:
+    """The root folders Radarr reports (its paths), asked with the stored details; or
+    ``None`` and a note saying why they are not known."""
+    try:
+        client = await _radarr_client(session)
+    except connections.UnreadableError:
+        return None, "Radarr's key cannot be read. Showing the saved folders only."
+    except connections.ConnectionDetailsError:
+        return None, "Radarr is not set. Showing the saved folders only."
     await client.connect()
     try:
         raw = await client.get_root_folders(timeout=RADARR_TIMEOUT_S)
@@ -163,6 +170,33 @@ def movies_by_root(roots: Sequence[str], radarr_paths: Iterable[str]) -> dict[st
                 found[root].append(text)
                 break
     return found
+
+
+async def radarr_movie_paths(session: AsyncSession) -> list[str]:
+    """The Radarr paths of the movies Radarr itself reports with a file, asked with the
+    stored details; empty when Radarr is not set or does not answer. Detection's sample
+    before the first sync, when the database holds no movies yet: the sync needs the
+    library folders, so on a fresh installation they are chosen first."""
+    try:
+        client = await _radarr_client(session)
+    except connections.ConnectionDetailsError:
+        return []
+    await client.connect()
+    try:
+        raw = await client.get_movies()
+    except Exception as exc:  # noqa: BLE001 - detection then proposes nothing, as before
+        logger.info("FOLDERS | Radarr's movie list not read: %s", type(exc).__name__)
+        return []
+    finally:
+        await client.disconnect()
+    return [
+        entry["path"]
+        for entry in (raw if isinstance(raw, list) else [])
+        if isinstance(entry, dict)
+        and entry.get("hasFile") is True
+        and isinstance(entry.get("path"), str)
+        and entry["path"]
+    ]
 
 
 async def _present_movie_paths(session: AsyncSession) -> list[str]:
@@ -458,6 +492,8 @@ async def detect(session: AsyncSession) -> tuple[Detection | None, str | None]:
     if not open_roots:
         return Detection({}, True), None
     paths = await _present_movie_paths(session)
+    if not paths:
+        paths = await radarr_movie_paths(session)
     await session.commit()
     movies = movies_by_root([item.radarr for item in current.roots], paths)
     samples = {root: _sample(root, movies.get(root, [])) for root in open_roots}

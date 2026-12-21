@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.config import settings
 from marquee.db.models import HealthCheck, Movie
 from marquee.fs.paths import PathMapper, RootMapping
-from marquee.library import folder_report, library_folders
+from marquee.library import connections, folder_report, library_folders
 from marquee.library.folder_report import browse, count_found, detect_folders, movies_by_root
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
@@ -309,6 +309,83 @@ async def test_detect_proposes_for_open_roots_only(
     assert await library_folders.stored(db_session) == (
         RootMapping(PurePosixPath("/data/movies/4K"), four_k),
     )
+
+
+@pytest.mark.db
+async def test_detect_before_the_first_sync_samples_radarrs_own_list(
+    db_session: AsyncSession,
+    tmp_path: Path,
+    data: Path,
+    radarr_roots: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh installation chooses its library folders before its first sync (the sync needs
+    them), so the database holds no movies yet: the sample is the movies Radarr reports."""
+    _library(tmp_path / "share" / "4K", ["A (2001)", "B (2002)"])
+    _library(tmp_path / "share" / "1080p", ["D (2004)"])
+
+    async def from_radarr(session: AsyncSession) -> list[str]:
+        return [
+            "/data/movies/4K/A (2001)",
+            "/data/movies/4K/B (2002)",
+            "/data/movies/1080p/D (2004)",
+        ]
+
+    monkeypatch.setattr(folder_report, "radarr_movie_paths", from_radarr)
+    walked = folder_report.detect_folders
+
+    def from_tmp(samples, data_dir, within=()):  # noqa: ANN001, ANN202
+        return walked(samples, data_dir, start=tmp_path)
+
+    monkeypatch.setattr(folder_report, "detect_folders", from_tmp)
+    detection, note = await folder_report.detect(db_session)
+    assert note is None and detection is not None
+    assert detection.proposals == {
+        "/data/movies/4K": str(tmp_path / "share" / "4K"),
+        "/data/movies/1080p": str(tmp_path / "share" / "1080p"),
+    }
+
+
+@pytest.mark.db
+async def test_radarrs_movie_list_gives_the_folders_with_a_file(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers: list[object] = [
+        [
+            {"path": "/data/movies/4K/A (2001)", "hasFile": True},
+            {"path": "/data/movies/4K/Wanted (2026)", "hasFile": False},
+            {"path": "", "hasFile": True},
+            {"hasFile": True},
+            "not a movie",
+        ]
+    ]
+
+    class FakeClient:
+        async def connect(self) -> None:
+            pass
+
+        async def disconnect(self) -> None:
+            pass
+
+        async def get_movies(self) -> object:
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    async def client(session: AsyncSession) -> FakeClient:
+        return FakeClient()
+
+    monkeypatch.setattr(folder_report, "_radarr_client", client)
+    assert await folder_report.radarr_movie_paths(db_session) == ["/data/movies/4K/A (2001)"]
+    answers.append(OSError("no route"))
+    assert await folder_report.radarr_movie_paths(db_session) == []
+
+    async def not_set(session: AsyncSession) -> FakeClient:
+        raise connections.NotSetError("Radarr is not set")
+
+    monkeypatch.setattr(folder_report, "_radarr_client", not_set)
+    assert await folder_report.radarr_movie_paths(db_session) == []
 
 
 # ── Under the environment ─────────────────────────────────────────────────
