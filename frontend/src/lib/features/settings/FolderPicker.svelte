@@ -178,48 +178,52 @@
 		testid="folder-modal"
 	>
 		<ModalHead label="Choose a folder" onClose={() => (browsing = false)} />
-		<div class="where">
-			<button
-				type="button"
-				class="up"
-				disabled={!listing?.parent || loading}
-				onclick={() => listing?.parent && void browseTo(listing.parent)}
-				aria-label="Up one folder"
-				data-testid="folder-up"
-			>
-				<Icon name="folder-up" size={16} />
-			</button>
-			<code class="path" data-testid="folder-path">{listing?.path ?? '…'}</code>
-		</div>
-		{#if listing?.error}
-			<p class="problem">{LISTING_ERRORS[listing.error]}</p>
-		{:else if listing && listing.children.length === 0}
-			<p class="empty">No folders here.</p>
-		{:else if listing}
-			<ul class="tree" aria-label="Folders in {listing.path}">
-				{#each listing.children as child (child.path)}
-					<li>
-						<button
-							type="button"
-							onclick={() => void browseTo(child.path)}
-							data-testid="folder-child"
-						>
-							<Icon name="folder" size={14} />
-							<span>{child.name}</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
-			{#if listing.truncated}<p class="empty">Showing the first {listing.children.length}.</p>{/if}
-		{/if}
-		<div class="actions">
-			<Button onclick={() => (browsing = false)}>Cancel</Button>
-			<Button
-				variant="primary"
-				disabled={!listing || !!listing.error || loading}
-				onclick={useListed}
-				data-testid="folder-use">Use this folder</Button
-			>
+		<div class="body">
+			<div class="where">
+				<button
+					type="button"
+					class="up"
+					disabled={!listing?.parent || loading}
+					onclick={() => listing?.parent && void browseTo(listing.parent)}
+					aria-label="Up one folder"
+					data-testid="folder-up"
+				>
+					<Icon name="folder-up" size={16} />
+				</button>
+				<code class="path" data-testid="folder-path">{listing?.path ?? '…'}</code>
+			</div>
+			{#if listing?.error}
+				<p class="problem">{LISTING_ERRORS[listing.error]}</p>
+			{:else if listing && listing.children.length === 0}
+				<p class="empty">No folders here.</p>
+			{:else if listing}
+				<ul class="tree" aria-label="Folders in {listing.path}">
+					{#each listing.children as child (child.path)}
+						<li>
+							<button
+								type="button"
+								onclick={() => void browseTo(child.path)}
+								data-testid="folder-child"
+							>
+								<Icon name="folder" size={14} />
+								<span>{child.name}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+				{#if listing.truncated}<p class="empty">
+						Showing the first {listing.children.length}.
+					</p>{/if}
+			{/if}
+			<div class="actions">
+				<Button onclick={() => (browsing = false)}>Cancel</Button>
+				<Button
+					variant="primary"
+					disabled={!listing || !!listing.error || loading}
+					onclick={useListed}
+					data-testid="folder-use">Use this folder</Button
+				>
+			</div>
 		</div>
 	</Modal>
 {/if}
@@ -311,11 +315,17 @@
 		font-size: 12px;
 		color: var(--bad);
 	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		padding: 16px 22px 22px;
+	}
 	.where {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		margin: 6px 0 12px;
+		margin-bottom: 12px;
 	}
 	.up {
 		display: inline-flex;
@@ -342,6 +352,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
+		min-height: 0;
 		max-height: 50vh;
 		overflow-y: auto;
 		border-top: 1px solid var(--line);
