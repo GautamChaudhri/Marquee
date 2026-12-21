@@ -1,0 +1,40 @@
+# For a host without an NVIDIA GPU: the same stack on the CPU image, with no GPU reserved.
+# Give it after compose.yaml, in every command:
+#
+#   docker compose -f compose.yaml -f compose.cpu.yaml --profile app up -d
+#   docker compose -f compose.yaml -f compose.cpu.yaml run --rm setup
+#
+# The CPU image is built with MARQUEE_EXTRA=cpu (ONNX Runtime and PaddlePaddle for the CPU
+# only) and is much smaller than marquee:runtime. The Processor setting on the Settings page
+# then offers only the CPU. marquee:runtime runs on the CPU too, when the setting chooses it.
+
+x-cpu-build: &cpu-build
+  context: .
+  target: runtime
+  args: &cpu-build-args
+    MARQUEE_UID: ${MARQUEE_UID:-1000}
+    MARQUEE_GID: ${MARQUEE_GID:-1000}
+    MARQUEE_EXTRA: cpu
+
+x-cpu-image: &cpu-image
+  image: marquee:runtime-cpu
+  build: *cpu-build
+
+services:
+  migrate:
+    <<: *cpu-image
+  api:
+    <<: *cpu-image
+  worker:
+    <<: *cpu-image
+    deploy: !reset null
+  marquee:
+    <<: *cpu-image
+    deploy: !reset null
+  setup:
+    image: marquee:export-cpu
+    build:
+      context: .
+      target: export
+      args: *cpu-build-args
+    deploy: !reset null

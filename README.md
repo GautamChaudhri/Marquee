@@ -7,7 +7,8 @@ Mediux's), removes the ones that can never be right,
 ranks the rest against a taste profile learned from posters you chose yourself, writes the
 winner into the media folder, and learns from how you re-rank or override its choice.
 
-Marquee works on movies managed by Radarr, and it needs an NVIDIA GPU.
+Marquee works on movies managed by Radarr. It runs on an NVIDIA GPU when it finds one, and on
+the CPU otherwise; the Processor setting on the Settings page chooses.
 
 > **Scope:** Movie posters only. Marquee builds its models, seeds a taste profile from the
 > posters already in your library, and ranks each movie's TMDB posters as a job (single movie
@@ -58,17 +59,17 @@ title. The cheapest signals run first:
 
 ## Running Marquee with Docker
 
-Docker is the supported way to run Marquee: a Docker Compose stack on a Linux host with an
-NVIDIA GPU. The stack is five services: PostgreSQL (`db`), a one-shot schema migration
-(`migrate`), the HTTP API (`api`), the job worker, which runs the engine on the GPU and writes
+Docker is the supported way to run Marquee: a Docker Compose stack on a Linux host, with an
+NVIDIA GPU or without one. The stack is five services: PostgreSQL (`db`), a one-shot schema migration
+(`migrate`), the HTTP API (`api`), the job worker, which runs the engine and writes
 posters (`worker`), and the web interface (`web`), the only one published on the network.
 Each long-running service has a health check and restarts by itself unless you stop it.
 
 ### What you need
 
-- A Linux x86_64 host with an NVIDIA GPU and its driver. CUDA comes inside the image; only
-  the driver is needed on the host.
-- Docker Engine with the Compose plugin, and the
+- A Linux x86_64 host. With an NVIDIA GPU, its driver: CUDA comes inside the image; only the
+  driver is needed on the host. Without one, see "Without a GPU" below.
+- Docker Engine with the Compose plugin, and, for the GPU, the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   configured for Docker (`sudo nvidia-ctk runtime configure --runtime=docker`, then restart
   Docker). `docker run --rm --gpus all ubuntu nvidia-smi` must list your GPU.
@@ -153,6 +154,22 @@ active positive exemplars (`TASTE_SEEDING_MIN_POSTERS`). With fewer, Marquee ran
 seeded profile and records every answer you give; each poster you choose in a review adds a
 positive, and the first rebuild happens once there are 50.
 
+### Without a GPU
+
+On a host without an NVIDIA GPU, give `compose.cpu.yaml` after `compose.yaml` in every
+command. It builds the CPU image (`MARQUEE_EXTRA=cpu`, much smaller) and reserves no GPU; the
+NVIDIA Container Toolkit is not needed:
+
+```bash
+docker compose -f compose.yaml -f compose.cpu.yaml build
+docker compose -f compose.yaml -f compose.cpu.yaml run --rm setup
+docker compose -f compose.yaml -f compose.cpu.yaml --profile app up -d
+```
+
+The Processor setting (Settings, Engine) then offers Automatic and CPU only. Runs pick the
+same posters as on the GPU, more slowly (see docs/architecture.md, "Processors"). On a GPU
+host the setting can choose the CPU too, with the default stack.
+
 ### If your library's owner is not user 1000
 
 The application containers run as user and group 1000 by default, and that user must be able
@@ -182,8 +199,8 @@ build setup`. The web container runs as Node's own user and touches none of your
   proxy. The API is not published; to reach it from the host itself, uncomment the `ports`
   lines of the `api` service in `compose.yaml` (loopback only).
 - In the stack the services run in production mode: `marquee doctor` fails, rather than
-  warns, when the engine falls back to the CPU, when there is no GPU, or when the worker
-  cannot write to the library. It checks the library without writing to it.
+  warns, when the Processor setting chooses the GPU and the worker cannot use it, or when
+  the worker cannot write to the library. The CPU, chosen or found by Automatic, passes. It checks the library without writing to it.
   `MARQUEE_ENVIRONMENT` does not decide whether the API serves its interactive
   documentation: developer mode does (see "Security").
 
@@ -510,10 +527,11 @@ Marquee is developed on the host, with only PostgreSQL in Docker. You need:
 - Docker with Compose, for PostgreSQL.
 - The system OpenGL library (`libGL.so.1`: `mesa-libGL` on Fedora, `libgl1` on Debian and
   Ubuntu). PaddleOCR requires the full OpenCV build, which links against it.
-- An NVIDIA GPU. CUDA and cuDNN come from Python wheels; only the driver is needed.
+- An NVIDIA GPU, or none. CUDA and cuDNN come from Python wheels; only the driver is needed.
 
 ```bash
-# 1. Install the project environment. The cpu extra exists only for tests and CI.
+# 1. Install the project environment: the nvidia extra runs on the GPU and the CPU; on a
+#    host without a GPU, --extra cpu is smaller.
 uv sync --extra nvidia
 
 # 2. Configure. Every setting is listed, with a comment, in .env.example.

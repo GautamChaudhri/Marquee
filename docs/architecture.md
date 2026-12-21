@@ -26,7 +26,8 @@ marquee/
                    secrets.py, the key file and cipher for stored connection secrets
   integrations/    thin HTTP clients: arr/ (Radarr), tmdb/
   ml/              model wrappers (CLIP, aesthetic head, faces, people, DINOv2, zero-shot axes),
-                   hardware and execution-provider selection, the taste store, calibration,
+                   backends/ (one module per processor) and the hardware resolver, the
+                   taste store, calibration,
                    the residual learner, geometry types, the model checksum manifest
   pipeline/        the selection engine: gate and rank stages, OCR text gate, feature assembly,
                    normalisation, scoring, design stacking, run output, text profiles,
@@ -154,7 +155,7 @@ Everything an operator runs goes through the `marquee` command:
 
 | Command | Does |
 |---|---|
-| `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the Compose stack sets) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a fall-back to the CPU, a missing GPU, a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
+| `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the Compose stack sets) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, and the processor's own, such as the kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a chosen GPU that cannot be used (see [Processors](#processors); the CPU passes), a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
 | `marquee models fetch [--force ITEM]` | Builds every model that is missing (CLIP, DINOv2, zero-shot axes, YOLO person, OCR weights) and downloads the LAION aesthetic head and the SCRFD face detector. Every input is pinned in `marquee/model_fetch.py`: each downloaded file is checked against its SHA-256 before anything uses it (the CLIP files at a fixed Hugging Face revision, the DINOv2 code at a fixed commit and its weights, the YOLO weights, the aesthetic head, the face detector, and the three OCR folders by a digest over their files); the exported models are pinned through those inputs. Checks each build before putting it in place, and writes `data/models/manifest.json`, which records what each machine built. The models' licences are in [third-party.md](third-party.md). CLIP, DINOv2, the zero-shot axes, and the aesthetic head's conversion need the `export` dependency group; the YOLO exporter runs in its own isolated `uv` tool environment |
 | `marquee taste seed [--dry-run] [--rescan \| --reuse]` | Needs a finished sync: builds the first taste profile from the library poster the sync recorded for each present movie with a file, read at the folder Radarr reports, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
 | `marquee taste import-seed` | Makes each staged seed poster an exemplar record (matched to its movie by Radarr id; a format-1 record by IMDb id, then by its folder) and registers the profile file as it is; writes nothing and exits 1 if anything does not match; a second run changes nothing |
@@ -591,6 +592,43 @@ has no row, and with no row nothing anywhere changes.
 - Profiles are created and changed only in the text profile popup; the movie's popup shows
   their rules read-only and opens that popup from "Edit profiles".
 
+## Processors
+
+The engine runs on an NVIDIA GPU or on the CPU. Each is a backend in `marquee/ml/backends/`
+(`base.py`, `nvidia.py`, `cpu.py`, `registry.py`) that declares, in one module: how it is
+detected and its display name ("NVIDIA GPU (GeForce RTX 3070)"); its ONNX Runtime providers;
+PaddlePaddle's device, separately from the ONNX side (`gpu:0`, `cpu`); its CLIP batch and its
+OCR workers and threads; and its own doctor checks (the GPU's: the CUDA kernel cache). A new
+processor is one module there, one extra in `pyproject.toml`, and one image. Backends import
+no `db`. `marquee/ml/hardware.py` is the thin resolver the encoders and the text reader ask
+for the active backend.
+
+- **The setting.** `processor` in `app_settings` (`auto`, the default; `nvidia`; `cpu`), behind
+  `marquee/library/processor.py`. Automatic takes the GPU when it is usable, else the CPU. No
+  `.env` line: `EXECUTION_PROVIDER` and `OCR_DEVICE` are gone.
+- **Detection.** The API in Docker has no GPU, so the worker detects at start (ONNX Runtime
+  has CUDA, PaddlePaddle is the CUDA build, NVML sees a card) and stores what it found in the
+  `app_settings` row `processor_detection` (not a setting; no migration). `GET
+  /api/settings/processor` offers the choices that report allows; `PUT` refuses one it does
+  not (422). The Engine tab shows the row; a change saves at once.
+- **Per job.** The worker reads the setting for every `gpu`-class job, resolves it against
+  its detection, and hands the backend to the GPU child. A child running another backend is
+  stopped and a new one started: a change applies from the next job, without a restart. A
+  chosen GPU that is not usable fails the job permanently with the reason; the health check
+  alone still runs (on the CPU) so it can say so. Commands that run the engine themselves
+  (`marquee run`, `taste seed`) resolve the setting the same way.
+- **The run record.** The archive's `config` gains `backend` (`nvidia`, `cpu`); an archive
+  without it was made on the GPU.
+- **Embedding cache.** CLIP on the CPU and on the GPU agree to a cosine of 0.99971 at worst
+  (DINOv2: 0.999998), under the 0.9999 needed to share one cache. Each backend keeps its own
+  entries: the GPU's where they always were (`EMBEDDING_CACHE_DIR/<model>/`), the others under
+  `<model>/<backend>/`, and each entry records its backend.
+- **DINOv2** runs with `DINO_ENABLED=auto` on every backend, so the CPU decides as the GPU
+  does.
+- **Health.** The CPU, chosen or found by Automatic, passes in production too. A GPU chosen but
+  unusable fails. The GPU row reports "none found" as information. The doctor and the System
+  tab read the same setting and give the same verdicts.
+
 ## Notifications
 
 One destination: a general webhook (`notification_targets`, migration `0012`; `0014` narrows
@@ -652,8 +690,9 @@ the whole app is off.
 
 The System tab runs `marquee doctor`'s 20 checks from the browser, in two halves. **In
 Docker only the worker has the GPU,** and a check that loads models holds GPU memory for as
-long as it runs, so the four checks that touch CUDA (ONNX Runtime, the GPU, the text reader,
-the kernel cache) run as a `health_check` job in the worker's GPU child. They live in
+long as it runs, so the engine checks (ONNX Runtime, the GPU, the text reader, and the chosen
+processor's own, the kernel cache for the GPU) run as a `health_check` job in the worker's GPU
+child, on the processor the setting gives (see [Processors](#processors)). They live in
 `marquee/maintenance/health.py`, which the doctor imports them from (`marquee.jobs` may not
 import the doctor); the doctor's output, its `--json`, and its exit codes are unchanged. The
 other 16 run in the API process, off its event loop (`doctor.run_checks(engine=False)`),
@@ -774,7 +813,7 @@ kind's timeout.
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
 | `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
 | `taste_map` | maintenance | 2 | 10 min | Lays out the active profile's posters (`{"profile_sha256", "fresh"}`); see [The taste map](#the-taste-map). One active build per profile (`taste_map:{profile_sha256}`) |
-| `health_check` | gpu | 1 | 2 min | Runs the four CUDA checks (`ONNX Runtime`, `GPU`, `OCR`, `CUDA kernel cache`) in the worker's GPU child for the System tab health check (see [The health check](#the-health-check)). One active job (`health_check`) |
+| `health_check` | gpu | 1 | 2 min | Runs the engine checks (`ONNX Runtime`, `GPU`, `OCR`, and the processor's own, such as `CUDA kernel cache`) in the worker's GPU child, against the Processor setting it is given for the System tab health check (see [The health check](#the-health-check)). One active job (`health_check`) |
 
 A dedupe key may name payload fields in braces (`poster_run:{movie_id}`), so a kind can allow
 one active job per movie. A batch's children keep their kind's key: a child whose key an active
@@ -1955,7 +1994,8 @@ or residual built under one model name fails loudly when loaded under another.
 
 ## Container image
 
-Marquee is deployed with Docker on a Linux host with an NVIDIA GPU. One `Dockerfile` at the
+Marquee is deployed with Docker on a Linux host, with an NVIDIA GPU or without one. One
+`Dockerfile` at the
 repository root builds two targets:
 
 | Target | Holds | Used for |
@@ -1971,12 +2011,15 @@ default 1000; Compose passes them from `.env`). Dependencies are installed from 
 in their own layer, before any source, so a code change rebuilds only the layer that installs
 the package. The build works in `/src`, which the images do not keep.
 
-**The CPU build, for CI only.** The build argument `MARQUEE_EXTRA` (default `nvidia`) names
-the dependency extra. CI builds the `runtime` target with `MARQUEE_EXTRA=cpu`, since a hosted
+**The CPU image.** The build argument `MARQUEE_EXTRA` (default `nvidia`) names the dependency
+extra. The `nvidia` image runs either processor; the `cpu` image (ONNX Runtime and
+PaddlePaddle for the CPU only) is the one for a host without a GPU. `compose.cpu.yaml`, given
+after `compose.yaml`, builds it as `marquee:runtime-cpu` (and `marquee:export-cpu`) and takes
+the GPU reservation off the worker and the tool containers; the default
+`docker compose --profile app up -d` is unchanged. CI builds the `runtime` target with `MARQUEE_EXTRA=cpu`, since a hosted
 runner cannot build the 18 GB NVIDIA image, and smoke-tests it: a non-root user, `marquee
 --help`, `pg_dump` 19, and the stack's `db`, `migrate`, `api`, and `web` started from the
-images CI built, with a sign-in through the web app and `/api/system` answering 200. The CPU
-build is not a supported way to run Marquee.
+images CI built, with a sign-in through the web app and `/api/system` answering 200.
 
 **The PostgreSQL client.** The `runtime` target installs `postgresql-client-19` (`pg_dump`,
 `pg_restore`, `psql`) for the database dumps and the restore. The client must be the server's
@@ -2070,8 +2113,8 @@ containers sit behind the `tools` profile, which `docker compose run` turns on b
   container or on the host, finds the lock taken and exits.
 - **Production mode.** `MARQUEE_ENVIRONMENT=production` hides the API's interactive
   documentation and makes `marquee doctor` strict (see "Commands"): run in the `worker` it
-  fails when the engine falls back to the CPU, when no GPU is visible, or when the library is
-  not writable; run in the `api` it leaves the GPU checks out and accepts a read-only library.
+  fails when the Processor setting chooses the GPU and it cannot be used, or when the library
+  is not writable (the CPU, chosen or found by Automatic, passes); run in the `api` it leaves the GPU checks out and accepts a read-only library.
 - **Logs** go to Docker's log (`docker compose logs`). Times are UTC, and the text format says
   so (`2026-11-26T01:02:03.456Z`). `httpx` (and `httpx2`, the copy huggingface_hub uses) logs
   warnings only, so request lines with Radarr's address and TMDB's URLs stay out; so do

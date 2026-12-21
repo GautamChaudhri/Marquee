@@ -13,9 +13,10 @@
 #   docker build --target runtime -t marquee:runtime .
 #   docker build --target export -t marquee:export .
 #
-# MARQUEE_EXTRA picks the dependency set: nvidia (the default, and the only supported one) or
-# cpu. The CPU build exists so CI can build and smoke-test the image on a runner without a
-# GPU (the NVIDIA image is 18 GB); it is not a way to run Marquee.
+# MARQUEE_EXTRA picks the dependency set: nvidia (the default) runs on an NVIDIA GPU or the
+# CPU, as the Processor setting chooses; cpu is the smaller image for a host without a GPU
+# (compose.cpu.yaml builds it as marquee:runtime-cpu). CI builds and smoke-tests the CPU
+# image on a runner without a GPU.
 
 # Base images by tag and digest: the digest is the registry's manifest list for that tag
 # (docker buildx imagetools inspect <tag>, 2026-11-27), so a rebuild gets the same bytes
