@@ -78,7 +78,7 @@
 	}
 	.icon:hover,
 	.signout:hover {
-		color: var(--gold);
+		color: var(--gold-copy);
 		border-color: var(--faint);
 	}
 </style>

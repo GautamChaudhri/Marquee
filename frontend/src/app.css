@@ -111,6 +111,8 @@
 	--header-h: 56px;
 }
 
+/* Light: every colour used for text reaches 4.5:1 on the page, the panels, and its own tinted
+   wash (checked with axe on every page at 1440 and 390 px). */
 [data-theme='light'] {
 	--ink: #e7eaf0;
 	--ink2: #eef1f6;
@@ -120,26 +122,26 @@
 	--line2: #c6ccd7;
 	--text: #191d25;
 	--muted: #5c6473;
-	--faint: #8b93a3;
+	--faint: #606879;
 	--faint2: #aab1bf;
 	--gold: #b9810c;
 	--gold-deep: #9c6c08;
 	--gold-copy: #7a5200;
 	--gold-soft: rgba(185, 129, 12, 0.13);
 	--on-gold: #2a1d02;
-	--good: #1f9d57;
+	--good: #177742;
 	--warn: #b9810c;
 	--warn-copy: #7a5200;
-	--low: #d2731a;
-	--bad: #d4453f;
+	--low: #9d5613;
+	--bad: #bd302a;
 	--review: #7c52e0;
-	--info: #2a6fd4;
+	--info: #2766c3;
 	--queue: #356493;
 	--dovi: #7c52e0;
 	--teal: #108f84;
 	--magenta: #b13bbb;
-	--purple: #7c52e0;
-	--on-good: #10151c;
+	--purple: #7448de;
+	--on-good: #ffffff;
 	--on-warn: #16120a;
 	--on-info: #ffffff;
 	--on-gold: #241a04;
