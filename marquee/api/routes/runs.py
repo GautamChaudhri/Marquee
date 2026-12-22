@@ -9,7 +9,7 @@ import json
 import logging
 import os
 from pathlib import PurePosixPath
-from typing import Annotated, BinaryIO
+from typing import Annotated, Any, BinaryIO
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from fastapi.responses import Response as FileResponse
@@ -119,7 +119,10 @@ async def queue_batch(session: Session, request: BatchRequest) -> BatchQueued:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"these movies are unknown or cannot be run: {refused[:50]}",
         )
-    parent, children = await enqueue_runs(session, wanted, payload={"movies": len(wanted)})
+    payload: dict[str, Any] = {"movies": len(wanted)}
+    if request.rerun:
+        payload["rerun"] = True
+    parent, children = await enqueue_runs(session, wanted, payload=payload)
     return BatchQueued(
         batch=await job_item(session, parent), movies=len(wanted), queued=len(children)
     )

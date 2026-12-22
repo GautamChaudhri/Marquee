@@ -575,6 +575,7 @@
 		info={workerInfo}
 		{unreachable}
 		batches={parents}
+		{typical}
 		{now}
 		busy={rowBusy}
 		onRetry={(job) => onRow('retry', job)}

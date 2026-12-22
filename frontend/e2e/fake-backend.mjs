@@ -267,8 +267,8 @@ function setupChecksState(mode) {
 	if (mode === 'problems') {
 		return [
 			row('Database', 'passed', 'Connected', true),
-			row('Worker', 'failed', 'Not running. Run: docker compose restart marquee', true),
-			row('Model files', 'warning', 'Missing. Run: docker compose restart marquee', false),
+			row('Worker', 'failed', 'Not running. Restart the Marquee container.', true),
+			row('Model files', 'warning', 'Missing. Restart the Marquee container.', false),
 			row('Processor', 'warning', 'Unknown until the worker starts.', false),
 			row('Library mount', 'warning', 'Not set. Step 2 sets the library folders.', false)
 		];
@@ -1587,13 +1587,6 @@ const OUTCOME_DETAIL = {
 	unreachable: 'No answer at this address',
 	error: 'Radarr answered HTTP 500'
 };
-const STATUS_WORD = {
-	connected: 'Connected',
-	key_refused: 'Key refused',
-	unreachable: 'Unreachable',
-	error: 'Error'
-};
-
 function connectionOutcome(kind) {
 	const status = state.connectionOutcome;
 	return {
@@ -1862,7 +1855,7 @@ function routeConnections(req, res, path, method) {
 	};
 	const refused = (outcome) =>
 		answerConnection(res, path, 409, {
-			detail: `Not saved. ${STATUS_WORD[outcome.status]}: ${outcome.detail}`,
+			detail: `Not saved. ${outcome.detail}`,
 			outcome
 		});
 	if (path === '/api/connections' && method === 'POST') {
@@ -2460,7 +2453,7 @@ function seedBatch(state, how) {
 	const batch = addJob(
 		state,
 		'batch',
-		{ movies: 60 },
+		{ movies: 60, rerun: true },
 		{ state: how === 'done' ? 'failed' : 'running', auto: false }
 	);
 	batch.started_at = iso(Date.now() - 220_000);
@@ -3734,7 +3727,7 @@ function route(req, res, url) {
 			'batch',
 			req.body?.scope
 				? { scope: req.body.scope, movies: wanted.length }
-				: { movies: wanted.length },
+				: { movies: wanted.length, ...(req.body?.rerun ? { rerun: true } : {}) },
 			{ state: 'running', auto: false }
 		);
 		const children = wanted

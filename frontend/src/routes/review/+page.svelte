@@ -84,7 +84,9 @@
 		rerunBusy = true;
 		rerunError = null;
 		const result = await call(
-			api.POST('/api/runs/batch', { body: { movie_ids: items.map((item) => item.movie_id) } })
+			api.POST('/api/runs/batch', {
+				body: { movie_ids: items.map((item) => item.movie_id), rerun: true }
+			})
 		);
 		rerunBusy = false;
 		if (!result.ok) {

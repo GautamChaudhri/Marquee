@@ -6413,6 +6413,18 @@
             ],
             "title": "Limit",
             "description": "With scope: at most this many"
+          },
+          "rerun": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerun",
+            "description": "The movies are the Review list's: names the batch Rerun all"
           }
         },
         "type": "object",

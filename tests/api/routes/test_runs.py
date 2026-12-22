@@ -140,9 +140,9 @@ async def test_a_run_is_queued_once_per_movie(
 async def test_batches_by_scope_or_by_movie(
     client: AsyncClient, db_session: AsyncSession, headers: dict
 ) -> None:
-    alpha, bravo = _movie(1, "Alpha"), _movie(2, "Bravo")
+    alpha, bravo, delta = _movie(1, "Alpha"), _movie(2, "Bravo"), _movie(4, "Delta")
     unready = _movie(3, "Charlie", tmdb_enriched_at=None)
-    db_session.add_all([alpha, bravo, unready])
+    db_session.add_all([alpha, bravo, delta, unready])
     await db_session.commit()
 
     by_scope = await client.post(
@@ -157,6 +157,12 @@ async def test_batches_by_scope_or_by_movie(
     )
     # Alpha's run from the scope batch is still queued, so it is left out.
     assert (by_ids.json()["movies"], by_ids.json()["queued"]) == (2, 1)
+    # The Library page's own selection is not a rerun; the Review page says when it is one.
+    assert by_ids.json()["batch"]["payload"] == {"movies": 2}
+    rerun = await client.post(
+        "/api/runs/batch", headers=headers, json={"movie_ids": [delta.id], "rerun": True}
+    )
+    assert rerun.json()["batch"]["payload"] == {"movies": 1, "rerun": True}
 
     refused = await client.post(
         "/api/runs/batch", headers=headers, json={"movie_ids": [bravo.id, unready.id, 999]}

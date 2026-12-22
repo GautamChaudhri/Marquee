@@ -148,6 +148,12 @@ describe('durations', () => {
 		expect(remainingSeconds(100, 2, 10)).toBe(400);
 		expect(remainingSeconds(100, 10, 10)).toBeNull();
 	});
+
+	it('leaves a long wait out of a batch’s remaining time', () => {
+		// Two of four done, 251 s after the first start; a run takes about 20 s.
+		expect(remainingSeconds(251, 2, 4, 20)).toBe(40);
+		expect(remainingSeconds(44, 2, 4, 20)).toBe(44);
+	});
 });
 
 describe('batches', () => {
@@ -157,7 +163,8 @@ describe('batches', () => {
 		);
 		expect(batchName(job({ payload: { scope: 'needs-poster', movies: 5 } }))).toBe('Run missing');
 		expect(batchName(job({ payload: { scope: 'never-run', movies: 2 } }))).toBe('Run new movies');
-		expect(batchName(job({ payload: { movies: 21 } }))).toBe('Rerun all');
+		expect(batchName(job({ payload: { movies: 21, rerun: true } }))).toBe('Rerun all');
+		expect(batchName(job({ payload: { movies: 21 } }))).toBe('Runs: Selected movies');
 		expect(batchName(job({ payload: {} }))).toBe('Batch');
 	});
 
@@ -212,7 +219,9 @@ describe('results', () => {
 		expect(ok('library_sync', { movies_listed: 489, created: 1, updated: 2, retired: 0 })).toBe(
 			'Movies: 489 · Changed: 3'
 		);
-		expect(ok('db_backup', { keep: 14 })).toBe('Dumps kept: 14');
+		expect(ok('db_backup', { kept: 1, keep: 14 })).toBe('Dumps kept: 1 · Limit: 14');
+		expect(ok('db_backup', { keep: 14 })).toBe('Limit: 14');
+		expect(ok('db_backup', { kind: 'manual' })).toBe('Manual dump');
 		expect(ok('retention', { count: 0, bytes: 0 })).toBe('Deleted: 0');
 		expect(ok('retention', { count: 4, bytes: 31_457_280 })).toBe('Deleted: 4 · Freed: 30.0 MB');
 		expect(ok('health_check', { checks: 4, failed: 0 })).toBe('GPU checks passed: 4 of 4');

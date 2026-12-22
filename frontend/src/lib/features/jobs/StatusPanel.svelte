@@ -20,6 +20,7 @@
 		info,
 		unreachable,
 		batches,
+		typical = {},
 		now,
 		busy,
 		onRetry,
@@ -29,6 +30,8 @@
 		unreachable: boolean;
 		/** The batch of each running job that has one, by id. */
 		batches: Record<number, Job>;
+		/** Each kind's typical seconds, from the summary. */
+		typical?: Record<string, number>;
 		now: number;
 		/** The job a button is working on, if any. */
 		busy: number | null;
@@ -53,7 +56,8 @@
 		const done = c.succeeded + c.failed + c.cancelled;
 		const started = parent.started_at ? new Date(parent.started_at).getTime() : null;
 		const elapsed = started === null ? null : Math.max(0, (now - started) / 1000);
-		const remaining = elapsed === null ? null : remainingSeconds(elapsed, done, c.total);
+		const remaining =
+			elapsed === null ? null : remainingSeconds(elapsed, done, c.total, typical['poster_run']);
 		return {
 			name: batchName(parent),
 			position: `${Math.min(done + c.running, c.total)} of ${c.total}`,

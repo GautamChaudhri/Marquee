@@ -348,6 +348,9 @@ class BatchRequest(BaseModel):
     )
     movie_ids: list[int] | None = Field(default=None, min_length=1, max_length=1000)
     limit: int | None = Field(default=None, ge=1, description="With scope: at most this many")
+    rerun: bool | None = Field(
+        default=None, description="The movies are the Review list's: names the batch Rerun all"
+    )
 
     @model_validator(mode="after")
     def _one_of(self) -> Self:

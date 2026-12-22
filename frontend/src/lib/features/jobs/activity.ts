@@ -115,10 +115,19 @@ export function slowMark(
 }
 
 /** "Remaining: about …" for a batch: elapsed, divided by the children finished, times the
- *  children left. Only once two have finished. */
-export function remainingSeconds(elapsed: number, done: number, total: number): number | null {
+ *  children left. Only once two have finished. The elapsed time also holds any wait (a child
+ *  retried much later, a stopped worker), so a pace far slower than a run's `typical` seconds
+ *  gives way to that figure. */
+export function remainingSeconds(
+	elapsed: number,
+	done: number,
+	total: number,
+	typical?: number
+): number | null {
 	if (done < 2 || total <= done || !Number.isFinite(elapsed) || elapsed < 0) return null;
-	return (elapsed / done) * (total - done);
+	const pace = elapsed / done;
+	const waited = typical !== undefined && typical > 0 && pace > typical * 1.5;
+	return (waited ? typical : pace) * (total - done);
 }
 
 // ── Batches ─────────────────────────────────────────────────────────────
@@ -150,8 +159,8 @@ export function batchName(job: Pick<Job, 'payload'>): string {
 	if (typeof evaluation === 'number') return `Blind evaluation ${evaluation}`;
 	const scope = payloadValue(job, 'scope');
 	if (typeof scope === 'string') return SCOPE_NAMES[scope] ?? `Runs: ${scope}`;
-	// A list of movies comes only from the Review page's "Rerun all".
-	if (typeof payloadValue(job, 'movies') === 'number') return 'Rerun all';
+	if (payloadValue(job, 'rerun') === true) return 'Rerun all';
+	if (typeof payloadValue(job, 'movies') === 'number') return 'Runs: Selected movies';
 	return 'Batch';
 }
 
@@ -256,8 +265,12 @@ export function resultLine(
 				return `Movies: ${listed} · Changed: ${changed}`;
 			}
 			case 'db_backup': {
+				if (r.kind === 'manual') return 'Manual dump';
+				const kept = num(r.kept);
 				const keep = num(r.keep);
-				return keep === null ? '' : `Dumps kept: ${keep}`;
+				// A job from before the count was recorded knows the limit alone.
+				if (kept === null) return keep === null ? '' : `Limit: ${keep}`;
+				return keep === null ? `Dumps kept: ${kept}` : `Dumps kept: ${kept} · Limit: ${keep}`;
 			}
 			case 'retention': {
 				const count = num(r.count);
