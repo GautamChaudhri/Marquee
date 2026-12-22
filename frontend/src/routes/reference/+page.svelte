@@ -23,6 +23,7 @@
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
@@ -377,7 +378,7 @@
 				<Row label="Checkbox">
 					<div class="set wide">
 						<Checkbox bind:checked={ticked} label="Unavailable" />
-						<Checkbox bind:checked={unticked} label="Remove the stored password" />
+						<Checkbox bind:checked={unticked} label="Remove stored password" />
 						<Checkbox checked disabled label="On, disabled" />
 						<Checkbox disabled label="Off, disabled" />
 					</div>
@@ -471,7 +472,7 @@
 				<Row label="Use proxy" note="Requests to TMDB, fanart.tv, and Mediux go through it.">
 					{#snippet end()}<Switch bind:checked={hidden} label={hidden ? 'On' : 'Off'} />{/snippet}
 				</Row>
-				<Row label="Port" for="ref-port" error="Port: a whole number from 1 to 65535.">
+				<Row label="Port" for="ref-port" error="Port: Whole number, 1 to 65535">
 					<TextField type="number" width="90px" value={70000} />
 				</Row>
 				<Row label="Jobs older than 30 days" compact>
@@ -578,6 +579,12 @@
 							<StatusDot label="Changed" />
 						</div>
 					</div>
+				</Row>
+				<Row label="Line of its own">
+					<Note>Target: TMDB</Note>
+					<Note tone="good">Test: Delivered</Note>
+					<Note tone="warn">Address changed</Note>
+					<Note tone="bad">Test: Refused</Note>
 				</Row>
 				<Row label="Explanation">
 					Reliability: 92%

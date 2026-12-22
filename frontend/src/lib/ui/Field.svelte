@@ -11,7 +11,9 @@
 		label,
 		for: target,
 		note = null,
+		noteTestid,
 		error = null,
+		errorTestid,
 		large = false,
 		testid,
 		children
@@ -19,8 +21,11 @@
 		label: string;
 		/** The control's id, when it needs one of its own; made up otherwise. */
 		for?: string;
-		note?: string | null;
+		/** Words, or a snippet for a note with more in it than words. */
+		note?: string | Snippet | null;
+		noteTestid?: string;
 		error?: string | null;
+		errorTestid?: string;
 		large?: boolean;
 		testid?: string;
 		children: Snippet<[{ id: string; describedby: string | undefined; invalid: boolean }]>;
@@ -52,8 +57,14 @@
 <div class="field" class:large data-testid={testid}>
 	<label for={field.target ?? id} id="{id}-label">{label}</label>
 	{@render children({ id, describedby, invalid: !!error })}
-	{#if note}<p class="note" id="{id}-note">{note}</p>{/if}
-	{#if error}<p class="error" id="{id}-error" role="alert">{error}</p>{/if}
+	{#if note}
+		<p class="note" id="{id}-note" data-testid={noteTestid}>
+			{#if typeof note === 'function'}{@render note()}{:else}{note}{/if}
+		</p>
+	{/if}
+	{#if error}
+		<p class="error" id="{id}-error" role="alert" data-testid={errorTestid}>{error}</p>
+	{/if}
 </div>
 
 <style>

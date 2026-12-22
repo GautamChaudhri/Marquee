@@ -324,6 +324,13 @@ button {
 	cursor: pointer;
 }
 
+/* A path, an id, or anything else typed as it stands. */
+code {
+	font-family: var(--font-mono);
+	font-size: var(--fs-note);
+	overflow-wrap: anywhere;
+}
+
 :focus-visible {
 	outline: 2px solid var(--focus-ring);
 	outline-offset: 2px;

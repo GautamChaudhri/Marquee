@@ -9,18 +9,25 @@
 		tone = 'info',
 		message,
 		plain = false,
+		testid,
 		onRetry,
 		action
 	}: {
 		tone?: 'info' | 'bad' | 'loading';
 		message: string;
 		plain?: boolean;
+		testid?: string;
 		onRetry?: () => void;
 		action?: Snippet;
 	} = $props();
 </script>
 
-<div class="notice {tone}" class:plain role={tone === 'bad' ? 'alert' : 'status'}>
+<div
+	class="notice {tone}"
+	class:plain
+	role={tone === 'bad' ? 'alert' : 'status'}
+	data-testid={testid}
+>
 	<span>{message}</span>
 	{#if onRetry}<Button size="sm" onclick={onRetry}>Try again</Button>{/if}
 	{#if action}{@render action()}{/if}

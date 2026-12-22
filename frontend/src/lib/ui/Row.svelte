@@ -15,8 +15,11 @@
 		for: target,
 		labelId,
 		note = null,
+		noteTestid,
 		error = null,
+		errorTestid,
 		compact = false,
+		top = false,
 		testid,
 		end,
 		children,
@@ -25,9 +28,14 @@
 		label: string;
 		for?: string;
 		labelId?: string;
-		note?: string | null;
-		error?: string | null;
+		/** Words, or a snippet for a note with more in it than words. */
+		note?: string | Snippet | null;
+		noteTestid?: string;
+		error?: string | Snippet | null;
+		errorTestid?: string;
 		compact?: boolean;
+		/** The label beside the first line of a tall value, not beside its middle. */
+		top?: boolean;
 		testid?: string;
 		end?: Snippet;
 		children?: Snippet;
@@ -57,7 +65,14 @@
 	const labels = $derived(field.target ?? target);
 </script>
 
-<div {...rest} class="row" class:ended={end !== undefined} class:compact data-testid={testid}>
+<div
+	{...rest}
+	class="row"
+	class:ended={end !== undefined}
+	class:compact
+	class:top
+	data-testid={testid}
+>
 	{#if labels}
 		<label class="label" for={labels} id={labelId ?? `${base}-label`}>{label}</label>
 	{:else}
@@ -65,8 +80,16 @@
 	{/if}
 	<div class="value">
 		{@render children?.()}
-		{#if note}<p class="note" id="{base}-note">{note}</p>{/if}
-		{#if error}<p class="error" id="{base}-error" role="alert">{error}</p>{/if}
+		{#if note}
+			<p class="note" id="{base}-note" data-testid={noteTestid}>
+				{#if typeof note === 'function'}{@render note()}{:else}{note}{/if}
+			</p>
+		{/if}
+		{#if error}
+			<p class="error" id="{base}-error" role="alert" data-testid={errorTestid}>
+				{#if typeof error === 'function'}{@render error()}{:else}{error}{/if}
+			</p>
+		{/if}
 	</div>
 	{#if end}<div class="end">{@render end()}</div>{/if}
 </div>
@@ -87,6 +110,9 @@
 	}
 	.ended {
 		grid-template-columns: minmax(120px, 170px) minmax(0, 1fr) auto;
+	}
+	.top {
+		align-items: start;
 	}
 	.label {
 		color: var(--muted);
@@ -128,10 +154,17 @@
 			display: none;
 		}
 		.compact {
-			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-columns: auto minmax(0, 1fr);
 		}
 		.compact.ended {
-			grid-template-columns: minmax(0, 1fr) auto auto;
+			grid-template-columns: auto minmax(0, 1fr) auto;
+		}
+		.compact .value {
+			text-align: end;
+		}
+		/* No value: the end takes its column. */
+		.compact .value:empty + .end {
+			grid-column: 2 / -1;
 		}
 	}
 </style>

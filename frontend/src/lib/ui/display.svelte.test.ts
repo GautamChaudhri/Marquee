@@ -9,6 +9,7 @@ import CountDot from './CountDot.svelte';
 import FactList from './FactList.svelte';
 import GroupHeading from './GroupHeading.svelte';
 import Nav from './Nav.svelte';
+import Note from './Note.svelte';
 import Notice from './Notice.svelte';
 import PageHeader from './PageHeader.svelte';
 import PosterPlaceholder from './PosterPlaceholder.svelte';
@@ -253,5 +254,18 @@ describe('TextLink', () => {
 	it('is marked as being inside a line of text with `inline`', () => {
 		render(TextLink, { href: '/activity', inline: true, children: words('Open') });
 		expect(screen.getByRole('link', { name: 'Open' })).toHaveClass('inline');
+	});
+});
+
+describe('Note', () => {
+	it('is a quiet line, read aloud only when it changes under the reader', async () => {
+		const { rerender } = render(Note, {
+			testid: 'note',
+			children: markup('<span>Target: TMDB</span>')
+		});
+		expect(screen.queryByRole('status')).toBeNull();
+		await rerender({ live: true, tone: 'bad' });
+		expect(screen.getByRole('status')).toHaveTextContent('Target: TMDB');
+		expect(screen.getByTestId('note')).toHaveClass('bad');
 	});
 });

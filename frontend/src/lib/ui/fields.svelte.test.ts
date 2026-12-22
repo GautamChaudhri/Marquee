@@ -3,9 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import Harness from './FieldHarness.test.svelte';
 import Pairs from './FieldPairs.test.svelte';
+import Row from './Row.svelte';
 import Select from './Select.svelte';
 import SearchField from './SearchField.svelte';
 import TextField from './TextField.svelte';
+import { markup } from './testing.ts';
 
 const values = () => JSON.parse(screen.getByTestId('values').textContent!);
 
@@ -163,5 +165,20 @@ describe('SearchField', () => {
 		const search = screen.getByRole('searchbox', { name: 'Search titles' });
 		expect(search).toHaveAttribute('placeholder', 'Title or year');
 		expect(search).toBeDisabled();
+	});
+});
+
+describe('A row with more than words beneath it', () => {
+	it('takes a snippet as its note and as its error, each with a test id', () => {
+		render(Row, {
+			label: 'Bypass',
+			note: markup('<span>Format: <code>*.example.org</code></span>'),
+			noteTestid: 'format',
+			error: markup('<span>Host name required after <code>*.</code></span>'),
+			errorTestid: 'refused'
+		});
+		expect(screen.getByTestId('format').querySelector('code')).toHaveTextContent('*.example.org');
+		expect(screen.getByTestId('refused')).toHaveTextContent('Host name required after *.');
+		expect(screen.getByRole('alert')).toBe(screen.getByTestId('refused'));
 	});
 });
