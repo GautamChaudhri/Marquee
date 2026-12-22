@@ -1,8 +1,13 @@
 <script lang="ts">
 	import type { Movie } from '#lib/api/types.ts';
+	import Badge from '#lib/ui/Badge.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import StatusDot from '#lib/ui/StatusDot.svelte';
 	import { thumbnailUrl } from './poster';
 
+	/** One movie of the Library: its poster over its title and year. It opens the movie's page;
+	 *  while movies are being selected (`selectable`) it is a button that selects this one. */
 	let {
 		movie,
 		selectable = false,
@@ -30,21 +35,23 @@
 				onerror={() => (broken = true)}
 			/>
 		{:else}
-			<div class="none">
-				<span>{movie.poster ? 'Poster unavailable' : 'No poster'}</span>
-			</div>
+			<PosterPlaceholder fill label={movie.poster ? 'Poster not loaded' : 'No poster'} />
 		{/if}
 		{#if movie.poster_origin === 'marquee'}
-			<span class="mark" title="Poster source: Marquee">Marquee</span>
+			<span class="mark origin"
+				><Badge tone="gold" filled title="Origin: Marquee">Marquee</Badge></span
+			>
 		{/if}
 		{#if !movie.has_file}
-			<span class="mark unavailable" title="No movie file on disk">Unavailable</span>
+			<span class="mark file"><Badge filled title="Movie file: None">Unavailable</Badge></span>
 		{/if}
 		{#if movie.awaiting_review}
 			<StatusDot label="Awaiting review" testid="review-dot" />
 		{/if}
 		{#if selectable && movie.has_file}
-			<span class="check" class:checked={selected} aria-hidden="true">{selected ? '✓' : ''}</span>
+			<span class="check" class:checked={selected} aria-hidden="true"
+				>{#if selected}<Icon name="check" size={14} stroke={3} />{/if}</span
+			>
 		{/if}
 	</div>
 	<div class="caption">
@@ -60,7 +67,7 @@
 		class:selected
 		disabled={!movie.has_file}
 		aria-pressed={selected}
-		title={movie.has_file ? undefined : 'No file on disk'}
+		title={movie.has_file ? undefined : 'Movie file: None'}
 		onclick={() => onToggle?.(movie.id)}
 		data-testid="movie-tile"
 	>
@@ -76,7 +83,7 @@
 	.tile {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-6);
 		min-width: 0;
 		text-align: left;
 	}
@@ -89,7 +96,7 @@
 		cursor: pointer;
 	}
 	button.tile:disabled {
-		opacity: 0.55;
+		opacity: var(--disabled-opacity);
 		cursor: not-allowed;
 	}
 	.frame {
@@ -100,11 +107,12 @@
 		background: var(--panel2);
 		border: 1px solid var(--line);
 	}
-	.tile:hover .frame {
+	.tile:hover:not(:disabled) .frame {
 		border-color: var(--faint);
 	}
+	/* Outside the frame, so the picture keeps its size. */
 	.tile.selected .frame {
-		border: 2px solid var(--gold);
+		outline: 2px solid var(--gold);
 	}
 	img {
 		width: 100%;
@@ -112,75 +120,51 @@
 		object-fit: cover;
 		display: block;
 	}
-	.none {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		padding: 8px;
-		text-align: center;
-		color: var(--faint);
-		font-size: 12px;
-		border: 1px dashed var(--line2);
-		border-radius: var(--radius-sm);
-	}
 	.mark {
 		position: absolute;
-		top: 6px;
-		left: 6px;
-		padding: 2px 7px;
-		border-radius: var(--radius-pill);
-		background: var(--gold);
-		color: var(--on-gold);
-		font-size: 10.5px;
-		font-weight: 700;
-		letter-spacing: 0.02em;
+		left: var(--space-6);
+		display: flex;
 	}
-	.mark.unavailable {
-		top: auto;
-		bottom: 6px;
-		background: var(--panel);
-		color: var(--muted);
-		border: 1px solid var(--line2);
-		font-weight: 600;
+	.origin {
+		top: var(--space-6);
+	}
+	.file {
+		bottom: var(--space-6);
 	}
 	.check {
 		position: absolute;
-		bottom: 6px;
-		right: 6px;
-		width: 22px;
-		height: 22px;
-		border-radius: var(--radius-pill);
-		border: 1.5px solid var(--line2);
-		background: color-mix(in srgb, var(--ink) 80%, transparent);
-		color: var(--on-gold);
+		right: var(--space-6);
+		bottom: var(--space-6);
 		display: grid;
 		place-items: center;
-		font-size: 12px;
-		font-weight: 700;
+		width: 22px;
+		height: 22px;
+		border: 1px solid var(--line2);
+		border-radius: var(--radius-pill);
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
+		color: var(--selected-text);
 	}
 	.check.checked {
-		background: var(--gold);
-		border-color: var(--gold);
+		border-color: var(--selected-border);
+		background: var(--selected-bg);
 	}
 	.caption {
 		display: flex;
 		flex-direction: column;
-		gap: 1px;
 		min-width: 0;
 	}
 	.title {
-		font-size: 12.5px;
-		font-weight: 550;
+		font-size: var(--fs-control);
+		font-weight: 600;
 		line-height: 1.35;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	/* A fixed line height, so a tile with no year is as tall as one with a year. */
+	/* A fixed height, so a tile with no year is as tall as one with a year. */
 	.year {
 		height: 1.35em;
-		font-size: 11.5px;
+		font-size: var(--fs-note);
 		line-height: 1.35;
 		color: var(--muted);
 		font-variant-numeric: tabular-nums;

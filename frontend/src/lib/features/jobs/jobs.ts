@@ -100,6 +100,14 @@ export function describeJob(
 	}
 }
 
+/** A job in one line, by what it is to the page that started it: "Sync: Queued · Job 12". */
+export function jobLine(
+	label: string,
+	job: Pick<Job, 'id' | 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>
+): string {
+	return `${label}: ${describeJob(job)} · Job ${job.id}`;
+}
+
 /** Extra status line under the job header, only when it adds detail beyond the state badge. */
 export function detailHeadline(
 	job: Pick<Job, 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>

@@ -230,7 +230,7 @@ test('Rerun all with every run queued already says nothing new was queued', asyn
 	await dialog.getByRole('button', { name: 'Rerun all' }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(
-		page.getByText('No new runs queued: every movie already has a run queued or in progress.')
+		page.getByText('Runs queued: 0 · Reason: Every movie is already queued or running')
 	).toBeVisible();
 	await expect(page.getByTestId('being-run')).toContainText('Reruns in progress: 4');
 });

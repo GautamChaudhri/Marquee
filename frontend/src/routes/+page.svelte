@@ -4,6 +4,7 @@
 	import { onDestroy } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Job, Movie } from '#lib/api/types.ts';
+	import JobNote from '#lib/features/jobs/JobNote.svelte';
 	import { followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		DEFAULT_FILTERS,
@@ -14,28 +15,34 @@
 		paramsFromFilters,
 		type LibraryFilters
 	} from '#lib/features/library/filters.ts';
+	import LoadingTile from '#lib/features/library/LoadingTile.svelte';
 	import MovieTile from '#lib/features/library/MovieTile.svelte';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import {
 		RUN_MISSING_SCOPE,
 		RUN_MISSING_TIP,
-		runsNote,
-		runsQueuedMessage,
-		syncLine
+		runsQueuedMessage
 	} from '#lib/features/library/runMissing.ts';
 	import { rerunEstimate } from '#lib/features/review/review.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import CountDot from '#lib/ui/CountDot.svelte';
 	import Field from '#lib/ui/Field.svelte';
+	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import SearchField from '#lib/ui/SearchField.svelte';
 	import Select from '#lib/ui/Select.svelte';
+	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	const filters = $derived(filtersFromParams(page.url.searchParams));
 	const currentOrder = $derived(effectiveOrder(filters));
+	const orderLabel = $derived(
+		`Sort direction: ${currentOrder === 'asc' ? 'Ascending' : 'Descending'}`
+	);
 
 	let movies = $state<Movie[]>([]);
 	let total = $state<number | null>(null);
@@ -122,19 +129,6 @@
 			: [...selectedIds, id];
 	}
 
-	// Loading more as the owner scrolls: a marker under the grid that starts the next page
-	// when it comes into view.
-	function moreWhenVisible(node: HTMLElement) {
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.some((entry) => entry.isIntersecting)) loadMore();
-			},
-			{ rootMargin: '600px 0px' }
-		);
-		observer.observe(node);
-		return { destroy: () => observer.disconnect() };
-	}
-
 	// "Sync now": shared with the Settings page's Radarr card.
 	const sync = new SyncNow();
 
@@ -151,7 +145,9 @@
 	let missing = $state<number | null>(null);
 	let confirmMissing = $state(false);
 	let runsJob = $state<Job | null>(null);
+	/** The last batch request queued nothing, or was refused. */
 	let runsMessage = $state<string | null>(null);
+	let runsRefused = $state(false);
 	let runsBusy = $state(false);
 	let stopFollowingRuns: () => void = () => {};
 
@@ -165,25 +161,24 @@
 	async function startBatch(body: { scope: typeof RUN_MISSING_SCOPE } | { movie_ids: number[] }) {
 		runsBusy = true;
 		runsMessage = null;
+		runsRefused = false;
 		const result = await call(api.POST('/api/runs/batch', { body }));
 		runsBusy = false;
 		if (!result.ok) {
-			runsMessage = result.message;
-			toast(result.message, 'bad');
+			runsMessage = `Not queued: ${result.message}`;
+			runsRefused = true;
 			return false;
 		}
 		const { batch, movies: covered, queued } = result.data;
 		const message = runsQueuedMessage(queued, covered);
-		toast(message, queued === 0 ? 'info' : 'good');
 		void readMissing();
 		if (queued === 0) {
 			// Nothing to follow; a batch followed already stays on the page.
-			if (!runsJob || isFinal(runsJob.state)) {
-				runsJob = null;
-				runsMessage = message;
-			}
+			if (runsJob && isFinal(runsJob.state)) runsJob = null;
+			runsMessage = message;
 			return true;
 		}
+		toast(message, 'good');
 		runsJob = batch;
 		stopFollowingRuns();
 		stopFollowingRuns = followJob(batch.id, (job) => {
@@ -196,6 +191,10 @@
 		});
 		return true;
 	}
+
+	/** What a confirmation says of `n` runs. */
+	const estimate = (n: number) =>
+		`Estimated time: ${rerunEstimate(n)} · Results: In Review as each run finishes`;
 
 	/** Ask before queuing, once a run may start at all. */
 	async function ask(open: () => void) {
@@ -236,183 +235,181 @@
 
 <h1 class="sr-only">Library</h1>
 
-<div class="toolbar">
-	<input
-		class="control search"
-		type="search"
-		placeholder="Search titles"
-		aria-label="Search titles"
-		value={search}
-		oninput={(e) => onSearch(e.currentTarget.value)}
-	/>
-	<div class="filters">
-		<Field label="Poster">
-			<Select
-				value={filters.poster}
-				onchange={(poster) => apply({ poster })}
-				options={[
-					{ value: 'any', label: 'Any' },
-					{ value: 'yes', label: 'Present' },
-					{ value: 'no', label: 'Missing' }
-				]}
+<div class="bars">
+	<Toolbar>
+		<div class="search">
+			<SearchField
+				label="Search movies"
+				value={search}
+				oninput={(e) => onSearch(e.currentTarget.value)}
 			/>
-		</Field>
-		<Field label="Source">
-			<Select
-				value={filters.origin}
-				onchange={(origin) => apply({ origin })}
-				options={[
-					{ value: 'any', label: 'Any' },
-					{ value: 'library', label: 'Yours' },
-					{ value: 'marquee', label: 'Marquee' }
-				]}
-			/>
-		</Field>
-		<Field label="Runs">
-			<Select
-				value={filters.run}
-				onchange={(run) => apply({ run })}
-				options={[
-					{ value: 'any', label: 'Any' },
-					{ value: 'yes', label: 'Has run' },
-					{ value: 'no', label: 'Never run' }
-				]}
-			/>
-		</Field>
-		<Field label="Review">
-			<Select
-				value={filters.review}
-				onchange={(review) => apply({ review })}
-				options={[
-					{ value: 'any', label: 'Any' },
-					{ value: 'yes', label: 'Awaiting' },
-					{ value: 'no', label: 'Not awaiting' }
-				]}
-			/>
-		</Field>
-		<Field label="Text settings">
-			<Select
-				value={filters.text}
-				onchange={(text) => apply({ text })}
-				data-testid="filter-text"
-				options={[
-					{ value: 'any', label: 'Any' },
-					{ value: 'custom', label: 'Custom' }
-				]}
-			/>
-		</Field>
-		<div class="sort-group">
-			<Field label="Sort">
+		</div>
+		{#snippet actions()}
+			<div
+				class="actions"
+				role={selecting ? 'region' : undefined}
+				aria-label={selecting ? 'Selection actions' : undefined}
+				data-testid={selecting ? 'select-bar' : undefined}
+			>
+				{#if selecting}
+					<span class="fact">Selected: {selectedIds.length}</span>
+					{#if selectedIds.length > 0}
+						<Button onclick={() => (selectedIds = [])}>Clear selection</Button>
+					{/if}
+				{/if}
+				<!-- One button in both, so the keyboard's place is kept. -->
+				<Button onclick={toggleSelecting} data-testid="toggle-select"
+					>{selecting ? 'Cancel' : 'Select'}</Button
+				>
+				{#if selecting}
+					<Button
+						variant="primary"
+						busy={runsBusy}
+						disabled={selectedIds.length === 0}
+						onclick={() => void ask(() => (confirmSelected = true))}
+						data-testid="run-selected">Run selected</Button
+					>
+				{:else}
+					<Button
+						busy={runsBusy}
+						disabled={!missing}
+						title={RUN_MISSING_TIP}
+						onclick={() => void ask(() => (confirmMissing = true))}
+						data-testid="run-missing"
+					>
+						Run missing
+						{#if missing}<CountDot inline count={missing} word="movies" />{/if}
+					</Button>
+					<Button variant="primary" busy={sync.syncing} onclick={syncNow} data-testid="sync-now"
+						>Sync now</Button
+					>
+				{/if}
+			</div>
+		{/snippet}
+	</Toolbar>
+
+	<Toolbar>
+		<div class="filters">
+			<Field label="Poster">
 				<Select
-					value={filters.sort}
-					onchange={(sort) => apply({ sort, order: null })}
+					value={filters.poster}
+					onchange={(poster) => apply({ poster })}
 					options={[
-						{ value: 'title', label: 'Title' },
-						{ value: 'year', label: 'Year' },
-						{ value: 'added', label: 'Added' }
+						{ value: 'any', label: 'Any' },
+						{ value: 'yes', label: 'Present' },
+						{ value: 'no', label: 'Missing' }
 					]}
 				/>
 			</Field>
-			<button
-				type="button"
-				class="control order-btn"
-				onclick={toggleOrder}
-				aria-label="Sort direction: {currentOrder === 'asc' ? 'ascending' : 'descending'}"
-				title={currentOrder === 'asc'
-					? 'Ascending (click to reverse)'
-					: 'Descending (click to reverse)'}
-				data-testid="sort-order"
+			<Field label="Origin">
+				<Select
+					value={filters.origin}
+					onchange={(origin) => apply({ origin })}
+					options={[
+						{ value: 'any', label: 'Any' },
+						{ value: 'library', label: 'Yours' },
+						{ value: 'marquee', label: 'Marquee' }
+					]}
+				/>
+			</Field>
+			<Field label="Runs">
+				<Select
+					value={filters.run}
+					onchange={(run) => apply({ run })}
+					options={[
+						{ value: 'any', label: 'Any' },
+						{ value: 'yes', label: 'Has run' },
+						{ value: 'no', label: 'Never run' }
+					]}
+				/>
+			</Field>
+			<Field label="Review">
+				<Select
+					value={filters.review}
+					onchange={(review) => apply({ review })}
+					options={[
+						{ value: 'any', label: 'Any' },
+						{ value: 'yes', label: 'Awaiting' },
+						{ value: 'no', label: 'Not awaiting' }
+					]}
+				/>
+			</Field>
+			<Field label="Text settings">
+				<Select
+					value={filters.text}
+					onchange={(text) => apply({ text })}
+					data-testid="filter-text"
+					options={[
+						{ value: 'any', label: 'Any' },
+						{ value: 'custom', label: 'Movie-specific' }
+					]}
+				/>
+			</Field>
+			<div class="sort">
+				<Field label="Sort">
+					<Select
+						value={filters.sort}
+						onchange={(sort) => apply({ sort, order: null })}
+						options={[
+							{ value: 'title', label: 'Title' },
+							{ value: 'year', label: 'Year' },
+							{ value: 'added', label: 'Added' }
+						]}
+					/>
+				</Field>
+				<Button
+					icon={currentOrder === 'asc' ? 'arrow-up' : 'arrow-down'}
+					aria-label={orderLabel}
+					title={orderLabel}
+					onclick={toggleOrder}
+					data-testid="sort-order"
+				/>
+			</div>
+			<div class="unavailable">
+				<Checkbox
+					label="Include unavailable"
+					checked={filters.unavailable}
+					onchange={(unavailable) => apply({ unavailable })}
+					testid="show-unavailable"
+				/>
+			</div>
+			<span class="fact count" aria-live="polite"
+				>{#if total}Movies: {total}{/if}</span
 			>
-				{currentOrder === 'asc' ? '↑' : '↓'}
-			</button>
 		</div>
-		<label class="check-field">
-			<input
-				type="checkbox"
-				checked={filters.unavailable}
-				onchange={(e) => apply({ unavailable: e.currentTarget.checked })}
-				data-testid="show-unavailable"
-			/>
-			Unavailable
-		</label>
-	</div>
-	<div class="actions">
-		<Button onclick={toggleSelecting} aria-pressed={selecting} data-testid="toggle-select">
-			Select
-		</Button>
-		<Button
-			busy={runsBusy}
-			disabled={!missing}
-			title={RUN_MISSING_TIP}
-			onclick={() => void ask(() => (confirmMissing = true))}
-			data-testid="run-missing"
-		>
-			Run missing
-			{#if missing}<CountDot inline count={missing} word="movies" />{/if}
-		</Button>
-		<Button variant="primary" busy={sync.syncing} onclick={syncNow} data-testid="sync-now"
-			>Sync now</Button
-		>
-	</div>
+	</Toolbar>
 </div>
 
-{#if selecting}
-	<div class="select-bar" role="region" aria-label="Selection actions" data-testid="select-bar">
-		<span class="select-count">Selected: {selectedIds.length}</span>
-		<div class="select-actions">
-			<Button
-				variant="primary"
-				busy={runsBusy}
-				disabled={selectedIds.length === 0}
-				onclick={() => void ask(() => (confirmSelected = true))}
-				data-testid="run-selected"
-			>
-				Run selected
-			</Button>
-			{#if selectedIds.length > 0}
-				<Button onclick={() => (selectedIds = [])}>Clear selection</Button>
-			{/if}
-			<Button onclick={toggleSelecting}>Cancel</Button>
-		</div>
+{#if sync.job || sync.note || runsJob || runsMessage}
+	<div class="notes">
+		{#if sync.job}
+			<JobNote label="Sync" job={sync.job} testid="sync-note" />
+		{:else if sync.note}
+			<Notice tone="bad" message="Not queued: {sync.note}" testid="sync-note" />
+		{/if}
+		{#if runsJob}<JobNote label="Runs" job={runsJob} testid="runs-note" />{/if}
+		{#if runsMessage}
+			<Notice
+				tone={runsRefused ? 'bad' : 'info'}
+				message={runsMessage}
+				testid={runsJob ? 'runs-message' : 'runs-note'}
+			/>
+		{/if}
 	</div>
 {/if}
 
-{#if sync.job || sync.note}
-	<p class="sync-note" role="status" data-testid="sync-note">
-		{#if sync.job}
-			{syncLine(sync.job)}
-			<a href="/activity?job={sync.job.id}">View in Activity</a>
-		{:else}
-			{sync.note}
-		{/if}
-	</p>
-{/if}
-
-{#if runsJob || runsMessage}
-	<p class="sync-note" role="status" data-testid="runs-note">
-		{#if runsJob}
-			{runsNote(runsJob)}
-			<a href="/activity?job={runsJob.id}">View in Activity</a>
-		{:else}
-			{runsMessage}
-		{/if}
-	</p>
-{/if}
-
-<p class="count" aria-live="polite">
-	{#if total !== null}Movies: {total}{/if}
-</p>
-
 {#if failure && movies.length === 0}
-	<Notice tone="bad" message="Failed to load: {failure}">
-		{#snippet action()}
-			<Button onclick={() => load(1, filters, generation)}>Try again</Button>
-		{/snippet}
-	</Notice>
+	<Notice
+		tone="bad"
+		message="Failed to load: {failure}"
+		onRetry={() => void load(1, filters, generation)}
+	/>
 {:else if total === 0}
-	<Notice message={isFiltered(filters) ? 'No matches.' : 'No movies. Sync from Radarr.'}>
+	<Notice
+		message={isFiltered(filters) ? 'No matches' : 'No movies. Use Sync now to import from Radarr.'}
+	>
 		{#snippet action()}
-			{#if isFiltered(filters)}<Button onclick={clearFilters}>Clear filters</Button>{/if}
+			{#if isFiltered(filters)}<Button size="sm" onclick={clearFilters}>Clear filters</Button>{/if}
 		{/snippet}
 	</Notice>
 {:else}
@@ -427,7 +424,7 @@
 		{/each}
 		{#if loading}
 			{#each Array.from({ length: movies.length ? 6 : 12 }, (_, i) => i) as i (i)}
-				<div class="ghost" aria-hidden="true"></div>
+				<LoadingTile />
 			{/each}
 		{/if}
 	</div>
@@ -435,22 +432,20 @@
 		<p class="sr-only" role="status">Loading…</p>
 	{/if}
 	{#if failure && movies.length > 0}
-		<Notice tone="bad" message="Failed to load more: {failure}">
-			{#snippet action()}<Button onclick={loadMore}>Try again</Button>{/snippet}
-		</Notice>
-	{:else if hasMore}
-		<div class="more" use:moreWhenVisible>
-			<Button onclick={loadMore} busy={loading}>Load more</Button>
+		<div class="more-failed">
+			<Notice tone="bad" message="Failed to load more: {failure}" onRetry={loadMore} />
 		</div>
+	{:else if hasMore}
+		<LoadMore busy={loading} rootMargin="600px 0px" onMore={loadMore} />
 	{/if}
 {/if}
 
 <ConfirmDialog
 	open={confirmMissing && (missing ?? 0) > 0}
-	title={missing === 1 ? 'Run 1 missing poster?' : `Run ${missing ?? 0} missing posters?`}
-	message="Estimated time: {rerunEstimate(
-		missing ?? 0
-	)}. Movies appear in Review as their runs finish."
+	title={missing === 1
+		? 'Run 1 movie with no poster?'
+		: `Run ${missing ?? 0} movies with no poster?`}
+	message={estimate(missing ?? 0)}
 	confirmLabel="Run"
 	onConfirm={runMissing}
 	onCancel={() => (confirmMissing = false)}
@@ -461,130 +456,104 @@
 	title={selectedIds.length === 1
 		? 'Run 1 selected movie?'
 		: `Run ${selectedIds.length} selected movies?`}
-	message="Estimated time: {rerunEstimate(
-		selectedIds.length
-	)}. Movies appear in Review as their runs finish."
+	message={estimate(selectedIds.length)}
 	confirmLabel="Run"
 	onConfirm={runSelected}
 	onCancel={() => (confirmSelected = false)}
 />
 
 <style>
-	.toolbar {
+	.bars {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-end;
-		gap: 10px 14px;
-		margin-bottom: 10px;
+		flex-direction: column;
+		gap: var(--space-12);
+		margin-bottom: var(--space-16);
 	}
 	.search {
 		flex: 1 1 220px;
 		max-width: 360px;
 	}
+	.actions,
 	.filters {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
-		gap: 8px;
-	}
-	.sort-group {
-		display: flex;
-		align-items: flex-end;
-		gap: 4px;
-	}
-	.order-btn {
-		min-width: 34px;
-		padding-inline: 8px;
-		text-align: center;
-		cursor: pointer;
-	}
-	.check-field {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		height: 34px;
-		font-size: 12.5px;
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.check-field input {
-		accent-color: var(--gold);
+		gap: var(--space-8);
 	}
 	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
+		justify-content: flex-end;
+	}
+	.filters {
+		flex: 1;
+	}
+	.count {
 		margin-left: auto;
 	}
-	.select-bar {
+	.sort {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--space-4);
+	}
+	/* The checkbox is no field: a little more room sets it apart from the ones before it. */
+	.unavailable {
+		margin-left: var(--space-8);
+	}
+	/* As tall as the controls it stands beside. */
+	.fact {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--control-h);
+		color: var(--muted);
+		font-size: var(--fs-control);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.actions .fact {
+		margin-right: var(--space-4);
+		color: var(--text);
+		font-weight: 600;
+	}
+	.notes {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: 8px 12px;
-		margin: 0 0 10px;
-		padding: 8px 12px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--panel);
-	}
-	.select-count {
-		font-size: 13px;
-		font-weight: 550;
-	}
-	.select-actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.sync-note {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 10px;
-		margin: 0 0 10px;
-		font-size: 13px;
-	}
-	.sync-note a {
-		color: var(--gold-copy);
-	}
-	.count {
-		margin: 0 0 12px;
-		min-height: 1.2em;
-		color: var(--muted);
-		font-size: 12.5px;
+		gap: var(--space-8) var(--space-24);
+		margin-bottom: var(--space-16);
 	}
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-		gap: 18px 14px;
+		gap: var(--space-20) var(--space-16);
 	}
-	.ghost {
-		aspect-ratio: 2 / 3;
-		border-radius: var(--radius-sm);
-		background: var(--panel2);
-		animation: mq-pulse 1.4s ease-in-out infinite;
-	}
-	.more {
-		display: flex;
-		justify-content: center;
-		margin-top: 22px;
+	.more-failed {
+		margin-top: var(--space-20);
 	}
 	@media (max-width: 720px) {
 		.search {
 			max-width: none;
-			flex-basis: 100%;
 		}
 		.filters {
 			display: grid;
 			grid-template-columns: repeat(2, minmax(0, 1fr));
-			width: 100%;
+			gap: var(--space-12) var(--space-8);
 		}
-		.actions {
+		.sort > :global(.field) {
+			flex: 1;
+		}
+		.unavailable {
 			margin-left: 0;
 		}
 		.grid {
 			grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-			gap: 14px 10px;
+			gap: var(--space-16) var(--space-12);
+		}
+	}
+	/* A line of its own, so the buttons under it stay together. */
+	@media (max-width: 480px) {
+		.actions .fact {
+			flex: 1 1 100%;
+			min-height: 0;
+			margin-right: 0;
 		}
 	}
 </style>

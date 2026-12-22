@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { RUN_MISSING_SCOPE, runsNote, runsQueuedMessage, syncLine } from './runMissing.ts';
+import { jobLine } from '#lib/features/jobs/jobs.ts';
+import { RUN_MISSING_SCOPE, runsQueuedMessage } from './runMissing.ts';
 
 const job = {
 	id: 42,
@@ -21,18 +22,18 @@ describe('Run missing', () => {
 
 	it('says plainly when nothing new was queued', () => {
 		expect(runsQueuedMessage(0, 2)).toBe(
-			'No new runs queued: every movie already has a run queued or in progress.'
+			'Runs queued: 0 · Reason: Every movie is already queued or running'
 		);
-		expect(runsQueuedMessage(0, 0)).toBe('No new runs queued: no movie needs one.');
+		expect(runsQueuedMessage(0, 0)).toBe('Runs queued: 0 · Reason: No movie needs a run');
 	});
 
 	it('names the batch job and its state', () => {
-		expect(runsNote(job)).toBe('Runs: job 42 · Queued');
-		expect(runsNote({ ...job, state: 'succeeded', result: {} })).toBe('Runs: job 42 · Done');
+		expect(jobLine('Runs', job)).toBe('Runs: Queued · Job 42');
+		expect(jobLine('Runs', { ...job, state: 'succeeded', result: {} })).toBe('Runs: Done · Job 42');
 	});
 
 	it('words the sync note the same way', () => {
-		expect(syncLine(job)).toBe('Sync: job 42 · Queued');
-		expect(syncLine({ ...job, state: 'running' })).toMatch(/^Sync: job 42 · /);
+		expect(jobLine('Sync', job)).toBe('Sync: Queued · Job 42');
+		expect(jobLine('Sync', { ...job, state: 'running' })).toBe('Sync: Running · Job 42');
 	});
 });

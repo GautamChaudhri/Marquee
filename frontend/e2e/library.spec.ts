@@ -24,7 +24,7 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 		'Present',
 		'Missing'
 	]);
-	await expect(page.getByLabel('Source').locator('option')).toHaveText(['Any', 'Yours', 'Marquee']);
+	await expect(page.getByLabel('Origin').locator('option')).toHaveText(['Any', 'Yours', 'Marquee']);
 	await expect(page.getByLabel('Runs').locator('option')).toHaveText([
 		'Any',
 		'Has run',
@@ -41,7 +41,7 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await expect(first.getByText('Marquee', { exact: true })).toBeVisible();
 	await expect(first.getByText('Marquee', { exact: true })).toHaveAttribute(
 		'title',
-		'Poster source: Marquee'
+		'Origin: Marquee'
 	);
 
 	// Moon sorts last, past the first page.
@@ -49,17 +49,17 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await expect(tiles).toHaveCount(60);
 	await expect(tiles.filter({ hasText: 'Moon' }).getByText('No poster')).toBeVisible();
 
-	await page.getByLabel('Search titles').fill('arr');
+	await page.getByLabel('Search movies').fill('arr');
 	await expect(page).toHaveURL(/\?q=arr$/);
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles.first()).toContainText('Arrival');
-	await page.getByLabel('Search titles').fill('');
+	await page.getByLabel('Search movies').fill('');
 	await expect(tiles).toHaveCount(48);
 
-	await page.getByLabel('Source').selectOption('marquee');
+	await page.getByLabel('Origin').selectOption('marquee');
 	await expect(tiles).toHaveCount(1);
 	await expect(page.getByText('Movies: 1', { exact: true })).toBeVisible();
-	await page.getByLabel('Source').selectOption('any');
+	await page.getByLabel('Origin').selectOption('any');
 
 	await page.getByLabel('Poster').selectOption('no');
 	await expect(tiles).toHaveCount(1);
@@ -70,8 +70,8 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles.first()).toContainText('Heat');
 
-	await page.getByLabel('Search titles').fill('nothing like this');
-	await expect(page.getByText('No matches.')).toBeVisible();
+	await page.getByLabel('Search movies').fill('nothing like this');
+	await expect(page.getByText('No matches', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(tiles).toHaveCount(48);
 });
@@ -79,11 +79,11 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 test('Sync now says what happened and links to Activity', async ({ page }) => {
 	await page.getByRole('button', { name: 'Sync now' }).click();
 	const note = page.getByTestId('sync-note');
-	await expect(note).toContainText(/Sync: job \d+ · /);
+	await expect(note).toContainText(/Sync: .+ · Job \d+/);
 	await expect(note).toContainText('Done', { timeout: 10_000 });
 	// The state is said once, and the toast says it the same way.
-	await expect(note).toHaveText(/^Sync: job \d+ · Done\s*View in Activity$/);
-	await expect(page.getByText('Sync: Done')).toBeVisible();
+	await expect(note).toHaveText(/^Sync: Done · Job \d+\s*View in Activity$/);
+	await expect(page.getByText('Sync: Done', { exact: true })).toBeVisible();
 	await note.getByRole('link', { name: 'View in Activity' }).click();
 	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
 	await expect(page.getByTestId('job-detail')).toContainText('Library sync');
@@ -97,9 +97,9 @@ test('a movie page shows its poster, facts, latest run, and history', async ({ p
 	const meta = page.getByTestId('run-meta');
 	await expect(meta).toContainText('Ranked: 4 of 5');
 	await expect(meta).toContainText(/Run time: /);
-	await expect(meta).toContainText(/Ranked: 4 of 5 · (Reviewed|Awaiting review)/);
+	await expect(meta).toContainText(/Reviewed|Awaiting review/);
 	await expect(meta).not.toContainText(/blind/i);
-	await expect(meta.getByRole('link', { name: 'Open in Review' })).toBeVisible();
+	await expect(meta.getByRole('link', { name: 'View in Review' })).toBeVisible();
 	await expect(page.getByTestId('candidates').locator('img').first()).toHaveAttribute(
 		'alt',
 		'Poster ranked 1'
@@ -119,11 +119,11 @@ test('a movie page shows its poster, facts, latest run, and history', async ({ p
 
 test('Run follows its job, and a refusal shows its reason', async ({ page }) => {
 	await page.goto('/movies/2');
-	await expect(page.getByText('No runs.', { exact: true })).toBeVisible();
+	await expect(page.getByText('No runs', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
-	await expect(page.getByTestId('run-job')).toContainText(/Run: job \d+ · /);
+	await expect(page.getByTestId('run-job')).toContainText(/Run: .+ · Job \d+/);
 	await expect(page.getByTestId('run-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(page.getByText('Run: Done')).toBeVisible();
+	await expect(page.getByText('Run: Done', { exact: true })).toBeVisible();
 	await expect(
 		page.getByTestId('run-job').getByRole('link', { name: 'View in Activity' })
 	).toBeVisible();
@@ -133,13 +133,13 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 	// line says the state once; no note repeats it.
 	await page.goto('/movies/3');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
-	await expect(page.getByTestId('run-job')).toContainText(/Run: job \d+ · Queued/);
+	await expect(page.getByTestId('run-job')).toContainText(/Run: Queued · Job \d+/);
 	await expect(page.getByTestId('run-note')).toHaveCount(0);
 
 	await page.goto('/movies/4');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
 	await expect(page.getByTestId('run-note')).toHaveText(
-		'Movie 4 (Moon) has no TMDB details yet; sync it first.'
+		'Not queued: Movie 4 (Moon) has no TMDB details yet; sync it first.'
 	);
 	await expect(page.getByText('No poster').first()).toBeVisible();
 	// No poster: the frame says it, and no caption repeats it.
@@ -148,45 +148,51 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 
 test('a restore asks first, then follows its job', async ({ page }) => {
 	await page.goto('/movies/1');
-	await expect(page.getByTestId('poster-history')).toContainText(/Previous: Your poster/);
+	await expect(page.getByTestId('poster-history')).toContainText('Previous: Yours');
 	await expect(page.getByTestId('poster-history').locator('img').first()).toHaveAttribute(
 		'src',
 		/\/api\/deployments\/\d+\/backup/
 	);
-	const buttons = page.getByRole('button', { name: 'Restore previous' });
+	const buttons = page.getByRole('button', { name: 'Restore', exact: true });
 	await buttons.last().click();
 	const dialog = page.getByRole('dialog', { name: 'Restore previous poster?' });
-	await expect(dialog).toContainText(/Restores your poster \(from before deployment \d+\)\./);
-	await expect(dialog).toContainText('Current poster is backed up first.');
+	await expect(dialog).toContainText(/Restores your poster from before deployment \d+\./);
+	await expect(dialog).toContainText('The current poster is backed up first.');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toHaveCount(0);
 
 	await buttons.last().click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
-	await expect(page.getByTestId('restore-job')).toContainText(/Restore: job \d+ · /);
+	await expect(page.getByTestId('restore-job')).toContainText(/Restore: .+ · Job \d+/);
 	await expect(page.getByTestId('restore-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(page.getByText('Restore: Done')).toBeVisible();
+	await expect(page.getByText('Restore: Done', { exact: true })).toBeVisible();
 });
 
 test('the caption says who chose the poster', async ({ page }) => {
 	// Heat's poster is the owner's own file; Alien's the deploy policy wrote.
 	await page.goto('/movies/1');
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Yours');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Origin: Yours');
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Deploy policy');
+	await expect(page.getByTestId('poster-origin')).toHaveText(
+		'Origin: Marquee · Chosen by: Deploy policy'
+	);
 
 	// The same poster, written because the owner chose it, reads as theirs.
 	await resetBackend({ deployedBy: 'owner' });
 	await page.goto('/movies/2');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(1);
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Chosen by you');
+	await expect(page.getByTestId('poster-origin')).toHaveText('Origin: Marquee · Chosen by: You');
 	await expect(page.locator('main')).not.toContainText('Deploy policy');
 });
 
 test('an unknown movie says so in words', async ({ page }) => {
 	await page.goto('/movies/999');
-	await expect(page.getByRole('alert')).toContainText('Movie not found.');
+	await expect(page.getByRole('alert')).toHaveText('Movie not found');
+	// Trying again would find nothing, and there is no movie to run.
+	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Run', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Library' }).last()).toHaveAttribute('href', '/');
 	await expect(page.locator('body')).not.toContainText('{');
 });
 
@@ -237,20 +243,25 @@ test('Run missing counts the movies, queues their runs, and follows the batch', 
 	await resetBackend({ needsPoster: 3 });
 	await page.goto('/');
 	const button = page.getByTestId('run-missing');
-	await expect(button).toHaveAttribute('title', 'Movies with no poster and no run awaiting review');
+	await expect(button).toHaveAttribute(
+		'title',
+		'Scope: Movies with no poster and no run queued, running, or awaiting review'
+	);
 	await expect(button).toHaveText(/Run missing\s*3/);
 	await expect(button).toBeEnabled();
 
 	await button.click();
-	const confirm = page.getByRole('dialog', { name: 'Run 3 missing posters?' });
-	await expect(confirm).toContainText('Estimated time: ~1 min.');
+	const confirm = page.getByRole('dialog', { name: 'Run 3 movies with no poster?' });
+	await expect(confirm).toContainText(
+		'Estimated time: ~1 min · Results: In Review as each run finishes'
+	);
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	await expect(confirm).toHaveCount(0);
 	expect(await receivedBodies('/api/runs/batch')).toEqual([]);
 
 	await button.click();
 	await page
-		.getByRole('dialog', { name: 'Run 3 missing posters?' })
+		.getByRole('dialog', { name: 'Run 3 movies with no poster?' })
 		.getByRole('button', { name: 'Run', exact: true })
 		.click();
 	await expect(page.getByText('Runs queued: 3')).toBeVisible();
@@ -260,7 +271,7 @@ test('Run missing counts the movies, queues their runs, and follows the batch', 
 	await expect(button).toBeDisabled();
 	await expect(button).toHaveText('Run missing');
 	const note = page.getByTestId('runs-note');
-	await expect(note).toContainText(/Runs: job \d+ · /);
+	await expect(note).toContainText(/Runs: .+ · Job \d+/);
 	await expect(note).toContainText('Done', { timeout: 15_000 });
 	await note.getByRole('link', { name: 'View in Activity' }).click();
 	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
@@ -289,7 +300,7 @@ test('Sync now spins until its sync job ends', async ({ page }) => {
 	await page.goto('/');
 	const button = page.getByTestId('sync-now');
 	await button.click();
-	await expect(page.getByTestId('sync-note')).toContainText(/Sync: job \d+ · Queued/);
+	await expect(page.getByTestId('sync-note')).toContainText(/Sync: Queued · Job \d+/);
 	await expect(button).toBeDisabled();
 	await expect(button).toHaveAttribute('aria-busy', 'true');
 	await releaseJobs();
@@ -323,9 +334,11 @@ test('Library filters by review status, reverses sort, and runs selected movies'
 	await expect(page.getByTestId('select-bar')).toContainText('Selected: 2');
 	await page.getByTestId('run-selected').click();
 	const dialog = page.getByRole('dialog', { name: 'Run 2 selected movies?' });
-	await expect(dialog).toContainText('Estimated time: ~1 min.');
+	await expect(dialog).toContainText(
+		'Estimated time: ~1 min · Results: In Review as each run finishes'
+	);
 	await dialog.getByRole('button', { name: 'Run', exact: true }).click();
-	await expect(page.getByTestId('runs-note')).toContainText(/Runs: job \d+ · /);
+	await expect(page.getByTestId('runs-note')).toContainText(/Runs: .+ · Job \d+/);
 	const sent = await receivedBodies('/api/runs/batch');
 	expect((sent.at(-1) as { movie_ids?: number[] }).movie_ids).toEqual([2, 7]);
 	await expect(page.getByTestId('select-bar')).toHaveCount(0);
@@ -349,8 +362,117 @@ test('running movies that all have a run queued says nothing new was queued', as
 		.click();
 	const note = page.getByTestId('runs-note');
 	await expect(note).toHaveText(
-		'No new runs queued: every movie already has a run queued or in progress.'
+		'Runs queued: 0 · Reason: Every movie is already queued or running'
 	);
 	await expect(note.getByRole('link')).toHaveCount(0);
 	await expect(page.getByTestId('select-bar')).toHaveCount(0);
+});
+
+test('a tile is as tall while it loads as with its movie', async ({ page }) => {
+	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
+	const loaded = (await page.getByTestId('movie-tile').first().boundingBox())!;
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(
+		(url) => url.pathname === '/api/movies',
+		async (route) => {
+			await held;
+			await route.continue();
+		}
+	);
+	await page.reload();
+	const loading = (await page.getByTestId('loading-tile').first().boundingBox())!;
+	expect(Math.abs(loading.height - loaded.height)).toBeLessThan(1);
+	expect(Math.abs(loading.width - loaded.width)).toBeLessThan(1);
+	release();
+	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
+	await expect(page.getByTestId('loading-tile')).toHaveCount(0);
+});
+
+test("while movies are selected the actions are the selection's, and the tiles keep their size", async ({
+	page
+}) => {
+	const picture = page.getByTestId('movie-tile').first().locator('img');
+	const before = (await picture.boundingBox())!;
+	await page.getByTestId('toggle-select').click();
+	await expect(page.getByTestId('sync-now')).toHaveCount(0);
+	await expect(page.getByTestId('run-missing')).toHaveCount(0);
+	await expect(page.getByTestId('run-selected')).toBeDisabled();
+	await page.getByTestId('movie-tile').first().click();
+	await expect(page.getByTestId('select-bar')).toContainText('Selected: 1');
+	const after = (await picture.boundingBox())!;
+	expect([after.width, after.height]).toEqual([before.width, before.height]);
+
+	await page.getByRole('button', { name: 'Clear selection' }).click();
+	await expect(page.getByTestId('run-selected')).toBeDisabled();
+	// The same button ends it, and keeps the focus.
+	const toggle = page.getByTestId('toggle-select');
+	await expect(toggle).toHaveText('Cancel');
+	await toggle.click();
+	await expect(toggle).toHaveText('Select');
+	await expect(toggle).toBeFocused();
+	await expect(page.getByTestId('sync-now')).toBeVisible();
+});
+
+test('a refused run says so once, under the toolbar', async ({ page }) => {
+	await page.getByTestId('toggle-select').click();
+	await page.getByTestId('movie-tile').first().click();
+	await failNext('/api/runs/batch', 409);
+	await page.getByTestId('run-selected').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(page.getByTestId('runs-note')).toHaveText(
+		'Not queued: The fake failed this request on purpose.'
+	);
+	await expect(page.getByText('The fake failed this request on purpose.')).toHaveCount(1);
+});
+
+test('at 390 px the filters fill the width in two columns', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const left = (await page.getByLabel('Poster').boundingBox())!;
+	const right = (await page.getByLabel('Origin').boundingBox())!;
+	expect(Math.abs(left.width - right.width)).toBeLessThan(1);
+	expect(right.y).toBe(left.y);
+	const search = (await page.getByLabel('Search movies').boundingBox())!;
+	expect(Math.abs(right.x + right.width - (search.x + search.width))).toBeLessThan(2);
+	const sideways = await page.evaluate(
+		() => document.documentElement.scrollWidth > window.innerWidth
+	);
+	expect(sideways).toBe(false);
+});
+
+test('a restore that takes a poster away is red, and its failure is said once in the history', async ({
+	page
+}) => {
+	// Nothing stood in Alien's folder before its deployment, so undoing it removes the poster.
+	await page.goto('/movies/2');
+	await page.getByRole('button', { name: 'Restore', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Remove current poster?' });
+	await expect(dialog).toContainText(
+		/Removes the current poster: there was none before deployment \d+\. It is backed up first\./
+	);
+	const remove = dialog.getByRole('button', { name: 'Remove', exact: true });
+	await expect(remove).toHaveClass(/danger/);
+	await page.route(/\/api\/deployments\/\d+\/restore$/, (route) =>
+		route.fulfill({ status: 409, json: { detail: 'the poster is gone' } })
+	);
+	await remove.click();
+	await expect(page.getByTestId('restore-note')).toHaveText('Not restored: The poster is gone.');
+	await expect(page.getByText('The poster is gone.')).toHaveCount(1);
+	await expect(page.getByTestId('restore-job')).toHaveCount(0);
+
+	// Heat has a poster now, which a restore overwrites.
+	await page.goto('/movies/1');
+	await page.getByRole('button', { name: 'Restore', exact: true }).last().click();
+	await expect(
+		page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true })
+	).toHaveClass(/danger/);
+});
+
+test('a movie that fails to load says so, and tries again', async ({ page }) => {
+	await failNext('/api/movies/1', 500, 'GET');
+	await page.goto('/movies/1');
+	const failed = page.getByRole('alert');
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await failed.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByRole('heading', { name: 'Heat', level: 1 })).toBeVisible();
 });

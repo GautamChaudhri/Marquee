@@ -109,11 +109,6 @@
       "count": 3
     }
   },
-  "src/routes/+page.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 3
-    }
-  },
   "src/routes/activity/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
