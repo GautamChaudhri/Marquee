@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import type { HTMLSelectAttributes } from 'svelte/elements';
 	import './controls.css';
-	import { useField } from './field-context.ts';
+	import { useControl } from './field-context.svelte.ts';
 	import Icon from './Icon.svelte';
 
 	/** A choice from a list, with one drawn arrow. `options` lists the choices; `children` takes
@@ -29,24 +29,23 @@
 		children?: Snippet;
 	} = $props();
 
-	const field = useField();
-	function choose(next: T) {
-		// A select without a value yet takes its first option: that is no choice of anyone's.
-		const chosen = value !== undefined;
+	const control = useControl(() => ({ ...rest, id, invalid }));
+	// A select without a value takes its first option by itself, which is no choice of
+	// anyone's: `onchange` tells of the browser's own change event only.
+	let taken = $state.raw<T>();
+	function take(next: T) {
+		taken = next;
 		value = next;
-		if (chosen) onchange?.(next);
 	}
-	const refused = $derived(invalid ?? field?.invalid ?? false);
 </script>
 
 <span class="select" class:off={rest.disabled} style:width>
 	<select
-		aria-describedby={field?.describedby}
 		{...rest}
-		bind:value={() => value, (next) => choose(next as T)}
-		id={id ?? field?.id}
+		{...control.attributes}
+		bind:value={() => value, (next) => take(next as T)}
+		onchange={() => onchange?.(taken as T)}
 		class={['control', 'choice', size]}
-		aria-invalid={refused || undefined}
 	>
 		{#if children}{@render children()}{:else}
 			{#each options as option (option.value)}

@@ -49,7 +49,7 @@
 	table :global(thead th) {
 		padding-block: var(--space-6);
 		color: var(--muted);
-		font-size: var(--fs-note);
+		font-size: var(--fs-label);
 		font-weight: 500;
 	}
 	table :global(tbody th) {
@@ -61,6 +61,12 @@
 	}
 	table :global(.num) {
 		text-align: right;
+	}
+	/* Everything secondary in a selected row takes the stronger tone: the plain ones fall
+	   short of 4.5:1 on the soft gold. */
+	table :global(tr[aria-selected='true']) {
+		--muted: var(--muted-strong);
+		--faint: var(--muted-strong);
 	}
 	table :global(tr[aria-selected='true'] > *) {
 		background: var(--switched-bg);

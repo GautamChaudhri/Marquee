@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-/** Small text must have a contrast of at least 4.5:1 with every surface it is drawn on. */
+/** Small text must have a contrast of at least 4.5:1 with every surface it is drawn on, and the
+ *  focus ring 3:1. Every colour and every strength is read from app.css. */
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 
 type Rgb = [number, number, number];
@@ -16,6 +17,13 @@ function percents(block: string): Record<string, number> {
 	return Object.fromEntries(
 		[...block.matchAll(/--([\w-]+):\s*([\d.]+)%;/g)].map((m) => [m[1], Number(m[2]) / 100])
 	);
+}
+
+/** The value of a token as it is written. */
+function raw(block: string, token: string): string {
+	const value = new RegExp(`--${token}:\\s*([^;]+);`).exec(block)?.[1];
+	if (value === undefined) throw new Error(`app.css has no --${token} here`);
+	return value;
 }
 
 function rgb(hex: string): Rgb {
@@ -44,15 +52,27 @@ const split = css.indexOf("[data-theme='light'] {");
 const darkBlock = css.slice(0, split);
 const lightBlock = css.slice(split, css.indexOf('}', split));
 const themes = {
-	dark: { hex: tokens(darkBlock), share: percents(darkBlock) },
-	light: { hex: tokens(lightBlock), share: { ...percents(darkBlock), ...percents(lightBlock) } }
+	dark: { block: darkBlock, hex: tokens(darkBlock), share: percents(darkBlock) },
+	light: {
+		block: lightBlock,
+		hex: tokens(lightBlock),
+		share: { ...percents(darkBlock), ...percents(lightBlock) }
+	}
 };
+const SURFACES = ['ink', 'ink2', 'panel', 'panel2'];
 
-describe.each(Object.entries(themes))('the %s theme', (name, { hex, share }) => {
+describe.each(Object.entries(themes))('the %s theme', (_, { block, hex, share }) => {
 	const colour = (token: string) => rgb(hex[token]);
+	/** The soft gold over a surface. */
+	function soft(surface: string): Rgb {
+		const [r, g, b, alpha] = raw(block, 'gold-soft')
+			.match(/[\d.]+/g)!
+			.map(Number);
+		return mix([r, g, b], colour(surface), alpha);
+	}
 
 	it.each(['text', 'muted', 'faint'])('draws --%s at 4.5:1 or better on every surface', (text) => {
-		for (const surface of ['ink', 'ink2', 'panel', 'panel2']) {
+		for (const surface of SURFACES) {
 			expect(contrast(colour(text), colour(surface)), `on --${surface}`).toBeGreaterThanOrEqual(
 				4.5
 			);
@@ -64,12 +84,18 @@ describe.each(Object.entries(themes))('the %s theme', (name, { hex, share }) => 
 	});
 
 	it('draws the main button at 4.5:1 or better at both ends of its gradient', () => {
-		const ends: Rgb[] =
-			name === 'dark'
-				? [colour('gold'), colour('gold-deep')]
-				: [mix(colour('gold'), [255, 255, 255], 0.84), colour('gold')];
+		const stops = /^linear-gradient\(180deg, (color-mix\(.*?\)|var\(.*?\)), (var\(.*?\))\)$/;
+		const [, ...ends] = stops.exec(
+			raw(block, 'gold-fill').replace(/var\(--([\w-]+)\)/g, 'var($1)')
+		)!;
+		expect(ends).toHaveLength(2);
 		for (const end of ends) {
-			expect(contrast(colour('on-gold'), end)).toBeGreaterThanOrEqual(4.5);
+			const token = /var\(([\w-]+)\)/.exec(end)![1];
+			const white = /([\d.]+)%, white/.exec(end);
+			const fill = white
+				? mix(colour(token), [255, 255, 255], Number(white[1]) / 100)
+				: colour(token);
+			expect(contrast(colour('on-gold'), fill), end).toBeGreaterThanOrEqual(4.5);
 		}
 	});
 
@@ -111,12 +137,37 @@ describe.each(Object.entries(themes))('the %s theme', (name, { hex, share }) => 
 	);
 
 	it('draws text on the soft gold at 4.5:1 or better', () => {
-		const soft = name === 'dark' ? 0.14 : 0.13;
 		for (const surface of ['ink', 'ink2', 'panel']) {
-			expect(
-				contrast(colour('text'), mix(colour('gold'), colour(surface), soft)),
-				`on --${surface}`
-			).toBeGreaterThanOrEqual(4.5);
+			expect(contrast(colour('text'), soft(surface)), `on --${surface}`).toBeGreaterThanOrEqual(
+				4.5
+			);
+		}
+	});
+
+	it('draws secondary text in a selected row at 4.5:1 or better, and weaker than the text', () => {
+		for (const surface of ['ink', 'panel']) {
+			const secondary = contrast(colour('muted-strong'), soft(surface));
+			expect(secondary, `on --${surface}`).toBeGreaterThanOrEqual(4.5);
+			expect(secondary).toBeLessThan(contrast(colour('text'), soft(surface)) * 0.75);
+		}
+	});
+
+	it('draws the focus ring at 3:1 or better on every surface', () => {
+		const ring = /^var\(--([\w-]+)\)$/.exec(raw(block, 'focus-ring'))![1];
+		for (const surface of SURFACES) {
+			expect(contrast(colour(ring), colour(surface)), `on --${surface}`).toBeGreaterThanOrEqual(3);
+		}
+	});
+
+	it("draws the words of a colour token's badge at 4.5:1 or better, toned and filled", () => {
+		const outcomes = Object.keys(hex).filter((token) => token.startsWith('land-'));
+		expect(outcomes).toHaveLength(7);
+		for (const token of outcomes) {
+			const toned = mix(colour(token), colour('panel'), share['tone-fill']);
+			expect(contrast(colour('text'), toned), token).toBeGreaterThanOrEqual(4.5);
+			// Badge.svelte takes black or white by the token's lightness, 49.4 being the middle.
+			const words: Rgb = luminance(colour(token)) > 0.1791 ? [0, 0, 0] : [255, 255, 255];
+			expect(contrast(words, colour(token)), `${token}, filled`).toBeGreaterThanOrEqual(4.5);
 		}
 	});
 });

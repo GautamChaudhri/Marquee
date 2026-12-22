@@ -1,6 +1,4 @@
-<script lang="ts">
-	let { name, size = 18, stroke = 2 }: { name: string; size?: number; stroke?: number } = $props();
-
+<script lang="ts" module>
 	const P: Record<string, string> = {
 		dashboard:
 			'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
@@ -53,6 +51,13 @@
 		image:
 			'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>'
 	};
+
+	/** Every name there is. */
+	export const ICON_NAMES = Object.keys(P);
+</script>
+
+<script lang="ts">
+	let { name, size = 18, stroke = 2 }: { name: string; size?: number; stroke?: number } = $props();
 </script>
 
 <svg

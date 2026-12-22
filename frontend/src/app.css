@@ -19,6 +19,8 @@
 	--muted: #9096a5;
 	--faint: #82889a;
 	--faint2: #3f4452;
+	/* Secondary text on the soft gold of a selected row, where --muted falls short of 4.5:1. */
+	--muted-strong: #a9afbd;
 
 	/* brand accent */
 	--gold: #ffc24b;
@@ -28,6 +30,8 @@
 	--on-gold: #241a04;
 	/* The fill of the one main button. Its text keeps 4.5:1 along the whole gradient. */
 	--gold-fill: linear-gradient(180deg, var(--gold), var(--gold-deep));
+	/* The one focus ring: 3:1 or better on every surface. */
+	--focus-ring: var(--gold);
 
 	/* semantic */
 	--good: #46d18a;
@@ -116,7 +120,8 @@
 	--radius-check: 5px;
 	--radius-pill: 999px;
 
-	/* Control heights, border included: every control; one in a table row, a card's foot, or a
+	/* Control heights, border included: every control, Save, Cancel, and Revert wherever they
+	   sit; the other actions in a table row, a card's or a tile's foot, a notice, a toast, and a
 	   popup's filter row; and the sign-in and account forms. */
 	--control-h: 32px;
 	--control-h-sm: 28px;
@@ -204,12 +209,14 @@
 	--muted: #5c6473;
 	--faint: #606879;
 	--faint2: #aab1bf;
+	--muted-strong: #4b5361;
 	--gold: #b9810c;
 	--gold-deep: #9c6c08;
 	--gold-copy: #7a5200;
 	--gold-soft: rgba(185, 129, 12, 0.13);
 	--on-gold: #241a04;
 	--gold-fill: linear-gradient(180deg, color-mix(in srgb, var(--gold) 84%, white), var(--gold));
+	--focus-ring: var(--gold-deep);
 	--good: #177742;
 	--warn: #b9810c;
 	--warn-copy: #7a5200;
@@ -318,7 +325,7 @@ button {
 }
 
 :focus-visible {
-	outline: 2px solid var(--gold);
+	outline: 2px solid var(--focus-ring);
 	outline-offset: 2px;
 }
 

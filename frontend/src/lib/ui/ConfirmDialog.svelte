@@ -6,7 +6,8 @@
 
 	/** A question before something happens: a title, a sentence, Cancel, and one button that
 	 *  carries the act. It opens over any other popup. `tone` is the act's own colour: `good`
-	 *  for choosing a poster, `bad` for a removal, gold for the rest. */
+	 *  for choosing a poster, `bad` for what deletes, overwrites, or takes away a protection,
+	 *  gold for the rest. */
 	let {
 		open = false,
 		title,

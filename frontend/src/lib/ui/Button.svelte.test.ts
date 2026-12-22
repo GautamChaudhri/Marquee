@@ -54,20 +54,31 @@ describe('Button', () => {
 		expect(button).toHaveAttribute('aria-pressed', 'true');
 	});
 
-	it('is a link with `href`, which a disabled one does not have', async () => {
+	it('is a link with `href`, which a disabled or busy one does not have', async () => {
+		const onclick = vi.fn((event: Event) => event.preventDefault());
 		const { rerender } = render(Button, {
 			children: words('Review'),
 			href: '/review',
+			onclick,
 			variant: 'primary'
 		});
 		const link = screen.getByRole('link', { name: 'Review' });
 		expect(link).toHaveAttribute('href', '/review');
 		expect(link).toHaveClass('btn', 'primary');
 		expect(screen.queryByRole('button')).toBeNull();
-		await rerender({ disabled: true });
-		const off = screen.getByRole('link', { name: 'Review' });
-		expect(off).not.toHaveAttribute('href');
-		expect(off).toHaveAttribute('aria-disabled', 'true');
+		await userEvent.click(link);
+		expect(onclick).toHaveBeenCalledOnce();
+		for (const props of [
+			{ disabled: true, busy: false },
+			{ disabled: false, busy: true }
+		]) {
+			await rerender(props);
+			const off = screen.getByRole('link', { name: 'Review' });
+			expect(off).not.toHaveAttribute('href');
+			expect(off).toHaveAttribute('aria-disabled', 'true');
+			await userEvent.click(off);
+			expect(onclick).toHaveBeenCalledOnce();
+		}
 	});
 
 	it('draws an icon alone in a circle, under its own name', async () => {

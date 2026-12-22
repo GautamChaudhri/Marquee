@@ -9,7 +9,9 @@
 			 *  `danger`: removes or refuses. `link`: a quiet action with no fill or border.
 			 *  `dashed`: makes a new item. */
 			variant?: 'primary' | 'secondary' | 'danger' | 'good' | 'link' | 'dashed';
-			/** `sm` in table rows, card feet, and filter rows; `lg` on the sign-in and account forms. */
+			/** `sm` for the other actions in a table row, a card's or a tile's foot, a notice, a
+			 *  toast, and a popup's filter row; Save, Cancel, and Revert are `md` anywhere. `lg` on
+			 *  the sign-in and account forms. */
 			size?: 'sm' | 'md' | 'lg';
 			/** Working: a turning mark, and no second press. */
 			busy?: boolean;
@@ -61,10 +63,11 @@
 {/snippet}
 
 {#if href !== undefined}
-	<!-- A link that must not be followed has no address, and says so. -->
+	<!-- A link that must not be followed has no address, does nothing, and says so. -->
 	<a
 		{...rest as HTMLAnchorAttributes}
 		href={off ? undefined : href}
+		onclick={off ? undefined : (rest.onclick as unknown as HTMLAnchorAttributes['onclick'])}
 		role={off ? 'link' : undefined}
 		class={classes}
 		aria-disabled={off || undefined}

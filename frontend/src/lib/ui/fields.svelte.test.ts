@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import Harness from './FieldHarness.test.svelte';
+import Pairs from './FieldPairs.test.svelte';
 import Select from './Select.svelte';
 import SearchField from './SearchField.svelte';
 import TextField from './TextField.svelte';
@@ -37,6 +38,53 @@ describe('Field', () => {
 			expect(control).toHaveAttribute('aria-invalid', 'true');
 		}
 		expect(screen.getByRole('spinbutton', { name: 'Limit' })).not.toHaveAttribute('aria-invalid');
+	});
+});
+
+describe('A control and its label', () => {
+	const ids = () => [...document.querySelectorAll('[id]')].map((el) => el.id);
+
+	it('gives the id to the first control only, and the label with it', async () => {
+		render(Pairs);
+		expect(new Set(ids()).size).toBe(ids().length);
+		for (const label of ['Two in a field', 'Two in a row']) {
+			await userEvent.click(screen.getByText(label));
+			expect(screen.getByRole('textbox', { name: label })).toHaveFocus();
+		}
+		expect(screen.getByRole('combobox', { name: 'Sort, field' })).toBeInTheDocument();
+		expect(screen.getByRole('combobox', { name: 'Sort, row' })).toBeInTheDocument();
+	});
+
+	it('names a control in a row that gives it no id', () => {
+		render(Pairs);
+		expect(screen.getByRole('textbox', { name: 'Row label' })).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Own name' })).toBeInTheDocument();
+		expect(screen.queryByRole('textbox', { name: 'Not this' })).toBeNull();
+	});
+
+	it('points the label at a control that has an id of its own', async () => {
+		render(Pairs);
+		await userEvent.click(screen.getByText('Own id'));
+		expect(screen.getByRole('textbox', { name: 'Own id' })).toHaveFocus();
+		expect(screen.getByRole('textbox', { name: 'Own id' })).toHaveAttribute('id', 'mine');
+	});
+
+	it('hands the label over when one control takes the place of another', async () => {
+		const { rerender } = render(Pairs);
+		await rerender({ swapped: true });
+		expect(screen.getByRole('combobox', { name: 'Swapped' })).toHaveAttribute('id');
+		await rerender({ swapped: false });
+		expect(screen.getByRole('textbox', { name: 'Swapped' })).toHaveAttribute('id');
+		expect(new Set(ids()).size).toBe(ids().length);
+	});
+
+	it("adds a caller's description to the field's, and takes its `aria-invalid`", () => {
+		render(Pairs);
+		for (const role of ['textbox', 'combobox']) {
+			const control = screen.getByRole(role, { name: `Described ${role}` });
+			expect(control).toHaveAccessibleDescription('Unit: seconds Up to 600');
+			expect(control).toHaveAttribute('aria-invalid', 'true');
+		}
 	});
 });
 
@@ -82,6 +130,22 @@ describe('Select', () => {
 		render(Select, { 'aria-label': 'Sort', options: [{ value: 'a', label: 'A' }], onchange });
 		expect(screen.getByRole('combobox')).toHaveValue('a');
 		expect(onchange).not.toHaveBeenCalled();
+	});
+});
+
+describe('Select without a value', () => {
+	it('tells of the first choice, also when its options come late', async () => {
+		const onchange = vi.fn();
+		const { rerender } = render(Select, { 'aria-label': 'Sort', options: [], onchange });
+		await rerender({
+			options: [
+				{ value: 'a', label: 'A' },
+				{ value: 'b', label: 'B' }
+			]
+		});
+		expect(onchange).not.toHaveBeenCalled();
+		await userEvent.selectOptions(screen.getByRole('combobox'), 'B');
+		expect(onchange).toHaveBeenCalledExactlyOnceWith('b');
 	});
 });
 

@@ -38,6 +38,6 @@
 	.more {
 		display: flex;
 		justify-content: center;
-		padding: 18px 0 6px;
+		padding: 18px 0 var(--space-6);
 	}
 </style>

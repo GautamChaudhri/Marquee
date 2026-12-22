@@ -39,7 +39,8 @@
 		gap: var(--space-6);
 		padding: 1px 9px;
 		border-radius: var(--radius-pill);
-		border: 1px solid color-mix(in srgb, var(--tone) var(--tone-border), transparent);
+		border: 1px solid;
+		border-color: color-mix(in srgb, var(--tone) var(--tone-border), transparent);
 		background: color-mix(in srgb, var(--tone) var(--tone-fill), var(--panel));
 		color: var(--words);
 		font-size: var(--fs-label);
@@ -87,12 +88,17 @@
 		--words: var(--purple);
 		--on-tone: var(--on-purple);
 	}
-	/* A colour token of its own: a border, a faint wash, and a square in that colour, the words
-	   in the text colour, so any shade reads in either theme. */
+	/* A colour token of its own: toned like the rest, with a square in that colour and the
+	   words in the text colour, so any shade reads in either theme. Filled, the words are
+	   black or white, whichever has the higher contrast with the token (they swap at a
+	   lightness of 49.4, where both have 4.58:1). */
 	.token {
-		border-color: color-mix(in srgb, var(--badge) 75%, transparent);
-		background: color-mix(in srgb, var(--badge) 16%, transparent);
-		color: var(--text);
+		--tone: var(--badge);
+		--words: var(--text);
+		--on-tone: lab(from var(--badge) calc((49.4 - l) * 1000) 0 0);
+		border-color: color-mix(in srgb, var(--tone) var(--tone-border), transparent);
+		background: color-mix(in srgb, var(--tone) var(--tone-fill), var(--panel));
+		color: var(--words);
 	}
 	.token::before {
 		content: '';
@@ -101,13 +107,16 @@
 		border-radius: calc(var(--radius-xs) / 2);
 		background: var(--badge);
 	}
+	.filled.token::before {
+		display: none;
+	}
 	.filled {
 		border-color: transparent;
 		background: var(--tone);
 		color: var(--on-tone);
 		font-weight: 600;
 	}
-	.filled.neutral {
+	.filled.neutral:not(.token) {
 		border-color: var(--line2);
 		background: var(--panel2);
 		color: var(--text);

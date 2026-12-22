@@ -19,6 +19,12 @@
 	} = $props();
 
 	let list = $state<HTMLDivElement | null>(null);
+	/** The tab that Tab reaches: the open one, or the first that can be used while the open
+	 *  one cannot. */
+	const stop = $derived(
+		(tabs.find((tab) => tab.key === active && !tab.disabled) ?? tabs.find((tab) => !tab.disabled))
+			?.key
+	);
 
 	function keydown(event: KeyboardEvent, key: K) {
 		const open = tabs.filter((tab) => !tab.disabled);
@@ -51,7 +57,7 @@
 			id="{idPrefix}-tab-{tab.key}"
 			aria-selected={on}
 			aria-controls="{idPrefix}-panel-{tab.key}"
-			tabindex={on ? 0 : -1}
+			tabindex={tab.key === stop ? 0 : -1}
 			class:on
 			disabled={tab.disabled}
 			onclick={() => onChange(tab.key)}

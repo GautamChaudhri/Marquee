@@ -154,12 +154,15 @@
 		margin: 0;
 		cursor: inherit;
 	}
-	/* Inside the frame, so a neighbour does not cut the ring. */
+	/* The focused option is over its neighbours, so they do not cut the ring. A radio is not
+	   drawn itself, so its option carries the ring for it. */
 	.option:focus-visible,
 	.option:has(input:focus-visible) {
-		outline: 2px solid var(--gold);
-		outline-offset: 1px;
-		z-index: 1;
+		z-index: var(--z-raised);
+	}
+	.option:has(input:focus-visible) {
+		outline: 2px solid var(--focus-ring);
+		outline-offset: 2px;
 	}
 	@media (max-width: 720px) {
 		.stack {

@@ -64,15 +64,14 @@
 
 <svelte:window onkeydown={onKey} />
 
+<!-- For the pointer only: Escape and the popup's own buttons close it by keyboard. It is no
+     button, since nothing inside a button can be reached by a screen reader. -->
 <div
 	class="backdrop"
 	class:bare
 	class:above
-	role="button"
-	tabindex="-1"
-	aria-label="Dismiss"
+	role="presentation"
 	onclick={(e) => e.target === e.currentTarget && onClose()}
-	onkeydown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onClose()}
 >
 	<div
 		bind:this={panel}
@@ -108,7 +107,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		padding: 16px;
+		padding: var(--space-16);
 		background: color-mix(in srgb, var(--ink) 62%, transparent);
 		backdrop-filter: blur(4px);
 		cursor: default;

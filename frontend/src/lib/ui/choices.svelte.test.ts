@@ -45,6 +45,16 @@ describe('Tabs', () => {
 		expect(onChange).toHaveBeenLastCalledWith('rejected');
 	});
 
+	it('can be reached by keyboard while the open tab is disabled', async () => {
+		const onChange = vi.fn();
+		render(Tabs, { ...props, active: 'closed', onChange });
+		expect(screen.getByRole('tab', { name: 'Closed' })).toHaveAttribute('tabindex', '-1');
+		await userEvent.tab();
+		expect(screen.getByRole('tab', { name: 'Ranked 3' })).toHaveFocus();
+		await userEvent.keyboard('{ArrowRight}');
+		expect(onChange).toHaveBeenLastCalledWith('rejected');
+	});
+
 	it('does not open a disabled tab', async () => {
 		const onChange = vi.fn();
 		render(Tabs, { ...props, onChange });

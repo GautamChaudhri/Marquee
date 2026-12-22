@@ -108,6 +108,8 @@ describe('Page parts', () => {
 		});
 		const review = screen.getByRole('link', { name: /^Review 4 waiting$/ });
 		expect(review).toHaveAttribute('aria-current', 'page');
+		// The number is read out; it has no tooltip of its own beside the link's.
+		expect(review.querySelectorAll('[title]')).toHaveLength(0);
 		expect(screen.getByRole('link', { name: 'Taste' })).not.toHaveAttribute('aria-current');
 	});
 
@@ -163,6 +165,19 @@ describe('Facts and states', () => {
 		render(CountDot, { count: 3, word: 'variants', inline: true, testid: 'n' });
 		expect(screen.getByTestId('n')).toHaveTextContent('3 variants');
 		expect(screen.getByTestId('n')).toHaveAttribute('title', '3 variants');
+	});
+
+	it('takes the fill of a colour token, outlined or filled', async () => {
+		const { rerender } = render(Badge, {
+			token: '--land-top',
+			testid: 'b',
+			children: words('Top pick')
+		});
+		const badge = screen.getByTestId('b');
+		expect(badge).toHaveClass('token');
+		expect(badge.style.getPropertyValue('--badge')).toBe('var(--land-top)');
+		await rerender({ filled: true });
+		expect(badge).toHaveClass('token', 'filled');
 	});
 
 	it('names a table and heads its columns', () => {
@@ -223,5 +238,20 @@ describe('TextLink', () => {
 		expect(button).toHaveAttribute('type', 'button');
 		await userEvent.click(button);
 		expect(onclick).toHaveBeenCalledOnce();
+	});
+
+	it('goes nowhere and does nothing while disabled', async () => {
+		const onclick = vi.fn();
+		render(TextLink, { href: '/activity', disabled: true, onclick, children: words('Open') });
+		const link = screen.getByRole('link', { name: 'Open' });
+		expect(link).not.toHaveAttribute('href');
+		expect(link).toHaveAttribute('aria-disabled', 'true');
+		await userEvent.click(link);
+		expect(onclick).not.toHaveBeenCalled();
+	});
+
+	it('is marked as being inside a line of text with `inline`', () => {
+		render(TextLink, { href: '/activity', inline: true, children: words('Open') });
+		expect(screen.getByRole('link', { name: 'Open' })).toHaveClass('inline');
 	});
 });

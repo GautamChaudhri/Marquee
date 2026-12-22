@@ -51,7 +51,7 @@
 		z-index: var(--z-tip);
 		width: max-content;
 		max-width: min(320px, 80vw);
-		padding: 8px 10px;
+		padding: var(--space-8) 10px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line2);
 		background: var(--panel2);

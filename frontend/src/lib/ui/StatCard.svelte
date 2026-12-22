@@ -54,9 +54,9 @@
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
-		gap: 12px;
+		gap: var(--space-12);
 		min-width: 0;
-		padding: 18px 20px 20px;
+		padding: 18px var(--space-20) var(--space-20);
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--panel);
@@ -65,7 +65,7 @@
 		font: inherit;
 	}
 	.card:not(.still):hover {
-		border-color: var(--line2);
+		border-color: var(--faint);
 		background: color-mix(in srgb, var(--panel2) 55%, var(--panel));
 	}
 	.chevron {
@@ -85,8 +85,8 @@
 	.figure {
 		display: flex;
 		align-items: baseline;
-		gap: 8px;
-		margin-top: 2px;
+		gap: var(--space-8);
+		margin-top: var(--space-2);
 	}
 	.value {
 		font-size: var(--fs-figure);

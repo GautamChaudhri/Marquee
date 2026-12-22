@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { provideField } from './field-context.ts';
+	import { provideField } from './field-context.svelte.ts';
 
 	/** A label over its control, with an optional note and error beneath. A TextField or a
 	 *  Select inside takes its id, its description, and its invalid look from here; any other
-	 *  control gets them as the snippet's argument. `large` is the sign-in and account forms'
+	 *  control gets them as the snippet's argument. The label belongs to the first control; a
+	 *  second one needs a name of its own (`aria-label`). `large` is the sign-in and account forms'
 	 *  label. */
 	let {
 		label,
@@ -32,9 +33,12 @@
 			undefined
 	);
 
-	provideField({
+	const field = provideField({
 		get id() {
 			return id;
+		},
+		get labelId() {
+			return `${id}-label`;
 		},
 		get describedby() {
 			return describedby;
@@ -46,7 +50,7 @@
 </script>
 
 <div class="field" class:large data-testid={testid}>
-	<label for={id}>{label}</label>
+	<label for={field.target ?? id} id="{id}-label">{label}</label>
 	{@render children({ id, describedby, invalid: !!error })}
 	{#if note}<p class="note" id="{id}-note">{note}</p>{/if}
 	{#if error}<p class="error" id="{id}-error" role="alert">{error}</p>{/if}

@@ -30,11 +30,20 @@ describe('Modal', () => {
 		expect(screen.getByText('Body').parentElement).toBe(screen.getByRole('dialog'));
 	});
 
-	it('closes on Escape', async () => {
+	it('closes on Escape, and on a click beside it but not in it', async () => {
 		const onClose = vi.fn();
 		render(Modal, { label: 'Profile', onClose, children: words('Body') });
 		await userEvent.keyboard('{Escape}');
 		expect(onClose).toHaveBeenCalledOnce();
+		await userEvent.click(screen.getByText('Body'));
+		expect(onClose).toHaveBeenCalledOnce();
+		await userEvent.click(document.querySelector('.backdrop')!);
+		expect(onClose).toHaveBeenCalledTimes(2);
+	});
+
+	it('is not inside a button, where a screen reader could not reach it', () => {
+		render(Modal, { label: 'Profile', onClose: vi.fn(), children: words('Body') });
+		expect(screen.getByRole('dialog').closest('[role="button"], button')).toBeNull();
 	});
 });
 
@@ -102,7 +111,7 @@ describe('ConfirmDialog', () => {
 		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
 		await userEvent.keyboard('{Escape}');
-		await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+		await userEvent.click(document.querySelector('.backdrop')!);
 		expect(given.onCancel).not.toHaveBeenCalled();
 	});
 

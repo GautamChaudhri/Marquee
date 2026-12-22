@@ -38,7 +38,7 @@
 							><StatusDot inline tone="bad" label={item.alert} testid="nav-alert" /></span
 						>{/if}
 					{#if item.count}<span class="count"
-							><CountDot inline count={item.count} word="waiting" /></span
+							><CountDot inline tooltip={false} count={item.count} word="waiting" /></span
 						>{/if}
 				</a>
 			</li>
@@ -51,7 +51,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 18px;
-		padding: 16px 12px;
+		padding: var(--space-16) var(--space-12);
 	}
 	.brand {
 		font-weight: 700;
@@ -66,7 +66,7 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: var(--space-4);
 	}
 	ul a {
 		display: flex;
@@ -96,16 +96,18 @@
 		nav {
 			flex-direction: row;
 			align-items: center;
-			gap: 12px;
-			padding: 8px 12px;
+			gap: var(--space-12);
+			padding: var(--space-8) var(--space-12);
 		}
 		ul {
 			flex-direction: row;
-			gap: 2px;
+			gap: var(--space-2);
 		}
 		ul a {
-			padding: 6px 8px;
-			gap: 4px;
+			/* One height with a count and without: the dot is taller than an icon. */
+			min-height: var(--control-h);
+			padding: var(--space-6) var(--space-8);
+			gap: var(--space-4);
 		}
 		/* Icons only on a narrow screen; the label stays for screen readers. */
 		.label {

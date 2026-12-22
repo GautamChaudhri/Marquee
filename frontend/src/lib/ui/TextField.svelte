@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import './controls.css';
-	import { useField } from './field-context.ts';
+	import { useControl } from './field-context.svelte.ts';
 
 	/** A text field: words, a password, an address, or a number. Inside a Field or a Row it
 	 *  takes its id, description, and invalid look from there. `mono` is for paths and patterns;
@@ -29,20 +29,17 @@
 		element?: HTMLInputElement | null;
 	} = $props();
 
-	const field = useField();
-	const refused = $derived(invalid ?? field?.invalid ?? false);
+	const control = useControl(() => ({ ...rest, id, invalid }));
 </script>
 
 <input
-	aria-describedby={field?.describedby}
 	{...rest}
+	{...control.attributes}
 	{...{ type }}
 	bind:this={element}
 	bind:value
-	id={id ?? field?.id}
 	class={['control', 'text', size, { mono }]}
 	style:width
-	aria-invalid={refused || undefined}
 />
 
 <style>
