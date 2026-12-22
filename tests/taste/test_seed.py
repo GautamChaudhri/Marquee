@@ -687,3 +687,12 @@ async def test_import_names_each_record_that_matches_nothing(
 
     assert report.problems == ["Alien (1979).png: no movie has Radarr id 77"]
     assert await db_session.scalar(select(func.count()).select_from(Exemplar)) == 0
+
+
+def test_the_staged_width_is_the_engines() -> None:
+    """The seed repeats the engine's working width so that the worker, which imports it,
+    loads no OpenCV."""
+    from marquee.ml.visual_features import STANDARD_WIDTH
+    from marquee.taste import seed
+
+    assert seed.STANDARD_WIDTH == STANDARD_WIDTH

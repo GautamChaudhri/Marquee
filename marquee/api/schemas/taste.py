@@ -9,6 +9,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from marquee.api.schemas.evaluation import EvaluationHeadline
+from marquee.api.schemas.jobs import JobItem
 from marquee.api.schemas.library import Poster
 from marquee.db.models import Exemplar, PreferenceEvent
 from marquee.db.models.taste import MAX_EXPOSED, MAX_IDEMPOTENCY_KEY
@@ -88,6 +89,25 @@ class RebuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     force: bool = Field(default=False, description="Build even when the profile is up to date")
+
+
+class SeedPreview(BaseModel):
+    """What the first taste profile would be built from (``POST /api/taste/seed``)."""
+
+    posters: int = Field(description="Library posters the seed reads: movie_ids' length")
+    movie_ids: list[int] = Field(
+        description="The movies whose library poster the seed reads, in the order it reads "
+        "them (a job's progress counts through them)"
+    )
+    staged: int | None = Field(
+        description="Exemplars of a staged set already on disk, which the seed builds from "
+        "without reading the library; null when there is none"
+    )
+    exemplars: int = Field(
+        description="Exemplar records; the profile is built from them once any exist"
+    )
+    refusal: str | None = Field(description="Why the seed cannot run; null when it can")
+    job: JobItem | None = Field(description="The newest taste_seed job, whatever its state")
 
 
 class EventItem(BaseModel):

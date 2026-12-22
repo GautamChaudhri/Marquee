@@ -9,9 +9,13 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    Policy, which SvelteKit itself sets from vite.config.ts.
  *  - A request that changes something (anything but GET, HEAD, OPTIONS) must come from this
  *    site's own pages, or it is refused with 403.
- *  - Only the sign-in page is open. Every other page, and every `/api/*` request, needs a
- *    session the API still knows (`#lib/server/auth.ts`): a page without one goes to sign-in
- *    and forgets the cookie, `/api/*` answers 401. While the API does not answer, a page
+ *  - One question to the API (`#lib/server/auth.ts`) decides where a page goes, in this
+ *    order. No account yet: every page goes to `/setup`, sign-in too, developer mode or not.
+ *    No valid session (and not developer mode): sign-in, which forgets the cookie. Setup
+ *    not finished: every page goes to `/setup`. Setup finished: `/setup` goes to `/`, and
+ *    sign-in to where it was going. `/api/*` needs a valid session (or developer mode) and
+ *    answers 401 without one, except the setup's system check, which the API answers
+ *    without a credential until the account exists. While the API does not answer, a page
  *    answers 503 and `/api/*` 502.
  *  - A script may use `/api/*` here as at the API: with `Authorization: Bearer <value>` or
  *    `X-Api-Key: <value>` (`#lib/server/credential.ts`), passed on for the API to decide.
@@ -20,11 +24,12 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    cookie is neither read nor sent, even when the header's value is wrong. Wrong ones
  *    count against the visitor with the sign-in page's failures, before the API is asked.
  *  - A page is sent with the owner's theme, time format, and date format on `<html>`
- *    (`#lib/server/interface.ts`): read from the API with the browser's session, or, on the
- *    sign-in page, the theme from the `marquee_theme` cookie (dark without one).
+ *    (`#lib/server/interface.ts`): read from the API with the browser's session, or,
+ *    without one (sign-in, and setup before the account exists), the theme from the
+ *    `marquee_theme` cookie (dark without one).
  *
  *  Static assets (the built client files and `static/`) are served before this runs. */
-import { checkSession } from '#lib/server/auth.ts';
+import { type Access, checkAccess } from '#lib/server/auth.ts';
 import { type HeaderCredential, headerCredential } from '#lib/server/credential.ts';
 import { securityHeaders } from '#lib/server/headers.ts';
 import {
@@ -38,9 +43,14 @@ import {
 } from '#lib/server/interface.ts';
 import { isSafeMethod, isSameOrigin } from '#lib/server/origin.ts';
 import { signInFailures } from '#lib/server/rate-limit.ts';
-import { SESSION_COOKIE } from '#lib/server/session.ts';
+import { SESSION_COOKIE, safeNext } from '#lib/server/session.ts';
 
-const OPEN_PATHS = new Set(['/signin', '/signin/']);
+const SIGN_IN_PATHS = new Set(['/signin', '/signin/']);
+const SETUP_PATHS = new Set(['/setup', '/setup/']);
+/** Signing out works whatever the state: it ends at most the browser's own session. */
+const SIGN_OUT_PATHS = new Set(['/signout', '/signout/']);
+/** Answered by the API without a credential until the account exists. */
+const SETUP_CHECKS = '/api/setup/checks';
 
 function isApi(pathname: string): boolean {
 	return pathname === '/api' || pathname.startsWith('/api/');
@@ -106,39 +116,49 @@ export const handle: Handle = async ({ event, resolve }) => {
 			event.url
 		);
 	}
-	if (!OPEN_PATHS.has(pathname)) {
-		const token = event.cookies.get(SESSION_COOKIE);
-		const state = await checkSession(token);
-		if (state === 'unreachable') {
-			return withSecurityHeaders(
-				isApi(pathname)
-					? refuse(pathname, 502, 'API unreachable.')
-					: refuse(pathname, 503, 'API unreachable. Reload this page once it is running.'),
-				event.url
-			);
-		}
-		if (state === 'invalid') {
-			if (isApi(pathname)) {
+	const token = event.cookies.get(SESSION_COOKIE);
+	const access = await checkAccess(token);
+	if (access.session === 'unreachable') {
+		return withSecurityHeaders(
+			isApi(pathname)
+				? refuse(pathname, 502, 'API unreachable.')
+				: refuse(pathname, 503, 'API unreachable. Reload this page once it is running.'),
+			event.url
+		);
+	}
+	if (access.session === 'valid') event.locals.sessionToken = token;
+	// Developer mode: no sign-in, and the proxy forwards without a credential.
+	else if (access.session === 'open') event.locals.open = true;
+	if (isApi(pathname)) {
+		if (access.session === 'invalid') {
+			if (
+				!access.accountExists &&
+				pathname === SETUP_CHECKS &&
+				isSafeMethod(event.request.method)
+			) {
+				event.locals.open = true;
+			} else {
 				return withSecurityHeaders(refuse(pathname, 401, 'Sign in first.'), event.url);
 			}
-			// A cookie the API no longer knows (signed out elsewhere, expired, or the key was
-			// regenerated) is forgotten, so this browser stops presenting it.
-			if (token) {
-				event.cookies.delete(SESSION_COOKIE, {
-					path: '/',
-					httpOnly: true,
-					sameSite: 'strict',
-					secure: event.url.protocol === 'https:'
-				});
-			}
-			const next = `${pathname}${event.url.search}`;
-			redirect(303, next === '/' ? '/signin' : `/signin?next=${encodeURIComponent(next)}`);
 		}
-		if (state === 'valid') event.locals.sessionToken = token;
-		// Developer mode: no sign-in, and the proxy forwards without a credential.
-		else event.locals.open = true;
+		return withSecurityHeaders(await resolve(event), event.url);
 	}
-	if (isApi(pathname)) return withSecurityHeaders(await resolve(event), event.url);
+	// A cookie the API no longer knows (signed out elsewhere, expired, the password changed,
+	// or the key regenerated) is forgotten, so this browser stops presenting it.
+	if (access.session === 'invalid' && token) {
+		event.cookies.delete(SESSION_COOKIE, {
+			path: '/',
+			httpOnly: true,
+			sameSite: 'strict',
+			secure: event.url.protocol === 'https:'
+		});
+	}
+	const target = pageTarget(pathname, event.url, access);
+	if (target !== null) redirect(303, target);
+	event.locals.setup = {
+		accountExists: access.accountExists,
+		setupComplete: access.setupComplete
+	};
 	const prefs = await pagePrefs(event);
 	return withSecurityHeaders(
 		await resolve(event, {
@@ -147,6 +167,23 @@ export const handle: Handle = async ({ event, resolve }) => {
 		event.url
 	);
 };
+
+/** Where a page request must go instead, or null when it may be served. */
+function pageTarget(pathname: string, url: URL, access: Access): string | null {
+	if (SIGN_OUT_PATHS.has(pathname)) return null;
+	const signIn = SIGN_IN_PATHS.has(pathname);
+	const setup = SETUP_PATHS.has(pathname);
+	if (!access.accountExists) return setup ? null : '/setup';
+	if (access.session === 'invalid') {
+		if (signIn) return null;
+		const next = `${pathname}${url.search}`;
+		return next === '/' || setup ? '/signin' : `/signin?next=${encodeURIComponent(next)}`;
+	}
+	if (!access.setupComplete) return setup ? null : '/setup';
+	if (setup) return '/';
+	if (signIn) return safeNext(url.searchParams.get('next'));
+	return null;
+}
 
 /** The preferences a page is sent with. A signed-in page (or any, in developer mode) asks
  *  the API and keeps the theme cookie in step; the sign-in page, or an API that does not

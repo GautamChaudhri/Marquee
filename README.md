@@ -92,9 +92,10 @@ cp .env.example .env
 #    - COMPOSE_PROFILES=app (uncomment it), so `docker compose up -d` starts the stack
 #    - POSTGRES_PASSWORD: a long random value, for example from
 #      python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-#    - API_KEY (optional): the API key's starting value, a long random value like the
-#      password. Left empty, the API makes one at its first start. Either way it is copied
-#      into the database once and changed on the Settings page from then on.
+#    - API_KEY (optional): the starting value of the API key that scripts send, a long
+#      random value like the password. Left empty, the API makes one at its first start.
+#      Either way it is copied into the database once and changed on the Settings page from
+#      then on. It does not open the web app: the account you make in step 6 does.
 #    - MOVIE_LIBRARY_HOST_PATH: the library's folder on this host: a folder that holds
 #      Radarr's root folders, at any depth (it may be one of them, or hold several, such
 #      as 1080p/ and 4K/)
@@ -120,19 +121,20 @@ docker compose run --rm setup
 docker compose up -d
 docker compose ps                    # wait until api, worker, and web say (healthy)
 
-# 6. Open MARQUEE_WEB_ORIGIN in your browser and sign in with the API key: API_KEY, or the
-#    one `docker compose exec api marquee api-key show` prints if you left it empty. On the
-#    Settings page (Connections, Library folders), choose where each of Radarr's root folders
-#    is under /media/movies ("Detect" proposes them), save, then press "Sync now" on the
-#    Library page. Until the folders are chosen, the worker's sync stops with "Library
-#    folders are not set".
+# 6. Open MARQUEE_WEB_ORIGIN in your browser and follow setup. The first visitor makes the
+#    administrator account (a username and a password), and from then on the page asks for
+#    them; nobody else can make one. Setup then checks the database, the worker, the model
+#    files, the processor, and the library mount; saves Radarr's address and key and the
+#    library folders (where each of Radarr's root folders is under /media/movies; "Detect"
+#    proposes them); TMDB's token, and fanart.tv's and Mediux's switches if you want them;
+#    the poster file name and when Marquee may write posters; then runs the first library
+#    sync. What .env already gave shows as saved.
 
-# 7. Build the first taste profile from the posters already in your library, then make them
-#    the first exemplar records (this needs the movie list, so let the first sync finish:
-#    `docker compose exec worker marquee jobs list` shows it).
-docker compose exec worker marquee taste seed --dry-run   # what would be seeded; writes nothing
-docker compose exec worker marquee taste seed
-docker compose exec worker marquee taste import-seed
+# 7. On setup's last page, once the sync is done, press "Build taste profile": a worker job
+#    reads the posters already in your library and builds the first taste profile from them,
+#    as `marquee taste seed` and `marquee taste import-seed` do. A library with no posters
+#    starts from your reviews instead. The page also shows the API key for scripts. "Open
+#    Marquee" finishes setup.
 
 # 8. Check each service.
 docker compose exec worker marquee doctor
@@ -147,6 +149,18 @@ Any `marquee` command runs in the worker's container while the stack is up:
 **The first run of a movie takes about a minute** instead of about 20 seconds: the CUDA
 driver compiles GPU kernels for your card on first use. It keeps them in the data folder
 (`cache/cuda-jit`), so this happens once, not on every start.
+
+**On a machine with no browser at hand**, make the account from the command line instead
+(`docker compose exec api marquee account create --username <name>`; the password is read from
+a prompt or from standard input, never from an argument), then sync with `marquee sync` and
+build the profile with `marquee taste seed` and `marquee taste import-seed`. Setup stays open
+in the browser until it is finished there.
+
+**Updating an installation that already holds movies.** The migration marks setup finished, so
+the next visit shows only one page: make the account there. Because the installation was in
+use before accounts existed, that page also asks for the API key (`docker compose exec api
+marquee api-key show` prints it), or make the account with `marquee account create`. From
+then on the web app asks for the username and password, and the key works only for scripts.
 
 **A small library.** `marquee taste seed` builds the first taste profile from however many
 posters you picked by hand, but rebuilding the profile from your feedback needs at least 50
@@ -166,9 +180,9 @@ docker compose -f compose.yaml -f compose.cpu.yaml run --rm setup
 docker compose -f compose.yaml -f compose.cpu.yaml --profile app up -d
 ```
 
-The Processor setting (Settings, Engine) then offers Automatic and CPU only. Runs pick the
-same posters as on the GPU, more slowly (see docs/architecture.md, "Processors"). On a GPU
-host the setting can choose the CPU too, with the default stack.
+The Processor setting (Settings, Engine) then offers Automatic and CPU only. Runs
+take minutes a title instead of seconds and usually, not always, pick the same poster as on a
+GPU (see docs/architecture.md, "Processors"). On a GPU host the setting can choose the CPU too, with the default stack.
 
 ### If your library's owner is not user 1000
 
@@ -212,18 +226,27 @@ mounts and receives.
 - **What is reachable.** Only the web app, on `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT`. The API is
   not published, and the database is published on this machine's loopback address only (for
   `marquee` commands run on the host).
-- **The key.** Every API request needs the API key or a session made with it. The key lives in
-  the database, encrypted with the key file in the data folder (`secrets/`): the API copies
-  `API_KEY` in at its first start, or makes a random key when that is empty, and never reads
-  `API_KEY` again. See it or make a new one on the Settings page (General, API key), or with
-  `docker compose exec api marquee api-key show` and `marquee api-key regenerate`. No secret
-  is built into an image or written to a log.
-- **Sessions.** Signing in trades the key for a session the API makes: a random token in an
-  `HttpOnly`, `SameSite=Strict` cookie, of which the API keeps only a digest. A session lasts
-  30 days and is not extended by use. Signing out ends it at the API for good. A new key
-  signs out every browser: from the Settings page, every other browser (yours stays in);
-  from the command, every browser. The web server holds no key: it forwards your requests
-  with your session, and a script's requests with the key the script sent.
+- **The account.** One administrator account opens the web app: a username and a password,
+  made by the first visitor of a fresh installation (after that the setup page refuses to
+  make another) or with `marquee account create`. Only a hash of the password is kept
+  (scrypt, with its parameters and a random salt), and the password is never written to a
+  log, sent back, or put in an error. Change the username or the password on the Settings
+  page (General, Account); changing the password signs out every other browser.
+- **The key.** Scripts send the API key with each `/api` request, as `Authorization: Bearer
+  <key>` or `X-Api-Key: <key>`, to the web address or to the API itself. The key does not
+  sign in to the web app. It lives in the database, encrypted with the key file in the data
+  folder (`secrets/`): the API copies `API_KEY` in at its first start, or makes a random key
+  when that is empty, and never reads `API_KEY` again. See it or make a new one on the
+  Settings page (General, API key), on setup's last page, or with `docker compose exec api
+  marquee api-key show` and `marquee api-key regenerate`. No secret is built into an image or
+  written to a log.
+- **Sessions.** Signing in trades the username and password for a session the API makes: a
+  random token in an `HttpOnly`, `SameSite=Strict` cookie, of which the API keeps only a
+  digest. A session lasts 30 days and is not extended by use. Signing out ends it at the API
+  for good. A new key signs out every browser: from the Settings page, every other browser
+  (yours stays in); from the command, every browser. The web server holds no key and no
+  password: it forwards your requests with your session, and a script's requests with the key
+  the script sent.
 - **Developer mode** (Settings, General) lets the API answer without a key or session, the
   web app open without signing in, and the API serve its interactive documentation (`/docs`,
   on the API's own port). **Anyone who can reach the web app can then do what you can
@@ -240,16 +263,29 @@ mounts and receives.
   request used; the API's own port has no such check, so leave it unpublished (the default)
   while developer mode is on. Use developer mode on a machine only you can reach, and turn it
   off when you are done.
-- **Two limiters.** Five wrong keys at sign-in within a minute from one address, and that
-  address waits until the minute has passed. The API answers 429 to an address that sent more
-  than ten requests with a missing or wrong key within a minute, until the minute has passed;
-  the right key is never slowed. Both are held in memory and forgotten on a restart.
+- **Three limiters.** Five wrong sign-ins within a minute from one address, and the web
+  server makes that address wait until the minute has passed. The API checks no password from
+  an address that sent ten wrong ones within a minute, not even the right one, until the minute
+  has passed. And it answers 429 to an address that sent more than ten requests with a missing
+  or wrong key within a minute, until the minute has passed; the right key is never slowed.
+  All three are held in memory and forgotten on a restart.
 - **The pages' policy.** Every page carries a Content-Security-Policy: the browser runs only
   the app's own scripts and loads scripts, styles, images, and data from this site alone, and
   no other site can frame it. Every answer also says `nosniff`, `X-Frame-Options: DENY`, and
   `Referrer-Policy: same-origin`, and over HTTPS, `Strict-Transport-Security`.
-- **Plain HTTP** is for a network you trust: over it, the key you type at sign-in and the
-  session cookie cross the network unencrypted.
+- **Plain HTTP** is for a network you trust: over it, the password you type at sign-in and
+  the session cookie cross the network unencrypted.
+
+### Lost password
+
+Set a new one from the command line, without the old one:
+
+```bash
+docker compose exec api marquee account reset-password
+```
+
+It asks for the new password (or reads one line from standard input) and signs every browser
+out. `marquee account show` prints the username and when the password last changed.
 
 ### The outbound proxy
 
@@ -319,8 +355,8 @@ marquee.example.org {
 }
 ```
 
-Over plain HTTP, without a proxy, the API key and the session cookie cross the network
-unencrypted.
+Over plain HTTP, without a proxy, the password, the API key, and the session cookie cross the
+network unencrypted.
 
 ### Updating and going back
 
@@ -576,8 +612,9 @@ uv run marquee review approve <run id>
 # 11. Serve the HTTP API (on API_HOST:API_PORT, 127.0.0.1:8000 by default).
 uv run marquee api
 
-# 12. Serve the web interface (see "The web interface" below), and sign in with the API key
-#     (API_KEY, or the one `uv run marquee api-key show` prints).
+# 12. Serve the web interface (see "The web interface" below), open it, and follow setup:
+#     the first visit makes the administrator account (or `uv run marquee account create
+#     --username <name>` makes it here).
 ```
 
 `marquee models fetch` builds every model that is missing and leaves alone what is present:
@@ -782,7 +819,7 @@ settings (`/api/connections`, `/api/settings`, `/api/settings/engine`, `/api/not
 and `/api/system`); the jobs (`/api/jobs`, one job, its events, and a feed of every job's events
 after a cursor), cancel and retry, `POST /api/sync` to queue a sync, and `/api/worker`. Every
 `/api` request must carry the API key (Settings, General, "API key"; or
-`marquee api-key show`) or a session made with it, as `Authorization: Bearer <key>` or
+`marquee api-key show`) or a session made by signing in, as `Authorization: Bearer <key>` or
 `X-Api-Key: <key>`; when the key cannot be read (no database, or the data folder's key file
 was lost) the API answers 503.
 
@@ -828,8 +865,10 @@ the extra's packages.
 
 The web interface is a SvelteKit app in `frontend/` (Node 26, through
 [fnm](https://github.com/Schniz/fnm) and `frontend/.node-version`). The browser signs in with
-the API key, and the API answers with a session; the web server holds no key and forwards
-`/api/*` to the API with the browser's session. In the Compose stack it runs from its own
+the administrator account's username and password, and the API answers with a session; the
+web server holds no key and no password and forwards `/api/*` to the API with the browser's
+session. Until the account exists, and until setup is finished, every page leads to the setup
+pages (`/setup`). In the Compose stack it runs from its own
 image (`frontend/Dockerfile`, built by `docker compose build`); the steps below are for
 development.
 

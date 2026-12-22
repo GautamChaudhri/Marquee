@@ -2,7 +2,7 @@
 	/** The Settings page's Automation tab: what happens after a run, the poster's file name,
 	 *  and the three schedules. Edits wait for Save (one request with what changed); "Run now"
 	 *  acts at once. */
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type {
 		AppSettings,
@@ -19,26 +19,18 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
+	import DeployPolicyField from './DeployPolicyField.svelte';
+	import PosterNameField from './PosterNameField.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		AUTOMATION_KEYS,
 		changes,
-		insertToken,
 		intervalOptions,
 		nameChangeMessage,
 		needsAllConfirm,
 		needsNameConfirm,
-		POLICIES,
-		POLICY_LABELS,
-		POLICY_LINES,
-		POSTER_EXTENSION,
-		POSTER_NAME_CHOICES,
-		POSTER_PRESETS,
-		POSTER_TOKEN,
 		posterExample,
-		posterNameMode,
 		posterPatternProblem,
-		type PosterNameMode,
 		SCHEDULE_LABELS
 	} from './settings.ts';
 	import './settings-rows.css';
@@ -58,9 +50,7 @@
 	let nameConfirmed = false;
 
 	let nameInfo = $state<PosterNameInfo | null>(null);
-	let mode = $state<PosterNameMode>('poster');
-	let custom = $state('');
-	let customInput = $state<HTMLInputElement | null>(null);
+	let nameField = $state<ReturnType<typeof PosterNameField> | null>(null);
 	// An API older than the setting sends no name; the row then stays hidden.
 	const hasName = $derived(typeof stored?.poster_file_name === 'string');
 	const nameProblem = $derived(
@@ -95,12 +85,7 @@
 		stored = info.values;
 		form = { ...info.values };
 		schedules = info.schedules;
-		showName(info.values.poster_file_name);
-	}
-
-	function showName(pattern: string) {
-		mode = posterNameMode(pattern);
-		custom = pattern;
+		nameField?.reset(info.values.poster_file_name);
 	}
 
 	async function load() {
@@ -112,36 +97,6 @@
 		nameInfo = names.ok ? names.data : null;
 		if (result.ok) apply(result.data);
 		else error = result.message;
-	}
-
-	/** A choice of the poster's name: a preset sets the pattern; Custom keeps the pattern in
-	 *  effect in the field, to edit. */
-	async function choose(next: PosterNameMode) {
-		if (!form) return;
-		mode = next;
-		if (next === 'custom') {
-			custom = form.poster_file_name;
-			await tick();
-			customInput?.focus();
-		} else {
-			form.poster_file_name = POSTER_PRESETS[next];
-		}
-	}
-
-	function typed(value: string) {
-		custom = value;
-		if (form) form.poster_file_name = value;
-	}
-
-	async function insert() {
-		if (!form) return;
-		const at = customInput?.selectionStart ?? custom.length;
-		const next = insertToken(custom, at);
-		custom = next.value;
-		form.poster_file_name = custom;
-		await tick();
-		customInput?.focus();
-		customInput?.setSelectionRange(next.cursor, next.cursor);
 	}
 
 	/** After a job ends: its schedule's lines, without touching edits not yet saved. */
@@ -186,7 +141,7 @@
 	function revert() {
 		if (!stored) return;
 		form = { ...stored };
-		showName(stored.poster_file_name);
+		nameField?.reset(stored.poster_file_name);
 	}
 
 	onMount(() => {
@@ -218,89 +173,14 @@
 	<div class="st-cards">
 		<section class="st-card" aria-labelledby="after-run">
 			<div class="st-head"><h2 id="after-run">After a run</h2></div>
-			<div class="st-row">
-				<span class="st-label" id="policy-label">Deploy policy</span>
-				<div class="st-value">
-					<div class="seg" role="radiogroup" aria-labelledby="policy-label">
-						{#each POLICIES as policy (policy)}
-							<label class:on={form.deploy_policy === policy}>
-								<input
-									type="radio"
-									name="deploy-policy"
-									value={policy}
-									bind:group={form.deploy_policy}
-									data-testid="policy-{policy}"
-								/>
-								{POLICY_LABELS[policy]}
-							</label>
-						{/each}
-					</div>
-					<p
-						class="st-note policy-line"
-						class:bad={form.deploy_policy === 'all'}
-						data-testid="policy-line"
-					>
-						{POLICY_LINES[form.deploy_policy]}
-					</p>
-				</div>
-				<span></span>
-			</div>
-			{#if hasName}<div class="st-row" data-testid="poster-name-row">
-					<span class="st-label" id="poster-name-label">Poster file name</span>
-					<div class="st-value">
-						<div class="seg" role="radiogroup" aria-labelledby="poster-name-label">
-							{#each POSTER_NAME_CHOICES as choice (choice.mode)}
-								<label class:on={mode === choice.mode}>
-									<input
-										type="radio"
-										name="poster-name"
-										value={choice.mode}
-										checked={mode === choice.mode}
-										onchange={() => choose(choice.mode)}
-										data-testid="poster-name-{choice.mode}"
-									/>
-									{choice.label}
-								</label>
-							{/each}
-						</div>
-						{#if mode === 'custom'}
-							<div class="pattern">
-								<span class="name-field" class:bad={nameProblem !== null}>
-									<input
-										bind:this={customInput}
-										value={custom}
-										oninput={(event) => typed(event.currentTarget.value)}
-										type="text"
-										spellcheck="false"
-										autocomplete="off"
-										aria-labelledby="poster-name-label"
-										aria-invalid={nameProblem !== null}
-										aria-describedby={nameProblem ? 'poster-name-why' : undefined}
-										data-testid="poster-name-pattern"
-									/>
-									<span class="ext" aria-hidden="true">{POSTER_EXTENSION}</span>
-								</span>
-								<Button
-									disabled={custom.includes(POSTER_TOKEN)}
-									onclick={insert}
-									data-testid="poster-name-insert">Insert {POSTER_TOKEN}</Button
-								>
-								{#if nameProblem}
-									<span class="why" id="poster-name-why" data-testid="poster-name-why"
-										>{nameProblem}</span
-									>
-								{/if}
-							</div>
-						{/if}
-						{#if example}
-							<p class="st-note name-line" data-testid="poster-name-example">
-								Example: <span class="st-mono example">{example}</span>
-							</p>
-						{/if}
-						<p class="st-note name-line">Changing it renames no file in the library.</p>
-					</div>
-					<span></span>
-				</div>{/if}
+			<DeployPolicyField bind:value={form.deploy_policy} />
+			{#if hasName}
+				<PosterNameField
+					bind:this={nameField}
+					bind:pattern={form.poster_file_name}
+					exampleMovieFile={nameInfo?.example_movie_file ?? null}
+				/>
+			{/if}
 			<div class="st-row">
 				<span class="st-label">Run new movies</span>
 				<span class="st-note">Queues a run for each movie a sync adds.</span>
@@ -416,102 +296,6 @@
 />
 
 <style>
-	.seg {
-		display: inline-flex;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		overflow: hidden;
-	}
-	.seg label {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		min-height: 32px;
-		padding: 0 16px;
-		color: var(--muted);
-		font-size: 13px;
-		cursor: pointer;
-	}
-	.seg label + label {
-		border-left: 1px solid var(--line2);
-	}
-	.seg label:hover {
-		color: var(--text);
-	}
-	.seg label.on {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-weight: 600;
-	}
-	.seg input {
-		position: absolute;
-		opacity: 0;
-		inset: 0;
-		margin: 0;
-		cursor: pointer;
-	}
-	.seg label:has(input:focus-visible) {
-		outline: 2px solid var(--gold);
-		outline-offset: -2px;
-	}
-	.policy-line {
-		margin: 8px 0 0;
-	}
-	.pattern {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px 10px;
-		margin-top: 10px;
-	}
-	/* The field and the extension Marquee adds read as one name. */
-	.name-field {
-		display: inline-flex;
-		align-items: center;
-		width: min(100%, 380px);
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--panel2);
-	}
-	.name-field:focus-within {
-		outline: 2px solid var(--gold);
-		outline-offset: -1px;
-	}
-	.name-field.bad {
-		border-color: var(--bad);
-	}
-	.name-field input {
-		flex: 1;
-		min-width: 0;
-		height: 32px;
-		padding: 0 4px 0 10px;
-		border: 0;
-		background: none;
-		color: var(--text);
-		font-family: var(--font-mono);
-		font-size: 12.5px;
-		outline: none;
-	}
-	.ext {
-		padding: 0 10px 0 0;
-		color: var(--faint);
-		font-family: var(--font-mono);
-		font-size: 12.5px;
-	}
-	.why {
-		color: var(--bad);
-		font-size: 12px;
-	}
-	.name-line {
-		margin: 8px 0 0;
-	}
-	.name-line + .name-line {
-		margin-top: 2px;
-	}
-	.example {
-		color: var(--muted);
-		overflow-wrap: anywhere;
-	}
 	.lines {
 		display: flex;
 		flex-direction: column;

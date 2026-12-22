@@ -7,6 +7,33 @@
 export const SESSION_COOKIE = 'marquee_session';
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
 
+/** The cookie that keeps a session the API handed out (at sign-in, or when setup made the
+ *  account): HttpOnly, same-site only, Secure when the site is served over https, and gone
+ *  when the session expires. */
+export function keepSession(
+	cookies: { set: (name: string, value: string, options: CookieOptions) => void },
+	url: URL,
+	session: { token: string; expiresAt: Date },
+	now: number = Date.now()
+): void {
+	const remaining = Math.floor((session.expiresAt.getTime() - now) / 1000);
+	cookies.set(SESSION_COOKIE, session.token, {
+		path: '/',
+		httpOnly: true,
+		sameSite: 'strict',
+		secure: url.protocol === 'https:',
+		maxAge: Math.max(1, Math.min(SESSION_SECONDS, remaining))
+	});
+}
+
+interface CookieOptions {
+	path: string;
+	httpOnly: boolean;
+	sameSite: 'strict';
+	secure: boolean;
+	maxAge: number;
+}
+
 const NEXT_BASE = 'http://marquee.invalid';
 /** Whether `text` holds a C0 or C1 control character or a backslash. A browser drops a tab
  *  or a line break from an address and reads a backslash as a slash, so `/<tab>/elsewhere`
@@ -23,8 +50,8 @@ function hasUnsafeCharacter(text: string): boolean {
  *
  *  `next` is resolved against a fixed base and accepted only when the result keeps that
  *  base's origin and its path cannot be read as another host (`//...`, which `/.//x`
- *  becomes once its dot segment is removed). The answer is the resolved path, query, and
- *  fragment, never `next` as given. */
+ *  becomes once its dot segment is removed), and is not sign-in or setup. The answer is the
+ *  resolved path, query, and fragment, never `next` as given. */
 export function safeNext(next: string | null): string {
 	if (!next || !next.startsWith('/') || hasUnsafeCharacter(next)) return '/';
 	let url: URL;
@@ -34,6 +61,7 @@ export function safeNext(next: string | null): string {
 		return '/';
 	}
 	if (url.origin !== NEXT_BASE || url.pathname.startsWith('//')) return '/';
-	if (url.pathname.startsWith('/signin')) return '/';
+	// Never back to sign-in, and never to setup, which is finished by then.
+	if (url.pathname.startsWith('/signin') || url.pathname.startsWith('/setup')) return '/';
 	return `${url.pathname}${url.search}${url.hash}`;
 }

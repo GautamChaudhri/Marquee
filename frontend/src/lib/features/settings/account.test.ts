@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { passwordProblem, usernameProblem } from './account';
+
+describe('the account form', () => {
+	it('needs a username of 1 to 64 characters, counted as the API counts them', () => {
+		expect(usernameProblem('')).toBe('Username: required.');
+		expect(usernameProblem('   ')).toBe('Username: required.');
+		expect(usernameProblem(' owner ')).toBeNull();
+		expect(usernameProblem('a'.repeat(64))).toBeNull();
+		expect(usernameProblem('a'.repeat(65))).toBe('Username: 64 characters maximum.');
+		// Characters, not UTF-16 units: 64 film frames are 128 units.
+		expect(usernameProblem('🎞'.repeat(64))).toBeNull();
+	});
+
+	it('needs a password of 8 to 256 characters, other than the username, typed twice', () => {
+		expect(passwordProblem('short', 'short')).toBe('Password: 8 characters minimum.');
+		expect(passwordProblem('x'.repeat(257), 'x'.repeat(257))).toBe(
+			'Password: 256 characters maximum.'
+		);
+		expect(passwordProblem('Projectionist', 'Projectionist', ' projectionist ')).toBe(
+			'Password: must differ from the username.'
+		);
+		expect(passwordProblem('a long password', 'a long passwore')).toBe(
+			'Confirm password: does not match.'
+		);
+		expect(passwordProblem('a long password', 'a long password', 'owner')).toBeNull();
+		expect(passwordProblem('🎞'.repeat(8), '🎞'.repeat(8))).toBeNull();
+	});
+});

@@ -14,6 +14,8 @@ from marquee.api.auth import KeyCache
 from marquee.config import settings
 
 API_KEY = "test-api-key-value"
+ADMIN_USERNAME = "owner"
+ADMIN_PASSWORD = "test-admin-password"
 # Nothing listens on port 1: the engine fails at once, without a timeout.
 UNREACHABLE_DATABASE = "postgresql+psycopg://marquee:unused@127.0.0.1:1/marquee"
 
@@ -89,3 +91,14 @@ async def client(
     start, it could not be read once the cache's five seconds were up."""
     async for client in _client(database_url, KeyCache(clock=_key_clock)):
         yield client
+
+
+@pytest.fixture
+async def admin(db_engine: object) -> tuple[str, str]:
+    """The administrator account, made as setup makes it: its username and password."""
+    from marquee.db.engine import create_session_factory
+    from marquee.library import account
+
+    async with create_session_factory(db_engine)() as session:  # type: ignore[arg-type]
+        await account.create(session, ADMIN_USERNAME, ADMIN_PASSWORD)
+    return ADMIN_USERNAME, ADMIN_PASSWORD

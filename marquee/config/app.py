@@ -84,7 +84,9 @@ class Settings(BaseSettings):
     RADARR_URL: str | None = None
     RADARR_API_KEY: SecretStr | None = None
 
-    # Every /api request must present this key. Unset, the API answers 503.
+    # The API key's starting value only: the API copies it into the database at its first
+    # start (marquee.library.api_access), or makes a random key when it is unset, and never
+    # reads it again.
     API_KEY: SecretStr | None = None
     API_HOST: str = "127.0.0.1"
     API_PORT: int = 8000

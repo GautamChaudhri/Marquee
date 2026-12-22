@@ -8,7 +8,7 @@ import json
 import logging
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -317,17 +317,50 @@ def _build_parser() -> argparse.ArgumentParser:
         "api",
         help="serve the HTTP API",
         description="Serve the HTTP API under uvicorn until interrupted. Every /api route "
-        "needs the API key (marquee api-key show) or a session made with it; signing in, "
-        "/health/live, and /health/ready do not.",
+        "needs the API key (marquee api-key show) or a signed-in session; signing in, the "
+        "first steps of setup, /health/live, and /health/ready do not.",
     )
     api.add_argument("--host", help="address to listen on (default: API_HOST)")
     api.add_argument("--port", type=int, help="port to listen on (default: API_PORT)")
 
+    account_cmd = commands.add_parser(
+        "account",
+        help="the administrator account the browser signs in with",
+        description="The one administrator account: a username and a password. The first "
+        "visitor makes it in the setup pages; these commands make it on a headless install, "
+        "show it, and reset a lost password. A password is read from standard input when "
+        "it is not a terminal, otherwise from a prompt; never from an argument.",
+    )
+    account_commands = account_cmd.add_subparsers(
+        dest="account_command", required=True, metavar="command"
+    )
+    account_create = account_commands.add_parser(
+        "create",
+        help="make the account (refused once one exists)",
+        description="Make the administrator account. The password is read from standard "
+        "input (one line) or a prompt. Refused once an account exists.",
+    )
+    account_create.add_argument("--username", required=True, help="the username to sign in with")
+    account_commands.add_parser(
+        "reset-password",
+        help="set a new password and sign every browser out",
+        description="Set a new password without the old one, for a lost password, and sign "
+        "every browser out. In the Compose stack: docker compose exec api marquee account "
+        "reset-password",
+    )
+    account_commands.add_parser(
+        "show",
+        help="print the username and when the password last changed",
+        description="Print the username, when the password last changed, and whether "
+        "first-run setup is finished.",
+    )
+
     api_key = commands.add_parser(
         "api-key",
         help="show or regenerate the API key",
-        description="The API key every /api request and every sign-in needs. It is kept in "
-        "the database, encrypted; the first start stores API_KEY from the environment, or a "
+        description="The API key a script sends in a header (Authorization: Bearer, or "
+        "X-Api-Key). The browser signs in with the account instead. It is kept in the "
+        "database, encrypted; the first start stores API_KEY from the environment, or a "
         "generated key when that is not set.",
     )
     api_key_commands = api_key.add_subparsers(
@@ -343,8 +376,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "regenerate",
         help="make a new API key and sign every browser out",
         description="Store a new random API key and print it. The old key stops working "
-        "within a few seconds, and every session is signed out: sign in again with the new "
-        "key.",
+        "within a few seconds, and every session is signed out: browsers sign in again.",
     )
 
     api_schema = commands.add_parser(
@@ -580,6 +612,67 @@ def _api(args: argparse.Namespace) -> int:
     setup_logging(level=_stored_log_level())
     serve(args.host or settings.API_HOST, args.port or settings.API_PORT)
     return 0
+
+
+def _read_password(prompt: str) -> str | None:
+    """A password from standard input (its first line) when that is not a terminal,
+    otherwise from a prompt asked twice. None when nothing was given or the two differ."""
+    import getpass
+
+    if not sys.stdin.isatty():
+        line = sys.stdin.readline()
+        return line.rstrip("\r\n") or None
+    first = getpass.getpass(f"{prompt}: ")
+    second = getpass.getpass(f"{prompt} again: ")
+    if first != second:
+        print("marquee account: the two passwords differ", file=sys.stderr)
+        return None
+    return first or None
+
+
+def _account(args: argparse.Namespace) -> int:
+    import datetime
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from marquee.library import account
+
+    name = f"account {args.account_command}"
+    try:
+        if args.account_command == "show":
+            view, completed = asyncio.run(account.show_with_own_engine())
+            if view is None:
+                print("Account: none")
+            else:
+                changed = view.password_changed_at.astimezone(datetime.UTC).strftime(
+                    "%Y-%m-%d %H:%M UTC"
+                )
+                print(f"Username: {view.username}")
+                print(f"Password changed: {changed}")
+            print(f"Setup: {'complete' if completed is not None else 'not complete'}")
+            return 0
+        if args.account_command == "create":
+            username = account.check_username(args.username)
+            password = _read_password("Password")
+            if password is None:
+                return _fail(name, "no password given")
+            asyncio.run(account.create_with_own_engine(username, password))
+            print(f"Account created: {username}")
+            return 0
+        password = _read_password("New password")
+        if password is None:
+            return _fail(name, "no password given")
+        signed_out = asyncio.run(account.set_password_with_own_engine(password))
+        print(f"Password changed. Sessions signed out: {signed_out}.")
+        return 0
+    except account.AccountError as exc:
+        return _fail(name, str(exc))
+    except account.AccountExistsError:
+        return _fail(name, "an account exists already; reset its password instead")
+    except account.NoAccountError:
+        return _fail(name, "no account exists; make one with: marquee account create")
+    except (SQLAlchemyError, OSError) as exc:
+        return _fail(name, f"the database does not answer ({type(exc).__name__})")
 
 
 def _api_key(args: argparse.Namespace) -> int:
@@ -1417,39 +1510,25 @@ async def _engine_payload() -> dict[str, Any]:
 
 
 def _rescan_refusal() -> str | None:
-    """Why ``taste seed --rescan`` must not run, or ``None``.
-
-    Once Marquee has written a poster, the library holds the AI's picks beside the owner's,
-    so scanning it again would read Marquee's picks as the owner's. If the database cannot
-    be asked, that cannot be ruled out, and the rescan is refused too.
-    """
-    from sqlalchemy import func, select
+    """Why ``taste seed --rescan`` must not run, or ``None``
+    (:func:`marquee.taste.seed.library_written`). If the database cannot be asked, that
+    cannot be ruled out, and the rescan is refused too."""
     from sqlalchemy.exc import SQLAlchemyError
 
-    from marquee.db.engine import create_engine, create_session_factory
-    from marquee.db.models import Deployment
-
-    async def count() -> int:
-        engine = create_engine()
-        try:
-            async with create_session_factory(engine)() as session:
-                return int(await session.scalar(select(func.count()).select_from(Deployment)) or 0)
-        finally:
-            await engine.dispose()
+    from marquee.taste import seed
 
     try:
-        deployed = asyncio.run(count())
+        reason = asyncio.run(_ask_database(seed.library_written))
     except (SQLAlchemyError, OSError) as exc:
         return (
             f"--rescan needs the database to confirm Marquee has written no poster yet; "
             f"{_database_target()}: {_error_line(exc)}"
         )
-    if deployed:
+    if reason:
         from marquee.config import pipeline_settings
 
         return (
-            f"--rescan is refused: Marquee has written to the library ({deployed} deployment "
-            "row(s)), so it now holds the AI's picks beside yours. The staged set in "
+            f"--rescan is refused: {reason}. The staged set in "
             f"{pipeline_settings.TASTE_SEEDING_DIR} stays the record of your own picks; "
             "use --reuse to rebuild from it"
         )
@@ -1457,29 +1536,16 @@ def _rescan_refusal() -> str | None:
 
 
 def _exemplar_refusal() -> str | None:
-    """Why ``taste seed`` must not run in any form, or ``None``.
-
-    Once exemplar records exist, the profile is built from them; a seed would overwrite it
-    with one built from the staged set alone, losing every exemplar feedback added. A
-    database whose schema predates exemplars has none. If the database cannot be asked,
-    that cannot be ruled out, and the seed is refused.
-    """
-    from sqlalchemy import func, select
+    """Why ``taste seed`` must not run in any form, or ``None``
+    (:func:`marquee.taste.seed.exemplar_refusal`). A database whose schema predates
+    exemplars has none. If the database cannot be asked, that cannot be ruled out, and the
+    seed is refused."""
     from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
-    from marquee.db.engine import create_engine, create_session_factory
-    from marquee.db.models import Exemplar
-
-    async def count() -> int:
-        engine = create_engine()
-        try:
-            async with create_session_factory(engine)() as session:
-                return int(await session.scalar(select(func.count()).select_from(Exemplar)) or 0)
-        finally:
-            await engine.dispose()
+    from marquee.taste import seed
 
     try:
-        records = asyncio.run(count())
+        return asyncio.run(_ask_database(seed.exemplar_refusal))
     except ProgrammingError:
         return None  # no exemplars table yet
     except (SQLAlchemyError, OSError) as exc:
@@ -1487,12 +1553,17 @@ def _exemplar_refusal() -> str | None:
             "the seed needs the database to confirm no exemplar record exists yet; "
             f"{_database_target()}: {_error_line(exc)}"
         )
-    if records:
-        return (
-            f"the taste profile is built from exemplar records now ({records} of them), not "
-            "from the staged seed; use `marquee taste rebuild` instead"
-        )
-    return None
+
+
+async def _ask_database(question: Callable[[Any], Awaitable[str | None]]) -> str | None:
+    from marquee.db.engine import create_engine, create_session_factory
+
+    engine = create_engine()
+    try:
+        async with create_session_factory(engine)() as session:
+            return await question(session)
+    finally:
+        await engine.dispose()
 
 
 async def _import_seed_async() -> int:
@@ -2124,6 +2195,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _sync(args)
     if args.command == "api":
         return _api(args)
+    if args.command == "account":
+        return _account(args)
     if args.command == "api-key":
         return _api_key(args)
     if args.command == "api-schema":

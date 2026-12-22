@@ -405,6 +405,79 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     }
 
 
+def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
+    """Read the library's posters, stage them, and build the first taste profile, as
+    ``marquee taste seed`` does.
+
+    The worker read the library from the database (``movies``: the
+    :class:`marquee.taste.seed.LibraryMovie` list, or ``None`` to build from the staged set
+    already on disk, as ``--reuse`` does). This plans and stages with the command's own code
+    and calls the trainer exactly as the command does
+    (:func:`marquee.taste.seed.build_with_trainer`: the staged folder and its weights, written
+    to ``TASTE_PROFILE_PATH``), with this job's progress and cancel signal added, which
+    decide nothing. The worker then imports the result as records.
+    """
+    from marquee.cancellation import raise_if_cancelled
+    from marquee.db.models import ORIGIN_LIBRARY
+    from marquee.taste import seed
+    from marquee.taste.trainer import rebuild_profile
+
+    movies = payload.get("movies")
+    if movies is not None and not isinstance(movies, list):
+        raise PermanentJobError("the payload's movies must be a list or null")
+    apply_engine(payload)
+    paths = seed.SeedPaths.from_settings()
+    library: dict[str, int] | None = None
+    try:
+        if movies is None:
+            weights = seed.load_staged_weights(paths)
+        else:
+            total = sum(1 for movie in movies if movie.poster_origin == ORIGIN_LIBRARY)
+            read = 0
+
+            def on_read(_movie: Any) -> None:
+                nonlocal read
+                raise_if_cancelled(cancel, "the taste seed was cancelled")
+                read += 1
+                progress(read, total, seed.PROGRESS_READING)
+
+            progress(0, total, seed.PROGRESS_READING)
+            plan = seed.plan_seed(movies, on_read)
+            if not plan.exemplars:
+                raise seed.SeedError("no recorded library poster decoded; nothing to seed")
+            seed.stage(plan, paths)
+            weights = {e.staged_name: seed.SEED_WEIGHT for e in plan.exemplars}
+            library = {
+                "read": plan.scanned,
+                "skipped": len(plan.skipped),
+                "duplicates": len(plan.duplicates),
+                "same_name": len(plan.same_name),
+            }
+    except (seed.SeedError, OSError, ValueError, KeyError) as exc:
+        raise PermanentJobError(str(exc)) from exc
+
+    def on_progress(update: dict[str, Any]) -> None:
+        progress(update.get("processed"), update.get("total"), seed.PROGRESS_BUILDING)
+
+    started = time.perf_counter()
+    output = rebuild_profile(
+        training_dir=paths.staged_dir,
+        positive_weights=weights,
+        progress_callback=on_progress,
+        cancel_event=cancel,
+    )
+    summary = seed.summarize_profile(Path(output))
+    return {
+        "reused": movies is None,
+        "library": library,
+        "exemplars": len(weights),
+        "title_boxes": summary.title_boxes,
+        "sha256": _file_sha256(Path(output)),
+        "seconds": round(time.perf_counter() - started, 2),
+        "pid": os.getpid(),
+    }
+
+
 def taste_rebuild(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
     """Build a taste profile from the exemplars the worker staged, with the trainer as it is.
 

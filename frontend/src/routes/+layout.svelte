@@ -28,7 +28,9 @@
 		'/settings': 'Settings'
 	};
 
-	const bare = $derived(page.route.id === '/signin' || page.route.id === null);
+	const bare = $derived(
+		page.route.id === '/signin' || page.route.id === '/setup' || page.route.id === null
+	);
 	// The General tab's developer mode card says what the banner says; once is enough.
 	const onGeneral = $derived(
 		page.route.id === '/settings' && tabFromParam(page.url.searchParams.get('tab')) === 'general'

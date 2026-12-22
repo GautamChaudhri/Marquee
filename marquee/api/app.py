@@ -3,9 +3,10 @@
 The lifespan builds the database engine and disposes of it; nothing connects at import time.
 At start it reads the API key, storing it first when the database has none
 (:mod:`marquee.library.api_access`). ``/health/live`` and ``/health/ready`` need no key.
-Everything under ``/api`` needs the API key or a session made with it
-(:mod:`marquee.api.auth`), but for signing in and asking whether a credential is needed
-(:mod:`marquee.api.routes.auth`); an address that keeps sending a wrong one is slowed.
+Everything under ``/api`` needs the API key or a session (:mod:`marquee.api.auth`), but for
+signing in with the administrator's username and password, asking whether a credential is
+needed (:mod:`marquee.api.routes.auth`), and the first steps of setup
+(:mod:`marquee.api.routes.setup`); an address that keeps sending a wrong one is slowed.
 While developer mode is on (the Settings page's switch), ``/api`` needs no credential but
 from another site, and the interactive documentation (``/docs``) and ``/openapi.json`` are
 served, on this server's own address; otherwise both answer 404. ``MARQUEE_ENVIRONMENT``
@@ -37,6 +38,7 @@ from marquee.api import auth as auth_dependency
 from marquee.api.auth import DEVELOPER_MODE_ON, KeyCache, ModeCache, require_access
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.api.routes import (
+    account,
     app_settings,
     auth,
     connections,
@@ -47,6 +49,7 @@ from marquee.api.routes import (
     library,
     library_folders,
     runs,
+    setup,
     system,
     taste,
     taste_map,
@@ -61,12 +64,16 @@ from marquee.api.routes import (
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
+from marquee.library import account as account_store
 from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
 from marquee.logging import set_level
 
 logger = logging.getLogger(__name__)
 request_log = logging.getLogger("marquee.api.requests")
+
+PASSWORDS_WAITING = "Too many passwords are being checked. Try again shortly."
+PASSWORDS_RETRY_S = 3  # about what a full queue of hashes takes
 
 
 async def _worker_present(session: AsyncSession) -> tuple[bool, int]:
@@ -103,6 +110,7 @@ def create_app(
     *,
     database_url: str | None = None,
     wrong_keys: WrongKeyLimiter | None = None,
+    wrong_passwords: WrongKeyLimiter | None = None,
     api_keys: KeyCache | None = None,
     developer_mode: ModeCache | None = None,
     background: bool = False,
@@ -111,6 +119,8 @@ def create_app(
     """The API, on ``database_url`` or the configured database.
 
     ``wrong_keys`` counts requests with a missing or wrong key; each app has its own.
+    ``wrong_passwords`` counts wrong passwords only: while it makes an address wait, no
+    password from it is checked.
     ``api_keys`` holds the API key once read, ``developer_mode`` whether that mode is on;
     a test may give either one that never reads. ``/docs`` and ``/openapi.json`` are served
     only while developer mode is on, decided per request.
@@ -156,6 +166,9 @@ def create_app(
         openapi_url=None,
     )
     app.state.wrong_keys = wrong_keys if wrong_keys is not None else WrongKeyLimiter()
+    app.state.wrong_passwords = (
+        wrong_passwords if wrong_passwords is not None else WrongKeyLimiter()
+    )
     app.state.api_keys = api_keys if api_keys is not None else KeyCache()
     app.state.developer_mode = developer_mode if developer_mode is not None else ModeCache()
     app.state.manage_logging = manage_logging
@@ -189,6 +202,15 @@ def create_app(
         ]
         return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
+    @app.exception_handler(account_store.BusyError)
+    async def too_many_passwords_waiting(_request: Request, _exc: Exception) -> JSONResponse:
+        # No password was checked, so neither limiter counts it.
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"detail": PASSWORDS_WAITING},
+            headers={"Retry-After": str(PASSWORDS_RETRY_S)},
+        )
+
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_json(request: Request) -> JSONResponse:
         if not await auth_dependency.developer_mode(request):
@@ -202,9 +224,12 @@ def create_app(
         return get_swagger_ui_html(openapi_url="/openapi.json", title="Marquee API")
 
     app.include_router(health.router)
-    # Signing in needs no credential yet; its routes require one where they need it.
+    # Signing in and first-run setup need no credential yet; their routes require one
+    # where they need it.
     app.include_router(auth.router, prefix="/api")
+    app.include_router(setup.router, prefix="/api")
     api = APIRouter(prefix="/api", dependencies=[Depends(require_access)])
+    api.include_router(account.router)
     api.include_router(library.router)
     api.include_router(jobs.router)
     api.include_router(runs.router)

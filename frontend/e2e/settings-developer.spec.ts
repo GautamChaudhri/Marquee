@@ -18,8 +18,8 @@ test('Developer mode: turning it on asks first and needs a session; then no page
 	await signIn(page);
 	await page.goto('/settings?tab=general');
 	const card = page.getByTestId('developer-card');
-	// Second on the tab, after the key.
-	await expect(page.locator('.st-card').nth(1)).toHaveAttribute('data-testid', 'developer-card');
+	// Third on the tab, after the account and the key.
+	await expect(page.locator('.st-card').nth(2)).toHaveAttribute('data-testid', 'developer-card');
 	await expect(card.getByTestId('developer-key')).toHaveText('Required');
 	await expect(card.getByTestId('developer-docs')).toHaveText('Not served');
 	const toggle = card.getByTestId('developer-switch');

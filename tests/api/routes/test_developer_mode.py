@@ -41,11 +41,21 @@ async def test_it_is_off_until_turned_on_and_turning_it_on_needs_a_credential(
 ) -> None:
     async with _api(database_url) as client:
         assert (await client.get("/api/movies")).status_code == 401
-        assert (await client.get("/api/auth/state")).json() == {"required": True, "valid": False}
+        assert (await client.get("/api/auth/state")).json() == {
+            "required": True,
+            "valid": False,
+            "account_exists": False,
+            "setup_complete": False,
+        }
         assert await _turn(client, True) == 401
         assert await _turn(client, True, {"X-Api-Key": api_key}) == 200
         assert (await client.get("/api/movies")).status_code == 200
-        assert (await client.get("/api/auth/state")).json() == {"required": False, "valid": False}
+        assert (await client.get("/api/auth/state")).json() == {
+            "required": False,
+            "valid": False,
+            "account_exists": False,
+            "setup_complete": False,
+        }
         # Turning it off needs nothing while it is on; then the key is needed again.
         assert await _turn(client, False) == 200
         assert (await client.get("/api/movies")).status_code == 401

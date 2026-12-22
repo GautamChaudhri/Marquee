@@ -63,6 +63,29 @@ describe('a 401', () => {
 		expect(go).toHaveBeenCalledOnce();
 	});
 
+	it('stays on the page when it refuses a typed current password, not the session', async () => {
+		vi.stubGlobal('window', { location: { pathname: '/settings', search: '' } });
+		const go = vi.fn();
+		const middleware = signInOnUnauthorized(go);
+		const change = new Request('http://localhost:3000/api/account/password', { method: 'PUT' });
+		const refusal = (detail: string) => Response.json({ detail }, { status: 401 });
+		await middleware.onResponse!({
+			request: change,
+			response: refusal('Invalid current password.')
+		} as never);
+		expect(go).not.toHaveBeenCalled();
+		// The session itself refused, on the same route: sign in again.
+		await middleware.onResponse!({ request: change, response: refusal('Sign in first.') } as never);
+		expect(go).toHaveBeenCalledWith('/signin?next=%2Fsettings');
+		// The same words from any other route are no exception.
+		const other = new Request('http://localhost:3000/api/account', { method: 'PUT' });
+		await middleware.onResponse!({
+			request: other,
+			response: refusal('Invalid current password.')
+		} as never);
+		expect(go).toHaveBeenCalledTimes(2);
+	});
+
 	it('goes to plain sign-in from the library', () => {
 		expect(signInUrl({ pathname: '/', search: '' })).toBe('/signin');
 	});

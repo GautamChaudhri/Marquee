@@ -229,6 +229,53 @@ def test_taste_rebuild_hands_the_trainer_the_staged_folders(
     assert result["sha256"] == hashlib.sha256(b"profile").hexdigest()
 
 
+def test_taste_seed_calls_the_trainer_as_the_command_does(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The command builds with ``seed.build_with_trainer``: the staged folder and its weights,
+    every other argument the trainer's default (the profile goes to TASTE_PROFILE_PATH). The
+    job adds only its progress and cancel signal, which decide nothing."""
+    import json
+
+    from marquee.config import pipeline_settings
+    from marquee.taste import seed, trainer
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_DIR", tmp_path / "seed")
+    paths = seed.SeedPaths.from_settings()
+    paths.staged_dir.mkdir(parents=True)
+    (paths.staged_dir / "Heat (1995).png").write_bytes(b"png")
+    paths.record.write_text(
+        json.dumps({"exemplars": [{"staged_name": "Heat (1995).png", "weight": 1.0}]})
+    )
+    profile = tmp_path / "profile.npz"
+    calls: list[dict[str, Any]] = []
+
+    def fake_rebuild_profile(**kwargs: Any) -> Path:
+        calls.append(kwargs)
+        if "progress_callback" in kwargs:
+            kwargs["progress_callback"]({"stage": "calibration", "processed": 3, "total": 9})
+        np.savez(profile, embeddings=np.ones((1, 512), dtype=np.float32))
+        return profile
+
+    monkeypatch.setattr(trainer, "rebuild_profile", fake_rebuild_profile)
+    weights = seed.load_staged_weights(paths)
+    seed.build_with_trainer(paths.staged_dir, weights)
+    progress: list[tuple] = []
+    cancel = threading.Event()
+    result = gpu.taste_seed({"movies": None}, cancel, lambda *args: progress.append(args))
+
+    command, job = calls
+    assert command == {"training_dir": paths.staged_dir, "positive_weights": weights}
+    extra = {k: v for k, v in job.items() if k not in command}
+    assert {k: job[k] for k in command} == command
+    assert extra == {"progress_callback": extra["progress_callback"], "cancel_event": cancel}
+    assert progress == [(3, 9, seed.PROGRESS_BUILDING)]
+    assert result["reused"] is True and result["exemplars"] == 1
+    assert result["sha256"] == hashlib.sha256(profile.read_bytes()).hexdigest()
+    with pytest.raises(PermanentJobError):
+        gpu.taste_seed({"movies": "all"}, cancel, lambda *_: None)
+
+
 # ── Masked runs and the residual ──────────────────────────────────────────
 
 

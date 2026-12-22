@@ -45,6 +45,12 @@ describe('where sign-in goes next', () => {
 		expect(safeNext('/signin/')).toBe('/');
 	});
 
+	it('does not go to setup, which is finished once anyone signs in', () => {
+		expect(safeNext('/setup')).toBe('/');
+		expect(safeNext('/setup?step=2')).toBe('/');
+		expect(safeNext('/x/../setup/')).toBe('/');
+	});
+
 	it('gives only an answer a browser resolves to this site', () => {
 		const base = 'http://localhost:3000';
 		for (const given of ['/%09/elsewhere.test', '/%2F%2Felsewhere.test', '/a//b', '/movies/3#x']) {

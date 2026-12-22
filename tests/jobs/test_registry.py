@@ -77,6 +77,7 @@ def test_the_kinds_of_this_milestone() -> None:
         "poster_recovery": ("media_write", 3, 1800, "poster_recovery"),
         "poster_large": ("network", 2, 240.0, None),
         "taste_rebuild": ("gpu", 2, 900, "taste_rebuild:{revision}"),
+        "taste_seed": ("gpu", 2, 3600, "taste_seed"),
         "taste_map": ("maintenance", 2, 600, "taste_map:{profile_sha256}"),
         "db_backup": ("maintenance", 3, 7200, "db_backup"),
         "retention": ("maintenance", 2, 1800, "retention"),
@@ -84,6 +85,7 @@ def test_the_kinds_of_this_milestone() -> None:
     }
     assert kinds["gpu_selftest"].gpu_function == "marquee.jobs.handlers.gpu:gpu_selftest"
     assert kinds["taste_rebuild"].handler is not None
+    assert kinds["taste_seed"].handler is not None
     assert kinds["poster_run"].handler is not None
     assert kinds["poster_run"].gpu_function is None
 

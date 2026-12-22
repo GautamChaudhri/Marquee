@@ -1332,3 +1332,118 @@ def test_api_key_without_a_database_says_so(
     out = capsys.readouterr()
     assert out.out == ""
     assert out.err.startswith("marquee api-key: the database does not answer")
+
+
+# ── marquee account ──────────────────────────────────────────────────────
+
+
+class _Stdin:
+    """Standard input that is not a terminal and holds one line."""
+
+    def __init__(self, text: str) -> None:
+        import io
+
+        self._buffer = io.StringIO(text)
+
+    def isatty(self) -> bool:
+        return False
+
+    def readline(self) -> str:
+        return self._buffer.readline()
+
+
+@pytest.mark.db
+def test_account_create_show_and_reset_password(
+    jobs_database: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["account", "show"]) == 0
+    assert capsys.readouterr().out == "Account: none\nSetup: not complete\n"
+
+    monkeypatch.setattr("sys.stdin", _Stdin("a cli password\n"))
+    assert cli.main(["account", "create", "--username", " owner "]) == 0
+    out = capsys.readouterr()
+    assert out.out == "Account created: owner\n"
+    assert "a cli password" not in out.out + out.err
+
+    assert cli.main(["account", "show"]) == 0
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == "Username: owner"
+    assert shown[1].startswith("Password changed: ") and shown[1].endswith(" UTC")
+    assert shown[2] == "Setup: not complete"
+
+    monkeypatch.setattr("sys.stdin", _Stdin("another password\n"))
+    assert cli.main(["account", "create", "--username", "second"]) == 1
+    assert capsys.readouterr().err == (
+        "marquee account create: an account exists already; reset its password instead\n"
+    )
+
+    token = _new_session()
+    monkeypatch.setattr("sys.stdin", _Stdin("the reset password\n"))
+    assert cli.main(["account", "reset-password"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "Password changed. Sessions signed out: 1.\n"
+    assert "the reset password" not in out.out + out.err
+    assert not _session_valid(token)
+
+
+@pytest.mark.db
+def test_account_refusals_say_why_and_never_repeat_the_password(
+    jobs_database: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", _Stdin("short\n"))
+    assert cli.main(["account", "create", "--username", "owner"]) == 1
+    assert capsys.readouterr().err == "marquee account create: Password: 8 characters minimum.\n"
+
+    monkeypatch.setattr("sys.stdin", _Stdin("\n"))
+    assert cli.main(["account", "create", "--username", "owner"]) == 1
+    assert capsys.readouterr().err == "marquee account create: no password given\n"
+
+    monkeypatch.setattr("sys.stdin", _Stdin("a good password\n"))
+    assert cli.main(["account", "create", "--username", "  "]) == 1
+    assert capsys.readouterr().err == "marquee account create: Username: required.\n"
+
+    monkeypatch.setattr("sys.stdin", _Stdin("a good password\n"))
+    assert cli.main(["account", "reset-password"]) == 1
+    assert capsys.readouterr().err == (
+        "marquee account reset-password: no account exists; make one with: marquee account create\n"
+    )
+
+
+def test_account_create_needs_a_username_and_takes_no_password_argument() -> None:
+    with pytest.raises(SystemExit) as exc:
+        cli._build_parser().parse_args(["account", "create"])
+    assert exc.value.code == 2
+    with pytest.raises(SystemExit) as exc:
+        cli._build_parser().parse_args(
+            ["account", "create", "--username", "owner", "--password", "x"]
+        )
+    assert exc.value.code == 2
+
+
+def test_account_prompts_twice_on_a_terminal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import getpass
+
+    class _Terminal:
+        def isatty(self) -> bool:
+            return True
+
+    answers = iter(["first try", "second try"])
+    monkeypatch.setattr("sys.stdin", _Terminal())
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(answers))
+    assert cli._read_password("Password") is None
+    assert capsys.readouterr().err == "marquee account: the two passwords differ\n"
+    answers = iter(["same password", "same password"])
+    assert cli._read_password("Password") == "same password"
+
+
+def test_account_without_a_database_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(settings, "POSTGRES_HOST", "127.0.0.1")
+    monkeypatch.setattr(settings, "POSTGRES_PORT", 1)
+    assert cli.main(["account", "show"]) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err.startswith("marquee account show: the database does not answer")

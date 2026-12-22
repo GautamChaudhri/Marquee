@@ -47,6 +47,7 @@ from marquee.api.schemas.taste import (
     RebuildRequest,
     RemoveRequest,
     RevokeRequest,
+    SeedPreview,
     TasteStatus,
 )
 from marquee.api.sessions import Session
@@ -60,6 +61,7 @@ from marquee.fs.boundary import (
     boundary_for_roots,
 )
 from marquee.jobs import review
+from marquee.jobs.handlers import taste_seed
 from marquee.jobs.handlers.poster_run import (
     EvaluationMoviesError,
     EvaluationRefusedError,
@@ -457,6 +459,45 @@ async def queue_rebuild(
     job, created = await enqueue_rebuild(
         session, force=request.force if request is not None else False
     )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return await job_item(session, job)
+
+
+@router.get("/taste/seed/preview")
+async def seed_preview(session: Session) -> SeedPreview:
+    """What the first taste profile would be built from: the library posters the last sync
+    recorded, and why the seed cannot run, if it cannot. Reads only."""
+    found = await taste_seed.preview(session)
+    return SeedPreview(
+        posters=len(found.movie_ids),
+        movie_ids=found.movie_ids,
+        staged=found.staged,
+        exemplars=found.exemplars,
+        refusal=found.refusal,
+        job=await job_item(session, found.job) if found.job is not None else None,
+    )
+
+
+@router.post(
+    "/taste/seed",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        200: {"description": "A seed was already queued or running; that job"},
+        409: {"description": "The seed cannot run; the detail says why"},
+    },
+)
+async def queue_seed(session: Session, response: Response) -> JobItem:
+    """Queue the job that builds the first taste profile from the library's posters, as
+    `marquee taste seed` and `marquee taste import-seed` do."""
+    found = await taste_seed.preview(session)
+    if found.job is not None and found.job.state in ("queued", "running"):
+        response.status_code = status.HTTP_200_OK
+        return await job_item(session, found.job)
+    if found.refusal is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=found.refusal)
+    job, created = await taste_seed.add_seed(session)
+    await session.commit()
     if not created:
         response.status_code = status.HTTP_200_OK
     return await job_item(session, job)

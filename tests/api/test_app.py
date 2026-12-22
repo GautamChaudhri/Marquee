@@ -53,20 +53,31 @@ async def test_every_api_route_requires_the_key(
 # Signing in, and asking whether a credential is needed: the only routes under /api that
 # answer without one.
 OPEN = {("post", "/api/auth/sessions"), ("get", "/api/auth/state")}
+# The first steps of setup answer without a credential only while no account exists (and,
+# for the account, on a fresh installation): without a database they cannot tell, and say so.
+UNTIL_THE_ACCOUNT = {("get", "/api/setup/checks"), ("post", "/api/setup/account")}
 
 
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    # 75 paths and 88 operations: signing in added /api/auth/sessions (POST),
+    # 83 paths and 97 operations: signing in added /api/auth/sessions (POST),
     # /api/auth/sessions/current (DELETE), /api/auth/state, /api/auth/api-key, and
     # /api/auth/api-key/regenerate; the proxy added /api/settings/proxy/test; the processor
-    # added /api/settings/processor (GET, PUT).
-    assert len(api_paths) == 75
+    # added /api/settings/processor (GET, PUT); the account and setup added
+    # /api/setup/{checks,account,state,complete}, /api/account (GET, PUT), and
+    # /api/account/password; the first taste profile added /api/taste/seed/preview and
+    # /api/taste/seed (POST).
+    assert len(api_paths) == 83
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 88
-    assert set(operations) >= OPEN
+    assert len(operations) == 97
+    assert set(operations) >= OPEN | UNTIL_THE_ACCOUNT
     for method, path in operations:
         if (method, path) in OPEN:
+            continue
+        if (method, path) in UNTIL_THE_ACCOUNT:
+            body = {"username": "owner", "password": "a password"}
+            response = await offline_client.request(method.upper(), path, json=body)
+            assert response.status_code == 503, (method, path)
             continue
         operation = schema["paths"][path][method]
         assert {name for req in operation["security"] for name in req} == {

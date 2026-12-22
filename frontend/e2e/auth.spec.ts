@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { APP_URL, E2E_API_KEY, FAKE_URL } from '../playwright.config';
+import { APP_URL, E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
 import { failNext, lastBackendRequest, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async () => {
@@ -11,10 +11,19 @@ test('a page without a session goes to sign-in, and comes back after it', async 
 	await expect(page).toHaveURL(/\/signin\?next=%2Fmovies%2F1$/);
 	await expect(page.getByRole('heading', { name: 'Marquee' })).toBeVisible();
 
-	await page.getByLabel('API key').fill('not-the-key');
+	await page.getByLabel('Username').fill(E2E_USERNAME);
+	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByRole('alert')).toHaveText('Invalid API key.');
+	await expect(page.getByRole('alert')).toHaveText('Invalid username or password.');
 	await expect(page).toHaveURL(/\/signin/);
+	// The username stays; the password does not.
+	await expect(page.getByLabel('Username')).toHaveValue(E2E_USERNAME);
+	await expect(page.getByLabel('Password')).toHaveValue('');
+
+	// The key no longer signs in.
+	await page.getByLabel('Password').fill(E2E_API_KEY);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page.getByRole('alert')).toHaveText('Invalid username or password.');
 
 	await signIn(page, '/movies/1');
 	await expect(page.getByRole('heading', { name: /Heat/ })).toBeVisible();
@@ -24,14 +33,15 @@ test('sign-in never sends the browser to another site', async ({ page, request }
 	// A tab, a line feed, or a backslash in `next` used to come back in `Location`, where a
 	// browser reads `/<tab>/elsewhere.test` as `//elsewhere.test`, or the server failed.
 	await page.goto(`/signin?next=${encodeURIComponent('/\t/elsewhere.test')}`);
-	await page.getByLabel('API key').fill(E2E_API_KEY);
+	await page.getByLabel('Username').fill(E2E_USERNAME);
+	await page.getByLabel('Password').fill(E2E_PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await page.waitForURL(`${APP_URL}/`);
 
 	// The form's answer itself, for each kind of `next`.
 	const signInTo = (next: string) =>
 		request.post(`/signin?next=${encodeURIComponent(next)}`, {
-			form: { key: E2E_API_KEY },
+			form: { username: E2E_USERNAME, password: E2E_PASSWORD },
 			headers: { origin: APP_URL, accept: 'text/html' },
 			maxRedirects: 0
 		});
@@ -112,20 +122,21 @@ async function sessionCookie(page: import('@playwright/test').Page) {
 	return cookies.find((cookie) => cookie.name === 'marquee_session');
 }
 
-test('signing in holds a session the API made, never the key', async ({ page }) => {
+test('signing in holds a session the API made, never the password or the key', async ({ page }) => {
 	const before = await sessionCount();
 	await signIn(page);
 	expect(await sessionCount()).toBe(before + 1);
 	const cookie = await sessionCookie(page);
 	expect(cookie?.value).toMatch(/^mqs_[A-Za-z0-9_-]{43}$/);
 	expect(cookie?.value).not.toContain(E2E_API_KEY);
-	// Nothing the page can read holds the key or the token.
+	expect(cookie?.value).not.toContain(E2E_PASSWORD);
+	// Nothing the page can read holds the password, the key, or the token.
 	const html = await page.content();
-	expect(html).not.toContain(E2E_API_KEY);
-	expect(html).not.toContain(cookie!.value);
 	const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
-	expect(stored).not.toContain(E2E_API_KEY);
-	expect(stored).not.toContain(cookie!.value);
+	for (const secret of [E2E_PASSWORD, E2E_API_KEY, cookie!.value]) {
+		expect(html).not.toContain(secret);
+		expect(stored).not.toContain(secret);
+	}
 });
 
 test('a cookie the API does not know goes to sign-in and is forgotten', async ({ page }) => {
@@ -163,7 +174,8 @@ test('a cookie that cannot be a session is never sent to the API', async ({ page
 test('sign-in says when the API cannot be reached', async ({ page }) => {
 	await failNext('/api/auth/sessions', 503);
 	await page.goto('/signin');
-	await page.getByLabel('API key').fill(E2E_API_KEY);
+	await page.getByLabel('Username').fill(E2E_USERNAME);
+	await page.getByLabel('Password').fill(E2E_PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page.getByRole('alert')).toHaveText(
 		'API unreachable. Try again once it is running.'
