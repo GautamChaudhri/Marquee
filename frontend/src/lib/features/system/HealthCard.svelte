@@ -98,7 +98,7 @@
 			>
 		</div>
 	{:else if loaded && !error}
-		<p class="line" data-testid="health-none">Runs all marquee doctor checks (~20 s).</p>
+		<p class="line" data-testid="health-none">Runs every check of the installation (~20 s).</p>
 	{/if}
 </section>
 

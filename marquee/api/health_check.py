@@ -46,9 +46,11 @@ NOT_SET_LINE = "Library folders are not set."
 State = Literal["passed", "warning", "failed", "not_checked", "waiting"]
 _STATE_OF = {"PASS": "passed", "WARN": "warning", "FAIL": "failed"}
 
+RESTART = "Restart the Marquee container."
+
 PAGE: dict[str, tuple[str, str]] = {
     "Python": ("Python", "Requires Python 3.12. Reinstall the image or environment."),
-    "Settings": ("Settings", "Missing or invalid setting. Run marquee doctor for details."),
+    "Settings": ("Settings", "Missing or invalid setting in the environment (.env)."),
     "Developer mode": ("Developer mode", "Developer mode: authentication is off."),
     "Data directory": (
         "Data folder",
@@ -58,15 +60,15 @@ PAGE: dict[str, tuple[str, str]] = {
         "Poster backups",
         "Poster backup folder is not writable.",
     ),
-    "Core models": ("Model files", "Model file missing. Run marquee models fetch."),
-    "Style models": ("Style models", "Style model file missing. Run marquee models fetch."),
+    "Core models": ("Model files", f"Model file missing. {RESTART}"),
+    "Style models": ("Style models", f"Style model file missing. {RESTART}"),
     "Model manifest": (
         "Model checksums",
-        "Model checksum mismatch. Run marquee models fetch.",
+        f"Model checksum mismatch. {RESTART}",
     ),
     "Taste profile": (
         "Taste profile",
-        "Taste profile missing or out of date. Run marquee taste seed.",
+        "Taste profile missing or out of date. Build it on the Taste page.",
     ),
     "ONNX Runtime": ("Model inference", "Models are not running on the chosen processor."),
     "GPU": ("GPU", "The Processor setting chooses an NVIDIA GPU the worker cannot see."),
@@ -77,7 +79,7 @@ PAGE: dict[str, tuple[str, str]] = {
     ),
     "Database": (
         "Database",
-        "Database unreachable or schema behind. Run marquee db upgrade.",
+        f"Database unreachable or schema behind. {RESTART}",
     ),
     "Backup tools": (
         "Backup tools",
@@ -90,7 +92,7 @@ PAGE: dict[str, tuple[str, str]] = {
     "Worker": ("Worker", "Worker stopped; runs, syncs, and backups are paused."),
     "Media roots": (
         "Movie folders",
-        "Movie folder unreadable or not writable by worker. Run marquee doctor for details.",
+        "Movie folder unreadable or not writable by the worker.",
     ),
     "Library folders": (
         "Library folders",
@@ -157,7 +159,7 @@ class View:
 
 
 def _row(check: str, state: State, line: str | None = None) -> Row:
-    name, problem = PAGE.get(check, (check, "Run marquee doctor for details."))
+    name, problem = PAGE.get(check, (check, "Check not passed."))
     if line is None and state in ("failed", "warning"):
         line = problem
     return Row(check, name, state, line)
@@ -167,7 +169,11 @@ def _result_row(result: dict[str, Any]) -> Row:
     """A kept result as a row. The check's own detail is never shown; "not set" is the one
     detail the page names, because it has one fix (the Connections tab)."""
     state = _STATE_OF.get(result.get("status"), "failed")
-    line = NOT_SET_LINE if result.get("detail") == NOT_SET and state == "failed" else None
+    line = (
+        NOT_SET_LINE
+        if str(result.get("detail")).startswith(NOT_SET) and state == "failed"
+        else None
+    )
     return _row(result["name"], state, line)
 
 

@@ -183,10 +183,7 @@ def ineligible_reason(movie: Movie) -> str | None:
     if movie.tmdb_id is None:
         return f"movie {movie.id} ({movie.title}) has no TMDB id"
     if movie.tmdb_enriched_at is None:
-        return (
-            f"movie {movie.id} ({movie.title}) has no TMDB details yet; "
-            "run a library sync first (`marquee sync`)"
-        )
+        return f"movie {movie.id} ({movie.title}) has no TMDB details yet; run a library sync first"
     return None
 
 

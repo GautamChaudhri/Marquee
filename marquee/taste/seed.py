@@ -219,7 +219,7 @@ async def load_library(session: AsyncSession, mapper: PathMapper) -> list[Librar
     sync recorded. Raises :class:`SeedError` when the database holds no movie at all (no
     sync has run)."""
     if not await session.scalar(select(Movie.id).limit(1)):
-        raise SeedError("the database holds no movies; run `marquee sync` first")
+        raise SeedError("The library has not been synced yet.")
     pattern = await app_settings.read(session, "poster_file_name")
     rows = await session.execute(
         select(Movie, Artwork.origin)

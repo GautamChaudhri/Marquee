@@ -10,34 +10,38 @@ export interface SystemProblem {
 
 /** Everything the tab marks as a problem: a schema behind the code, a model file missing
  *  or a manifest that cannot be read, a worker that is not running, a database dump that is
- *  missing or overdue, and a backup or retention job that failed last time. */
+ *  missing or overdue, the worker's open issues, and a backup or retention job that failed last time. */
 export function problems(system: SystemInfo, worker: WorkerInfo | null): SystemProblem[] {
 	const found: SystemProblem[] = [];
 	const inContainer = system.environment === 'production';
-	const cmd = (sub: string) =>
-		inContainer ? `docker compose exec marquee marquee ${sub}` : `marquee ${sub}`;
-
-	// In the container a start copies in every model file that is missing.
-	const models = inContainer ? 'docker compose restart marquee' : 'marquee models fetch';
+	// In the container a start updates the schema, copies in every missing model file, and
+	// starts the worker. Elsewhere the README says how each is done.
+	const remedy = inContainer ? 'Restart the Marquee container.' : 'See the README.';
 
 	if (!system.schema.at_head) {
 		found.push({
-			text: `Database schema at ${system.schema.current ?? 'none'} (needs ${system.schema.head}). Run ${cmd('db upgrade')}.`
+			text: `Database schema at ${system.schema.current ?? 'none'} (needs ${system.schema.head}). ${remedy}`
 		});
 	}
 	if (system.models.manifest === 'missing') {
-		found.push({ text: `Model manifest missing. Run ${models}.` });
+		found.push({ text: `Model manifest missing. ${remedy}` });
 	} else if (system.models.manifest === 'unreadable') {
 		found.push({ text: 'Model manifest unreadable.' });
 	}
 	for (const file of system.models.files.filter((f) => !f.present)) {
-		found.push({ text: `Model file missing: ${file.path}. Run ${models}.` });
+		found.push({ text: `Model file missing: ${file.path}. ${remedy}` });
 	}
 	if (worker && !worker.running) {
 		found.push({
-			text: inContainer
-				? 'Worker stopped; queued jobs will not run. Run docker compose restart marquee.'
-				: 'Worker stopped; queued jobs will not run. Start marquee worker.',
+			text: `Worker stopped; queued jobs will not run. ${remedy}`,
+			href: '/activity',
+			linkLabel: 'View in Activity'
+		});
+	}
+	// The header's count, so the two never disagree; the Activity page lists them.
+	if (worker && worker.issues_total > 0) {
+		found.push({
+			text: `Issues: ${worker.issues_total}.`,
 			href: '/activity',
 			linkLabel: 'View in Activity'
 		});
@@ -47,7 +51,7 @@ export function problems(system: SystemInfo, worker: WorkerInfo | null): SystemP
 		found.push({
 			text: backups.newest_at
 				? `Database dump overdue (last: ${formatWhen(backups.newest_at)}, > ${2 * backups.interval_hours} h).`
-				: `No database dump yet. Run ${cmd('db backup')} or trigger one in Backups and storage.`,
+				: 'No database dump yet.',
 			href: '/settings?tab=backups',
 			linkLabel: 'Backups and storage'
 		});

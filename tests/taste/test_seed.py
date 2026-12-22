@@ -587,7 +587,7 @@ async def test_load_library_needs_a_sync_first(db_session, tmp_path: Path) -> No
     from marquee.taste.seed import load_library
 
     mapper = PathMapper([RootMapping(PurePosixPath(RADARR), tmp_path)])
-    with pytest.raises(SeedError, match="no movies; run `marquee sync` first"):
+    with pytest.raises(SeedError, match="The library has not been synced yet"):
         await load_library(db_session, mapper)
 
 

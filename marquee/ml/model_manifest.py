@@ -23,6 +23,10 @@ from pathlib import Path
 from typing import Literal
 
 MANIFEST_FORMAT = 1
+
+PUT_BACK = "A restart of the Marquee container puts it back."
+"""What the error for a missing model file adds: the start copies in what is missing."""
+
 _CHUNK = 1024 * 1024
 
 EntryKind = Literal["file", "folder"]

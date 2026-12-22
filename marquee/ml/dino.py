@@ -33,6 +33,8 @@ from marquee.ml.hardware import active_backend, create_onnx_session, effective_c
 if TYPE_CHECKING:
     import torch
 
+from marquee.ml.model_manifest import PUT_BACK
+
 logger = logging.getLogger(__name__)
 
 DINO_INPUT_SIZE = 224  # 16x16 patches of 14px
@@ -95,8 +97,7 @@ class DinoImageEncoder:
         if self._session is None:
             if not self._model_path.exists():
                 raise FileNotFoundError(
-                    f"DINOv2 ONNX model not found: {self._model_path}. "
-                    "Build it with `marquee models fetch`."
+                    f"DINOv2 ONNX model not found: {self._model_path}. " + PUT_BACK
                 )
             self._session = create_onnx_session(self._model_path)
         return self._session

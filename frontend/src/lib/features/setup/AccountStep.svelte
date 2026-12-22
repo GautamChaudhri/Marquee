@@ -125,9 +125,7 @@
 							required
 						/>
 					</label>
-					<p class="st-note" id="key-note">
-						Shown by: docker compose exec marquee marquee api-key show
-					</p>
+					<p class="st-note" id="key-note">Where to find it: the README, under Security.</p>
 				{/if}
 				{#if refusal?.message}
 					<p class="refused" role="alert">{refusal.message}</p>

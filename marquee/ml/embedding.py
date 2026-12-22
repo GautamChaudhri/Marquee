@@ -12,6 +12,7 @@ from PIL import Image
 from marquee.config.pipeline import pipeline_settings
 from marquee.ml.hardware import create_onnx_session as _create_hardware_session
 from marquee.ml.hardware import effective_clip_batch_size
+from marquee.ml.model_manifest import PUT_BACK
 from marquee.ml.preprocessing import preprocess_image
 
 logger = logging.getLogger(__name__)
@@ -20,9 +21,7 @@ logger = logging.getLogger(__name__)
 def create_onnx_session(model_path: str | Path | None = None) -> ort.InferenceSession:
     path = Path(model_path or pipeline_settings.CLIP_MODEL_PATH)
     if not path.exists():
-        raise FileNotFoundError(
-            f"CLIP ONNX model not found: {path}. Build it with `marquee models fetch`."
-        )
+        raise FileNotFoundError(f"CLIP ONNX model not found: {path}. {PUT_BACK}")
     return _create_hardware_session(path)
 
 

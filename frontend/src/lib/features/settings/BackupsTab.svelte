@@ -208,9 +208,7 @@
 			</div>
 			<div class="st-row">
 				<span class="st-label">Restore</span>
-				<span class="st-value">
-					Command line only: <code class="st-mono">marquee db restore</code>
-				</span>
+				<span class="st-value"> Command line only. See the README. </span>
 				<span></span>
 			</div>
 		</section>
@@ -348,8 +346,5 @@
 	}
 	.bad {
 		color: var(--bad);
-	}
-	code {
-		color: var(--text);
 	}
 </style>

@@ -28,6 +28,7 @@ import onnxruntime as ort
 
 from marquee.config.pipeline import pipeline_settings
 from marquee.ml.hardware import create_onnx_session
+from marquee.ml.model_manifest import PUT_BACK
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,7 @@ class PersonDetector:
         if self._session is None:
             if not self.model_path.exists():
                 raise FileNotFoundError(
-                    f"Person detector model not found: {self.model_path}. "
-                    "Build it with `marquee models fetch`."
+                    f"Person detector model not found: {self.model_path}. " + PUT_BACK
                 )
             self._session = create_onnx_session(self.model_path)
         return self._session

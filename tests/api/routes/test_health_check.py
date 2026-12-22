@@ -262,3 +262,8 @@ async def test_a_check_run_again_without_a_worker_gets_the_queued_jobs_results(
     gpu = [r for r in latest["rows"] if r["check"] in health_check.CHILD_NAMES]
     assert {r["state"] for r in gpu} == {"passed"}
     assert latest["running"] is False
+
+
+def test_no_line_of_the_page_tells_the_owner_to_run_a_command() -> None:
+    lines = [problem for _, problem in health_check.PAGE.values()]
+    assert not [line for line in lines if "marquee " in line or "docker" in line]

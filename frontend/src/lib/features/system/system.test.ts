@@ -101,17 +101,17 @@ describe('problems', () => {
 			{ ...running, running: false }
 		);
 		expect(found).toEqual([
-			{ text: 'Database schema at 0004 (needs 0005). Run marquee db upgrade.' },
-			{ text: 'Model file missing: models/clip.onnx. Run marquee models fetch.' },
+			{ text: 'Database schema at 0004 (needs 0005). See the README.' },
+			{ text: 'Model file missing: models/clip.onnx. See the README.' },
 			{
-				text: 'Worker stopped; queued jobs will not run. Start marquee worker.',
+				text: 'Worker stopped; queued jobs will not run. See the README.',
 				href: '/activity',
 				linkLabel: 'View in Activity'
 			}
 		]);
 	});
 
-	it('uses container commands in production', () => {
+	it('asks for a restart of the container in production', () => {
 		const found = problems(
 			system({
 				environment: 'production',
@@ -122,20 +122,26 @@ describe('problems', () => {
 		);
 		expect(found).toEqual([
 			{
-				text: 'Database schema at 0004 (needs 0005). Run docker compose exec marquee marquee db upgrade.'
+				text: 'Database schema at 0004 (needs 0005). Restart the Marquee container.'
 			},
-			{ text: 'Model manifest missing. Run docker compose restart marquee.' },
+			{ text: 'Model manifest missing. Restart the Marquee container.' },
 			{
-				text: 'Worker stopped; queued jobs will not run. Run docker compose restart marquee.',
+				text: 'Worker stopped; queued jobs will not run. Restart the Marquee container.',
 				href: '/activity',
 				linkLabel: 'View in Activity'
 			}
 		]);
 	});
 
+	it('counts the open issues the header counts', () => {
+		expect(problems(system(), { ...running, issues_total: 1 })).toEqual([
+			{ text: 'Issues: 1.', href: '/activity', linkLabel: 'View in Activity' }
+		]);
+	});
+
 	it('names a missing or unreadable manifest', () => {
 		expect(problems(system({ models: { manifest: 'missing', files: [] } }), running)).toEqual([
-			{ text: 'Model manifest missing. Run marquee models fetch.' }
+			{ text: 'Model manifest missing. See the README.' }
 		]);
 		expect(problems(system({ models: { manifest: 'unreadable', files: [] } }), running)).toEqual([
 			{ text: 'Model manifest unreadable.' }
@@ -170,7 +176,7 @@ describe('problems', () => {
 		);
 		expect(none).toEqual([
 			{
-				text: 'No database dump yet. Run marquee db backup or trigger one in Backups and storage.',
+				text: 'No database dump yet.',
 				href: '/settings?tab=backups',
 				linkLabel: 'Backups and storage'
 			}

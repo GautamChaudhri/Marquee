@@ -111,3 +111,26 @@ test('The System tab credits TMDB with its logo and the notice its terms ask for
 	expect(logoHeight).toBeLessThan(brandHeight);
 	await expect(credits).toContainText('personal, non-commercial use');
 });
+
+test('every page names its icon, and the icon is served', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings?tab=system');
+	const href = await page.locator('link[rel="icon"]').getAttribute('href');
+	const icon = await page.request.get(new URL(href ?? '', page.url()).toString());
+	expect(icon.status()).toBe(200);
+	expect(icon.headers()['content-type']).toContain('image/svg+xml');
+});
+
+test('no Settings tab tells the owner to run a command', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	const tabs = ['general', 'connections', 'automation', 'engine', 'notifications', 'backups'];
+	for (const tab of [...tabs, 'system']) {
+		await page.goto(`/settings?tab=${tab}`);
+		await expect(page.locator('main')).not.toContainText('Loading…');
+		await expect(page.locator('main')).not.toContainText(
+			/docker (compose|exec)|marquee (db|taste|models|doctor|worker)/
+		);
+	}
+});

@@ -117,10 +117,10 @@ _REQUIRED_KEYS: dict[ArtifactKind, set[str]] = {
 }
 
 _REBUILD_HINTS: dict[ArtifactKind, str] = {
-    "taste_profile": "Rebuild it with `marquee taste seed --reuse`.",
+    "taste_profile": "Rebuild it on the Taste page.",
     "taste_profile_tv": "Rebuild the TV taste profile.",
     "ranking_residual": "Retrain it with the canonical ranking_residual_train job.",
-    "zeroshot_axes": "Rebuild it with `marquee models fetch --force zeroshot`.",
+    "zeroshot_axes": "A restart of the Marquee container puts it back.",
     "taste_map": "Build it again from the taste map page (Details, Rebuild map).",
 }
 
