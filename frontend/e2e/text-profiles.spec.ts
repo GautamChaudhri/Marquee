@@ -21,7 +21,7 @@ function ruleOf(popup: import('@playwright/test').Locator, element: string) {
 test('Text profile: opens from Review on the active built-in, read only', async ({ page }) => {
 	await resetBackend();
 	const popup = await openFromReview(page);
-	await expect(popup.getByRole('heading', { name: 'Text profile' })).toBeVisible();
+	await expect(popup.getByRole('heading', { name: 'Text profiles' })).toBeVisible();
 	await expect(popup.getByTestId('profile-title')).toHaveText('Title only');
 	await expect(popup.getByTestId('profile-name')).toHaveCount(0);
 	// "Active" is said once, on the active profile in the list.
@@ -31,7 +31,9 @@ test('Text profile: opens from Review on the active built-in, read only', async 
 	await expect(popup.getByRole('heading', { name: 'Custom' })).toHaveCount(0);
 	await expect(ruleOf(popup, 'title')).toContainText('Required');
 	await expect(ruleOf(popup, 'studio')).toContainText('Not allowed');
-	await expect(ruleOf(popup, 'studio').getByRole('img', { name: '24 of 25' })).toBeVisible();
+	await expect(
+		ruleOf(popup, 'studio').getByRole('img', { name: 'Posters: 24 of 25' })
+	).toBeVisible();
 	await expect(ruleOf(popup, 'studio')).toContainText('96%');
 	await expect(ruleOf(popup, 'rating')).toContainText('Not measured');
 	await expect(ruleOf(popup, 'rating')).toContainText('PG-13, R');
@@ -75,7 +77,7 @@ test('Text profile: a new profile needs a free name, then saves and can be set a
 	await popup.getByTestId('new-profile').click();
 	const name = popup.getByTestId('profile-name');
 	await expect(name).toHaveValue('');
-	await expect(name).toHaveAttribute('placeholder', 'Title and rating');
+	await expect(name).toHaveAttribute('placeholder', 'Profile name');
 	// It starts from Title only's rules, and other text takes two rules only.
 	await expect(ruleOf(popup, 'title').getByTestId('rule-title-seg-required')).toBeChecked();
 	await expect(ruleOf(popup, 'other').getByRole('radio')).toHaveCount(2);
@@ -83,11 +85,11 @@ test('Text profile: a new profile needs a free name, then saves and can be set a
 	await expect(popup.getByTestId('activate-profile')).toHaveCount(0);
 
 	await popup.getByTestId('save-profile').click();
-	await expect(popup.getByTestId('name-error')).toHaveText('Enter a name');
+	await expect(popup.getByTestId('name-error')).toHaveText('Name: Required');
 	await name.fill('TITLE ONLY');
 	await expect(popup.getByTestId('name-error')).toHaveCount(0);
 	await popup.getByTestId('save-profile').click();
-	await expect(popup.getByTestId('name-error')).toHaveText('Name already in use');
+	await expect(popup.getByTestId('name-error')).toHaveText('Name: Already in use');
 	expect(await receivedBodies('/api/text-profiles')).toEqual([]);
 
 	await name.fill('Title and rating');
@@ -173,7 +175,7 @@ test('Text profile: edit, discard, duplicate, and delete a custom profile', asyn
 	// Delete asks first, by the profile's name.
 	await popup.getByTestId('delete-profile').click();
 	const confirm = page.getByRole('dialog', { name: 'Delete profile' });
-	await expect(confirm).toContainText('Studio copy');
+	await expect(confirm).toContainText('Profile: Studio copy');
 	await confirm.getByRole('button', { name: 'Delete' }).click();
 	await expect(popup.locator('[data-testid^="profile-item-custom-"]')).toHaveCount(1);
 	await expect(popup.getByTestId('profile-title')).toHaveText('Title only');
@@ -233,4 +235,85 @@ test('Text profile: the open popup passes the axe check', async ({ page }) => {
 	await popup.getByTestId('save-profile').click();
 	const custom = await new AxeBuilder({ page }).include('[data-testid="text-profiles"]').analyze();
 	expect(custom.violations.map((v) => v.id)).toEqual([]);
+});
+
+test('Text profile: each failure says what failed', async ({ page }) => {
+	await resetBackend();
+	const popup = await openFromReview(page);
+	const failure = popup.getByTestId('popup-failure');
+	const why = 'The fake failed this request on purpose.';
+
+	await popup.getByTestId('new-profile').click();
+	await popup.getByTestId('profile-name').fill('Studio');
+	await failNext('/api/text-profiles', 500);
+	await popup.getByTestId('save-profile').click();
+	await expect(failure).toHaveText(`Not saved: ${why}`);
+
+	// Saved, but the list that shows it did not load again.
+	await failNext('/api/text-profiles', 500, 'GET');
+	await popup.getByTestId('save-profile').click();
+	await expect(failure).toHaveText(`Failed to load: ${why}`);
+	await popup.getByTestId('profile-item-textless').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+	await expect(failure).toHaveCount(0);
+
+	await failNext('/api/text-profiles/2/activate', 500);
+	await popup.getByTestId('activate-profile').click();
+	await expect(failure).toHaveText(`Not activated: ${why}`);
+	await expect(popup.getByTestId('profile-item-title_only')).toContainText('Active');
+
+	await popup.getByTestId('new-profile').click();
+	await popup.getByTestId('profile-name').fill('Rating');
+	await popup.getByTestId('save-profile').click();
+	await popup.getByTestId('profile-item-custom-4').click();
+	await failNext('/api/text-profiles/4', 500, 'DELETE');
+	await popup.getByTestId('delete-profile').click();
+	const ask = page.getByRole('dialog', { name: 'Delete profile' });
+	await expect(ask.getByRole('button', { name: 'Delete' })).toHaveClass(/danger/);
+	await ask.getByRole('button', { name: 'Delete' }).click();
+	await expect(failure).toHaveText(`Not deleted: ${why}`);
+	await expect(popup.getByTestId('profile-item-custom-4')).toBeVisible();
+});
+
+test('Text profile: Cancel closes, Delete stands apart, and Save waits for a change', async ({
+	page
+}) => {
+	await resetBackend();
+	const popup = await openFromReview(page);
+	await popup.getByTestId('new-profile').click();
+	await popup.getByTestId('profile-name').fill('Studio');
+	await popup.getByTestId('save-profile').click();
+	const remove = (await popup.getByTestId('delete-profile').boundingBox())!;
+	const duplicate = (await popup.getByTestId('duplicate-profile').boundingBox())!;
+	const cancel = (await popup.getByTestId('cancel-profiles').boundingBox())!;
+	const main = (await popup.getByTestId('activate-profile').boundingBox())!;
+	expect(remove.x + remove.width).toBeLessThan(duplicate.x);
+	expect(duplicate.x).toBeLessThan(cancel.x);
+	expect(cancel.x).toBeLessThan(main.x);
+
+	// The active custom profile has nothing to save until something changes.
+	await popup.getByTestId('activate-profile').click();
+	await page.getByRole('button', { name: 'New runs only' }).click();
+	await expect(popup.getByTestId('save-profile')).toBeDisabled();
+	await ruleOf(popup, 'format').getByText('Optional').click();
+	await expect(popup.getByTestId('save-profile')).toBeEnabled();
+	await popup.getByTestId('cancel-profiles').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+	await expect(popup).toHaveCount(0);
+});
+
+test('Text profile: the rules fit their column at every popup width', async ({ page }) => {
+	await resetBackend();
+	const popup = await openFromReview(page);
+	await popup.getByTestId('new-profile').click();
+	for (const width of [1440, 860, 780, 600, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		const over = await popup.getByTestId('profile-rules').evaluate((box) => {
+			const right = box.getBoundingClientRect().right;
+			return Math.max(
+				...[...box.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right - right)
+			);
+		});
+		expect(over, `${width} px`).toBeLessThanOrEqual(1);
+	}
 });

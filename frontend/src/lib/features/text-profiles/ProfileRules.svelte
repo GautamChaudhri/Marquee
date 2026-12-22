@@ -5,6 +5,7 @@
 	import type { TextElement, TextProfile, TextRule } from '#lib/api/types.ts';
 	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import {
 		ELEMENT_HINTS,
 		ELEMENT_LABELS,
@@ -50,12 +51,10 @@
 <div class="rules" data-testid="profile-rules">
 	<div class="name">
 		{#if draft}
-			<input
-				class="entry"
-				class:invalid={!!nameError}
-				type="text"
+			<TextField
+				width="260px"
+				invalid={!!nameError}
 				aria-label="Profile name"
-				aria-invalid={nameError ? 'true' : undefined}
 				aria-describedby={nameError ? `${uid}-err` : undefined}
 				maxlength={NAME_MAX}
 				placeholder={NAME_PLACEHOLDER}
@@ -137,95 +136,82 @@
 	.rules {
 		position: relative;
 		min-width: 0;
+		container: rules / inline-size;
 	}
+	/* As tall with a name as with its field, so the table does not move between profiles. */
 	.name {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px 12px;
-		min-height: 34px;
-		margin-bottom: 14px;
+		gap: var(--space-8) var(--space-12);
+		min-height: var(--control-h);
+		margin-bottom: var(--space-16);
 	}
 	.title {
 		margin: 0;
-		font-size: 15px;
+		font-size: var(--fs-card);
 		font-weight: 600;
 	}
 	.note {
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 		font-variant-numeric: tabular-nums;
 	}
-	.entry {
-		width: min(260px, 100%);
-		height: 34px;
-		padding: 0 10px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--ink);
-		color: var(--text);
-		font: inherit;
-		font-size: 13.5px;
-	}
-	.entry::placeholder {
-		color: var(--muted);
-	}
-	.entry:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 1px;
-	}
-	.entry.invalid {
-		border-color: var(--bad);
-	}
 	.err {
 		color: var(--bad);
-		font-size: 13px;
+		font-size: var(--fs-note);
 	}
 
-	.row {
+	/* One grid for every row, so the last column is as wide as its widest choice. */
+	.table {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 96px 238px;
+		grid-template-columns: minmax(0, 1fr) minmax(96px, max-content) minmax(238px, max-content);
+		column-gap: var(--space-12);
+	}
+	.row {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
 		align-items: center;
-		gap: 12px;
-		padding: 8px 0;
+		padding: var(--space-8) 0;
 		border-top: 1px solid var(--line);
 	}
 	.row.head {
 		padding-top: 0;
 		border-top: 0;
-		font-size: 12px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
 	.rel-head {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		gap: var(--space-6);
 	}
 	.element {
 		display: flex;
 		flex-direction: column;
-		font-size: 13.5px;
+		font-size: var(--fs-control);
 	}
 	.hint {
-		font-size: 12px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
 	.meter-wrap {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 	}
 	.meter {
 		width: 38px;
 		height: 5px;
-		border-radius: 3px;
+		border-radius: var(--radius-pill);
 		background: var(--line2);
 		overflow: hidden;
 	}
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: 3px;
+		border-radius: var(--radius-pill);
 	}
 	.fill.good {
 		background: var(--good);
@@ -237,18 +223,21 @@
 		background: var(--low);
 	}
 	.pct {
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 		font-variant-numeric: tabular-nums;
 	}
 	.faint {
-		font-size: 12px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
+	/* A rule in words takes the room of one that can be changed. */
 	.rule {
-		justify-self: start;
+		display: flex;
+		align-items: center;
+		min-height: var(--control-h-sm);
 	}
 	.word {
-		font-size: 13px;
+		font-size: var(--fs-control);
 	}
 	.word.required {
 		color: var(--gold-copy);
@@ -261,18 +250,23 @@
 		color: var(--muted);
 	}
 
-	/* A phone: each element on one line with its reliability, its rule beneath. */
-	@media (max-width: 560px) {
-		.row {
+	/* Narrow: each element on one line with its reliability, its rule beneath. */
+	@container rules (max-width: 480px) {
+		.table {
 			grid-template-columns: minmax(0, 1fr) auto;
-			row-gap: 8px;
+		}
+		.row {
+			row-gap: var(--space-8);
 		}
 		.row.head span:last-child {
 			display: none;
 		}
+		.rel,
+		.rel-head {
+			justify-self: end;
+		}
 		.rule {
 			grid-column: 1 / -1;
-			justify-self: start;
 		}
 	}
 </style>

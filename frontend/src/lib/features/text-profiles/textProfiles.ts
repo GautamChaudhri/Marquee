@@ -38,11 +38,13 @@ export const RULE_LABELS: Record<TextRule, string> = {
 /** The rules in the order the segmented control shows them. */
 export const RULE_ORDER: readonly TextRule[] = ['not_allowed', 'optional', 'required'];
 
-export const RELIABILITY_TIP =
-	'Share of sampled posters accepted under the rule that held only the allowed text.';
+export const RELIABILITY_TIP = 'Share of accepted sample posters showing only allowed text';
+
+/** Both popups', loading or not. */
+export const POPUP_WIDTH = '860px';
 
 export const NAME_MAX = 64;
-export const NAME_PLACEHOLDER = 'Title and rating';
+export const NAME_PLACEHOLDER = 'Profile name';
 
 /** The rules a new profile starts from: Title only's. */
 export function titleOnlyRules(): TextRuleSet {
@@ -69,9 +71,9 @@ export function reliabilityTone(found: TextReliability): 'good' | 'warn' | 'low'
 	return share >= 0.9 ? 'good' : share >= 0.7 ? 'warn' : 'low';
 }
 
-/** "24 of 25": the meter's accessible text. */
+/** "Posters: 24 of 25": the meter's accessible text. */
 export function reliabilityWords(found: TextReliability): string {
-	return `${found.fit} of ${found.sample}`;
+	return `Posters: ${found.fit} of ${found.sample}`;
 }
 
 /** The rules an element takes, in the control's order. */
@@ -115,15 +117,15 @@ export function changed(draft: Draft, saved: TextProfile | null): boolean {
 	return draft.name.trim() !== saved.name || !sameRules(draft.rules, saved.rules);
 }
 
-export type NameError = 'Enter a name' | 'Name already in use';
+export type NameError = 'Name: Required' | 'Name: Already in use';
 
 /** What is wrong with a draft's name, from what the list holds. */
 export function nameError(draft: Draft, profiles: readonly TextProfile[]): NameError | null {
 	const name = draft.name.trim();
-	if (!name) return 'Enter a name';
+	if (!name) return 'Name: Required';
 	const lower = name.toLowerCase();
 	if (profiles.some((p) => p.id !== draft.id && p.name.toLowerCase() === lower)) {
-		return 'Name already in use';
+		return 'Name: Already in use';
 	}
 	return null;
 }

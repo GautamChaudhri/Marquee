@@ -89,24 +89,9 @@
       "count": 2
     }
   },
-  "src/lib/features/text-profiles/MovieTextPopup.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 5
-    }
-  },
   "src/lib/features/text-profiles/MovieTextSettings.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
-    }
-  },
-  "src/lib/features/text-profiles/ProfileRules.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/lib/features/text-profiles/TextProfilePopup.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 3
     }
   },
   "src/routes/activity/+page.svelte": {

@@ -1,19 +1,18 @@
 <script lang="ts">
 	/** A movie's text settings and the popup that changes them, shown two ways: `button`, the
 	 *  Review page's "Text profile: {name}" button with its tags; `rows`, the movie page's two
-	 *  facts ("Text profile" with "Change", and "Additional text"), to sit inside its `<dl>`.
+	 *  facts ("Text profile" with "Change", and "Additional allowed text"), to sit inside its
+	 *  `<dl>`.
 	 *  A failed load leaves the button without a name; opening it tries again. */
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { MovieTextSettings, TextProfileList } from '#lib/api/types.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import Modal from '#lib/ui/Modal.svelte';
-	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import Notice from '#lib/ui/Notice.svelte';
 	import MovieTextPopup from './MovieTextPopup.svelte';
 	import { movieTags } from './movieText.ts';
-	import './popup.css';
+	import PopupLoading from './PopupLoading.svelte';
 
 	let {
 		movieId,
@@ -36,7 +35,7 @@
 	let error = $state<string | null>(null);
 
 	const tags = $derived(info ? movieTags(info) : []);
-	const label = $derived(`Text profile: ${movieTitle}`);
+	const label = $derived(`Text settings: ${movieTitle}`);
 
 	async function load() {
 		error = null;
@@ -73,7 +72,7 @@
 			<span class="label">Text profile{info ? ':' : ''}</span>
 			{#if info}<span class="name" data-testid="movie-text-name">{info.effective.name}</span>{/if}
 			{#each tags as tag (tag)}
-				<span class="tp-override" data-testid="movie-text-tag">{tag}</span>
+				<Badge tone="purple" testid="movie-text-tag">{tag}</Badge>
 			{/each}
 			<Icon name="chevron-down" size={14} />
 		</Button>
@@ -85,7 +84,7 @@
 			<span class="row">
 				<span>{info.effective.name}</span>
 				{#if info.profile_id !== null}
-					<span class="tp-override">Override</span>
+					<Badge tone="purple">Override</Badge>
 				{:else}
 					<span class="muted">Active profile</span>
 				{/if}
@@ -93,7 +92,7 @@
 					type="button"
 					class="change"
 					aria-haspopup="dialog"
-					aria-label="Change text profile"
+					aria-label="Change text settings"
 					onclick={openPopup}
 					data-testid="movie-text-change">Change</button
 				>
@@ -104,7 +103,7 @@
 			<span class="muted">Loading…</span>
 		{/if}
 	</dd>
-	<dt>Additional text</dt>
+	<dt>Additional allowed text</dt>
 	<dd data-testid="movie-text-extra">
 		{#if info}
 			{info.extra_allowed.length > 0 ? info.extra_allowed.join(', ') : 'None'}
@@ -125,18 +124,7 @@
 			onClose={() => (open = false)}
 		/>
 	{:else}
-		<Modal {label} maxWidth="860px" onClose={() => (open = false)}>
-			<ModalHead {label} onClose={() => (open = false)} />
-			<div class="state">
-				{#if error}
-					<Notice tone="bad" message="Failed to load: {error}">
-						{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-					</Notice>
-				{:else}
-					<Notice tone="loading" message="Loading…" />
-				{/if}
-			</div>
-		</Modal>
+		<PopupLoading {label} {error} onRetry={() => void load()} onClose={() => (open = false)} />
 	{/if}
 {/if}
 
@@ -183,8 +171,5 @@
 		outline: 2px solid var(--gold);
 		outline-offset: 2px;
 		border-radius: 2px;
-	}
-	.state {
-		padding: 22px;
 	}
 </style>

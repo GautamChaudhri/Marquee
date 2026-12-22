@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { receivedBodies, resetBackend, signIn } from './helpers';
+import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
 
 /** Run 12 is Film 05's, awaiting review, sorted with Title only. */
 async function openOnRun(page: Page): Promise<Locator> {
@@ -56,17 +56,16 @@ test('Movie text: the popup follows the active profile until an override is chos
 }) => {
 	await resetBackend();
 	const popup = await openOnRun(page);
-	await expect(popup.getByRole('heading', { name: 'Text profile: Film 05' })).toBeVisible();
+	await expect(popup.getByRole('heading', { name: 'Text settings: Film 05' })).toBeVisible();
 	await expect(popup.getByRole('heading', { name: 'No override' })).toBeVisible();
 	const follow = popup.getByTestId('follow-active');
-	await expect(follow).toHaveText('Active profile Title only');
+	await expect(follow).toHaveText('Active profile: Title only');
 	await expect(follow).toHaveAttribute('aria-pressed', 'true');
 	await expect(popup.getByTestId('profile-title')).toHaveText('Title only');
-	await expect(popup.getByTestId('profile-note')).toHaveText('Follows the active profile');
+	await expect(popup.getByTestId('profile-note')).toHaveCount(0);
 	await expect(popup.getByTestId('rule-title')).toContainText('Required');
 	await expect(popup.getByRole('radiogroup')).toHaveCount(0);
 	await expect(popup.getByTestId('profile-item-title_only')).toContainText('Active');
-	await expect(popup.getByText('Applies to: This movie')).toBeVisible();
 	await expect(runLine(popup)).toHaveCount(0);
 	await expect(popup.getByTestId('save')).toBeDisabled();
 	// "Edit profiles" stands where "New profile" does in the profile popup.
@@ -75,7 +74,7 @@ test('Movie text: the popup follows the active profile until an override is chos
 
 	await popup.getByTestId('profile-item-textless').click();
 	await expect(popup.getByTestId('profile-title')).toHaveText('Textless');
-	await expect(popup.getByTestId('profile-note')).toHaveText('Override for this movie');
+	await expect(popup.getByTestId('profile-note')).toHaveText('Override');
 	await expect(popup.getByTestId('rule-title')).toContainText('Not allowed');
 	await expect(popup.getByTestId('save')).toBeEnabled();
 });
@@ -87,7 +86,7 @@ test('Movie text: saving an override re-sorts the run in place, and going back u
 	const popup = await openOnRun(page);
 	await popup.getByTestId('profile-item-textless').click();
 	await popup.getByTestId('save').click();
-	await expect(page.getByText('Saved. Run 12: Re-sorted')).toBeVisible();
+	await expect(page.getByText('Saved · Run 12: Re-sorted')).toBeVisible();
 	expect(await receivedBodies('/api/movies/5/text-settings')).toEqual([
 		{ profile_id: 2, extra_allowed: [] }
 	]);
@@ -102,7 +101,7 @@ test('Movie text: saving an override re-sorts the run in place, and going back u
 
 	await popup.getByTestId('follow-active').click();
 	await popup.getByTestId('save').click();
-	await expect(page.getByText('Saved. Run 12: Re-sorted')).toHaveCount(1);
+	await expect(page.getByText('Saved · Run 12: Re-sorted')).toHaveCount(1);
 	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
 	await page.keyboard.press('Escape');
 	await expect(popup).toHaveCount(0);
@@ -113,22 +112,18 @@ test('Movie text: saving an override re-sorts the run in place, and going back u
 test('Movie text: additional text is checked as it is added, and removable', async ({ page }) => {
 	await resetBackend();
 	const popup = await openOnRun(page);
-	await expect(
-		popup.getByText(
-			"Always optional: allowed on this movie's posters under any profile, never required."
-		)
-	).toBeVisible();
+	await expect(popup.getByText('Rule: Optional · Applies under: Any profile')).toBeVisible();
 	const field = popup.getByTestId('phrase-input');
 	await expect(field).toHaveAttribute('placeholder', 'Text as printed on the poster');
 	const add = popup.getByTestId('phrase-add');
 	const error = popup.getByTestId('phrase-error');
 
 	await add.click();
-	await expect(error).toHaveText('Enter text');
+	await expect(error).toHaveText('Text: Required');
 	await field.fill('   ');
 	await expect(error).toHaveCount(0);
 	await field.press('Enter');
-	await expect(error).toHaveText('Enter text');
+	await expect(error).toHaveText('Text: Required');
 
 	await field.fill('A Pixar Film');
 	await add.click();
@@ -137,11 +132,11 @@ test('Movie text: additional text is checked as it is added, and removable', asy
 
 	await field.fill('a pixar film');
 	await add.click();
-	await expect(error).toHaveText('Already listed');
+	await expect(error).toHaveText('Text: Already listed');
 
 	await field.fill('x'.repeat(81));
 	await add.click();
-	await expect(error).toHaveText('Limit: 80 characters');
+	await expect(error).toHaveText('Text: 80 characters maximum');
 
 	for (let i = 2; i <= 10; i++) {
 		await field.fill(`Phrase ${i}`);
@@ -150,19 +145,19 @@ test('Movie text: additional text is checked as it is added, and removable', asy
 	await expect(popup.getByTestId('phrases').getByRole('listitem')).toHaveCount(10);
 	await field.fill('One more');
 	await add.click();
-	await expect(error).toHaveText('Limit: 10');
+	await expect(error).toHaveText('Additional allowed text: 10 entries maximum');
 
 	for (let i = 2; i <= 10; i++) {
 		await popup.getByRole('button', { name: `Remove Phrase ${i}` }).click();
 	}
 	await expect(popup.getByTestId('phrases').getByRole('listitem')).toHaveText(['A Pixar Film']);
 	await popup.getByTestId('save').click();
-	await expect(page.getByText('Saved. Run 12: Re-sorted')).toBeVisible();
+	await expect(page.getByText('Saved · Run 12: Re-sorted')).toBeVisible();
 	expect(await receivedBodies('/api/movies/5/text-settings')).toEqual([
 		{ profile_id: null, extra_allowed: ['A Pixar Film'] }
 	]);
 	await expect(page.getByTestId('movie-text-button')).toHaveText(
-		'Text profile: Title only Text: 1'
+		'Text profile: Title only Allowed text: 1'
 	);
 });
 
@@ -174,7 +169,7 @@ test('Movie text: closing with unsaved changes asks first', async ({ page }) => 
 	const ask = page.getByRole('dialog', { name: 'Discard changes' });
 	await expect(ask).toBeVisible();
 	await ask.getByRole('button', { name: 'Cancel' }).click();
-	await expect(popup.getByTestId('profile-note')).toHaveText('Override for this movie');
+	await expect(popup.getByTestId('profile-note')).toHaveText('Override');
 	await page.keyboard.press('Escape');
 	await ask.getByRole('button', { name: 'Discard' }).click();
 	await expect(popup).toHaveCount(0);
@@ -198,10 +193,10 @@ test('Movie text: "Edit profiles" opens the profile popup and comes back with th
 
 	const back = page.getByTestId('movie-text');
 	await expect(back).toBeVisible();
-	await expect(back.getByTestId('follow-active')).toHaveText('Active profile Textless');
+	await expect(back.getByTestId('follow-active')).toHaveText('Active profile: Textless');
 	await expect(back.getByTestId('profile-item-textless')).toContainText('Active');
 	// The run is still sorted with Title only: it can be re-sorted from here.
-	await expect(runLine(back)).toHaveText('Run 12: Sorted with Title only');
+	await expect(runLine(back)).toHaveText('Run 12 · Sorted with: Title only');
 	await back.getByTestId('resort-run').click();
 	await expect(page.getByText('Run 12: Re-sorted')).toBeVisible();
 	await expect(runLine(back)).toHaveCount(0);
@@ -229,13 +224,13 @@ test('Movie text: a movie page shows the two rows, and its popup changes them', 
 	const profile = page.getByTestId('movie-text-profile');
 	await expect(profile).toHaveText('Title only Active profile Change');
 	await expect(page.getByTestId('movie-text-extra')).toHaveText('None');
-	await profile.getByRole('button', { name: 'Change text profile' }).click();
+	await profile.getByRole('button', { name: 'Change text settings' }).click();
 	const popup = page.getByTestId('movie-text');
 	await popup.getByTestId('profile-item-textless').click();
 	await popup.getByTestId('phrase-input').fill('Marvel Studios');
 	await popup.getByTestId('phrase-add').click();
 	await popup.getByTestId('save').click();
-	await expect(page.getByText('Saved. Run 12: Re-sorted')).toBeVisible();
+	await expect(page.getByText('Saved · Run 12: Re-sorted')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(profile).toHaveText('Textless Override Change');
 	await expect(page.getByTestId('movie-text-extra')).toHaveText('Marvel Studios');
@@ -247,12 +242,12 @@ test('Movie text: the Library filter keeps movies with their own text settings',
 	await resetBackend();
 	await signIn(page);
 	await page.goto('/movies/5');
-	await page.getByRole('button', { name: 'Change text profile' }).click();
+	await page.getByRole('button', { name: 'Change text settings' }).click();
 	const popup = page.getByTestId('movie-text');
 	await popup.getByTestId('phrase-input').fill('Pixar');
 	await popup.getByTestId('phrase-add').click();
 	await popup.getByTestId('save').click();
-	await expect(page.getByText('Saved. Run 12: Re-sorted')).toBeVisible();
+	await expect(page.getByText('Saved · Run 12: Re-sorted')).toBeVisible();
 
 	await page.goto('/');
 	await page.getByLabel('Text settings').selectOption('custom');
@@ -279,10 +274,9 @@ test('Movie text: after a new active profile, the movies awaiting review can tak
 	await expect(apply).toBeVisible();
 	const ask = apply.getByTestId('apply-ask');
 	await expect(ask).toContainText('Active profile: Textless');
-	await expect(ask).toContainText('Movies awaiting review with no override: 4');
-	await expect(ask).toContainText('Movies with an override keep their profile.');
-	await apply.getByRole('button', { name: 'Apply to 4 movies' }).click();
-	await expect(page.getByText('Re-sorted: 4 · Queued to run: 0')).toBeVisible();
+	await expect(ask).toContainText('Movies without an override: 4');
+	await apply.getByRole('button', { name: 'Apply', exact: true }).click();
+	await expect(page.getByText('Re-sorted: 4 · Runs queued: 0')).toBeVisible();
 	await expect(apply).toHaveCount(0);
 	expect(applies()).toBe(1);
 
@@ -341,7 +335,9 @@ test('Movie text: a profile that is not active asks nothing, and its delete coun
 	await profiles.locator('[data-testid^="profile-item-custom-"]').click();
 	await profiles.getByTestId('delete-profile').click();
 	const confirm = page.getByRole('dialog', { name: 'Delete profile' });
-	await expect(confirm.getByTestId('delete-overrides')).toHaveText('Movies overriding with it: 1');
+	await expect(confirm.getByTestId('delete-overrides')).toHaveText(
+		'Movies reverting to the active profile: 1'
+	);
 	await confirm.getByRole('button', { name: 'Delete' }).click();
 	await expect(custom).toHaveCount(0);
 	await profiles.getByRole('button', { name: 'Close' }).click();
@@ -412,4 +408,46 @@ test('Movie text: at 390 px the button takes the line below "Rerun this movie"',
 		() => document.documentElement.scrollWidth > window.innerWidth + 1
 	);
 	expect(sideways).toBe(false);
+});
+
+test('Movie text: a failed save and a failed re-sort each say which', async ({ page }) => {
+	await resetBackend();
+	const popup = await openOnRun(page);
+	const failure = popup.getByTestId('popup-failure');
+	const why = 'The fake failed this request on purpose.';
+	await popup.getByTestId('profile-item-textless').click();
+	await failNext('/api/movies/5/text-settings', 500, 'PUT');
+	await popup.getByTestId('save').click();
+	await expect(failure).toHaveText(`Not saved: ${why}`);
+
+	// Another active profile leaves the run sorted with the old one.
+	await popup.getByTestId('follow-active').click();
+	await popup.getByTestId('edit-profiles').click();
+	const profiles = page.getByTestId('text-profiles');
+	await profiles.getByTestId('profile-item-textless').click();
+	await profiles.getByTestId('activate-profile').click();
+	await page.getByRole('button', { name: 'New runs only' }).click();
+	await profiles.getByTestId('cancel-profiles').click();
+	await failNext('/api/runs/12/resort', 500);
+	await popup.getByTestId('resort-run').click();
+	await expect(failure).toHaveText(`Not re-sorted: ${why}`);
+	await expect(runLine(popup)).toHaveText('Run 12 · Sorted with: Title only');
+});
+
+test('Movie text: on a phone the rules and the additional text scroll as one, errors in sight', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await resetBackend();
+	const popup = await openOnRun(page);
+	await popup.getByTestId('profile-item-textless').click();
+	await popup.getByTestId('phrase-add').click();
+	await expect(popup.getByTestId('phrase-error')).toBeInViewport();
+	await popup.getByTestId('rule-title').scrollIntoViewIfNeeded();
+	await expect(popup.getByTestId('phrase-input')).not.toBeInViewport();
+	// The list stays at the top, and a failure above the foot, wherever the rest is.
+	await expect(popup.getByTestId('edit-profiles')).toBeInViewport();
+	await failNext('/api/movies/5/text-settings', 500, 'PUT');
+	await popup.getByTestId('save').click();
+	await expect(popup.getByTestId('popup-failure')).toBeInViewport();
 });

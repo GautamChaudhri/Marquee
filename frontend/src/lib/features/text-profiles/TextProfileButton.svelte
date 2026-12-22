@@ -8,9 +8,7 @@
 	import type { TextProfileList } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import Modal from '#lib/ui/Modal.svelte';
-	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import Notice from '#lib/ui/Notice.svelte';
+	import PopupLoading from './PopupLoading.svelte';
 	import TextProfilePopup from './TextProfilePopup.svelte';
 	import { activeOf } from './textProfiles.ts';
 
@@ -65,18 +63,12 @@
 			{onApplied}
 		/>
 	{:else}
-		<Modal label="Text profile" maxWidth="860px" onClose={() => (open = false)}>
-			<ModalHead label="Text profile" onClose={() => (open = false)} />
-			<div class="state">
-				{#if error}
-					<Notice tone="bad" message="Failed to load: {error}">
-						{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-					</Notice>
-				{:else}
-					<Notice tone="loading" message="Loading…" />
-				{/if}
-			</div>
-		</Modal>
+		<PopupLoading
+			label="Text profiles"
+			{error}
+			onRetry={() => void load()}
+			onClose={() => (open = false)}
+		/>
 	{/if}
 {/if}
 
@@ -86,8 +78,5 @@
 	}
 	.name {
 		font-weight: 500;
-	}
-	.state {
-		padding: 22px;
 	}
 </style>

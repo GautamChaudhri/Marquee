@@ -6,27 +6,30 @@ import type { MovieTextSettings, TextSettingsRun } from '#lib/api/types.ts';
 export const PHRASES_MAX = 10;
 export const PHRASE_MAX = 80;
 export const PHRASE_PLACEHOLDER = 'Text as printed on the poster';
-export const EXTRA_NOTE =
-	"Always optional: allowed on this movie's posters under any profile, never required.";
+export const EXTRA_NOTE = 'Rule: Optional · Applies under: Any profile';
 
-export type PhraseError = 'Enter text' | 'Already listed' | 'Limit: 10' | 'Limit: 80 characters';
+export type PhraseError =
+	| 'Text: Required'
+	| 'Text: Already listed'
+	| 'Text: 80 characters maximum'
+	| 'Additional allowed text: 10 entries maximum';
 
 /** What is wrong with adding ``input`` to ``phrases``, or null. */
 export function phraseError(input: string, phrases: readonly string[]): PhraseError | null {
 	const phrase = input.trim();
-	if (!phrase) return 'Enter text';
-	if (phrase.length > PHRASE_MAX) return 'Limit: 80 characters';
-	if (phrases.some((p) => p.toLowerCase() === phrase.toLowerCase())) return 'Already listed';
-	if (phrases.length >= PHRASES_MAX) return 'Limit: 10';
+	if (!phrase) return 'Text: Required';
+	if (phrase.length > PHRASE_MAX) return 'Text: 80 characters maximum';
+	if (phrases.some((p) => p.toLowerCase() === phrase.toLowerCase())) return 'Text: Already listed';
+	if (phrases.length >= PHRASES_MAX) return 'Additional allowed text: 10 entries maximum';
 	return null;
 }
 
-/** The tags on the movie's button: "Override" with an override profile, "Text: n" with
+/** The tags on the movie's button: "Override" with an override profile, "Allowed text: n" with
  *  additional text. */
 export function movieTags(info: Pick<MovieTextSettings, 'profile_id' | 'extra_allowed'>): string[] {
 	const tags: string[] = [];
 	if (info.profile_id !== null) tags.push('Override');
-	if (info.extra_allowed.length > 0) tags.push(`Text: ${info.extra_allowed.length}`);
+	if (info.extra_allowed.length > 0) tags.push(`Allowed text: ${info.extra_allowed.length}`);
 	return tags;
 }
 
@@ -60,7 +63,7 @@ export interface RunLine {
 }
 
 /** The footer's line about the movie's run awaiting review when it is sorted with another
- *  policy: "Run 796: Sorted with Title only" (it can be re-sorted) or "Run 796: Rerun
+ *  policy: "Run 796 · Sorted with: Title only" (it can be re-sorted) or "Run 796: Rerun
  *  required". Nothing when there is no such run or it is current. */
 export function runLine(run: TextSettingsRun): RunLine | null {
 	if (
@@ -72,7 +75,7 @@ export function runLine(run: TextSettingsRun): RunLine | null {
 	}
 	if (run.state === 'stale') {
 		return {
-			text: `Run ${run.run_id}: Sorted with ${run.sorted_with ?? 'another profile'}`,
+			text: `Run ${run.run_id} · Sorted with: ${run.sorted_with ?? 'Another profile'}`,
 			resortable: true
 		};
 	}

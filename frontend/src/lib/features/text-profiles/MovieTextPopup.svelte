@@ -12,12 +12,15 @@
 		TextProfileList
 	} from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import Modal from '#lib/ui/Modal.svelte';
-	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import Notice from '#lib/ui/Notice.svelte';
+	import ListButton from '#lib/ui/ListButton.svelte';
+	import Note from '#lib/ui/Note.svelte';
+	import Tag from '#lib/ui/Tag.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
+	import ProfilePopup from './ProfilePopup.svelte';
 	import ProfileRules from './ProfileRules.svelte';
 	import TextProfilePopup from './TextProfilePopup.svelte';
 	import {
@@ -31,12 +34,11 @@
 		type MovieDraft
 	} from './movieText.ts';
 	import { builtIns, customs } from './textProfiles.ts';
-	import './popup.css';
 
 	let {
 		movieTitle,
 		info,
-		list,
+		list: profiles,
 		onInfo,
 		onList,
 		onClose
@@ -55,13 +57,14 @@
 	let input = $state('');
 	let inputError = $state<string | null>(null);
 	let busy = $state(false);
+	/** What failed, and why, as the popup says it. */
 	let failure = $state<string | null>(null);
 	let pending = $state<(() => void) | null>(null);
 	let editing = $state(false);
 
-	const active = $derived(list.profiles.find((p) => p.active) ?? null);
+	const active = $derived(profiles.profiles.find((p) => p.active) ?? null);
 	const shown = $derived(
-		(draft.profileId === null ? active : list.profiles.find((p) => p.id === draft.profileId)) ??
+		(draft.profileId === null ? active : profiles.profiles.find((p) => p.id === draft.profileId)) ??
 			null
 	);
 	const dirty = $derived(movieDraftChanged(draft, info));
@@ -102,7 +105,7 @@
 		);
 		busy = false;
 		if (!result.ok) {
-			failure = result.message;
+			failure = `Not saved: ${result.message}`;
 			return;
 		}
 		const saved: MovieTextSettingsSaved = result.data;
@@ -112,7 +115,7 @@
 		if (fresh.ok) onList(fresh.data);
 		onInfo(saved, saved.result === 'resorted');
 		toast(
-			saved.result === 'resorted' ? `Saved. Run ${saved.run.run_id}: Re-sorted` : 'Saved',
+			saved.result === 'resorted' ? `Saved · Run ${saved.run.run_id}: Re-sorted` : 'Saved',
 			'good'
 		);
 	}
@@ -127,7 +130,7 @@
 		);
 		busy = false;
 		if (!result.ok) {
-			failure = result.message;
+			failure = `Not re-sorted: ${result.message}`;
 			return;
 		}
 		const fresh = await call(
@@ -157,153 +160,131 @@
 			onInfo(settings.data, false);
 		}
 	}
+
+	/** An error under the field may start out of sight where the popup scrolls as one. */
+	function intoView(node: HTMLElement) {
+		node.scrollIntoView({ block: 'nearest' });
+	}
 </script>
 
 {#if editing}
-	<TextProfilePopup {list} {onList} onClose={() => void editClosed()} />
+	<TextProfilePopup list={profiles} {onList} onClose={() => void editClosed()} />
 {:else}
-	<Modal
-		label="Text profile: {movieTitle}"
-		maxWidth="860px"
+	<ProfilePopup
+		label="Text settings: {movieTitle}"
 		onClose={() => leave(onClose)}
 		testid="movie-text"
+		{failure}
 	>
-		<ModalHead label="Text profile: {movieTitle}" onClose={() => leave(onClose)} />
-		<div class="tp-body">
-			<nav class="tp-side" aria-label="Profiles">
-				<div class="tp-list" data-testid="profile-list">
-					<div class="tp-group">
-						<h3 class="tp-group-head">No override</h3>
-						<button
-							type="button"
-							class="tp-item"
-							class:on={draft.profileId === null}
-							aria-pressed={draft.profileId === null}
-							onclick={() => choose(null)}
-							data-testid="follow-active"
-						>
-							<span class="tp-item-name"
-								>Active profile <span class="sub">{active?.name ?? ''}</span></span
-							>
-						</button>
-					</div>
-					<div class="tp-group">
-						<h3 class="tp-group-head">Built-in</h3>
-						{#each builtIns(list) as profile (profile.id)}{@render item(profile)}{/each}
-					</div>
-					{#if customs(list).length > 0}
-						<div class="tp-group">
-							<h3 class="tp-group-head">Custom</h3>
-							{#each customs(list) as profile (profile.id)}{@render item(profile)}{/each}
-						</div>
-					{/if}
+		{#snippet list()}
+			<div class="group">
+				<h3>No override</h3>
+				<ListButton
+					on={draft.profileId === null}
+					aria-pressed={draft.profileId === null}
+					onclick={() => choose(null)}
+					data-testid="follow-active">Active profile: {active?.name ?? ''}</ListButton
+				>
+			</div>
+			<div class="group">
+				<h3>Built-in</h3>
+				{#each builtIns(profiles) as profile (profile.id)}{@render item(profile)}{/each}
+			</div>
+			{#if customs(profiles).length > 0}
+				<div class="group">
+					<h3>Custom</h3>
+					{#each customs(profiles) as profile (profile.id)}{@render item(profile)}{/each}
 				</div>
-				<div class="tp-new">
-					<button
-						type="button"
-						class="tp-new-btn"
-						onclick={() => leave(() => (editing = true))}
-						data-testid="edit-profiles"
+			{/if}
+		{/snippet}
+		{#snippet add()}
+			<Button wide onclick={() => leave(() => (editing = true))} data-testid="edit-profiles">
+				<Icon name="settings" size={14} />Edit profiles
+			</Button>
+		{/snippet}
+
+		<ProfileRules
+			profile={shown}
+			elements={profiles.elements}
+			note={draft.profileId === null ? null : 'Override'}
+		/>
+
+		{#snippet below()}
+			<section class="extra" aria-labelledby="extra-head">
+				<h3 id="extra-head">Additional allowed text</h3>
+				<Note id="extra-note">{EXTRA_NOTE}</Note>
+				{#if draft.phrases.length > 0}
+					<ul class="phrases" data-testid="phrases">
+						{#each draft.phrases as phrase, index (phrase)}
+							<li><Tag label={phrase} onRemove={() => removePhrase(index)} /></li>
+						{/each}
+					</ul>
+				{/if}
+				<div class="add">
+					<TextField
+						invalid={!!inputError}
+						aria-label="Additional allowed text"
+						aria-describedby={inputError ? 'extra-note phrase-error' : 'extra-note'}
+						maxlength={PHRASE_MAX + 20}
+						placeholder={PHRASE_PLACEHOLDER}
+						bind:value={input}
+						oninput={() => (inputError = null)}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								addPhrase();
+							}
+						}}
+						data-testid="phrase-input"
+					/>
+					<Button onclick={addPhrase} data-testid="phrase-add">Add</Button>
+				</div>
+				{#if inputError}
+					<p
+						class="err"
+						id="phrase-error"
+						{@attach intoView}
+						role="alert"
+						data-testid="phrase-error"
 					>
-						<Icon name="settings" size={14} />Edit profiles
-					</button>
-				</div>
-			</nav>
+						{inputError}
+					</p>
+				{/if}
+			</section>
+		{/snippet}
 
-			<div class="tp-detail">
-				<ProfileRules
-					profile={shown}
-					elements={list.elements}
-					note={draft.profileId === null ? 'Follows the active profile' : 'Override for this movie'}
-				/>
-			</div>
-		</div>
-
-		<section class="extra" aria-labelledby="extra-head">
-			<h3 class="extra-head" id="extra-head">Additional allowed text</h3>
-			<p class="extra-note">{EXTRA_NOTE}</p>
-			{#if draft.phrases.length > 0}
-				<ul class="chips" data-testid="phrases">
-					{#each draft.phrases as phrase, index (phrase)}
-						<li class="chip">
-							<span>{phrase}</span>
-							<button
-								type="button"
-								class="remove"
-								aria-label="Remove {phrase}"
-								onclick={() => removePhrase(index)}
-							>
-								<Icon name="x" size={13} />
-							</button>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-			<div class="add">
-				<input
-					class="entry"
-					class:invalid={!!inputError}
-					type="text"
-					aria-label="Text to allow"
-					aria-invalid={inputError ? 'true' : undefined}
-					aria-describedby={inputError ? 'phrase-error' : undefined}
-					maxlength={PHRASE_MAX + 20}
-					placeholder={PHRASE_PLACEHOLDER}
-					bind:value={input}
-					oninput={() => (inputError = null)}
-					onkeydown={(e) => {
-						if (e.key === 'Enter') {
-							e.preventDefault();
-							addPhrase();
-						}
-					}}
-					data-testid="phrase-input"
-				/>
-				<Button onclick={addPhrase} data-testid="phrase-add">Add</Button>
-			</div>
-			{#if inputError}
-				<p class="err" id="phrase-error" role="alert" data-testid="phrase-error">{inputError}</p>
-			{/if}
-			{#if failure}
-				<div class="failure"><Notice tone="bad" message="Not saved: {failure}" /></div>
-			{/if}
-		</section>
-
-		<footer class="tp-foot">
-			<span class="tp-applies">Applies to: This movie</span>
+		{#snippet footStart()}
 			{#if line}
-				<span class="run-line" data-testid="run-line">{line.text}</span>
+				<span data-testid="run-line">{line.text}</span>
 				{#if line.resortable}
 					<Button onclick={resort} {busy} disabled={dirty} data-testid="resort-run"
 						>Re-sort run</Button
 					>
 				{/if}
 			{/if}
-			<span class="tp-buttons">
-				<Button onclick={() => leave(onClose)} data-testid="cancel">Cancel</Button>
-				<Button variant="primary" onclick={save} disabled={!dirty} {busy} data-testid="save"
-					>Save</Button
-				>
-			</span>
-		</footer>
-	</Modal>
+		{/snippet}
+		{#snippet foot()}
+			<Button onclick={() => leave(onClose)} data-testid="cancel">Cancel</Button>
+			<Button variant="primary" onclick={save} disabled={!dirty} {busy} data-testid="save"
+				>Save</Button
+			>
+		{/snippet}
+	</ProfilePopup>
 {/if}
 
 {#snippet item(profile: TextProfile)}
-	<button
-		type="button"
-		class="tp-item"
-		class:on={profile.id === draft.profileId}
+	<ListButton
+		on={profile.id === draft.profileId}
 		aria-pressed={profile.id === draft.profileId}
 		onclick={() => choose(profile)}
 		data-testid="profile-item-{profile.key}"
 	>
-		<span class="tp-item-name">{profile.name}</span>
-		<span class="tp-tags">
-			{#if profile.active}<span class="tp-active">Active</span>{/if}
-			{#if profile.id === info.profile_id}<span class="tp-override">Override</span>{/if}
-		</span>
-	</button>
+		{profile.name}
+		{#snippet end()}
+			{#if profile.active}<Badge tone="gold">Active</Badge>{/if}
+			{#if profile.id === info.profile_id}<Badge tone="purple">Override</Badge>{/if}
+		{/snippet}
+	</ListButton>
 {/snippet}
 
 <ConfirmDialog
@@ -321,107 +302,36 @@
 />
 
 <style>
-	.sub {
-		color: var(--muted);
-		font-size: 12.5px;
-	}
 	.extra {
-		flex: none;
-		padding: 14px 22px;
-		border-top: 1px solid var(--line);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
 	}
-	.extra-head {
+	h3 {
 		margin: 0;
-		font-size: 13.5px;
-		font-weight: 500;
+		font-size: var(--fs-control);
+		font-weight: 600;
 	}
-	.extra-note {
-		margin: 2px 0 10px;
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.chips {
+	.phrases {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
-		margin: 0 0 10px;
+		gap: var(--space-6);
+		margin: 0;
 		padding: 0;
 		list-style: none;
 	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
+	.phrases li {
+		display: flex;
+		min-width: 0;
 		max-width: 100%;
-		padding: 2px 4px 2px 10px;
-		border: 1px solid var(--line2);
-		border-radius: 999px;
-		font-size: 13px;
-	}
-	.chip span {
-		overflow-wrap: anywhere;
-	}
-	.remove {
-		display: grid;
-		place-items: center;
-		width: 24px;
-		height: 24px;
-		padding: 0;
-		border: 0;
-		border-radius: 999px;
-		background: none;
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.remove:hover {
-		color: var(--text);
-		background: var(--panel2);
-	}
-	.remove:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 1px;
 	}
 	.add {
 		display: flex;
-		gap: 8px;
-	}
-	.entry {
-		flex: 1;
-		min-width: 0;
-		height: 34px;
-		padding: 0 10px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--ink);
-		color: var(--text);
-		font: inherit;
-		font-size: 13.5px;
-	}
-	.entry::placeholder {
-		color: var(--muted);
-	}
-	.entry:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 1px;
-	}
-	.entry.invalid {
-		border-color: var(--bad);
+		gap: var(--space-8);
 	}
 	.err {
-		margin: 6px 0 0;
+		margin: 0;
 		color: var(--bad);
-		font-size: 13px;
-	}
-	.failure {
-		margin-top: 10px;
-	}
-	.run-line {
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	@media (max-width: 640px) {
-		.extra {
-			padding: 14px 16px;
-		}
+		font-size: var(--fs-note);
 	}
 </style>

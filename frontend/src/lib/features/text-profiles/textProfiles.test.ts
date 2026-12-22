@@ -53,7 +53,7 @@ describe('reliability', () => {
 		expect(percent({ fit: 24, sample: 25 })).toBe(96);
 		expect(percent({ fit: 31, sample: 36 })).toBe(86);
 		expect(percent({ fit: 0, sample: 0 })).toBe(0);
-		expect(reliabilityWords({ fit: 24, sample: 25 })).toBe('24 of 25');
+		expect(reliabilityWords({ fit: 24, sample: 25 })).toBe('Posters: 24 of 25');
 	});
 
 	it('is good from 90%, warn from 70%, low under that', () => {
@@ -134,9 +134,9 @@ describe('drafts', () => {
 
 describe('names', () => {
 	it('needs a name, unique without regard to case', () => {
-		expect(nameError(newDraft(), ALL)).toBe('Enter a name');
-		expect(nameError({ ...newDraft(), name: '   ' }, ALL)).toBe('Enter a name');
-		expect(nameError({ ...newDraft(), name: 'title ONLY' }, ALL)).toBe('Name already in use');
+		expect(nameError(newDraft(), ALL)).toBe('Name: Required');
+		expect(nameError({ ...newDraft(), name: '   ' }, ALL)).toBe('Name: Required');
+		expect(nameError({ ...newDraft(), name: 'title ONLY' }, ALL)).toBe('Name: Already in use');
 		expect(nameError({ ...newDraft(), name: 'Title and rating' }, ALL)).toBeNull();
 		// A profile keeps its own name.
 		expect(nameError(draftOf(STUDIO), ALL)).toBeNull();

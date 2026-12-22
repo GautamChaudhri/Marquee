@@ -7,13 +7,12 @@
 	import type { ReviewTextProfile, TextProfile, TextProfileList } from '#lib/api/types.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import Modal from '#lib/ui/Modal.svelte';
-	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import Notice from '#lib/ui/Notice.svelte';
-	import './popup.css';
+	import ListButton from '#lib/ui/ListButton.svelte';
+	import ProfilePopup from './ProfilePopup.svelte';
 	import ProfileRules from './ProfileRules.svelte';
 	import {
 		activeOf,
@@ -31,7 +30,7 @@
 	} from './textProfiles.ts';
 
 	let {
-		list,
+		list: profiles,
 		onList,
 		onClose,
 		onApplied
@@ -45,7 +44,7 @@
 	} = $props();
 
 	// It opens on the active profile, as the list stood when it opened.
-	const opening = untrack(() => activeOf(list) ?? list.profiles[0]);
+	const opening = untrack(() => activeOf(profiles) ?? profiles.profiles[0]);
 	const firstId = opening?.id ?? null;
 	/** The profile shown: a saved one by its id, or null with a new draft. */
 	let selectedId = $state<number | null>(firstId);
@@ -53,6 +52,7 @@
 	/** The name's error, shown once Save was pressed (and until the name changes). */
 	let shownError = $state<string | null>(null);
 	let busy = $state(false);
+	/** What failed, and why, as the popup says it. */
 	let failure = $state<string | null>(null);
 	/** What to do once unsaved changes are discarded. */
 	let pending = $state<(() => void) | null>(null);
@@ -61,11 +61,14 @@
 	 *  review that follow it. Null when not asked (or nothing to apply it to). */
 	let applying = $state<ReviewTextProfile | null>(null);
 
-	const selected = $derived(list.profiles.find((p) => p.id === selectedId) ?? null);
+	const selected = $derived(profiles.profiles.find((p) => p.id === selectedId) ?? null);
 	const dirty = $derived(!!draft && changed(draft, selected));
 	const actions = $derived(footerActions(draft?.id === null ? null : selected, draft, dirty));
-	const builtin = $derived(builtIns(list));
-	const custom = $derived(customs(list));
+	/** The one main action: Save for a custom profile (once something changed), unless it can
+	 *  be set active instead. A built-in has nothing to save. */
+	const saves = $derived(!!draft && !actions.activate);
+	const builtin = $derived(builtIns(profiles));
+	const custom = $derived(customs(profiles));
 
 	function show(profile: TextProfile) {
 		selectedId = profile.id;
@@ -105,7 +108,7 @@
 	async function reload(select: number | null) {
 		const result = await call(api.GET('/api/text-profiles'));
 		if (!result.ok) {
-			failure = result.message;
+			failure = `Failed to load: ${result.message}`;
 			return;
 		}
 		onList(result.data);
@@ -135,13 +138,13 @@
 			return;
 		}
 		const { resorted, queued } = result.data;
-		toast(`Re-sorted: ${resorted} · Queued to run: ${queued}`, 'good');
+		toast(`Re-sorted: ${resorted} · Runs queued: ${queued}`, 'good');
 		onApplied?.();
 	}
 
 	async function save() {
 		if (!draft) return;
-		const problem = checkName(draft, list.profiles);
+		const problem = checkName(draft, profiles.profiles);
 		if (problem) {
 			shownError = problem;
 			errorFor = draft.name;
@@ -171,10 +174,10 @@
 		if (!result) return;
 		if (!result.ok) {
 			if (result.status === 409) {
-				shownError = 'Name already in use';
+				shownError = 'Name: Already in use';
 				errorFor = draft.name;
 			} else {
-				failure = result.message;
+				failure = `Not saved: ${result.message}`;
 			}
 			return;
 		}
@@ -194,7 +197,7 @@
 		);
 		busy = false;
 		if (!result.ok) {
-			failure = result.message;
+			failure = `Not activated: ${result.message}`;
 			return;
 		}
 		onList(result.data);
@@ -220,100 +223,98 @@
 		busy = false;
 		deleting = false;
 		if (!result.ok) {
-			failure = result.message;
+			failure = `Not deleted: ${result.message}`;
 			return;
 		}
 		await reload(null);
 	}
 </script>
 
-<Modal label="Text profile" maxWidth="860px" onClose={() => leave(onClose)} testid="text-profiles">
-	<ModalHead label="Text profile" onClose={() => leave(onClose)} />
-	<div class="tp-body">
-		<nav class="tp-side" aria-label="Profiles">
-			<div class="tp-list" data-testid="profile-list">
-				<div class="tp-group">
-					<h3 class="tp-group-head">Built-in</h3>
-					{#each builtin as profile (profile.id)}
-						{@render item(profile)}
-					{/each}
-				</div>
-				{#if custom.length > 0 || selectedId === null}
-					<div class="tp-group">
-						<h3 class="tp-group-head">Custom</h3>
-						{#each custom as profile (profile.id)}
-							{@render item(profile)}
-						{/each}
-						{#if selectedId === null && draft}
-							<button type="button" class="tp-item on" aria-current="true" data-testid="draft-item">
-								<span class="tp-item-name">{draft.name.trim() || 'New profile'}</span>
-							</button>
-						{/if}
-					</div>
+<ProfilePopup label="Text profiles" onClose={() => leave(onClose)} testid="text-profiles" {failure}>
+	{#snippet list()}
+		<div class="group">
+			<h3>Built-in</h3>
+			{#each builtin as profile (profile.id)}{@render item(profile)}{/each}
+		</div>
+		{#if custom.length > 0 || selectedId === null}
+			<div class="group">
+				<h3>Custom</h3>
+				{#each custom as profile (profile.id)}{@render item(profile)}{/each}
+				{#if selectedId === null && draft}
+					<ListButton on aria-current="true" data-testid="draft-item"
+						>{draft.name.trim() || 'New profile'}</ListButton
+					>
 				{/if}
 			</div>
-			<div class="tp-new">
-				<button
-					type="button"
-					class="tp-new-btn"
-					onclick={() => leave(() => startNew(newDraft()))}
-					data-testid="new-profile"
-				>
-					<Icon name="plus" size={14} />New profile
-				</button>
-			</div>
-		</nav>
+		{/if}
+	{/snippet}
+	{#snippet add()}
+		<Button
+			variant="dashed"
+			wide
+			onclick={() => leave(() => startNew(newDraft()))}
+			data-testid="new-profile"
+		>
+			<Icon name="plus" size={14} />New profile
+		</Button>
+	{/snippet}
 
-		<div class="tp-detail">
-			<ProfileRules profile={selected} bind:draft elements={list.elements} nameError={shownError} />
-			{#if failure}
-				<div class="tp-failure"><Notice tone="bad" message="Not saved: {failure}" /></div>
-			{/if}
-		</div>
-	</div>
+	<ProfileRules profile={selected} bind:draft elements={profiles.elements} nameError={shownError} />
 
-	<footer class="tp-foot">
-		<span class="tp-applies">Applies to: New runs</span>
-		<span class="tp-buttons">
-			{#if actions.delete}
-				<Button onclick={() => (deleting = true)} disabled={busy} data-testid="delete-profile">
-					<Icon name="trash" size={14} />Delete
-				</Button>
-			{/if}
-			{#if actions.duplicate && selected}
-				{@const from = selected}
-				<Button
-					onclick={() => leave(() => startNew(duplicateDraft(from)))}
-					disabled={busy}
-					data-testid="duplicate-profile"
-				>
-					<Icon name="copy" size={14} />Duplicate
-				</Button>
-			{/if}
-			{#if actions.save}
-				<Button variant="primary" onclick={save} {busy} data-testid="save-profile">Save</Button>
-			{/if}
-			{#if actions.activate}
-				<Button variant="primary" onclick={activate} {busy} data-testid="activate-profile"
-					>Set as active</Button
-				>
-			{/if}
-		</span>
-	</footer>
-</Modal>
+	{#snippet footStart()}
+		{#if actions.delete}
+			<Button
+				variant="danger"
+				onclick={() => (deleting = true)}
+				disabled={busy}
+				data-testid="delete-profile"
+			>
+				<Icon name="trash" size={14} />Delete
+			</Button>
+		{/if}
+		<span>Applies to: New runs</span>
+	{/snippet}
+	{#snippet foot()}
+		{#if actions.duplicate && selected}
+			{@const from = selected}
+			<Button
+				onclick={() => leave(() => startNew(duplicateDraft(from)))}
+				disabled={busy}
+				data-testid="duplicate-profile"
+			>
+				<Icon name="copy" size={14} />Duplicate
+			</Button>
+		{/if}
+		<Button onclick={() => leave(onClose)} data-testid="cancel-profiles">Cancel</Button>
+		{#if saves}
+			<Button
+				variant="primary"
+				onclick={save}
+				disabled={!actions.save}
+				{busy}
+				data-testid="save-profile">Save</Button
+			>
+		{/if}
+		{#if actions.activate}
+			<Button variant="primary" onclick={activate} {busy} data-testid="activate-profile"
+				>Set as active</Button
+			>
+		{/if}
+	{/snippet}
+</ProfilePopup>
 
 {#snippet item(profile: TextProfile)}
-	<button
-		type="button"
-		class="tp-item"
-		class:on={profile.id === selectedId}
+	<ListButton
+		on={profile.id === selectedId}
 		aria-current={profile.id === selectedId ? 'true' : undefined}
 		onclick={() => profile.id !== selectedId && leave(() => show(profile))}
 		data-testid="profile-item-{profile.key}"
 	>
-		<span class="tp-item-name">{profile.name}</span>
-		{#if profile.active}<span class="tp-active" data-testid="active-badge">Active</span>{/if}
-	</button>
+		{profile.name}
+		{#snippet end()}
+			{#if profile.active}<Badge tone="gold" testid="active-badge">Active</Badge>{/if}
+		{/snippet}
+	</ListButton>
 {/snippet}
 
 <ConfirmDialog
@@ -328,7 +329,7 @@
 <ConfirmDialog
 	open={deleting}
 	title="Delete profile"
-	message={selected?.name ?? ''}
+	message="Profile: {selected?.name ?? ''}"
 	confirmLabel="Delete"
 	tone="bad"
 	{busy}
@@ -336,8 +337,8 @@
 	onCancel={() => (deleting = false)}
 >
 	{#if selected && selected.movies > 0}
-		<p class="ask-line" data-testid="delete-overrides">
-			Movies overriding with it: {selected.movies}
+		<p class="fact" data-testid="delete-overrides">
+			Movies reverting to the active profile: {selected.movies}
 		</p>
 	{/if}
 </ConfirmDialog>
@@ -345,7 +346,7 @@
 <ConfirmDialog
 	open={applying !== null}
 	title="Apply to movies awaiting review"
-	confirmLabel="Apply to {applying?.count ?? 0} movies"
+	confirmLabel="Apply"
 	cancelLabel="New runs only"
 	{busy}
 	onConfirm={apply}
@@ -353,9 +354,18 @@
 >
 	{#if applying}
 		<div data-testid="apply-ask">
-			<p class="ask-line">Active profile: {applying.active.name}</p>
-			<p class="ask-line">Movies awaiting review with no override: {applying.count}</p>
-			<p class="ask-note">Movies with an override keep their profile.</p>
+			<p class="fact">Active profile: {applying.active.name}</p>
+			<p class="fact">Movies without an override: {applying.count}</p>
 		</div>
 	{/if}
 </ConfirmDialog>
+
+<style>
+	/* A fact in a confirmation, as its own sentence is written. */
+	.fact {
+		margin: 0;
+		color: var(--muted);
+		font-size: var(--fs-control);
+		line-height: 1.5;
+	}
+</style>
