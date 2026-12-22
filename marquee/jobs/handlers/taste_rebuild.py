@@ -161,16 +161,45 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
             # Up to date, or an earlier attempt published this build and stopped before
             # cleaning up.
             await asyncio.to_thread(_remove, build_dir)
-            return {
-                **base,
-                "skipped": "up to date",
-                "profile_id": active.id,
-                "sha256": active.sha256,
-            }
+            if not await asyncio.to_thread(rebuild.profile_exists):
+                # The file runs read is gone (a restored database, a removed file): its kept
+                # copy goes back.
+                destination = Path(pipeline_settings.TASTE_PROFILE_PATH)
+                try:
+                    await asyncio.to_thread(
+                        rebuild.install, active.file_name, active.sha256, destination
+                    )
+                except (rebuild.ProfileError, OSError):
+                    logger.warning(
+                        "TASTE | job %d: no usable copy of profile %d; building it again",
+                        ctx.job_id,
+                        active.id,
+                    )
+                else:
+                    return {
+                        **base,
+                        "skipped": None,
+                        "built": False,
+                        "reinstalled": True,
+                        "profile_id": active.id,
+                        "sha256": active.sha256,
+                    }
+            else:
+                return {
+                    **base,
+                    "skipped": "up to date",
+                    "profile_id": active.id,
+                    "sha256": active.sha256,
+                }
 
         async with sessions() as session:
             try:
                 plan = await rebuild.plan_build(session)
+            except rebuild.TooFewPostersError as exc:
+                # Ordinary with a small library: nothing failed, and the profile in use stays.
+                await session.rollback()
+                await asyncio.to_thread(_remove, build_dir)
+                return {**base, "skipped": str(exc)}
             except rebuild.RebuildRefusedError as exc:
                 raise PermanentJobError(str(exc)) from exc
             # The trainer measures exemplars with the text reader: its rules as saved now.

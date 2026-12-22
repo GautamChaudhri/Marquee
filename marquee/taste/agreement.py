@@ -345,6 +345,7 @@ class Status:
                 if profile is not None
                 else None
             ),
+            "profile_ready": rebuild.profile_exists(),
             "revision": self.revision,
             "rebuild_due": self.rebuild_due,
             "agreement": self.agreement.to_dict(),

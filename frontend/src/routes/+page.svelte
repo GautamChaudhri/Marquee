@@ -25,6 +25,7 @@
 	} from '#lib/features/library/runMissing.ts';
 	import { rerunEstimate } from '#lib/features/review/review.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -184,6 +185,14 @@
 		return true;
 	}
 
+	/** Ask before queuing, once a run may start at all. */
+	async function ask(open: () => void) {
+		runsBusy = true;
+		const allowed = await mayRun();
+		runsBusy = false;
+		if (allowed) open();
+	}
+
 	async function runMissing() {
 		confirmMissing = false;
 		await startBatch({ scope: RUN_MISSING_SCOPE });
@@ -330,7 +339,7 @@
 			busy={runsBusy}
 			disabled={!missing}
 			title={RUN_MISSING_TIP}
-			onclick={() => (confirmMissing = true)}
+			onclick={() => void ask(() => (confirmMissing = true))}
 			data-testid="run-missing"
 		>
 			Run missing
@@ -350,7 +359,7 @@
 				variant="primary"
 				busy={runsBusy}
 				disabled={selectedIds.length === 0}
-				onclick={() => (confirmSelected = true)}
+				onclick={() => void ask(() => (confirmSelected = true))}
 				data-testid="run-selected"
 			>
 				Run selected

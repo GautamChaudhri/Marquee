@@ -8,6 +8,7 @@
 	import { asQueueView, QUEUE_VIEWS, queueView } from '#lib/features/review/queue.ts';
 	import { beingRunLine, rerunAllConfirmation } from '#lib/features/review/review.ts';
 	import { pendingReviews } from '#lib/stores/review.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -71,9 +72,9 @@
 	let rerunError = $state<string | null>(null);
 	const confirmation = $derived(rerunAllConfirmation(items?.length ?? 0));
 
-	function askRerunAll() {
+	async function askRerunAll() {
 		rerunError = null;
-		asking = true;
+		if (await mayRun()) asking = true;
 	}
 
 	/** Queue one batch naming every movie the list shows; each leaves the list until its run

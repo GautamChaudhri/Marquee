@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from marquee.db.engine import create_engine, create_session_factory
-from marquee.jobs.handlers.poster_run import enqueue_scope
+from marquee.jobs.handlers.poster_run import NoTasteProfileError, enqueue_scope
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
 from marquee.library import app_settings, sync
 
@@ -31,7 +31,12 @@ async def queue_new_movie_runs() -> dict[str, Any] | None:
     engine = create_engine()
     try:
         async with create_session_factory(engine)() as session:
-            parent, children, found = await enqueue_scope(session, "never-run")
+            try:
+                parent, children, found = await enqueue_scope(session, "never-run")
+            except NoTasteProfileError as exc:
+                # The sync itself went well; the next one after the profile is built queues
+                # these movies.
+                return {"skipped": str(exc)}
     finally:
         await engine.dispose()
     return {"batch_id": parent.id, "movies": found, "queued": len(children)}

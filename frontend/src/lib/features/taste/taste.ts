@@ -1,5 +1,12 @@
 /** What the Taste page says: the profile, agreement, the residual, and exemplars. */
-import type { Exemplar, FeedbackListItem, Residual, TasteStatus, Tally } from '#lib/api/types.ts';
+import type {
+	Exemplar,
+	FeedbackListItem,
+	Residual,
+	TasteStatus,
+	Tally,
+	Job
+} from '#lib/api/types.ts';
 import { residualBadge } from './evaluation';
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -191,4 +198,14 @@ export const REMOVE_CONFIRMATION =
  *  been recorded before (status 200). */
 export function removedLine(event: Pick<FeedbackListItem, 'id'>, status: number): string {
 	return status === 200 ? `Already recorded: answer ${event.id}` : `Answer ${event.id} recorded`;
+}
+
+/** Why a job that was to build the profile built none, or null: it failed, it was canceled, or
+ *  it ended well with nothing built (its `skipped`). */
+export function buildReason(job: Pick<Job, 'state' | 'error' | 'result'> | null): string | null {
+	if (job?.state === 'failed') return job.error ?? 'Failed';
+	if (job?.state === 'cancelled') return 'Canceled';
+	if (job?.state !== 'succeeded') return null;
+	const skipped = (job.result as { skipped?: unknown } | null)?.skipped;
+	return typeof skipped === 'string' && skipped !== '' ? skipped : null;
 }

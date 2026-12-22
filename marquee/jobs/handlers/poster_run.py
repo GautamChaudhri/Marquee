@@ -457,8 +457,31 @@ POSTER_RUN_MASKED = JobKind(
 )
 
 
+class NoTasteProfileError(Exception):
+    """No run may be queued: there is no taste profile to rank posters with."""
+
+    def __init__(self) -> None:
+        super().__init__(rebuild.NO_PROFILE)
+
+
+async def require_profile() -> None:
+    """Refuse a run while there is no taste profile, before it is queued: the job could only
+    fail. Every way to queue a run asks this (the API, the command line, a retry)."""
+    if not await asyncio.to_thread(rebuild.profile_exists):
+        raise NoTasteProfileError()
+
+
+async def check_retry(session: AsyncSession, job_id: int) -> None:
+    """:func:`require_profile` for a job about to be retried, when it is a run."""
+    kind = await session.scalar(select(Job.kind).where(Job.id == job_id))
+    if kind in (POSTER_RUN.name, POSTER_RUN_MASKED.name):
+        await require_profile()
+
+
 async def enqueue_run(session: AsyncSession, movie_id: int) -> tuple[Job, bool]:
-    """Queue a run of one movie; returns the job and whether it is new (one run per movie)."""
+    """Queue a run of one movie; returns the job and whether it is new (one run per movie).
+    Raises :class:`NoTasteProfileError`."""
+    await require_profile()
     return await queue.enqueue(session, POSTER_RUN, {"movie_id": movie_id})
 
 
@@ -479,7 +502,9 @@ async def movies_being_run(session: AsyncSession) -> set[int]:
 async def enqueue_runs(
     session: AsyncSession, movie_ids: Sequence[int], *, payload: dict[str, Any]
 ) -> tuple[Job, list[Job]]:
-    """Queue one batch of runs. A movie with a run already active is left out."""
+    """Queue one batch of runs. A movie with a run already active is left out. Raises
+    :class:`NoTasteProfileError`."""
+    await require_profile()
     return await batch.enqueue_batch(
         session, [(POSTER_RUN, {"movie_id": movie_id}) for movie_id in movie_ids], payload=payload
     )
@@ -528,6 +553,7 @@ async def enqueue_evaluation(
     due): a masked run leaves out the movie's rows of that profile, and they must be the
     ones its exemplars name.
     """
+    await require_profile()
     await session.execute(select(func.pg_advisory_xact_lock(EVALUATION_LOCK)))
     if (other := await evaluation.running(session)) is not None:
         raise EvaluationRefusedError(f"evaluation {other.id} is still running")

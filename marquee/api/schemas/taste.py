@@ -363,6 +363,10 @@ class ResidualItem(BaseModel):
 class TasteStatus(BaseModel):
     exemplars: dict[str, dict[str, int]] = Field(description="state -> polarity -> count")
     profile: ProfileItem | None
+    profile_ready: bool = Field(
+        description="Whether a run can be queued: the profile's file is in place. Without it "
+        "every run is refused (409, code no_taste_profile)"
+    )
     revision: str = Field(description="The active exemplars' revision")
     rebuild_due: bool
     agreement: AgreementItem

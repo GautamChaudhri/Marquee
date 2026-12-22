@@ -4,6 +4,7 @@
 import { api, call } from '#lib/api/client.ts';
 import type { Evaluation, Job } from '#lib/api/types.ts';
 import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
+import { mayRun } from '#lib/stores/tasteProfile.ts';
 import { toast } from '#lib/stores/toast.ts';
 
 export class EvaluationRun {
@@ -70,6 +71,14 @@ export class EvaluationRun {
 			},
 			(message) => (this.note = message)
 		);
+	}
+
+	/** Ask before starting, once a run may start at all. */
+	async ask() {
+		this.busy = true;
+		const allowed = await mayRun();
+		this.busy = false;
+		if (allowed) this.confirming = true;
 	}
 
 	async start() {

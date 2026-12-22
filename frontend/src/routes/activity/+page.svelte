@@ -33,6 +33,7 @@
 	import StatusPanel from '#lib/features/jobs/StatusPanel.svelte';
 	import UpNext from '#lib/features/jobs/UpNext.svelte';
 	import { poll } from '#lib/poll.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
 		applyWorkerRead,
@@ -418,7 +419,15 @@
 		if (view.job === job.id) await readEvents(job.id);
 	}
 
+	const RUN_KINDS = ['poster_run', 'poster_run_masked'];
+
+	/** Only a retried run needs the taste profile. */
+	async function mayRetry(job: Job): Promise<boolean> {
+		return !RUN_KINDS.includes(job.kind) || (await mayRun());
+	}
+
 	async function retry(job: Job) {
+		if (!(await mayRetry(job))) return null;
 		const result = await call(
 			api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
 		);
@@ -483,6 +492,7 @@
 			for (const job of result.data.items) parentOf[job.id] = batch.id;
 			if (failed.length >= result.data.total) break;
 		}
+		if (failed[0] && !(await mayRetry(failed[0]))) return;
 		let queued = 0;
 		for (const job of failed) {
 			const result = await call(

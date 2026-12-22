@@ -32,6 +32,7 @@ from marquee.db.models import ResidualTraining, TasteProfile
 logger = logging.getLogger(__name__)
 
 PROFILE_SUFFIX = ".npz"
+NO_PROFILE = "No taste profile exists, and a run needs one. Build it on the Taste page."
 KEEP_NEWEST = 5
 _PROFILE_NAME = re.compile(r"[0-9a-f]{64}\.npz")
 
@@ -150,6 +151,14 @@ def install(file_name: str, sha256: str, destination: Path) -> None:
         os.close(directory)
 
 
+def profile_exists() -> bool:
+    """Whether the profile a run ranks with is in place: the file itself, which is what a run
+    opens. A row in the registry without it is no profile."""
+    from marquee.config import pipeline_settings
+
+    return Path(pipeline_settings.TASTE_PROFILE_PATH).is_file()
+
+
 # ── The registry ──────────────────────────────────────────────────────────
 
 
@@ -225,6 +234,10 @@ class RebuildRefusedError(ProfileError):
     """The active exemplars cannot make a profile; no retry changes that."""
 
 
+class TooFewPostersError(RebuildRefusedError):
+    """Too few liked posters for a new profile: an ordinary answer, not a fault."""
+
+
 @dataclass(frozen=True)
 class Staged:
     """One exemplar as the trainer sees it: its name in the build folder and its weight."""
@@ -259,7 +272,8 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
     Positives are staged under their ``staged_name`` (the trainer reads titles from it, and
     orders the profile by it); negatives under their kept name, once per image. Refused when
     two active positives share a staged name, or when there are fewer positives than
-    ``TASTE_SEEDING_MIN_POSTERS``.
+    ``TASTE_SEEDING_MIN_POSTERS``. The minimum guards a profile that exists; when there is
+    none, any liked poster makes a first one, as the seed does.
     """
     from marquee.config import pipeline_settings
     from marquee.db.models import Movie
@@ -295,10 +309,12 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
                 row.file_name, row.file_name, row.sha256, row.weight, row.movie_id
             )
     minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
-    if len(positives) < minimum:
-        raise RebuildRefusedError(
-            f"only {len(positives)} active positive exemplars; a profile needs at least "
-            f"{minimum} (TASTE_SEEDING_MIN_POSTERS), so the current one stays"
+    if not positives and not profile_exists():
+        raise TooFewPostersError("no liked poster to build a profile from")
+    if len(positives) < minimum and profile_exists():
+        raise TooFewPostersError(
+            f"liked posters: {len(positives)} of the {minimum} a rebuild needs; "
+            "the current profile stays"
         )
     return BuildPlan(
         revision=exemplars.revision_of(rows),

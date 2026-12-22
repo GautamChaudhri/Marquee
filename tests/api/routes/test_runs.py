@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
@@ -169,6 +169,48 @@ async def test_batches_by_scope_or_by_movie(
         {"scope": "x"},
     ):
         assert (await client.post("/api/runs/batch", headers=headers, json=bad)).status_code == 422
+
+
+@pytest.mark.taste_profile_gate
+async def test_no_run_is_queued_without_a_taste_profile(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marquee.config import pipeline_settings
+
+    profile = tmp_path / "profile.npz"
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", profile)
+    movie = _movie(1, "Alpha")
+    failed = Job(kind="poster_run", job_class="gpu", state="failed", payload={"movie_id": 1})
+    other = Job(kind="library_sync", job_class="network", state="failed", payload={})
+    db_session.add_all([movie, failed, other])
+    await db_session.commit()
+    before = await db_session.scalar(select(func.count()).select_from(Job))
+    refusal = {
+        "detail": "No taste profile exists, and a run needs one. Build it on the Taste page.",
+        "code": "no_taste_profile",
+    }
+    for path, body in [
+        (f"/api/movies/{movie.id}/run", None),
+        ("/api/runs/batch", {"scope": "needs-poster"}),
+        ("/api/runs/batch", {"movie_ids": [movie.id]}),
+        (f"/api/jobs/{failed.id}/retry", None),
+        ("/api/taste/evaluations", {}),
+    ]:
+        refused = await client.post(path, headers=headers, json=body)
+        assert (refused.status_code, refused.json()) == (409, refusal), path
+    assert await db_session.scalar(select(func.count()).select_from(Job)) == before
+    assert (await client.get("/api/taste", headers=headers)).json()["profile_ready"] is False
+    # Only a run needs the profile.
+    assert (await client.post(f"/api/jobs/{other.id}/retry", headers=headers)).status_code == 200
+
+    profile.write_bytes(b"a profile")
+    assert (await client.get("/api/taste", headers=headers)).json()["profile_ready"] is True
+    queued = await client.post(f"/api/movies/{movie.id}/run", headers=headers)
+    assert queued.status_code == 202
 
 
 async def test_runs_list_and_detail(

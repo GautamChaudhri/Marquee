@@ -57,6 +57,7 @@
 		sourceCounts,
 		type ProviderReport
 	} from '#lib/features/review/source.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -227,6 +228,10 @@
 		if (!run) return;
 		rerunBusy = true;
 		rerunError = null;
+		if (!(await mayRun())) {
+			rerunBusy = false;
+			return;
+		}
 		const result = await call(
 			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: run.movie_id } } })
 		);

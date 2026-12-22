@@ -304,7 +304,7 @@ async def exemplar_refusal(session: AsyncSession) -> str | None:
     if records:
         return (
             f"the taste profile is built from exemplar records now ({records} of them), not "
-            "from the staged seed; use `marquee taste rebuild` instead"
+            "from the library's posters; rebuild it instead"
         )
     return None
 

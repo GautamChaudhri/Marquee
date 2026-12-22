@@ -38,13 +38,20 @@ from marquee.db.models import Exemplar, Job, Movie
 from marquee.fs.paths import PathMappingError
 from marquee.jobs import queue
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
-from marquee.library import engine_settings, library_folders
+from marquee.library import app_settings, engine_settings, library_folders
 from marquee.taste import seed
 
 logger = logging.getLogger(__name__)
 
 KIND = "taste_seed"
 CHILD_FUNCTION = "marquee.jobs.handlers.gpu:taste_seed"
+
+
+def missing_models(missing: list[str]) -> str:
+    return (
+        f"Model files missing: {', '.join(missing)}. A restart of the Marquee container puts "
+        "them back."
+    )
 
 
 async def _already_imported(session: AsyncSession, paths: seed.SeedPaths) -> dict[str, Any] | None:
@@ -88,10 +95,7 @@ async def taste_seed(ctx: JobContext) -> dict[str, Any]:
             await session.commit()
 
         if missing := seed.missing_models():
-            raise PermanentJobError(
-                f"missing {', '.join(missing)}; put the model files back first "
-                "(`docker compose restart marquee`)"
-            )
+            raise PermanentJobError(missing_models(missing))
 
         # Reading, staging, and building decode images, which only the GPU child does.
         built = await ctx.gpu(
@@ -173,10 +177,7 @@ async def preview(session: AsyncSession) -> Preview:
     staged: int | None = None
     refusal = await seed.exemplar_refusal(session)
     if refusal is None and (missing := await asyncio.to_thread(seed.missing_models)):
-        refusal = (
-            f"missing {', '.join(missing)}; put the model files back first "
-            "(`docker compose restart marquee`)"
-        )
+        refusal = missing_models(missing)
     if refusal is None and await asyncio.to_thread(paths.staged_set_exists):
         try:
             staged = len(await asyncio.to_thread(seed.load_staged_weights, paths))
@@ -184,11 +185,16 @@ async def preview(session: AsyncSession) -> Preview:
             refusal = str(exc)
     elif refusal is None:
         if not await session.scalar(select(Movie.id).limit(1)):
-            refusal = "the database holds no movies; run a library sync first"
+            refusal = "The library has not been synced yet."
         elif (written := await seed.library_written(session)) is not None:
             refusal = f"the library is not scanned: {written}"
         elif not movie_ids:
-            refusal = "no library poster is recorded; nothing to seed"
+            name = str(await app_settings.read(session, "poster_file_name"))
+            refusal = (
+                "The first profile is built from the posters in the movie folders, and the last "
+                f"sync found none named {name}. If they have another name, set it under "
+                "Settings, Automation, then sync the library."
+            )
         else:
             try:
                 await library_folders.mapper(session)

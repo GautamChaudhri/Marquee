@@ -164,6 +164,7 @@ markers = [
     "db: needs the Compose Postgres database",
     "pg_client: needs pg_dump, pg_restore, and psql of the database server's major version",
     "real_password_cost: hashes passwords at the real scrypt cost, not the tests' cheap one",
+    "taste_profile_gate: asks for the real taste profile before a run is queued",
 ]
 
 # Layering (see docs/architecture.md). Imports only point downward.

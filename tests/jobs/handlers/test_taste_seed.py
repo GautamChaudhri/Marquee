@@ -12,7 +12,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.cancellation import JobCancelledError
@@ -287,7 +287,8 @@ async def test_the_seed_refuses_as_the_command_does(
     # Missing model files.
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP", "DINOv2"])
     with pytest.raises(
-        PermanentJobError, match="missing CLIP, DINOv2; put the model files back first"
+        PermanentJobError,
+        match="^Model files missing: CLIP, DINOv2. A restart of the Marquee container",
     ):
         await handler.taste_seed(_context(await _job(sessions), None))
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
@@ -349,7 +350,7 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
         found = await handler.preview(session)
     assert (found.movie_ids, found.refusal) == (
         [],
-        "the database holds no movies; run a library sync first",
+        "The library has not been synced yet.",
     )
 
     ids = await _library(sessions, library)
@@ -361,9 +362,18 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP"])
     async with sessions() as session:
         assert (await handler.preview(session)).refusal == (
-            "missing CLIP; put the model files back first (`docker compose restart marquee`)"
+            "Model files missing: CLIP. A restart of the Marquee container puts them back."
         )
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
+
+    # Movies, and no poster under the name in use: the reason says where to set the name.
+    async with sessions() as session:
+        await session.execute(update(Artwork).values(origin="marquee"))
+        found = await handler.preview(session)
+        await session.rollback()
+    assert found.refusal is not None
+    assert "found none named poster" in found.refusal
+    assert "Settings, Automation" in found.refusal
 
     await handler.taste_seed(_context(await _job(sessions), _child()))
     async with sessions() as session:

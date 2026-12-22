@@ -380,12 +380,12 @@ async def test_the_seed_preview_says_what_it_reads_and_the_seed_is_queued_once(
         "movie_ids": [],
         "staged": None,
         "exemplars": 0,
-        "refusal": "the database holds no movies; run a library sync first",
+        "refusal": "The library has not been synced yet.",
         "job": None,
     }
     refused = await client.post("/api/taste/seed", headers=headers)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "the database holds no movies; run a library sync first"
+    assert refused.json()["detail"] == "The library has not been synced yet."
 
     ids = []
     for n, title in enumerate(["Heat (1995)", "Alien (1979)"], start=1):

@@ -32,6 +32,7 @@ from marquee.api.schemas.text_profiles import (
 from marquee.api.sessions import Session
 from marquee.artwork import resort
 from marquee.db.models import Movie, PosterRun
+from marquee.jobs.handlers import poster_run
 from marquee.jobs.handlers.poster_large import enqueue_large
 from marquee.jobs.handlers.poster_run import enqueue_runs, movies_being_run
 from marquee.library import text_profiles
@@ -310,6 +311,8 @@ async def post_review_text_profile_apply(session: Session) -> ReviewApplied:
     found = [
         (movie_id, run.id, policy) for movie_id, run, policy in await _following_active(session)
     ]
+    if found:
+        await poster_run.require_profile()  # before any run is re-sorted: some may need a new run
     for movie_id, run_id, policy in found:
         # A refused re-sort rolls the session back, which expires every run the session
         # holds: each run is read again before it is used.

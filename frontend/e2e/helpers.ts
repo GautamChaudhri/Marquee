@@ -83,6 +83,10 @@ export async function resetBackend(
 		setup?: 'complete' | 'fresh' | 'incomplete' | 'updated';
 		/** `none`: no movie has a poster, so a seed has nothing to read. */
 		posters?: 'none';
+		/** No taste profile: `none` (nothing learned from yet), or `lost` (its posters are kept). */
+		profile?: 'none' | 'lost';
+		/** A rebuild ends well with nothing built: too few liked posters. */
+		rebuildSkipped?: boolean;
 		/** The Welcome page's system check: all passing, or `problems` (the worker not
 		 *  running, model files missing, processor unknown, library folders not set). */
 		checks?: 'passing' | 'problems';
@@ -119,6 +123,8 @@ export async function resetBackend(
 	if (options.processorHost) params.set('processorHost', options.processorHost);
 	if (options.processor) params.set('processor', options.processor);
 	if (options.setup) params.set('setup', options.setup);
+	if (options.profile) params.set('profile', options.profile);
+	if (options.rebuildSkipped) params.set('rebuildSkipped', '1');
 	if (options.posters) params.set('posters', options.posters);
 	if (options.checks) params.set('checks', options.checks);
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });

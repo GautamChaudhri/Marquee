@@ -64,6 +64,7 @@ from marquee.api.routes import (
 from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
+from marquee.jobs.handlers.poster_run import NoTasteProfileError
 from marquee.library import account as account_store
 from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
@@ -209,6 +210,14 @@ def create_app(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             content={"detail": PASSWORDS_WAITING},
             headers={"Retry-After": str(PASSWORDS_RETRY_S)},
+        )
+
+    @app.exception_handler(NoTasteProfileError)
+    async def no_taste_profile(_request: Request, exc: Exception) -> JSONResponse:
+        # The code lets the page offer to build one, whichever route refused.
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": str(exc), "code": "no_taste_profile"},
         )
 
     @app.get("/openapi.json", include_in_schema=False)

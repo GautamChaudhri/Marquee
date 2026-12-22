@@ -567,6 +567,30 @@ def _worker_running(monkeypatch: pytest.MonkeyPatch, running: bool) -> None:
 
 
 @pytest.mark.db
+@pytest.mark.taste_profile_gate
+def test_a_run_is_refused_without_a_taste_profile(
+    jobs_database: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import json
+
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "none.npz")
+    movie_id = _add_movie(1, "Heat", 1995)
+    for argv in (
+        ["run", "Heat", "--no-wait"],
+        ["runs", "batch", "--scope", "all"],
+        ["jobs", "enqueue", "poster_run", "--payload", json.dumps({"movie_id": movie_id})],
+    ):
+        assert cli.main(argv) == 1, argv
+        err = capsys.readouterr().err
+        assert "No taste profile exists, and a run needs one." in err, argv
+
+
+@pytest.mark.db
 def test_run_needs_one_movie(
     jobs_database: object, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -779,7 +803,7 @@ def test_the_seed_is_refused_in_every_form_once_exemplar_records_exist(
         assert cli.main(["taste", "seed", *argv]) == 1
         err = capsys.readouterr().err
         assert "built from exemplar records now (1 of them)" in err, argv
-        assert "use `marquee taste rebuild` instead" in err
+        assert "rebuild it instead" in err
     assert ran == [("reuse", False)]
 
 

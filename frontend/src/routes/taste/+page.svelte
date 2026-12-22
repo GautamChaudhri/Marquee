@@ -6,6 +6,7 @@
 	import { AnswerFeed } from '#lib/features/taste/answerFeed.svelte.ts';
 	import AnswerRows from '#lib/features/taste/AnswerRows.svelte';
 	import AnswersDialog from '#lib/features/taste/AnswersDialog.svelte';
+	import BuildProfile from '#lib/features/taste/BuildProfile.svelte';
 	import { changeSince, duration, percentOf, stateLine } from '#lib/features/taste/evaluation.ts';
 	import EvaluationDialog from '#lib/features/taste/EvaluationDialog.svelte';
 	import { EvaluationRun } from '#lib/features/taste/evaluationRun.svelte.ts';
@@ -16,8 +17,9 @@
 	import ProfileDialog from '#lib/features/taste/ProfileDialog.svelte';
 	import ReviewsDialog from '#lib/features/taste/ReviewsDialog.svelte';
 	import RunningLine from '#lib/features/taste/RunningLine.svelte';
-	import { learningFigure } from '#lib/features/taste/taste.ts';
+	import { buildReason, learningFigure } from '#lib/features/taste/taste.ts';
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
+	import { sentence } from '#lib/features/setup/taste.ts';
 	import { formatDay } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
@@ -86,7 +88,8 @@
 				rebuildJob = job;
 				if (!isFinal(job.state)) return;
 				rebuildBusy = false;
-				rebuildNote = null;
+				const reason = buildReason(job);
+				rebuildNote = reason && `Not rebuilt: ${sentence(reason)}`;
 				toast(
 					`Rebuild job ${job.id}: ${describeJob(job)}`,
 					job.state === 'succeeded' ? 'good' : 'bad'
@@ -133,6 +136,12 @@
 	);
 	const liked = $derived(status?.exemplars['active']?.['positive'] ?? 0);
 	const disliked = $derived(status?.exemplars['active']?.['negative'] ?? 0);
+	const records = $derived(
+		Object.values(status?.exemplars ?? {})
+			.flatMap((byPolarity) => Object.values(byPolarity))
+			.reduce((sum, n) => sum + n, 0)
+	);
+	const ready = $derived(status?.profile_ready ?? false);
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
 	const movies = $derived(liked);
@@ -151,7 +160,7 @@
 		<header class="status">
 			<h1 class="sr-only">Taste</h1>
 			<div class="phrase" data-testid="taste-status">
-				{#if status.profile}
+				{#if ready && status.profile}
 					<span class="name">Taste profile {status.profile.id}</span>
 				{:else}
 					<span class="name">No taste profile</span>
@@ -162,24 +171,27 @@
 						Job {rebuildJob.id}: {describeJob(rebuildJob)}
 						<a href="/activity?job={rebuildJob.id}">View in Activity</a>
 					</span>
-				{:else if status.profile && status.rebuild_due}
+				{:else if ready && status.profile && status.rebuild_due}
 					<Badge tone="warn" testid="rebuild-due">Rebuild due</Badge>
-				{:else if status.profile}
+				{:else if ready && status.profile}
 					<Badge tone="good">Up to date</Badge>
 				{/if}
-				{#if status.profile}
+				{#if ready && status.profile}
 					<span class="built">Built: {formatDay(status.profile.created_at)}</span>
 					<button class="link" type="button" onclick={() => (popup = 'profile')}>Profile</button>
 				{/if}
 			</div>
-			<div class="actions">
-				<Button
-					variant={status.rebuild_due ? 'primary' : 'secondary'}
-					busy={rebuildBusy}
-					onclick={rebuild}>Rebuild</Button
-				>
-			</div>
+			{#if ready}
+				<div class="actions">
+					<Button
+						variant={status.rebuild_due ? 'primary' : 'secondary'}
+						busy={rebuildBusy}
+						onclick={rebuild}>Rebuild</Button
+					>
+				</div>
+			{/if}
 		</header>
+		{#if !ready}<BuildProfile {liked} {records} onBuilt={changed} />{/if}
 		{#if rebuildNote}<p class="note" role="status">{rebuildNote}</p>{/if}
 
 		<div class="pair">
@@ -219,10 +231,8 @@
 					<Notice message="No blind evaluations." />
 				{/if}
 				<div class="run">
-					<Button
-						busy={run.busy}
-						disabled={run.current !== null}
-						onclick={() => (run.confirming = true)}>Run blind evaluation</Button
+					<Button busy={run.busy} disabled={run.current !== null} onclick={() => void run.ask()}
+						>Run blind evaluation</Button
 					>
 					{#if run.note}<span class="line" role="status">{run.note}</span>{/if}
 				</div>

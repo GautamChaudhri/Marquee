@@ -49,5 +49,6 @@ export function postersRead(job: Pick<Job, 'state' | 'progress'> | null, total: 
 
 /** A refusal from the API as the page shows it: its first letter capitalised. */
 export function sentence(text: string): string {
-	return text.charAt(0).toUpperCase() + text.slice(1);
+	const line = text.charAt(0).toUpperCase() + text.slice(1);
+	return /[.!?]$/.test(line) ? line : `${line}.`;
 }

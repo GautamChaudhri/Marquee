@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -225,3 +226,18 @@ async def test_with_nothing_saved_the_environment_applies(
     assert await handler._run_new_movies() is True
     monkeypatch.setattr(settings, "RUN_NEW_MOVIES", False)
     assert await handler._run_new_movies() is False
+
+
+@pytest.mark.db
+@pytest.mark.taste_profile_gate
+async def test_without_a_taste_profile_new_movies_are_not_run_and_the_sync_is_fine(
+    monkeypatch: pytest.MonkeyPatch, database_url: str, db_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "none.npz")
+    _store_on(monkeypatch, database_url)
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", True)
+    assert await handler.queue_new_movie_runs() == {
+        "skipped": "No taste profile exists, and a run needs one. Build it on the Taste page."
+    }

@@ -5,6 +5,7 @@
 	import { untrack } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { ReviewTextProfile, TextProfile, TextProfileList } from '#lib/api/types.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -121,6 +122,11 @@
 
 	async function apply() {
 		busy = true;
+		if (!(await mayRun())) {
+			busy = false;
+			applying = null;
+			return;
+		}
 		const result = await call(api.POST('/api/review/text-profile/apply'));
 		busy = false;
 		applying = null;

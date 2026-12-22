@@ -174,7 +174,7 @@ def test_poster_run_needs_a_taste_profile(
     monkeypatch.setattr(
         pipeline_settings, "TASTE_PROFILE_PATH", child_setup["profile"].parent / "none"
     )
-    with pytest.raises(PermanentJobError, match="taste seed"):
+    with pytest.raises(PermanentJobError, match="^No taste profile exists"):
         gpu.poster_run(_run_payload(), threading.Event(), lambda *_: None)
 
 

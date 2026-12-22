@@ -45,5 +45,6 @@ describe('the wall', () => {
 });
 
 it('writes a refusal as a sentence', () => {
-	expect(sentence('the database holds no movies')).toBe('The database holds no movies');
+	expect(sentence('the database holds no movies')).toBe('The database holds no movies.');
+	expect(sentence('Built.')).toBe('Built.');
 });

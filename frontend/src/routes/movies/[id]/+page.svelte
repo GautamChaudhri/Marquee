@@ -12,6 +12,7 @@
 	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
+	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
@@ -102,6 +103,10 @@
 	async function startRun() {
 		runBusy = true;
 		runNote = null;
+		if (!(await mayRun())) {
+			runBusy = false;
+			return;
+		}
 		const result = await call(
 			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: movieId } } })
 		);

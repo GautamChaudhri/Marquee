@@ -255,16 +255,17 @@ test('a reload while the profile is being built follows the same job', async ({ 
 	expect(jobs.items).toHaveLength(1);
 });
 
-test('with no poster in the library the profile starts from reviews, and setup still finishes', async ({
+test('with no poster in the library the reason is shown, and setup still finishes', async ({
 	page
 }) => {
 	await resetBackend({ setup: 'incomplete', posters: 'none' });
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
-	await expect(page.getByTestId('setup-seed-note')).toHaveText(
-		'The profile starts from your reviews.'
+	await expect(page.getByTestId('setup-seed-note')).toContainText(
+		'the last sync found none named poster.'
 	);
+	await expect(page.getByTestId('setup-seed-later')).toBeVisible();
 	await expect(page.getByTestId('setup-seed')).toHaveCount(0);
 	await page.getByTestId('setup-open').click();
 	await expect(page).toHaveURL(/\/$/);

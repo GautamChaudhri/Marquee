@@ -8,8 +8,25 @@ import createClient, { type Client, type Middleware } from 'openapi-fetch';
 import { messageFor } from './errors';
 import type { paths } from './generated/schema';
 
+/** The refusal's `code` when a run is asked for and no taste profile exists. */
+export const NO_TASTE_PROFILE = 'no_taste_profile';
+
+type RefusalListener = (code: string) => void;
+let refused: RefusalListener = () => {};
+
+/** Say what to do, beside the message, when the API refuses with a `code`. */
+export function onRefusal(listener: RefusalListener): void {
+	refused = listener;
+}
+
+function codeOf(error: unknown): string | undefined {
+	const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+	return typeof code === 'string' ? code : undefined;
+}
+
 export type ApiResult<T> =
-	{ ok: true; status: number; data: T } | { ok: false; status: number; message: string };
+	| { ok: true; status: number; data: T }
+	| { ok: false; status: number; message: string; code?: string };
 
 /** Where a 401 sends the browser: sign-in, then back to the page it was on. */
 export function signInUrl(location: { pathname: string; search: string }): string {
@@ -66,7 +83,11 @@ export async function call<T>(
 	try {
 		const { data, error, response } = await request;
 		if (response.ok && data !== undefined) return { ok: true, status: response.status, data };
-		return { ok: false, status: response.status, message: messageFor(response.status, error) };
+		const message = messageFor(response.status, error);
+		const code = codeOf(error);
+		if (code === undefined) return { ok: false, status: response.status, message };
+		refused(code);
+		return { ok: false, status: response.status, message, code };
 	} catch (err) {
 		return { ok: false, status: 0, message: messageFor(0, err) };
 	}

@@ -14606,6 +14606,11 @@
               }
             ]
           },
+          "profile_ready": {
+            "type": "boolean",
+            "title": "Profile Ready",
+            "description": "Whether a run can be queued: the profile's file is in place. Without it every run is refused (409, code no_taste_profile)"
+          },
           "revision": {
             "type": "string",
             "title": "Revision",
@@ -14634,6 +14639,7 @@
         "required": [
           "exemplars",
           "profile",
+          "profile_ready",
           "revision",
           "rebuild_due",
           "agreement",

@@ -32,7 +32,6 @@
 	const read = $derived(postersRead(job, total));
 	const tiles = $derived(preview ? wallTiles(preview.movie_ids) : []);
 	const showWall = $derived(active || stage === 'built');
-	const nothing = $derived(preview !== null && preview.posters === 0 && preview.staged === null);
 	const canBuild = $derived(
 		synced && preview !== null && !built && !active && preview.refusal === null
 	);
@@ -124,11 +123,14 @@
 		{#if !synced}
 			<p class="st-note">Starts after the library sync.</p>
 		{:else if stage === 'failed' && !built && job?.error}
-			<Notice tone="bad" message={job.error} />
-		{:else if !built && !active && nothing}
-			<p class="st-note" data-testid="setup-seed-note">The profile starts from your reviews.</p>
+			<Notice tone="bad" message={sentence(job.error)} />
 		{:else if !built && !active && preview?.refusal}
-			<p class="st-note" data-testid="setup-seed-note">{sentence(preview.refusal)}.</p>
+			<p class="st-note" data-testid="setup-seed-note">{sentence(preview.refusal)}</p>
+		{/if}
+		{#if synced && preview && !built && !active}
+			<p class="st-note" data-testid="setup-seed-later">
+				Runs start once the profile is built. It can also be built later, on the Taste page.
+			</p>
 		{/if}
 	{/if}
 </section>

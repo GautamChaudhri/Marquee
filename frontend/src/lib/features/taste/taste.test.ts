@@ -6,6 +6,7 @@ import {
 	answerAction,
 	answerChange,
 	apartRows,
+	buildReason,
 	exemplarCounts,
 	exemplarEnding,
 	exemplarFacts,
@@ -309,5 +310,17 @@ describe('agreement by month and by profile', () => {
 			{ key: '2026-11', reviewed: 3, agreed: 2, top3: 3 },
 			{ key: '2026-12', reviewed: 2, agreed: 1, top3: 2 }
 		]);
+	});
+});
+
+describe('why nothing was built', () => {
+	it('reads the reason from a failed or a skipped job', () => {
+		const job = (state: string, more: object = {}) =>
+			({ state, error: null, result: null, ...more }) as never;
+		expect(buildReason(null)).toBeNull();
+		expect(buildReason(job('running'))).toBeNull();
+		expect(buildReason(job('succeeded', { result: { skipped: null } }))).toBeNull();
+		expect(buildReason(job('succeeded', { result: { skipped: 'too few' } }))).toBe('too few');
+		expect(buildReason(job('failed', { error: 'no memory' }))).toBe('no memory');
 	});
 });

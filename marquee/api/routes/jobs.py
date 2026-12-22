@@ -27,6 +27,7 @@ from marquee.api.schemas.jobs import (
 )
 from marquee.api.sessions import Session
 from marquee.jobs import queries, queue
+from marquee.jobs.handlers import poster_run
 from marquee.jobs.registry import default_registry
 
 router = APIRouter(tags=["jobs"])
@@ -165,6 +166,7 @@ async def cancel_job(session: Session, job_id: int) -> JobItem:
 @router.post("/jobs/{job_id}/retry", responses={**_NOT_FOUND, **_CONFLICT})
 async def retry_job(session: Session, job_id: int) -> JobItem:
     """Queue a failed or cancelled job again, as new; its events keep its history."""
+    await poster_run.check_retry(session, job_id)
     try:
         job = await queue.retry(session, job_id)
     except queue.JobNotFoundError as exc:

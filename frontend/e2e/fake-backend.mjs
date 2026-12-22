@@ -3036,6 +3036,20 @@ function revokeFeedback(event) {
 	return result;
 }
 
+const NO_PROFILE = {
+	detail: 'No taste profile exists, and a run needs one. Build it on the Taste page.',
+	code: 'no_taste_profile'
+};
+/** Whether a request would start a run: refused while there is no taste profile. */
+function startsRun(method, path) {
+	if (method !== 'POST') return false;
+	if (path === '/api/runs/batch' || path === '/api/taste/evaluations') return true;
+	if (/^\/api\/movies\/\d+\/run$/.test(path)) return true;
+	const retried = path.match(/^\/api\/jobs\/(\d+)\/retry$/);
+	const job = retried && state.jobs.find((j) => j.id === Number(retried[1]));
+	return !!job && ['poster_run', 'poster_run_masked'].includes(job.kind);
+}
+
 function tasteStatus() {
 	const counts = {};
 	for (const x of state.exemplars) {
@@ -3059,15 +3073,18 @@ function tasteStatus() {
 	const active = counts.active ?? {};
 	return {
 		exemplars: counts,
-		profile: {
-			id: 2,
-			sha256: '670b7c07'.padEnd(64, '0'),
-			source: 'rebuild',
-			revision: 'f'.repeat(64),
-			positives: active.positive ?? 0,
-			negatives: active.negative ?? 0,
-			created_at: iso(NOW - 7_200_000)
-		},
+		profile: state.noProfile
+			? null
+			: {
+					id: 2,
+					sha256: '670b7c07'.padEnd(64, '0'),
+					source: 'rebuild',
+					revision: 'f'.repeat(64),
+					positives: active.positive ?? 0,
+					negatives: active.negative ?? 0,
+					created_at: iso(NOW - 7_200_000)
+				},
+		profile_ready: !state.noProfile,
 		revision: state.feedback.length ? 'a'.repeat(64) : 'f'.repeat(64),
 		rebuild_due: state.feedback.length > 0,
 		agreement: { blind, by_profile: {}, by_month: {}, not_blind: notBlind, unknown: tally() },
@@ -3326,6 +3343,8 @@ function advanceSeed(job, now) {
 			result: { skipped: null, reused: false, exemplars: total, profile_id: 1 }
 		});
 		state.seeded = total;
+		if (state.noProfile) state.exemplars = seedExemplars(state.movies);
+		state.noProfile = false;
 		addEvent(state, job.id, 'succeeded');
 	}
 	job.updated_at = now;
@@ -3347,8 +3366,12 @@ function seedPreview() {
 	const exemplars = state.seeded ?? 0;
 	let refusal = null;
 	if (exemplars)
-		refusal = `the taste profile is built from exemplar records now (${exemplars} of them), not from the staged seed; use \`marquee taste rebuild\` instead`;
-	else if (ids.length === 0) refusal = 'no library poster is recorded; nothing to seed';
+		refusal = `the taste profile is built from exemplar records now (${exemplars} of them), not from the library's posters; rebuild it instead`;
+	else if (ids.length === 0)
+		refusal =
+			'The first profile is built from the posters in the movie folders, and the last sync ' +
+			'found none named poster. If they have another name, set it under Settings, Automation, ' +
+			'then sync the library.';
 	return {
 		posters: ids.length,
 		movie_ids: ids,
@@ -3382,6 +3405,10 @@ setInterval(() => {
 				progress: null,
 				result: { done: true }
 			});
+			if (job.kind === 'taste_rebuild') {
+				if (state.rebuildSkipped) job.result = { skipped: state.rebuildSkipped };
+				else state.noProfile = false;
+			}
 			addEvent(state, job.id, 'succeeded');
 			if (job.kind === 'poster_run') {
 				const movie = state.movies.find((m) => m.id === job.payload.movie_id);
@@ -3611,6 +3638,7 @@ function route(req, res, url) {
 	const { pathname: path, searchParams: query } = url;
 	const method = req.method;
 	let m;
+	if (state.noProfile && startsRun(method, path)) return send(res, 409, NO_PROFILE);
 	if (method === 'GET' && path === '/api/movies') return send(res, 200, listMovies(query));
 	if ((m = path.match(/^\/api\/movies\/(\d+)$/)) && method === 'GET') {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
@@ -4033,6 +4061,16 @@ createServer((req, res) => {
 			run.ranked_count = run.candidates.filter((c) => c.rank !== null).length;
 			run.candidate_count = run.candidates.length;
 		}
+		// No taste profile: from nothing (`none`), or with the posters it learns from (`lost`).
+		const profile = url.searchParams.get('profile');
+		state.noProfile = profile !== null;
+		if (profile === 'none') {
+			state.seeded = 0;
+			state.exemplars = [];
+		}
+		if (url.searchParams.get('rebuildSkipped') === '1')
+			state.rebuildSkipped =
+				'liked posters: 12 of the 50 a rebuild needs; the current profile stays';
 		if (url.searchParams.get('noYear') === '1') state.movies.find((m) => m.id === 6).year = null;
 		// Films 40 to 39 + N lose their posters: with no run, they need one.
 		for (let n = 0; n < Number(url.searchParams.get('needsPoster') ?? 0); n += 1) {

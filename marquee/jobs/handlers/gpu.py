@@ -16,6 +16,7 @@ from typing import Any
 
 from marquee.jobs.gpu_child import run_async
 from marquee.jobs.registry import PermanentJobError, ProgressFn
+from marquee.taste.rebuild import NO_PROFILE
 
 SELFTEST_BATCH = 8
 
@@ -289,7 +290,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     remember_secret(token)
     profile = Path(pipeline_settings.TASTE_PROFILE_PATH)
     if not profile.is_file():
-        raise PermanentJobError("there is no taste profile; run `marquee taste seed` first")
+        raise PermanentJobError(NO_PROFILE)
     profile_sha256 = _file_sha256(profile)
     gate = OcrGateContext.from_movie(
         _MovieGateInputs(

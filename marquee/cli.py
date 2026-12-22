@@ -821,6 +821,7 @@ def _print_job(job: Any, events: list[Any]) -> None:
 async def _jobs_async(args: argparse.Namespace) -> int:
     from marquee.db.engine import create_engine, create_session_factory
     from marquee.jobs import queries, queue
+    from marquee.jobs.handlers import poster_run
     from marquee.jobs.registry import default_registry
 
     command = f"jobs {args.jobs_command}"
@@ -851,6 +852,8 @@ async def _jobs_async(args: argparse.Namespace) -> int:
                     return _fail(command, f"no job {args.id}")
                 _print_job(job, await queries.job_events(session, args.id))
             elif args.jobs_command == "enqueue":
+                if args.kind in (poster_run.POSTER_RUN.name, poster_run.POSTER_RUN_MASKED.name):
+                    await poster_run.require_profile()
                 job, created = await queue.enqueue(
                     session, kinds[args.kind], payload, priority=args.priority
                 )
@@ -861,9 +864,15 @@ async def _jobs_async(args: argparse.Namespace) -> int:
                 said = "cancelled" if job.state == "cancelled" else "asked to stop"
                 print(f"job {job.id} {job.kind} {said}")
             elif args.jobs_command == "retry":
+                await poster_run.check_retry(session, args.id)
                 job = await queue.retry(session, args.id)
                 print(f"job {job.id} {job.kind} queued again")
-    except (queue.JobNotFoundError, queue.JobStateError, ValueError) as exc:
+    except (
+        queue.JobNotFoundError,
+        queue.JobStateError,
+        poster_run.NoTasteProfileError,
+        ValueError,
+    ) as exc:
         return _fail(command, str(exc))
     finally:
         await engine.dispose()
@@ -1142,7 +1151,7 @@ async def _run_async(args: argparse.Namespace) -> int:
     from marquee.config import settings
     from marquee.db.engine import create_engine, create_session_factory
     from marquee.jobs import queries
-    from marquee.jobs.handlers.poster_run import enqueue_run
+    from marquee.jobs.handlers.poster_run import NoTasteProfileError, enqueue_run
 
     engine = create_engine()
     sessions = create_session_factory(engine)
@@ -1158,7 +1167,10 @@ async def _run_async(args: argparse.Namespace) -> int:
                     "no worker is running, so nothing was queued; start one with "
                     "`marquee worker`, or give --no-wait to queue the run anyway"
                 )
-            job, created = await enqueue_run(session, movie.id)
+            try:
+                job, created = await enqueue_run(session, movie.id)
+            except NoTasteProfileError as exc:
+                raise _CommandError(str(exc)) from exc
         said = "queued" if created else f"already {job.state}; following it"
         if not args.json:
             print(f"movie     {_movie_line(movie)}", flush=True)
@@ -1474,7 +1486,11 @@ async def _artwork_async(args: argparse.Namespace) -> int:
             elif args.command == "restore":
                 job, created = await poster_write.enqueue_restore(session, args.deployment_id)
                 print(_queued_line(job, created))
-    except (poster_write.WriteRefusedError, recovery.RecoveryError) as exc:
+    except (
+        poster_write.WriteRefusedError,
+        poster_run.NoTasteProfileError,
+        recovery.RecoveryError,
+    ) as exc:
         raise _CommandError(str(exc)) from exc
     finally:
         await engine.dispose()
@@ -2048,7 +2064,10 @@ async def _evaluation_async(args: argparse.Namespace) -> int:
                     row, parent, children = await poster_run.enqueue_evaluation(
                         session, args.movies, limit=args.limit
                     )
-                except poster_run.EvaluationRefusedError as exc:
+                except (
+                    poster_run.EvaluationRefusedError,
+                    poster_run.NoTasteProfileError,
+                ) as exc:
                     raise _CommandError(str(exc)) from exc
                 print(
                     f"evaluation {row.id}: {len(children)} masked run(s) queued for "

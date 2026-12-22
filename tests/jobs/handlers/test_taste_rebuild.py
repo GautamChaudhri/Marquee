@@ -284,17 +284,66 @@ async def test_a_later_attempt_publishes_what_an_earlier_one_built(
     assert active is not None and active.sha256 == result["sha256"]
 
 
-async def test_too_few_positives_fail_for_good_and_the_profile_stays(
+async def test_too_few_positives_are_skipped_and_the_profile_stays(
     sessions: async_sessionmaker[AsyncSession], _scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ids = await _records(sessions, positives=3)
     seed = await _seed_profile(sessions, _scratch)
     monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 4)
-    with pytest.raises(PermanentJobError, match="only 3 active positive exemplars"):
-        await handler.taste_rebuild(
-            _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
-        )
+    result = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
+    )
+    # An ordinary answer, not a failure: the job succeeds and says why nothing was built.
+    assert result == {
+        "revision": ids["revision"],
+        "skipped": "liked posters: 3 of the 4 a rebuild needs; the current profile stays",
+    }
     assert rebuild.file_sha256(_scratch) == seed.sha256
+
+
+async def test_with_no_profile_a_rebuild_makes_the_first_from_any_number_of_posters(
+    sessions: async_sessionmaker[AsyncSession], _scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 50)
+    ids = await _records(sessions, positives=3)
+    assert not _scratch.exists()
+    result = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
+    )
+    assert result["skipped"] is None and result["positives"] == 3
+    assert rebuild.file_sha256(_scratch) == result["sha256"]
+
+
+async def test_with_no_profile_and_no_poster_a_rebuild_says_so(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    ids = await _records(sessions, positives=0, negatives=0)
+    result = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, None)
+    )
+    assert result["skipped"] == "no liked poster to build a profile from"
+
+
+async def test_a_profile_file_that_went_missing_is_put_back_from_its_copy(
+    sessions: async_sessionmaker[AsyncSession], _scratch: Path
+) -> None:
+    ids = await _records(sessions)
+    built = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
+    )
+    _scratch.unlink()
+    result = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, None)
+    )
+    assert result["reinstalled"] is True
+    assert rebuild.file_sha256(_scratch) == built["sha256"]
+    # With the kept copy gone too, the profile is built again.
+    _scratch.unlink()
+    rebuild.profile_copy(f"{built['sha256']}.npz").unlink()
+    again = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
+    )
+    assert again["skipped"] is None and _scratch.is_file()
 
 
 async def test_two_positives_with_one_staged_name_fail_with_both_movies_named(

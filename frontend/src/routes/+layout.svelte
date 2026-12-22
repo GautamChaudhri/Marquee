@@ -6,6 +6,7 @@
 	import WorkerBadge from '#lib/features/jobs/WorkerBadge.svelte';
 	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
+	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
 	import { pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
@@ -90,6 +91,7 @@
 			</main>
 		</div>
 	</div>
+	<NoProfileDialog />
 {/if}
 <Toasts />
 

@@ -73,6 +73,21 @@ def _on_the_cpu_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _runs_may_be_queued(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run is refused while there is no taste profile, and no test has one. A test may
+    queue runs without building one, unless it is marked ``taste_profile_gate``: that one
+    asks the real question."""
+    if request.node.get_closest_marker("taste_profile_gate") is not None:
+        return
+    from marquee.jobs.handlers import poster_run
+
+    async def allowed() -> None:
+        return None
+
+    monkeypatch.setattr(poster_run, "require_profile", allowed)
+
+
+@pytest.fixture(autouse=True)
 def _restore_engine_values() -> Iterator[None]:
     """A test that runs a GPU child function sets engine values in this process (on the
     settings object and in the environment, as the child does); put both back after it."""
