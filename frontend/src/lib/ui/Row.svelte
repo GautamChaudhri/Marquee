@@ -5,8 +5,8 @@
 
 	/** One line of a card: a label, then a value or a control, then a switch or an action at
 	 *  the right end (`end`). A row without an end has two columns, not an empty third. A
-	 *  TextField or a Select inside is named by the label and takes the note and the error; a
-	 *  second one needs a name of its own (`aria-label`). `for` gives the first one an id, or
+	 *  TextField, a Select, or a Switch inside is named by the label and takes the note and the
+	 *  error; a second one needs a name of its own (`aria-label`). `for` gives the first one an id, or
 	 *  points the label at another control of that id; `labelId` names the label for a group of
 	 *  its own (a Segmented). On a narrow screen the parts stack; `compact` keeps a figure and its one
 	 *  action beside the label there. */
@@ -63,6 +63,8 @@
 		}
 	});
 	const labels = $derived(field.target ?? target);
+	/** Nothing between the label and the end. */
+	const bare = $derived(!children && !note && !error);
 </script>
 
 <div
@@ -71,12 +73,13 @@
 	class:ended={end !== undefined}
 	class:compact
 	class:top
+	class:bare
 	data-testid={testid}
 >
 	{#if labels}
 		<label class="label" for={labels} id={labelId ?? `${base}-label`}>{label}</label>
 	{:else}
-		<span class="label" id={labelId}>{label}</span>
+		<span class="label" id={labelId ?? `${base}-label`}>{label}</span>
 	{/if}
 	<div class="value">
 		{@render children?.()}
@@ -150,7 +153,7 @@
 		.row:not(.compact) .end {
 			justify-content: flex-start;
 		}
-		.value:empty {
+		.bare .value {
 			display: none;
 		}
 		.compact {
@@ -163,7 +166,7 @@
 			text-align: end;
 		}
 		/* No value: the end takes its column. */
-		.compact .value:empty + .end {
+		.compact.bare .end {
 			grid-column: 2 / -1;
 		}
 	}

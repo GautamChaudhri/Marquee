@@ -55,6 +55,45 @@ describe('Card and its parts', () => {
 		expect(screen.getByTestId('ended')).toHaveClass('ended');
 	});
 
+	it('knows when nothing stands between the label and the end', async () => {
+		const end = markup('<button>Off</button>');
+		const { rerender } = render(Row, { label: 'Used in runs', testid: 'row', end });
+		const row = screen.getByTestId('row');
+		expect(row).toHaveClass('bare');
+		await rerender({ note: 'Saved at once' });
+		expect(row).not.toHaveClass('bare');
+		await rerender({ note: null, error: 'Not saved' });
+		expect(row).not.toHaveClass('bare');
+		await rerender({ error: null, children: words('Always') });
+		expect(row).not.toHaveClass('bare');
+	});
+
+	it('puts the label at the top of a tall value, and stays in one line on a phone, when told', async () => {
+		const { rerender } = render(Row, {
+			label: 'Password',
+			testid: 'row',
+			children: words('Fields')
+		});
+		const row = screen.getByTestId('row');
+		expect(row).not.toHaveClass('top');
+		expect(row).not.toHaveClass('compact');
+		await rerender({ top: true, compact: true });
+		expect(row).toHaveClass('top', 'compact');
+	});
+
+	it('sets a removal apart, before the note and the actions', () => {
+		const { container } = render(CardFoot, {
+			removal: markup('<button>Remove</button>'),
+			children: words('No changes'),
+			actions: markup('<button>Save</button>')
+		});
+		const parts = [...container.querySelector('.foot')!.children].map((part) => part.textContent);
+		expect(parts).toEqual(['Remove', 'No changes', 'Save']);
+		expect(screen.getByText('Save').closest('.actions')).not.toContainElement(
+			screen.getByText('Remove')
+		);
+	});
+
 	it('puts the note at the left of the foot and the actions at the right', () => {
 		render(CardFoot, {
 			children: words('No changes'),
@@ -215,6 +254,11 @@ describe('Notice', () => {
 		render(Notice, { tone: 'bad', message: 'Failed to load.' });
 		expect(screen.getByRole('status')).toHaveTextContent('Nothing awaiting review.');
 		expect(screen.getByRole('alert')).toHaveTextContent('Failed to load.');
+	});
+
+	it('takes a test id', () => {
+		render(Notice, { message: 'Movies: None', testid: 'empty' });
+		expect(screen.getByRole('status')).toBe(screen.getByTestId('empty'));
 	});
 
 	it('offers "Try again" with `onRetry`, in the plain form too', async () => {

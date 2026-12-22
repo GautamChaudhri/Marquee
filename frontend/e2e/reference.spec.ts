@@ -78,6 +78,23 @@ test('A focused control has the one ring, in the color of the theme', async ({ p
 	}
 });
 
+test('On a phone a row with nothing between its label and its switch keeps both in one line', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.setViewportSize({ width: 390, height: 900 });
+	await page.goto('/reference');
+	const row = page.locator('.row.compact.bare').filter({ hasText: 'Bypass' });
+	await expect(row.getByRole('switch', { name: 'Bypass' })).toBeVisible();
+	await expect(row.locator('.value')).toBeHidden();
+	const box = (await row.boundingBox())!;
+	const end = (await row.locator('.end').boundingBox())!;
+	expect(Math.round(end.x + end.width)).toBe(Math.round(box.x + box.width));
+	expect(box.height).toBeLessThan(60);
+});
+
 test('A row of the navigation is as tall with a count as without', async ({ page }) => {
 	await resetBackend();
 	await signIn(page);

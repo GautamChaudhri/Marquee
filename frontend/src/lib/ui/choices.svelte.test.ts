@@ -5,6 +5,7 @@ import Checkbox from './Checkbox.svelte';
 import Chip from './Chip.svelte';
 import Segmented from './Segmented.svelte';
 import Switch from './Switch.svelte';
+import SwitchRows from './SwitchRows.test.svelte';
 import Tabs from './Tabs.svelte';
 import { words } from './testing.ts';
 
@@ -146,6 +147,38 @@ describe('Switch', () => {
 		expect(toggle).toBeDisabled();
 		await userEvent.click(toggle);
 		expect(onchange).not.toHaveBeenCalled();
+	});
+});
+
+describe('A switch in a row', () => {
+	it('is named by the label and described by the note, not by "On" and "Off"', async () => {
+		render(SwitchRows);
+		const toggle = screen.getByRole('switch', { name: 'Run new movies' });
+		expect(toggle).toHaveAccessibleDescription('Applies to: Movies added by a sync');
+		await userEvent.click(toggle);
+		expect(toggle).toHaveTextContent('On');
+		expect(toggle).toBeChecked();
+		expect(toggle).toHaveAccessibleName('Run new movies');
+	});
+
+	it('is not pressed by a press on the label', async () => {
+		const onchange = vi.fn();
+		render(SwitchRows, { onchange });
+		await userEvent.click(screen.getByText('Run new movies'));
+		expect(onchange).not.toHaveBeenCalled();
+	});
+
+	it('keeps its own words when the label is taken by the control before it', () => {
+		render(SwitchRows);
+		expect(screen.getByRole('switch', { name: 'Two switches' })).toBeInTheDocument();
+		expect(screen.getByRole('switch', { name: 'Second' })).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Port' })).toBeInTheDocument();
+		expect(screen.getByRole('switch', { name: 'Use default' })).toBeInTheDocument();
+	});
+
+	it('can be named by words elsewhere on the page', () => {
+		render(SwitchRows);
+		expect(screen.getByRole('switch', { name: 'fanart.tv Used in runs' })).toBeInTheDocument();
 	});
 });
 

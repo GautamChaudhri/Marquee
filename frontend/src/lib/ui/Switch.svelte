@@ -1,22 +1,33 @@
 <script lang="ts">
-	/** An on/off switch: a button with the `switch` role, its label beside it. */
+	/** An on/off switch: a button with the `switch` role, its label beside it. In a Row or a
+	 *  Field it is named by their label, and its own says the state ("On"); elsewhere
+	 *  `labelledby` names it by words on the page. */
+	import { useSwitch } from './field-context.svelte.ts';
+
 	let {
 		checked = $bindable(false),
 		label,
+		labelledby,
 		testid,
 		disabled = false,
 		onchange
 	}: {
 		checked?: boolean;
 		label: string;
+		/** Ids of the words that name it, when its own label only says the state. */
+		labelledby?: string;
 		testid?: string;
 		disabled?: boolean;
 		/** Called with the new value after a press. */
 		onchange?: (checked: boolean) => void;
 	} = $props();
+
+	const field = useSwitch();
 </script>
 
 <button
+	{...field.attributes}
+	aria-labelledby={labelledby ?? field.attributes['aria-labelledby']}
 	type="button"
 	role="switch"
 	class="switch"

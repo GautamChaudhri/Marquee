@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import Field from './Field.svelte';
 import Harness from './FieldHarness.test.svelte';
 import Pairs from './FieldPairs.test.svelte';
 import Row from './Row.svelte';
@@ -165,6 +166,25 @@ describe('SearchField', () => {
 		const search = screen.getByRole('searchbox', { name: 'Search titles' });
 		expect(search).toHaveAttribute('placeholder', 'Title or year');
 		expect(search).toBeDisabled();
+	});
+});
+
+describe('A field with more than words beneath it', () => {
+	it('takes a snippet as its note; the note and the error each have a test id', () => {
+		render(Field, {
+			label: 'Bypass',
+			for: 'bypass',
+			note: markup('<span>Format: <code>*.example.org</code></span>'),
+			noteTestid: 'format',
+			error: 'Host name required.',
+			errorTestid: 'refused',
+			children: markup('<input id="bypass" aria-describedby="bypass-note bypass-error">')
+		});
+		expect(screen.getByTestId('format').querySelector('code')).toHaveTextContent('*.example.org');
+		expect(screen.getByRole('alert')).toBe(screen.getByTestId('refused'));
+		expect(screen.getByRole('textbox', { name: 'Bypass' })).toHaveAccessibleDescription(
+			'Format: *.example.org Host name required.'
+		);
 	});
 });
 

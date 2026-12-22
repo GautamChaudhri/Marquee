@@ -1,6 +1,7 @@
 /** How a label and its control find each other. Field.svelte and Row.svelte offer an id, the
  *  ids of the note and the error, and whether the value is refused; TextField.svelte and
- *  Select.svelte take part with `useControl` and spread what it answers.
+ *  Select.svelte take part with `useControl`, Switch.svelte with `useSwitch`, and spread what it
+ *  answers.
  *
  *  An id belongs to one element, so only the first control inside takes the one offered, and
  *  the label points at it. A control after it is named by the label's text unless it has a
@@ -32,6 +33,7 @@ export interface OwnAttributes {
 }
 
 interface Control {
+	/** What the label points at; none for a control the label names without pressing it. */
 	readonly id: string | undefined;
 }
 
@@ -73,6 +75,28 @@ export function provideField(offer: FieldOffer): { readonly target: string | und
 
 const joined = (...ids: (string | null | undefined)[]) =>
 	ids.filter(Boolean).join(' ') || undefined;
+
+/** The attributes of a Switch, which has words of its own beside it. The first control in a
+ *  Field or a Row takes the label's name and the note; one after another control keeps its own
+ *  words as its name. It takes no id, so the label stays plain words: a press on it, far from
+ *  the switch, must not change a setting. */
+export function useSwitch() {
+	const field = getContext<Context | undefined>(KEY);
+	const control: Control = { id: undefined };
+	if (field) {
+		field.join(control);
+		onDestroy(() => field.leave(control));
+	}
+	return {
+		get attributes() {
+			if (field?.first !== control) return {};
+			return {
+				'aria-labelledby': field.offer.labelId,
+				'aria-describedby': field.offer.describedby
+			};
+		}
+	};
+}
 
 /** The attributes of a control, from its own props and from the Field or Row around it, if
  *  there is one. A caller's description is added to the field's; anything else of a caller's

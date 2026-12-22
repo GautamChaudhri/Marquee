@@ -186,6 +186,9 @@
 	}
 </script>
 
+{#snippet formatNote()}Wildcard: <code>*.example.org</code>{/snippet}
+{#snippet formatError()}Host name required after <code>*.</code>{/snippet}
+
 <svelte:head>
 	<title>UI reference · Marquee</title>
 </svelte:head>
@@ -479,7 +482,24 @@
 					124
 					{#snippet end()}<Button size="sm">Run now</Button>{/snippet}
 				</Row>
+				<Row label="Bypass" compact>
+					{#snippet end()}<Switch bind:checked={shown} label={shown ? 'On' : 'Off'} />{/snippet}
+				</Row>
+				<Row
+					label="Tall value"
+					top
+					note={formatNote}
+					noteTestid="ref-note"
+					error={formatError}
+					errorTestid="ref-error"
+				>
+					<div class="fields">
+						<Field label="Hosts" note={formatNote}><TextField mono value="*." /></Field>
+						<Field label="Port"><TextField type="number" value={8080} /></Field>
+					</div>
+				</Row>
 				<CardFoot>
+					{#snippet removal()}<Button variant="danger">Remove</Button>{/snippet}
 					No changes
 					{#snippet actions()}
 						<Button disabled>Revert</Button>
