@@ -331,11 +331,15 @@
 			{:else if history.length === 0}
 				<Notice plain message="No deployments" />
 			{:else}
-				{#if restoreJob}
-					<JobNote label="Restore" job={restoreJob} testid="restore-job" />
-				{/if}
-				{#if restoreNote}
-					<Notice tone="bad" message={restoreNote} testid="restore-note" />
+				{#if restoreJob || restoreNote}
+					<div class="notes">
+						{#if restoreJob}
+							<JobNote label="Restore" job={restoreJob} testid="restore-job" />
+						{/if}
+						{#if restoreNote}
+							<Notice tone="bad" message={restoreNote} testid="restore-note" />
+						{/if}
+					</div>
 				{/if}
 				<PosterHistory
 					deployments={history}

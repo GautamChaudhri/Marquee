@@ -113,8 +113,13 @@ describe('runs', () => {
 		expect(restoreQuestion({ ...deployed, previous_origin: 'marquee' }, true).message).toBe(
 			"Restores Marquee's poster from before deployment 2. The current poster is backed up first."
 		);
-		// With no poster in the folder nothing is overwritten.
-		expect(restoreQuestion(deployed, false).tone).toBe('gold');
+		// With no poster in the folder nothing is overwritten, and there is nothing to back up.
+		expect(restoreQuestion(deployed, false)).toEqual({
+			title: 'Restore previous poster?',
+			message: 'Restores your poster from before deployment 2.',
+			confirmLabel: 'Restore',
+			tone: 'gold'
+		});
 		expect(restoreQuestion({ id: 2, previous_sha256: null, previous_origin: null }, true)).toEqual({
 			title: 'Remove current poster?',
 			message:

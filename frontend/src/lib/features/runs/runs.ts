@@ -58,7 +58,7 @@ export function restoreTarget(d: Pick<Deployment, 'previous_sha256' | 'previous_
 }
 
 /** What the page asks before it restores: what comes back, or that the poster goes when there
- *  was none before, and that the current one is kept. The button is red when a poster in the
+ *  was none before, and that the current one, if there is one, is kept. The button is red when a poster in the
  *  folder is overwritten or removed (`hasPoster`: one is there now). */
 export function restoreQuestion(
 	d: Pick<Deployment, 'id' | 'previous_sha256' | 'previous_origin'>,
@@ -75,7 +75,9 @@ export function restoreQuestion(
 	const target = d.previous_origin === 'marquee' ? "Marquee's poster" : 'your poster';
 	return {
 		title: 'Restore previous poster?',
-		message: `Restores ${target} from before deployment ${d.id}. The current poster is backed up first.`,
+		message: `Restores ${target} from before deployment ${d.id}.${
+			hasPoster ? ' The current poster is backed up first.' : ''
+		}`,
 		confirmLabel: 'Restore',
 		tone: hasPoster ? 'bad' : 'gold'
 	};

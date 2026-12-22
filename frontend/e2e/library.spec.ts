@@ -30,6 +30,10 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 		'Has run',
 		'Never run'
 	]);
+	await expect(page.getByLabel('Text settings').locator('option')).toHaveText([
+		'Any',
+		'Movie-specific'
+	]);
 	await expect(page.getByRole('button', { name: 'Load more', exact: true })).toBeVisible();
 	const first = tiles.first();
 	await expect(first).toContainText('Alien');
@@ -72,6 +76,8 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 
 	await page.getByLabel('Search movies').fill('nothing like this');
 	await expect(page.getByText('No matches', { exact: true })).toBeVisible();
+	// "No matches" says it: no count of zero beside it.
+	await expect(page.getByText(/^Movies:/)).toHaveCount(0);
 	await page.getByRole('button', { name: 'Clear filters' }).click();
 	await expect(tiles).toHaveCount(48);
 });
@@ -84,7 +90,10 @@ test('Sync now says what happened and links to Activity', async ({ page }) => {
 	// The state is said once, and the toast says it the same way.
 	await expect(note).toHaveText(/^Sync: Done · Job \d+\s*View in Activity$/);
 	await expect(page.getByText('Sync: Done', { exact: true })).toBeVisible();
-	await note.getByRole('link', { name: 'View in Activity' }).click();
+	const link = note.getByRole('link', { name: 'View in Activity' });
+	// It follows other words on its line, so it is underlined at rest.
+	await expect(link).toHaveCSS('text-decoration-line', 'underline');
+	await link.click();
 	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
 	await expect(page.getByTestId('job-detail')).toContainText('Library sync');
 });
@@ -320,8 +329,13 @@ test('Library filters by review status, reverses sort, and runs selected movies'
 
 	// Reverse sort order (Title descending starts at Moon, not Alien).
 	await expect(tiles.first()).toContainText('Alien');
-	await page.getByTestId('sort-order').click();
+	const direction = page.getByTestId('sort-order');
+	await expect(direction).toHaveAccessibleName('Sort direction: Ascending');
+	await expect(direction).toHaveAttribute('title', 'Sort direction: Ascending');
+	await direction.click();
 	await expect(page).toHaveURL(/order=desc/);
+	await expect(direction).toHaveAccessibleName('Sort direction: Descending');
+	await expect(direction).toHaveAttribute('title', 'Sort direction: Descending');
 	await expect(tiles.first()).toContainText('Moon');
 	await page.getByTestId('sort-order').click();
 	await expect(tiles.first()).toContainText('Alien');
@@ -475,4 +489,117 @@ test('a movie that fails to load says so, and tries again', async ({ page }) => 
 	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByRole('heading', { name: 'Heat', level: 1 })).toBeVisible();
+});
+
+const WHY = 'The fake failed this request on purpose.';
+
+/** Follow a held batch, then queue movies whose runs are all queued already (or have the
+ *  request refused): what the second request did shows beside the first batch. */
+async function secondBatch(page: Page, refused: boolean) {
+	await resetBackend({ needsPoster: 3, hold: true });
+	await page.goto('/');
+	const tiles = page.getByTestId('movie-tile');
+	await expect(tiles).toHaveCount(48);
+	await queueRuns([2, 7]);
+	await page.getByTestId('run-missing').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(page.getByTestId('runs-note')).toContainText(/Runs: .+ · Job \d+/);
+
+	await page.getByTestId('toggle-select').click();
+	await tiles.filter({ hasText: 'Alien' }).click();
+	await tiles.filter({ hasText: 'Film 07' }).click();
+	await page.getByTestId('run-selected').click();
+	if (refused) await failNext('/api/runs/batch', 409);
+	await page.getByRole('dialog').getByRole('button', { name: 'Run', exact: true }).click();
+	return page.getByTestId('runs-message');
+}
+
+test('why nothing was queued goes when the batch beside it ends', async ({ page }) => {
+	const message = await secondBatch(page, false);
+	await expect(message).toHaveText(
+		'Runs queued: 0 · Reason: Every movie is already queued or running'
+	);
+	await releaseJobs();
+	await expect(page.getByTestId('runs-note')).toContainText('Runs: Done', { timeout: 15_000 });
+	await expect(message).toHaveCount(0);
+});
+
+test('a refused batch still says so after the batch beside it ends', async ({ page }) => {
+	const message = await secondBatch(page, true);
+	await expect(message).toHaveText(`Not queued: ${WHY}`);
+	await releaseJobs();
+	await expect(page.getByTestId('runs-note')).toContainText('Runs: Done', { timeout: 15_000 });
+	await expect(message).toHaveText(`Not queued: ${WHY}`);
+});
+
+test('a refused sync says it was not queued', async ({ page }) => {
+	await failNext('/api/sync', 409);
+	await page.getByTestId('sync-now').click();
+	await expect(page.getByTestId('sync-note')).toHaveText(`Not queued: ${WHY}`);
+	await expect(page.getByTestId('sync-now')).toBeEnabled();
+});
+
+test('"Include unavailable" asks for the movies without a file, which are marked', async ({
+	page
+}) => {
+	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
+	// The fake library has none: the first movie loses its file when they are asked for.
+	await page.route(
+		(url) =>
+			url.pathname === '/api/movies' && url.searchParams.get('include_unavailable') === 'true',
+		async (route) => {
+			const response = await route.fetch();
+			const body = await response.json();
+			body.items[0].has_file = false;
+			await route.fulfill({ response, json: body });
+		}
+	);
+	await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(0);
+	await page.getByRole('checkbox', { name: 'Include unavailable' }).check();
+	await expect(page).toHaveURL(/unavailable=/);
+	await expect(page.getByTestId('movie-tile').first()).toContainText('Unavailable');
+	await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(1);
+});
+
+test('a poster that does not load says so, on its tile and on its page', async ({ page }) => {
+	await page.route(/\/api\/movies\/2\/poster/, (route) => route.fulfill({ status: 404 }));
+	await page.reload();
+	await expect(page.getByTestId('movie-tile').filter({ hasText: 'Alien' })).toContainText(
+		'Poster not loaded'
+	);
+	await expect(page.getByText('Poster not loaded')).toHaveCount(1);
+	await page.goto('/movies/2');
+	await expect(page.getByText('Poster not loaded', { exact: true })).toBeVisible();
+});
+
+test('a job that cannot be read says so until it is read again', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await page.goto('/movies/1');
+	await page.getByRole('button', { name: 'Run', exact: true }).click();
+	await page.getByRole('button', { name: 'Restore', exact: true }).last().click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
+	const cases = ['run', 'restore'].map((name) => ({
+		job: page.getByTestId(`${name}-job`),
+		note: page.getByTestId(`${name}-note`)
+	}));
+	for (const { job, note } of cases) {
+		await expect(job).toContainText('Queued');
+		await expect(note).toHaveCount(0);
+	}
+	const one = /\/api\/jobs\/\d+$/;
+	await page.route(one, (route) => route.fulfill({ status: 500, json: { detail: 'no answer' } }));
+	for (const { job, note } of cases) {
+		await expect(note).toHaveText('Failed to load: No answer.');
+		// The line and its note stand apart, beside each other or one under the other.
+		const line = (await job.boundingBox())!;
+		const said = (await note.boundingBox())!;
+		const across = said.x - (line.x + line.width);
+		const down = said.y - (line.y + line.height);
+		expect(Math.max(across, down)).toBeGreaterThanOrEqual(8);
+	}
+	await page.unroute(one);
+	for (const { job, note } of cases) {
+		await expect(note).toHaveCount(0);
+		await expect(job).toContainText('Queued');
+	}
 });

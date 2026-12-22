@@ -9,7 +9,7 @@
 
 <p role="status" data-testid={testid}>
 	{jobLine(label, job)}
-	<TextLink href="/activity?job={job.id}">View in Activity</TextLink>
+	<TextLink inline href="/activity?job={job.id}">View in Activity</TextLink>
 </p>
 
 <style>

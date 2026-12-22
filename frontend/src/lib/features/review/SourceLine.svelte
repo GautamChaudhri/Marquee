@@ -10,15 +10,12 @@
 	let {
 		provider,
 		creator = null,
-		label = 'Source',
 		wrap = false,
 		stacked = false,
 		testid = 'poster-source'
 	}: {
 		provider: string | null | undefined;
 		creator?: string | null;
-		/** "Poster source" where the page already says "Source" for something else. */
-		label?: string;
 		/** Let a narrow tile wrap the line, so the creator is never cut off. */
 		wrap?: boolean;
 		/** The source on one line and the creator on the next (wrapping when long); the
@@ -32,11 +29,11 @@
 	class="source"
 	class:wrap
 	class:stacked
-	title={sourceText(provider, creator).replace(/^Source/, label)}
+	title={sourceText(provider, creator)}
 	data-testid={testid}
 	data-provider={provider ?? 'tmdb'}
 >
-	<span class="fact">{label}: {providerLabel(provider)}</span>{#if creator}<span class="sep"
+	<span class="fact">Source: {providerLabel(provider)}</span>{#if creator}<span class="sep"
 			>{SEPARATOR}</span
 		><span class="fact">Creator: <span class="creator">{creator}</span></span>{/if}
 </p>

@@ -184,6 +184,8 @@
 		stopFollowingRuns = followJob(batch.id, (job) => {
 			runsJob = job;
 			if (isFinal(job.state)) {
+				// Why nothing was queued held only while this batch ran.
+				if (!runsRefused) runsMessage = null;
 				void readMissing();
 				reload();
 				void refreshPendingReviews();
