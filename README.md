@@ -412,11 +412,12 @@ docker compose up -d --build
 # 3. Restore the dump (its file name is enough) and check.
 docker compose exec marquee marquee db restore manual-<time>-<revision>.dump --yes
 docker compose exec marquee marquee doctor
-docker compose exec marquee marquee deployments verify
 ```
 
 If the older installation set `MOVIE_ROOTS`, choose the library folders on the Settings page
-(Connections, Library folders) afterwards. Without `secrets/connections.key` everything else
+(Connections, Library folders) now; until then the doctor's "Media roots" check fails. Then
+`docker compose exec marquee marquee deployments verify` compares the posters in the library
+with the database. Without `secrets/connections.key` everything else
 moves, but the keys for Radarr and TMDB must be entered again. Never run the old and the new
 one at the same time: both would write to the same library. The old data folder and database
 volume are left as they were; delete them yourself once you are sure.
