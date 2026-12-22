@@ -68,6 +68,8 @@ BUILT_ITEMS = ("clip", "dino", "zeroshot", "yolo", "ocr", "aesthetic", "face")
 NEEDS_EXPORT_TOOLS = frozenset({"clip", "dino", "zeroshot", "aesthetic"})
 EXPORT_TOOLS = ("torch", "transformers", "onnx")
 EXPORT_INSTALL_COMMAND = "uv sync --extra nvidia --group export"
+# In the container: a start copies in every model file the data folder lacks.
+RESTART_COMMAND = "docker compose restart marquee"
 
 MIN_COSINE = 0.9999
 CHECK_BATCH = 4
@@ -846,6 +848,59 @@ def _format_result(result: ItemResult) -> str:
     return f"{result.item:<9}  {result.status:<7}  {result.detail}{took}"
 
 
+def install(
+    source: Path, *, data_dir: Path | None = None, echo: Callable[[str], None] = print
+) -> int:
+    """Copy every model file under ``source`` that the data folder lacks; return how many.
+
+    ``source`` is laid out as the data folder is and holds its own manifest: the container
+    image keeps the files it was built with there. A file that is present is never replaced,
+    whatever it holds. The data folder's manifest is only added to: an entry it lacks, or one
+    whose file was copied here, is written; with neither, the manifest is left alone.
+    """
+    data_dir = data_dir or settings.DATA_DIR
+    manifest_name = settings.model_manifest_path.relative_to(settings.DATA_DIR)
+    shipped = model_manifest.load_manifest(source / manifest_name)
+    if shipped is None:
+        raise BuildError(f"no {manifest_name} under {source}")
+
+    copied: list[Path] = []
+    for file in sorted(path for path in source.rglob("*") if path.is_file()):
+        relative = file.relative_to(source)
+        target = data_dir / relative
+        if relative == manifest_name or target.exists():
+            continue
+        with staged(target) as partial:
+            shutil.copyfile(file, partial)
+        copied.append(relative)
+
+    try:
+        previous = model_manifest.load_manifest(data_dir / manifest_name)
+    except ManifestError as exc:
+        echo(f"warning: {exc}; writing a new manifest")
+        previous = None
+    entries = previous.by_path() if previous else {}
+    changed = False
+    for entry in shipped.entries:
+        path = Path(entry.path)
+        fresh = any(name == path or path in name.parents for name in copied)
+        if entry.path in entries and not fresh:
+            continue
+        if model_manifest.verify_entry(data_dir, entry) is None:
+            entries[entry.path] = entry
+        elif entry.path not in entries:
+            entries[entry.path] = model_manifest.describe(
+                data_dir, data_dir / path, item=entry.item, source=FOUND_SOURCE
+            )
+        else:
+            continue
+        changed = True
+    if changed:
+        model_manifest.write_manifest(data_dir / manifest_name, list(entries.values()))
+    echo(f"model files: {len(copied)} copied" if copied else "model files: all present")
+    return len(copied)
+
+
 def fetch(
     force: Sequence[str] = (),
     *,
@@ -895,7 +950,9 @@ def fetch(
         result.status == "failed" and result.item in NEEDS_EXPORT_TOOLS and not tools_available
         for result in results
     )
-    if needed_tools:
+    if needed_tools and settings.production:
+        echo(f"The image holds the missing files. Copy them in with: {RESTART_COMMAND}")
+    elif needed_tools:
         echo(f"The export tools are not installed. Install them with: {EXPORT_INSTALL_COMMAND}")
     echo(f"took {time.perf_counter() - started:.0f} s")
     failed = any(result.status == "failed" for result in results)

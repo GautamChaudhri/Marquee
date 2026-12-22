@@ -224,6 +224,86 @@ def test_a_present_file_that_no_longer_matches_fails(paths: ModelPaths, calls: l
     assert "--force yolo" in yolo_line
 
 
+def _image_folder(root: Path) -> Path:
+    """A folder laid out as the image's: two model files, an OCR folder, and their manifest."""
+    entries = []
+    for item, name in (("clip", "models/clip.onnx"), ("zeroshot", "ml/axes.npz")):
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(f"{item} from the image".encode())
+        entries.append(model_manifest.describe(root, file, item=item, source="image"))
+    folder = root / "models" / "paddlex" / "det"
+    folder.mkdir(parents=True)
+    (folder / "a.bin").write_bytes(b"a")
+    (folder / "b.bin").write_bytes(b"b")
+    entries.append(model_manifest.describe(root, folder, item="ocr", source="image"))
+    model_manifest.write_manifest(root / "models" / "manifest.json", entries)
+    return root
+
+
+def test_install_fills_an_empty_data_folder_and_then_changes_nothing(tmp_path: Path) -> None:
+    image, data = _image_folder(tmp_path / "image"), tmp_path / "data"
+    assert model_fetch.install(image, data_dir=data, echo=lambda _: None) == 4
+
+    path = data / "models" / "manifest.json"
+    manifest = model_manifest.load_manifest(path)
+    assert manifest is not None and len(manifest.entries) == 3
+    assert model_manifest.verify(manifest, data) == []
+
+    before = path.read_bytes()
+    assert model_fetch.install(image, data_dir=data, echo=lambda _: None) == 0
+    assert path.read_bytes() == before
+
+
+def test_install_never_replaces_a_present_file_and_keeps_the_manifest_true(tmp_path: Path) -> None:
+    image, data = _image_folder(tmp_path / "image"), tmp_path / "data"
+    own = data / "models" / "clip.onnx"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"the owner's own build")
+    (data / "models" / "paddlex" / "det").mkdir(parents=True)
+    (data / "models" / "paddlex" / "det" / "a.bin").write_bytes(b"a")
+    recorded = model_manifest.describe(data, own, item="clip", source="built here")
+    model_manifest.write_manifest(data / "models" / "manifest.json", [recorded])
+
+    assert model_fetch.install(image, data_dir=data, echo=lambda _: None) == 2
+
+    assert own.read_bytes() == b"the owner's own build"
+    manifest = model_manifest.load_manifest(data / "models" / "manifest.json")
+    assert manifest is not None
+    assert manifest.by_path()["models/clip.onnx"] == recorded
+    assert model_manifest.verify(manifest, data) == []
+
+
+def test_install_records_a_present_file_the_manifest_does_not_know(tmp_path: Path) -> None:
+    image, data = _image_folder(tmp_path / "image"), tmp_path / "data"
+    own = data / "models" / "clip.onnx"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"another build")
+    model_fetch.install(image, data_dir=data, echo=lambda _: None)
+    manifest = model_manifest.load_manifest(data / "models" / "manifest.json")
+    assert manifest is not None
+    assert manifest.by_path()["models/clip.onnx"].source == model_fetch.FOUND_SOURCE
+    assert model_manifest.verify(manifest, data) == []
+
+
+def test_install_without_a_source_manifest_is_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["models", "install", str(tmp_path)]) == 1
+    assert "manifest.json" in capsys.readouterr().err
+
+
+def test_in_the_container_a_missing_model_points_at_a_restart(
+    paths: ModelPaths, calls: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_fetch, "export_tools_available", lambda: False)
+    monkeypatch.setattr(model_fetch.settings, "MARQUEE_ENVIRONMENT", "production")
+    said: list[str] = []
+    assert fetch(paths=paths, echo=said.append) == 1
+    assert any("docker compose restart marquee" in line for line in said)
+    assert not any("uv sync" in line for line in said)
+
+
 def test_unknown_force_item_is_rejected(paths: ModelPaths) -> None:
     with pytest.raises(ValueError, match="cannot force"):
         fetch(force=["bogus"], paths=paths, echo=lambda _line: None)

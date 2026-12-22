@@ -35,7 +35,7 @@ def _build_parser() -> argparse.ArgumentParser:
     doctor.add_argument(
         "--role",
         choices=("all", "api", "worker"),
-        help="check what this service needs (default: MARQUEE_ROLE, which the Compose stack "
+        help="check what this service needs (default: MARQUEE_ROLE, which the container "
         "sets): api leaves out the GPU checks and accepts a read-only library; worker needs "
         "to write it",
     )
@@ -57,6 +57,15 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="ITEM",
         help=f"rebuild this item even if present (repeatable; one of {', '.join(MODEL_ITEMS)})",
     )
+
+    install = model_commands.add_parser(
+        "install",
+        help="copy the model files a folder holds and the data folder lacks",
+        description="Copy every model file under SOURCE that the data folder lacks, and record "
+        "it in data/models/manifest.json. A file that is present is never replaced. The "
+        "container does this at every start with the files its image holds.",
+    )
+    install.add_argument("source", type=Path, help="a folder laid out as the data folder is")
 
     taste = commands.add_parser("taste", help="the taste profile and its exemplars")
     taste_commands = taste.add_subparsers(dest="taste_command", required=True, metavar="command")
@@ -345,7 +354,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "reset-password",
         help="set a new password and sign every browser out",
         description="Set a new password without the old one, for a lost password, and sign "
-        "every browser out. In the Compose stack: docker compose exec api marquee account "
+        "every browser out. In the container: docker compose exec marquee marquee account "
         "reset-password",
     )
     account_commands.add_parser(
@@ -460,17 +469,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="dump the database now (no worker or job needed)",
         description="Dump the whole database to <data>/backups/db/manual-<UTC time>-<schema "
         "revision>.dump with pg_dump, and check the dump reads back before it counts. Works "
-        "with the stack stopped and before a migration (the database itself must be up). "
+        "with the worker stopped and before a migration (the database itself must be up). "
         "Marquee never deletes a dump made this way.",
     )
     backups = db_commands.add_parser("backups", help="list the database dumps, newest first")
     backups.add_argument("--json", action="store_true", help="print them as JSON")
     restore_db = db_commands.add_parser(
         "restore",
-        help="replace the database's contents with a dump (stop the stack first)",
+        help="replace the database's contents with a dump (in the container it stops the rest itself)",
         description="Replace everything in the database with the dump. Refused unless --yes "
         "is given, the file reads as a dump, no worker is running, and nothing else is "
-        "connected to the database (stop the API, the worker, and the web app first). The "
+        "connected to the database (stop the API, the worker, and the web app first; in "
+        "the container the command does so itself, and starts them again). The "
         "database as it is is dumped first (pre-restore-<time>.dump, the newest three kept); "
         "the dump is loaded in one transaction, so a failure leaves the database as it was; "
         "then the schema is brought to the newest migration if the dump is older. Files in "
@@ -967,9 +977,13 @@ def _db_restore(file: Path, *, confirmed: bool) -> int:
     if done.upgraded:
         print(f"migrated  to revision {done.revision_now}")
     print(f"took      {done.seconds:.1f} s")
+    again = (
+        "Next: run `marquee doctor`. "
+        if settings.production  # the container starts its services again by itself
+        else "Next: run `marquee doctor`, then start the API, the worker, and the web app again. "
+    )
     print(
-        "Next: run `marquee doctor`, then start the stack again "
-        "(docker compose --profile app up -d). Files newer than the dump were not undone: "
+        f"{again}Files newer than the dump were not undone: "
         "runs, poster backups, the taste profile and exemplar images in the data folder, and "
         "posters in the library."
     )
@@ -2147,6 +2161,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The checks load ONNX Runtime and PaddleOCR, which are chatty.
         _quiet_logging()
         return doctor.main(as_json=args.json, role=args.role)
+    if args.command == "models" and args.models_command == "install":
+        from marquee import model_fetch
+
+        try:
+            model_fetch.install(args.source)
+        except (model_fetch.BuildError, ValueError, OSError) as exc:
+            return _fail("models install", str(exc))
+        return 0
     if args.command == "models" and args.models_command == "fetch":
         from marquee import model_fetch
 
