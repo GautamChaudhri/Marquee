@@ -59,8 +59,11 @@
 		gap: var(--space-12) var(--space-20);
 		width: 100%;
 	}
+	/* The words wrap before the actions leave their line. */
 	.words {
-		min-width: 0;
+		flex: 1 1 0;
+		min-width: min(100%, 12rem);
+		overflow-wrap: anywhere;
 	}
 	h1 {
 		margin: 0;

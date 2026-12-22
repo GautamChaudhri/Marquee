@@ -230,3 +230,21 @@ for (const theme of ['dark', 'light'] as const) {
 		expect(await violations(page), 'toasts').toEqual([]);
 	});
 }
+
+test('A page header keeps its actions beside words that wrap, also on a phone', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.goto('/reference');
+	const head = page.getByTestId('page-header-long');
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		const title = (await head.getByRole('heading', { name: 'Alien' }).boundingBox())!;
+		const run = (await head.getByRole('button', { name: 'Run' }).boundingBox())!;
+		const box = (await head.boundingBox())!;
+		expect(run.y, `${width} px`).toBeLessThan(title.y + title.height);
+		expect(Math.abs(run.x + run.width - (box.x + box.width)), `${width} px`).toBeLessThan(2);
+	}
+});

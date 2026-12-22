@@ -535,12 +535,18 @@
 			<Card>
 				<CardHead as="h3" title="ListButton and Tag" />
 				<div class="narrow">
-					<ListButton on={picked === 'Title only'} onclick={() => (picked = 'Title only')}>
+					<ListButton
+						on={picked === 'Title only'}
+						aria-pressed={picked === 'Title only'}
+						onclick={() => (picked = 'Title only')}
+					>
 						Title only
 						{#snippet end()}<Badge tone="gold">Active</Badge>{/snippet}
 					</ListButton>
-					<ListButton on={picked === 'Long'} onclick={() => (picked = 'Long')}
-						>A name too long for the list it stands in</ListButton
+					<ListButton
+						on={picked === 'Long'}
+						aria-pressed={picked === 'Long'}
+						onclick={() => (picked = 'Long')}>A name too long for the list it stands in</ListButton
 					>
 					<ListButton disabled>Disabled</ListButton>
 				</div>
@@ -558,6 +564,12 @@
 						<Badge tone="gold">Top pick</Badge>
 						{#snippet actions()}<Button>Run</Button>{/snippet}
 					</PageHeader>
+					<div class="phone" data-testid="page-header-long">
+						<PageHeader title="Alien">
+							<span>A line of facts too long for the place it stands in, which wraps</span>
+							{#snippet actions()}<Button>Run</Button>{/snippet}
+						</PageHeader>
+					</div>
 					<PageHeader title={null} back={{ href: '/', label: 'Library' }} />
 					<GroupHeading as="h2" title="Media apps" />
 				</div>
@@ -860,6 +872,9 @@
 {/if}
 
 <style>
+	.phone {
+		max-width: 320px;
+	}
 	.narrow {
 		width: 220px;
 		max-width: 100%;
