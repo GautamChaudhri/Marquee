@@ -24,6 +24,7 @@
 	import {
 		detectedLine,
 		environmentNote,
+		fullText,
 		isDirty,
 		ORIGIN_LABEL,
 		originOf,
@@ -279,9 +280,12 @@
 								Unsaved · Checked on save
 							{:else}
 								<span class="dot"
-									><StatusDot tone={line.tone} inline quiet label={line.text} /></span
+									><StatusDot tone={line.tone} inline quiet label={fullText(line)} /></span
 								>
-								<span>{line.text}</span>
+								<span>
+									{#if line.lead}<span class="lead">{line.lead}</span>{/if}
+									{line.text}
+								</span>
 							{/if}
 						</p>
 					</div>
@@ -378,6 +382,7 @@
 	}
 	/* The dot keeps to the first line of its text, however the text wraps. */
 	.status {
+		position: relative;
 		display: flex;
 		gap: 7px;
 		margin: 0;
@@ -435,7 +440,19 @@
 		gap: var(--space-4) var(--space-12);
 		color: var(--muted);
 	}
-	@container folders (max-width: 600px) {
+	/* The column's heading says it. The headings are hidden from a screen reader, so there the
+	   words stay. */
+	@container folders (width > 600px) {
+		.lead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+	@container folders (width <= 600px) {
 		.map {
 			grid-template-columns: minmax(0, 1fr);
 			padding: var(--space-12) 0;

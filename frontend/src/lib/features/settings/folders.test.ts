@@ -3,6 +3,7 @@ import type { LibraryFoldersInfo, LibraryRootFolder } from '#lib/api/types.ts';
 import {
 	detectedLine,
 	environmentNote,
+	fullText,
 	isDirty,
 	originOf,
 	refusalOf,
@@ -76,13 +77,14 @@ describe('the line under a row', () => {
 	it('says found and writable in the good tone', () => {
 		expect(statusLine(root(), false)).toEqual({
 			tone: 'good',
-			text: 'Movie folders found: 412 of 412 · Writable'
+			lead: 'Movie folders found:',
+			text: '412 of 412 · Writable'
 		});
 	});
 
 	it('leaves writability out when it is not known', () => {
 		const unchecked = root({ writable: null });
-		expect(statusLine(unchecked, false).text).toBe('Movie folders found: 412 of 412');
+		expect(fullText(statusLine(unchecked, false))).toBe('Movie folders found: 412 of 412');
 	});
 
 	it('gives each failure its own words, in the bad tone', () => {
@@ -96,7 +98,7 @@ describe('the line under a row', () => {
 			statusLine(root({ writable: false }), false)
 		];
 		expect(lines.every((line) => line.tone === 'bad')).toBe(true);
-		expect(lines.map((line) => line.text)).toEqual([
+		expect(lines.map(fullText)).toEqual([
 			'Folder: Not set',
 			'Not found on this machine',
 			'Not found in this container · Library mount in compose.yaml: /media/movies',

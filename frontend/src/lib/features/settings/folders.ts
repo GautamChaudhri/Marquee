@@ -19,7 +19,8 @@ export type FolderRow = {
 type Pair = { radarr: string; local: string };
 
 export type Tone = 'good' | 'bad' | 'muted';
-export type StatusLine = { tone: Tone; text: string };
+/** `lead` is what the column's heading says, for a layout without the headings. */
+export type StatusLine = { tone: Tone; text: string; lead?: string };
 
 /** The rows: one per root folder Radarr reports, or, when Radarr did not answer, one per
  *  pair that applies. */
@@ -90,7 +91,8 @@ function movieLine(root: LibraryRootFolder): StatusLine {
 	}
 	return {
 		tone: root.movies_found < root.movies_total ? 'bad' : 'good',
-		text: `Movie folders found: ${root.movies_found} of ${root.movies_total}`
+		lead: 'Movie folders found:',
+		text: `${root.movies_found} of ${root.movies_total}`
 	};
 }
 
@@ -115,10 +117,19 @@ export function statusLine(root: LibraryRootFolder | null, inContainer: boolean)
 	}
 	const line = movieLine(root);
 	if (root.writable === false) {
-		return { tone: 'bad', text: `${line.text} · Read-only: Posters cannot be written` };
+		return {
+			...line,
+			tone: 'bad',
+			text: `${line.text} · Read-only: Posters cannot be written`
+		};
 	}
-	if (root.writable === true) return { tone: line.tone, text: `${line.text} · Writable` };
+	if (root.writable === true) return { ...line, text: `${line.text} · Writable` };
 	return line;
+}
+
+/** The whole line, for where no column heading stands above it. */
+export function fullText(line: StatusLine): string {
+	return line.lead ? `${line.lead} ${line.text}` : line.text;
 }
 
 /** What Detect found: how many folders it proposed and how many roots it found none for,

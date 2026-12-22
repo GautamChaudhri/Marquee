@@ -28,6 +28,11 @@ test('setup walks from Welcome to the library', async ({ page }) => {
 	// Radarr and the folders are in place: the step only shows them.
 	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
 	await expect(page.getByTestId('library-folders')).toBeVisible();
+	// The folder status keeps to one line in setup's narrower card.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const status = page.getByTestId('folder-status').first();
+	await expect(status).toContainText('62 of 62 · Writable');
+	expect((await status.boundingBox())!.height).toBeLessThan(24);
 	await expect(page.getByTestId('setup-note')).toHaveCount(0);
 	await page.getByTestId('setup-next').click();
 

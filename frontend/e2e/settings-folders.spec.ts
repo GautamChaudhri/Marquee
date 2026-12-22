@@ -16,6 +16,13 @@ test('Library folders: each root folder, what was found there, and an example', 
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText(
 		'Movie folders found: 62 of 62 · Writable'
 	);
+	// Under its column the words are the heading's; without the headings they are the line's.
+	const words = rows.nth(0).getByText('Movie folders found:', { exact: true });
+	await expect(words).toHaveCSS('width', '1px');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(card.getByText('Folder in Radarr', { exact: true })).toBeHidden();
+	expect((await words.boundingBox())!.width).toBeGreaterThan(60);
+	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect(card.getByTestId('folders-example')).toContainText('/data/movies/1080p/Heat (1995)');
 	await expect(card.getByTestId('folders-example')).toContainText(
 		'/media/movies/1080p/Heat (1995)'
