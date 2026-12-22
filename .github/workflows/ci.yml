@@ -148,113 +148,126 @@ jobs:
         run: npm run test:e2e
 
   docker:
-    name: Compose file and images
+    name: Container (CPU build)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
+
+    env:
+      # Every step gives both files: the CPU image, no GPU reserved.
+      COMPOSE_FILE: compose.yaml:compose.cpu.yaml
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Compose file is valid with .env.example
-        # Compose reads .env as the stack's settings; the example must keep the file valid.
-        # Without a profile only the database starts, as development expects.
+      - name: Compose files are valid
+        # The deployment with .env.example as it is, with and without a GPU, and the
+        # development database (its password exists only in this step).
         run: |
           cp .env.example .env
           docker compose version
+          COMPOSE_FILE=compose.yaml docker compose config --quiet
           docker compose config --quiet
-          docker compose --profile app --profile tools config --quiet
-          test "$(docker compose config --services)" = "db"
+          test "$(docker compose config --services)" = marquee
+          COMPOSE_FILE=compose.dev.yaml POSTGRES_USER=marquee POSTGRES_DB=marquee \
+            POSTGRES_PASSWORD=ci-throwaway docker compose config --quiet
 
-      - name: Build the web image
-        run: docker build -t marquee:web frontend
-
-      - name: Smoke test the web image
-        # It starts with no API behind it (it holds no key). Its static files answer (what
-        # its health check asks for), and a page says the API does not answer (503): every
-        # page asks the API first whether the account exists and setup is finished.
+      - name: Settings
+        # The two required lines, and a starting API key made here and never printed. The data
+        # folder does not exist: Docker makes it, as on a first start.
         run: |
-          docker run -d --name web -p 127.0.0.1:3000:3000 \
-            -e ORIGIN=http://127.0.0.1:3000 -e MARQUEE_API_URL=http://127.0.0.1:9 marquee:web
-          code=000
-          for attempt in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/robots.txt) || true
-            [ "$code" = 200 ] && break
-            sleep 1
-          done
-          page=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/signin) || true
-          echo "robots.txt: $code; /signin: $page"
-          docker logs web
-          docker rm -f web
-          test "$code" = 200
-          test "$page" = 503
-
-      - name: Build the runtime image (CPU build)
-        # The NVIDIA image is 18 GB, more than a hosted runner can build. The same Dockerfile
-        # with the cpu extra checks everything else the image does; it exists for CI only.
-        run: docker build --target runtime --build-arg MARQUEE_EXTRA=cpu -t marquee:runtime .
-
-      - name: Smoke test the runtime image
-        run: |
-          docker image ls marquee:runtime
-          docker run --rm marquee:runtime id
-          test "$(docker run --rm marquee:runtime id -u)" != 0
-          docker run --rm marquee:runtime marquee --help > /dev/null
-          docker run --rm marquee:runtime pg_dump --version | tee /dev/stderr | grep -Eq ' 19(\.|$| )'
-          docker run --rm marquee:runtime sh -c 'test ! -e /src'
-
-      - name: The stack starts from the images CI built
-        # db, migrate, api, and web from a throwaway settings file made from .env.example (no
-        # worker: it needs a GPU). The API's health check passes; the account is made with
-        # `marquee account create`; a sign-in with it through the web app (a form post, as a
-        # browser sends it: 303 and a session cookie) followed by a request to /api/system
-        # answers 200; and a script's key header at the web address reaches /api/system too.
-        # The passwords and key are made here and never printed.
-        run: |
-          cp .env.example .env
+          mkdir library
           key=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
-          password=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
-          owner=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
-          mkdir -p data library
-          sudo chown 1000:1000 data
-          sed -i -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${password}|" \
-            -e "s|^#\?API_KEY=.*|API_KEY=${key}|" \
-            -e "s|^MOVIE_LIBRARY_HOST_PATH=.*|MOVIE_LIBRARY_HOST_PATH=${PWD}/library|" \
-            -e "s|^MOVIE_ROOTS=.*|MOVIE_ROOTS=${PWD}/library|" \
+          sed -i -e "s|^MOVIE_LIBRARY_HOST_PATH=.*|MOVIE_LIBRARY_HOST_PATH=${PWD}/library|" \
             -e "s|^MARQUEE_WEB_ORIGIN=.*|MARQUEE_WEB_ORIGIN=http://127.0.0.1:3000|" \
-            -e "s|^MARQUEE_WEB_BIND=.*|MARQUEE_WEB_BIND=127.0.0.1|" .env
+            -e "s|^#MARQUEE_DATA_HOST_PATH=.*|MARQUEE_DATA_HOST_PATH=./data-ci|" \
+            -e "s|^#MARQUEE_WEB_BIND=.*|MARQUEE_WEB_BIND=127.0.0.1|" \
+            -e "s|^#API_KEY=.*|API_KEY=${key}|" .env
           grep -q '^API_KEY=.' .env
-          docker compose --profile app up -d --no-build db migrate api web
-          health=starting
-          for attempt in $(seq 1 60); do
-            health=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose --profile app ps -q api)")
+          grep -q '^MARQUEE_DATA_HOST_PATH=./data-ci' .env
+
+      - name: Build the image
+        # The NVIDIA image is more than a hosted runner can build. The same Dockerfile with
+        # the cpu extra checks everything else. It builds the models too.
+        run: |
+          docker compose build
+          docker image ls marquee:cpu
+
+      - name: The image runs one command without starting anything
+        run: |
+          docker run --rm marquee:cpu marquee --help > /dev/null
+          docker run --rm marquee:cpu postgres --version | tee /dev/stderr | grep -Eq ' 19(\.|$| )'
+          docker run --rm marquee:cpu sh -c 'test ! -e /src'
+
+      - name: The container starts from nothing and becomes healthy
+        run: |
+          docker compose up -d --no-build
+          for attempt in $(seq 1 90); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -aq marquee)")
             [ "$health" = healthy ] && break
             sleep 2
           done
-          docker compose --profile app ps
-          echo "api: $health"
-          account=1
-          printf '%s\n' "$owner" | docker compose --profile app exec -T api \
-            marquee account create --username ci-owner && account=0
-          signin=000
-          for attempt in $(seq 1 30); do
-            signin=$(curl -s -o /dev/null -w '%{http_code}' -c cookies.txt -X POST \
-              http://127.0.0.1:3000/signin -H 'Origin: http://127.0.0.1:3000' \
-              -H 'Accept: text/html' -H 'Content-Type: application/x-www-form-urlencoded' \
-              --data-urlencode "username=ci-owner" --data-urlencode "password=${owner}") || true
-            [ "$signin" = 303 ] && break
-            sleep 1
-          done
+          docker compose ps -a
+          docker compose logs --no-color
+          docker compose exec -T marquee health
+          test "$health" = healthy
+
+      - name: No service runs as root, and the web server holds no secret
+        run: |
+          docker compose exec -T marquee bash -c '
+            set -e
+            web=$(pgrep -u web -x node)
+            tr "\0" "\n" < "/proc/$web/environ" | cut -d= -f1 | sort | tee /tmp/names
+            printf "%s\n" ADDRESS_HEADER BODY_SIZE_LIMIT HOST MARQUEE_API_URL ORIGIN PATH PORT \
+              XFF_DEPTH | diff - /tmp/names
+            ! s6-setuidgid web ls /data/secrets
+            ! s6-setuidgid web ls /run/s6/container_environment
+            test -n "$(pgrep -u marquee -f "marquee worker")"
+            test -n "$(pgrep -u marquee -f "marquee api")"
+            test -n "$(pgrep -u marquee -x postgres)"
+            test -z "$(find /data ! -user marquee)"'
+
+      - name: Signing in, and a script's key
+        # The account is made with `marquee account create`; a sign-in with it through the
+        # web app (a form post, as a browser sends it: 303 and a session cookie) followed by
+        # a request to /api/system answers 200; and a script's key header at the web address
+        # reaches /api/system too. The password is made here and never printed.
+        run: |
+          key=$(sed -n 's/^API_KEY=//p' .env)
+          owner=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
+          printf '%s\n' "$owner" | docker compose exec -T marquee \
+            marquee account create --username ci-owner
+          signin=$(curl -s -o /dev/null -w '%{http_code}' -c cookies.txt -X POST \
+            http://127.0.0.1:3000/signin -H 'Origin: http://127.0.0.1:3000' \
+            -H 'Accept: text/html' -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode "username=ci-owner" --data-urlencode "password=${owner}") || true
           system=$(curl -s -o system.json -w '%{http_code}' -b cookies.txt \
             http://127.0.0.1:3000/api/system) || true
           scripted=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Api-Key: ${key}" \
             http://127.0.0.1:3000/api/system) || true
-          echo "account: $account; sign-in: $signin; /api/system: $system; with the key: $scripted"
-          python3 -c "import json; d = json.load(open('system.json')); print('schema', d['schema'], 'environment', d['environment'])" || true
-          docker compose --profile app logs --no-color
-          docker compose --profile app down -v
-          test "$health" = healthy
-          test "$account" = 0
+          echo "sign-in: $signin; /api/system: $system; with the key: $scripted"
+          python3 -c "import json; d = json.load(open('system.json')); print('schema', d['schema'], 'environment', d['environment'], 'models', d['models']['manifest'])"
           test "$signin" = 303
           test "$system" = 200
           test "$scripted" = 200
+
+      - name: Dump, restore, and a new container keep the data
+        run: |
+          docker compose exec -T marquee marquee db backup
+          dump=$(docker compose exec -T marquee sh -c 'cd /data/backups/db && ls manual-*.dump')
+          docker compose exec -T marquee marquee db restore "$dump" --yes
+          docker compose up -d --no-build --force-recreate --wait --wait-timeout 180
+          docker compose exec -T marquee marquee account show | grep -q ci-owner
+
+      - name: A stop is clean, and a bad setting is one clear line
+        run: |
+          docker compose stop
+          docker compose logs --no-color | grep -q 'database system is shut down'
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq marquee)")" = 0
+          docker compose down
+          code=0
+          docker run --name refused marquee:cpu > refused.log 2>&1 || code=$?
+          cat refused.log
+          test "$code" != 0
+          tail -n 1 refused.log | grep -q 'MARQUEE_WEB_ORIGIN'
+          docker rm refused
