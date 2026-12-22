@@ -66,7 +66,8 @@ export function missingLine(needs: readonly Requirement[]): string | null {
 }
 
 /** Where a visit lands. The step asked for, when every step before it is done; otherwise the
- *  first step whose needs are unmet, or the last step once all four are in place. With no
+ *  first step whose needs are unmet. Once all four are in place, Posters: nothing records that
+ *  its choices were looked at, and they matter before the first sync. With no
  *  account and no step asked for, Welcome. */
 export function landing(asked: SetupStep | null, missing: readonly Requirement[]): SetupStep {
 	const firstUnmet = STEPS.find((step) => unmet(step, missing).length > 0) ?? null;
@@ -75,7 +76,7 @@ export function landing(asked: SetupStep | null, missing: readonly Requirement[]
 		if (!blocked) return asked;
 	}
 	if (firstUnmet === 'account' && asked === null) return 'welcome';
-	return firstUnmet ?? 'sync';
+	return firstUnmet ?? 'posters';
 }
 
 /** The step before `step`, or null on Welcome. */

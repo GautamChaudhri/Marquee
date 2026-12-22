@@ -45,7 +45,8 @@ describe('where a visit lands', () => {
 	});
 
 	it('resumes at the last step once all four are in place', () => {
-		expect(landing(null, [])).toBe('sync');
+		expect(landing(null, [])).toBe('posters');
+		expect(landing('sync', [])).toBe('sync');
 		expect(landing('posters', [])).toBe('posters');
 		expect(landing('account', [])).toBe('account');
 	});
