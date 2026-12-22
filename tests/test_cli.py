@@ -567,6 +567,15 @@ def _worker_running(monkeypatch: pytest.MonkeyPatch, running: bool) -> None:
 
 
 @pytest.mark.db
+def test_deploying_a_run_that_does_not_exist_says_so(
+    jobs_database: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for argv in (["deploy", "9999"], ["deploy", "9999", "--candidate", "3"]):
+        assert cli.main(argv) == 1
+        assert capsys.readouterr().err.strip() == "marquee deploy: no run 9999"
+
+
+@pytest.mark.db
 @pytest.mark.taste_profile_gate
 def test_a_run_is_refused_without_a_taste_profile(
     jobs_database: object,

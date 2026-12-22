@@ -545,6 +545,10 @@ def _library_folders() -> Any:
     return Folders(SOURCE_SETTINGS if stored else SOURCE_NONE, tuple(stored))
 
 
+SET_IN_WEB_APP = "Set it in the web app: setup, or Settings, Connections"
+"""What a check of something not set up yet adds: where it is set."""
+
+
 def check_media_roots(role: Role = "all") -> CheckResult:
     from marquee.fs.paths import NOT_SET, PathMappingError
 
@@ -569,7 +573,7 @@ def check_media_roots(role: Role = "all") -> CheckResult:
             )
         roots = list(folders.local_roots)
     if not roots:
-        return CheckResult("Media roots", "FAIL", NOT_SET)
+        return CheckResult("Media roots", "FAIL", f"{NOT_SET}. {SET_IN_WEB_APP}")
     statuses: list[Status] = []
     details: list[str] = []
     for root in roots:
@@ -600,7 +604,7 @@ def _http_check(
     verify: bool = True,
 ) -> CheckResult:
     if not configured:
-        return CheckResult(name, "WARN", "not configured")
+        return CheckResult(name, "WARN", f"not configured. {SET_IN_WEB_APP}")
     try:
         with _client(verify=verify) as client:
             response = request(client)
@@ -721,7 +725,7 @@ def check_path_mapping() -> CheckResult:
     name = "Path mapping"
     radarr, _ = _connections()
     if radarr is None:
-        return CheckResult(name, "WARN", "Radarr not configured")
+        return CheckResult(name, "WARN", f"Radarr not configured. {SET_IN_WEB_APP}")
     try:
         folders = _library_folders()
         if folders is None:
@@ -730,7 +734,7 @@ def check_path_mapping() -> CheckResult:
             )
         mapper = folders.mapper()
     except FoldersNotSetError:
-        return CheckResult(name, "FAIL", NOT_SET)
+        return CheckResult(name, "FAIL", f"{NOT_SET}. {SET_IN_WEB_APP}")
     except PathMappingError as exc:
         return CheckResult(name, "FAIL", _error_text(exc))
     try:

@@ -863,11 +863,22 @@ def _unregister_worker(worker: Any) -> None:
     )
 
 
+def _quiet_text_reader() -> None:
+    """Send the text reader's own log through Marquee's, warnings and worse only. The library
+    writes to the error stream itself, in colour, and describes every weight it loads."""
+    own = logging.getLogger("paddlex")
+    own.handlers.clear()
+    own.propagate = True
+    own.setLevel(logging.WARNING)
+
+
 def _load_ocr(device: str | None = None) -> object:
     """PaddleOCR as the engine reads with it, on ``device`` (default: the active backend's
     text-reader device). A GPU device that does not work is an error, never a quiet move
     to the CPU: the backend was chosen because the GPU was usable."""
     from paddleocr import PaddleOCR
+
+    _quiet_text_reader()
 
     # engine="paddle_dynamic" uses eager execution (safetensors weights) instead of
     # the static Paddle Inference API, which has a PIR+oneDNN bug on Intel 13th-gen CPUs.

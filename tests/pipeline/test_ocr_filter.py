@@ -1227,3 +1227,23 @@ def test_textless_allows_a_phrase_but_never_requires_it(tmp_path: Path, monkeypa
     assert _gate(
         tmp_path, monkeypatch, [], None, profile=textless, extra_allowed=[DATE_PHRASE]
     ).accepted
+
+
+def test_the_text_reader_writes_no_log_of_its_own(caplog: pytest.LogCaptureFixture) -> None:
+    """The library writes to the error stream itself, in colour, and describes every weight it
+    loads; only its warnings belong in the worker's log, in the log's own form."""
+    import logging
+
+    own = logging.getLogger("paddlex")
+    before = (list(own.handlers), own.propagate, own.level)
+    own.addHandler(logging.StreamHandler())
+    own.propagate = False
+    try:
+        ocr_filter._quiet_text_reader()
+        own.info("If your task is similar to the task of the checkpoint")
+        own.warning("a font is missing")
+        assert own.handlers == []
+        assert [record.message for record in caplog.records] == ["a font is missing"]
+    finally:
+        own.handlers[:], own.propagate = before[0], before[1]
+        own.setLevel(before[2])

@@ -63,7 +63,10 @@ def test_media_root_missing_or_empty_fails(tmp_path: Path) -> None:
 def test_media_roots_are_movie_roots_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [])
     result = doctor.check_media_roots()
-    assert (result.status, result.detail) == ("FAIL", "Library folders are not set")
+    assert (result.status, result.detail) == (
+        "FAIL",
+        "Library folders are not set. Set it in the web app: setup, or Settings, Connections",
+    )
 
     _make_library(tmp_path)
     monkeypatch.setattr(doctor.settings, "MOVIE_ROOTS", [tmp_path])
@@ -104,7 +107,9 @@ def test_path_mapping_reads_the_library_folders_saved_on_the_page(
     # Saved on the page: the message points there, not at the environment's variables.
     assert "Settings page" in result.detail and "RADARR_MOVIE_ROOTS" not in result.detail
     monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
-    assert doctor.check_path_mapping().detail == "Library folders are not set"
+    assert doctor.check_path_mapping().detail == (
+        "Library folders are not set. Set it in the web app: setup, or Settings, Connections"
+    )
 
 
 def test_the_doctor_judges_the_pairs_that_apply_under_the_environment(

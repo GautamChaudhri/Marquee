@@ -1449,6 +1449,8 @@ async def _artwork_async(args: argparse.Namespace) -> int:
                     f"in scope {args.scope}; {found - len(children)} already active"
                 )
             elif args.command == "deploy":
+                if await runs.get_run(session, args.run_id) is None:
+                    raise _CommandError(f"no run {args.run_id}")
                 candidate_id = args.candidate
                 if candidate_id is None:
                     pick = await runs.pick_of(session, args.run_id)
