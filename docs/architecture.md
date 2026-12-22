@@ -924,7 +924,7 @@ handful of queries and never walks a folder.
 (`jobs/handlers/poster_run.py::require_profile`): the API answers 409 with the code
 `no_taste_profile`, for a run, a batch, and the retry of a run; `marquee run` and `marquee runs
 batch` print the same reason; a sync skips its runs of new movies. The pages ask
-`GET /api/taste/status` (`profile_ready`) first and show a dialog that leads to the Taste page
+`GET /api/taste` (`profile_ready`) first and show a dialog that leads to the Taste page
 instead of queuing.
 
 A run is a `poster_run` job. Its handler (`jobs/handlers/poster_run.py`) runs in the worker
