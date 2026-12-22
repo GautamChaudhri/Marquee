@@ -134,6 +134,14 @@ def test_a_reason_never_copies_the_error() -> None:
             "OSError: [Errno 5] Input/output error: '/mnt/x/poster.jpg'",
             "The library share did not answer",
         ),
+        (
+            "The folder of Smile (2022) is read-only, so its poster cannot be written.",
+            "The movie folder is read-only",
+        ),
+        (
+            "Marquee has no permission to write to the folder of Smile (2022).",
+            "Marquee has no permission to write to the movie folder",
+        ),
         ("pg_dump: error: could not open output file", "The database dump failed"),
         ("no deployment 999", "See the Activity page"),
         ("a sentence about tmdb with no failure in it", "See the Activity page"),

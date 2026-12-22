@@ -128,6 +128,8 @@ REASONS: tuple[tuple[str, str], ...] = (
     ),
     (r"no (active )?taste profile", "There is no taste profile"),
     (r"no space left", "The disk is full"),
+    (r"read-only", "The movie folder is read-only"),
+    (r"no permission to write", "Marquee has no permission to write to the movie folder"),
     (r"permission denied", "Permission denied"),
     (r"not a jpeg|does not decode", "The poster file is not a valid image"),
     (

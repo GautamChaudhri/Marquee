@@ -6,7 +6,8 @@ otherwise, queues a ``taste_rebuild`` when the exemplar revision changed, and co
 :func:`revoke` and :func:`remove` likewise, with no deploy. The API and the command line call these; the taste package cannot,
 because queueing a job is above it.
 
-A refused deploy (the movie has no folder to write to) does not undo the feedback: the
+A choice whose poster cannot be written, because the movie's folder is read-only or closed to
+Marquee, is refused before anything is recorded. A refused deploy (the movie has no folder to write to) does not undo the feedback: the
 exemplars are the owner's statement, the deploy is a separate matter. The result says why.
 
 Once an answer is committed, the movie's older runs of the product loop go, rows, candidates,
@@ -25,8 +26,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
-from marquee.db.models import Job
-from marquee.jobs.handlers.poster_write import WriteRefusedError, add_deploy
+from marquee.db.models import Job, Movie, PosterRun
+from marquee.jobs.handlers.poster_write import (
+    WriteRefusedError,
+    add_deploy,
+    cancel_undone,
+    folder_refusal,
+)
 from marquee.jobs.handlers.taste_rebuild import TASTE_REBUILD, add_rebuild
 from marquee.taste import feedback
 
@@ -94,6 +100,24 @@ async def _remove_superseded(session: AsyncSession, movie_id: int) -> None:
         )
 
 
+async def _refuse_unwritable(
+    session: AsyncSession, run_id: int, action: str, idempotency_key: str
+) -> None:
+    """Refuse a choice whose poster cannot be written in the movie's folder, before anything
+    is recorded: the run stays in the review list and can be answered once the folder is
+    mended. A key already used is a replay, which queues nothing."""
+    if action not in feedback.DEPLOYING:
+        return
+    if await feedback.event_by_key(session, idempotency_key) is not None:
+        return
+    run = await session.get(PosterRun, run_id)
+    movie = await session.get(Movie, run.movie_id) if run is not None else None
+    if movie is None or not movie.is_present or not movie.has_file:
+        return
+    if (refusal := await folder_refusal(session, movie)) is not None:
+        raise feedback.FeedbackRefusedError(refusal)
+
+
 async def submit(
     session: AsyncSession,
     *,
@@ -108,6 +132,8 @@ async def submit(
 ) -> ReviewResult:
     """Record feedback on a run, queue what it calls for, and commit once."""
     try:
+        if deploy:
+            await _refuse_unwritable(session, run_id, action, idempotency_key)
         outcome = await feedback.record(
             session,
             run_id=run_id,
@@ -141,11 +167,13 @@ async def submit(
 async def revoke(
     session: AsyncSession, *, event_id: int, idempotency_key: str | None = None
 ) -> ReviewResult:
-    """Revoke one earlier event, queue the rebuild it calls for, and commit once."""
+    """Revoke one earlier event, cancel its poster write if that has not happened yet, queue
+    the rebuild the revoke calls for, and commit once."""
     try:
         outcome = await feedback.revoke(session, event_id=event_id, idempotency_key=idempotency_key)
         if outcome.replayed:
             return await _replayed(session, outcome)
+        await cancel_undone(session, outcome.event.movie_id, event_id)
         result = await _queue(session, outcome, deploy=False)
         await session.commit()
     except BaseException:

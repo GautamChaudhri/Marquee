@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.artwork import backup, deploy, recovery
 from marquee.artwork.runs import WRITE_LOCK_CLASS
+from marquee.cancellation import JobCancelledError
 from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import (
@@ -45,6 +46,7 @@ from marquee.db.models import (
     Job,
     Movie,
     PosterRun,
+    PreferenceEvent,
     RunCandidate,
 )
 from marquee.db.models.deployment import INITIATED_BY_OWNER, INITIATED_BY_POLICY, INITIATORS
@@ -54,11 +56,13 @@ from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import queue
 from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
-from marquee.library import app_settings, proxy_settings
+from marquee.library import app_settings, library_folders, proxy_settings
 
 POSTER_RESTORE_KIND = "poster_restore"
 POSTER_RECOVERY_KIND = "poster_recovery"
 WRITE_KINDS = ("poster_deploy", POSTER_RESTORE_KIND)
+LOOK_LIMIT_S = 5.0
+"""How long looking at a movie's folder may take before a write is queued."""
 SUPERSEDING_STATES = ("queued", "running", "succeeded")
 """With the movie's id, the transaction lock that queues one write request of a movie at a
 time (the two-key advisory lock space, apart from the worker's and the sync's keys)."""
@@ -235,28 +239,86 @@ async def newer_write(
 async def _superseded(
     sessions: async_sessionmaker[AsyncSession],
     job_id: int,
-    movie_id: int,
+    movie: Movie,
     initiated_by: str = INITIATED_BY_OWNER,
 ) -> dict[str, Any] | None:
     """The result of a write job that steps aside for a newer one, or ``None`` to go ahead.
 
-    A job that kept an intent may already have renamed its file into place; it goes ahead
-    and records that write rather than leave the folder holding a poster no row describes.
+    A job whose earlier attempt already renamed its file into place goes ahead and records
+    that write rather than leave the folder holding a poster no row describes.
     """
-    if await asyncio.to_thread(deploy.intent_path(job_id).exists):
+    if await deploy.in_place(sessions, job_id, movie):
         return None
     async with sessions() as session:
-        newer = await newer_write(session, job_id, movie_id, initiated_by)
+        newer = await newer_write(session, job_id, movie.id, initiated_by)
         await session.commit()
     if newer is None:
         return None
-    with contextlib.suppress(OSError):
-        _staged_path(job_id).unlink(missing_ok=True)
+    await asyncio.to_thread(_forget, job_id)
     return {
-        "movie_id": movie_id,
+        "movie_id": movie.id,
         "skipped": f"superseded by job {newer}",
         "superseded_by": newer,
     }
+
+
+def _forget(job_id: int) -> None:
+    """Remove what a write job that will write nothing kept. Blocking."""
+    with contextlib.suppress(OSError):
+        _staged_path(job_id).unlink(missing_ok=True)
+    deploy.remove_intent(job_id)
+
+
+# ── A choice that was undone ──────────────────────────────────────────────
+
+UNDONE = "The choice was undone; nothing was written."
+
+
+async def _lock_writes(session: AsyncSession, movie_id: int) -> None:
+    await session.execute(select(func.pg_advisory_xact_lock(WRITE_LOCK_CLASS, movie_id)))
+
+
+async def _stop_if_undone(session: AsyncSession, movie_id: int, event_id: int | None) -> None:
+    """Raise :class:`~marquee.cancellation.JobCancelledError` when the answer that asked for
+    this write was revoked. It takes the movie's write lock first, which an undo takes too
+    (:func:`cancel_undone`) and holds until it is committed: whichever comes first, the file
+    changes only for an answer that still stands."""
+    if event_id is None:
+        return
+    await _lock_writes(session, movie_id)
+    revoked = await session.scalar(
+        select(PreferenceEvent.id).where(PreferenceEvent.revokes_event_id == event_id)
+    )
+    if revoked is not None:
+        raise JobCancelledError(UNDONE)
+
+
+async def cancel_undone(session: AsyncSession, movie_id: int, event_id: int) -> None:
+    """Cancel the write a revoked answer asked for, in the caller's transaction (which holds
+    the revoke and is not committed here). A write waiting for its turn or for a retry is
+    cancelled now, unless its file is in the folder already and only the record is missing.
+    One that runs finds the answer revoked before it changes the folder
+    (:func:`_stop_if_undone`)."""
+    await _lock_writes(session, movie_id)
+    waiting = await session.scalar(
+        select(Job)
+        .where(
+            Job.kind == POSTER_DEPLOY.name,
+            Job.state == "queued",
+            Job.payload["event_id"].as_integer() == event_id,
+        )
+        .order_by(Job.id.desc())
+        .limit(1),
+        execution_options=FRESH,
+    )
+    if waiting is None:
+        return
+    # A kept intent may mean a file already in place: the job itself looks, and either
+    # records that write or stops.
+    if await asyncio.to_thread(deploy.intent_path(waiting.id).exists):
+        return
+    if await queue.cancel_queued(session, waiting.id, UNDONE):
+        await asyncio.to_thread(_forget, waiting.id)
 
 
 async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
@@ -265,6 +327,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
     initiated_by = ctx.payload.get("initiated_by")
     if initiated_by not in INITIATORS:
         raise PermanentJobError(f"the payload's initiated_by must be one of {INITIATORS}")
+    event_id = ctx.payload.get("event_id")
     engine = create_engine()
     sessions = create_session_factory(engine)
     try:
@@ -276,10 +339,16 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
             await session.commit()
         if movie.id != movie_id:
             raise PermanentJobError(f"candidate {candidate_id} is not movie {movie_id}'s")
-        if await _own_write(sessions, ctx.job_id) is None and (
-            skipped := await _superseded(sessions, ctx.job_id, movie.id, initiated_by)
-        ):
-            return skipped
+
+        async def still_wanted(session: AsyncSession) -> None:
+            await _stop_if_undone(session, movie.id, event_id)
+
+        if await _own_write(sessions, ctx.job_id) is None:
+            if skipped := await _superseded(sessions, ctx.job_id, movie, initiated_by):
+                return skipped
+            if not await deploy.in_place(sessions, ctx.job_id, movie):
+                async with sessions() as session:
+                    await still_wanted(session)
         guard = None
         if initiated_by == INITIATED_BY_POLICY:
             if not candidate.is_pick:
@@ -321,7 +390,11 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                     source_file=candidate.source_file,
                 ),
                 guard=guard,
+                proceed=still_wanted,
             )
+        except JobCancelledError:
+            await asyncio.to_thread(_forget, ctx.job_id)
+            raise
         except (deploy.NotAJpegError, deploy.RefusedTargetError, PathMappingError) as exc:
             # No retry can change these; a read-back mismatch or an I/O error still retries.
             raise PermanentJobError(str(exc)) from exc
@@ -355,7 +428,7 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
             return {**base, **result.to_dict()}
         if (refusal := deploy.restore_refusal(undone, name)) is not None:
             raise PermanentJobError(refusal)
-        if skipped := await _superseded(sessions, ctx.job_id, movie.id):
+        if skipped := await _superseded(sessions, ctx.job_id, movie):
             return {**skipped, "restores_deployment_id": deployment_id}
         data: bytes | None = None
         if undone.previous_sha256 is not None:
@@ -439,7 +512,7 @@ async def add_write(
     queued one at a time under a transaction lock, so "newest" is well defined.
     """
     movie_id = payload["movie_id"]
-    await session.execute(select(func.pg_advisory_xact_lock(WRITE_LOCK_CLASS, movie_id)))
+    await _lock_writes(session, movie_id)
     newest = await session.scalar(
         select(Job).where(*_of_movie(movie_id)).order_by(Job.id.desc()).limit(1),
         execution_options=FRESH,
@@ -478,10 +551,34 @@ async def add_deploy(
     return await add_write(session, POSTER_DEPLOY, payload)
 
 
+async def folder_refusal(session: AsyncSession, movie: Movie) -> str | None:
+    """Why the owner's poster cannot be written in the movie's folder now, or ``None``.
+    Looks only, off the event loop and time-boxed: a share that does not answer in time is
+    left to the write itself."""
+    mapper = await library_folders.mapper_or_none(session)
+    if mapper is None:
+        return None
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(deploy.folder_blocker, mapper, movie), LOOK_LIMIT_S
+        )
+    except (TimeoutError, OSError):
+        return None
+
+
+async def _refuse_unwritable(session: AsyncSession, movie: Movie) -> None:
+    if (refusal := await folder_refusal(session, movie)) is not None:
+        raise WriteRefusedError(refusal)
+
+
 async def enqueue_deploy(
     session: AsyncSession, candidate_id: int, *, initiated_by: str = INITIATED_BY_OWNER
 ) -> tuple[Job, bool]:
-    """Queue a deploy of a candidate, and commit; returns the job and whether it is new."""
+    """Queue a deploy of a candidate, and commit; returns the job and whether it is new. The
+    owner's is refused while the movie's folder cannot be written."""
+    if initiated_by == INITIATED_BY_OWNER:
+        _candidate_row, _run, movie = await _candidate(session, candidate_id)
+        await _refuse_unwritable(session, movie)
     job, created = await add_deploy(session, candidate_id, initiated_by=initiated_by)
     await session.commit()
     return job, created
@@ -502,6 +599,7 @@ async def enqueue_restore(session: AsyncSession, deployment_id: int) -> tuple[Jo
         raise WriteRefusedError(str(exc)) from exc
     if refusal is not None:
         raise WriteRefusedError(refusal)
+    await _refuse_unwritable(session, movie)
     job, created = await add_write(
         session, POSTER_RESTORE, {"deployment_id": deployment_id, "movie_id": movie.id}
     )

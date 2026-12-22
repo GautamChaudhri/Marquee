@@ -60,9 +60,8 @@
 
 	const lines = $derived(recordedLine(result.event, status, asked));
 	const folder = $derived(folderLine(result.event.action, result.jobs.deploy, result.deploy_note));
-	const couldDeploy = $derived(
-		result.event.action !== 'reject' && result.event.action !== 'remove'
-	);
+	/** Whether this answer's poster was written, so an undo has one to restore. */
+	const wrote = $derived(result.jobs.deploy ? deployJob?.state === 'succeeded' : false);
 </script>
 
 <section class="result" aria-label="What your answer did" data-testid="answer-result">
@@ -90,7 +89,7 @@
 		<div class="undone" data-testid="undo-result">
 			<p class="lead">
 				Answer {result.event.id} undone. Folder poster unchanged.
-				{#if couldDeploy}
+				{#if wrote}
 					<a href="/movies/{movieId}">Restore from poster history</a>
 				{/if}
 			</p>

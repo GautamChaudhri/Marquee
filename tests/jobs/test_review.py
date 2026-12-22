@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import io
 import json
+import threading
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.artwork import deploy
@@ -28,7 +30,7 @@ from marquee.db.models import (
     PreferenceEvent,
     RunCandidate,
 )
-from marquee.jobs import review
+from marquee.jobs import queue, review
 from marquee.jobs.handlers import poster_write
 from marquee.jobs.registry import JobContext, JobKind
 from marquee.jobs.worker import Worker
@@ -410,6 +412,215 @@ async def test_two_picks_while_nothing_runs_deploy_the_second(
     async with sessions() as session:
         positive = await exemplars.active_positive(session, ids["movie"])
     assert positive is not None and positive.source_file == "r3.jpg"
+
+
+# ── Undo while the write is pending ───────────────────────────────────────
+
+
+@pytest.fixture
+def slow_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed attempt waits an hour: a drained worker leaves the job queued for its retry."""
+    monkeypatch.setattr(queue, "_backoff", lambda: literal_column("interval '1 hour'"))
+
+
+async def _choose(
+    sessions: async_sessionmaker[AsyncSession], ids: dict[str, int], which: str, key: str
+) -> review.ReviewResult:
+    async with sessions() as session:
+        result = await review.submit(
+            session,
+            run_id=ids["run"],
+            action="override",
+            candidate_id=ids[which],
+            idempotency_key=key,
+        )
+    assert result.deploy_job is not None
+    return result
+
+
+async def _job(sessions: async_sessionmaker[AsyncSession], job_id: int) -> Job:
+    async with sessions() as session:
+        job = await session.get(Job, job_id)
+        assert job is not None
+        return job
+
+
+async def _due_now(sessions: async_sessionmaker[AsyncSession], job_id: int) -> None:
+    async with sessions() as session:
+        await session.execute(update(Job).where(Job.id == job_id).values(run_after=func.now()))
+        await session.commit()
+
+
+@pytest.mark.usefixtures("slow_retry")
+async def test_an_undo_cancels_a_write_waiting_for_its_retry(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Choose, let the write fail once, undo, mend the folder: the poster stays."""
+    (movie_folder / "poster.jpg").write_bytes(ORIGINALS["r1.jpg"])
+    ids = await _run(sessions)
+    real_write = deploy.write_file
+
+    def refused(target: deploy.Target, data: bytes, mode: int) -> None:
+        raise OSError(errno.EROFS, "Read-only file system", str(target.poster_path))
+
+    monkeypatch.setattr(deploy, "write_file", refused)
+    chosen = await _choose(sessions, ids, "r2", "k")
+    assert chosen.deploy_job is not None
+    job_id = chosen.deploy_job.id
+    await _drain_writes(database_url)
+    waiting = await _job(sessions, job_id)
+    assert (waiting.state, waiting.attempt) == ("queued", 1)
+    assert waiting.error == (
+        "The folder of Dunkirk (2017) is read-only, so its poster cannot be written."
+    )
+
+    async with sessions() as session:
+        await review.revoke(session, event_id=chosen.outcome.event.id)
+    assert (await _job(sessions, job_id)).state == "cancelled"
+    monkeypatch.setattr(deploy, "write_file", real_write)
+    await _due_now(sessions, job_id)
+    await _drain_writes(database_url)
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r1.jpg"]
+
+    # Retried by hand on the Activity page, it still writes nothing.
+    async with sessions() as session:
+        await queue.retry(session, job_id)
+    await _drain_writes(database_url)
+    assert (await _job(sessions, job_id)).state == "cancelled"
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r1.jpg"]
+    assert await _count(sessions, Deployment) == 0
+    assert list(settings.deploy_staging_dir.glob("*")) == []
+
+
+async def test_an_undo_while_the_write_runs_stops_it_before_the_folder_changes(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The race: the job has started (it is fetching the original) when the owner undoes."""
+    (movie_folder / "poster.jpg").write_bytes(ORIGINALS["r1.jpg"])
+    ids = await _run(sessions)
+    fetching, undone = asyncio.Event(), asyncio.Event()
+
+    async def slow_fetch(
+        source: deploy.SourceRef, client: object = None, proxy: object = None
+    ) -> bytes:
+        fetching.set()
+        await undone.wait()
+        return ORIGINALS[source.source_file]
+
+    monkeypatch.setattr(deploy, "fetch_original", slow_fetch)
+    chosen = await _choose(sessions, ids, "r2", "k")
+    assert chosen.deploy_job is not None
+    worker = asyncio.create_task(_drain_writes(database_url))
+    await asyncio.wait_for(fetching.wait(), 20)
+    async with sessions() as session:
+        await review.revoke(session, event_id=chosen.outcome.event.id)
+    undone.set()
+    await worker
+
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r1.jpg"]
+    assert (await _job(sessions, chosen.deploy_job.id)).state == "cancelled"
+    assert await _count(sessions, Deployment) == 0
+
+
+async def test_an_undo_waits_for_a_write_that_is_changing_the_folder(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other side of the race: once the file is being replaced, the undo comes after it.
+    The write is recorded, so it can be restored."""
+    ids = await _run(sessions)
+    loop = asyncio.get_running_loop()
+    writing, go_on = asyncio.Event(), threading.Event()
+    real_write = deploy.write_file
+
+    def slow_write(target: deploy.Target, data: bytes, mode: int) -> None:
+        loop.call_soon_threadsafe(writing.set)
+        assert go_on.wait(20)
+        real_write(target, data, mode)
+
+    monkeypatch.setattr(deploy, "write_file", slow_write)
+    chosen = await _choose(sessions, ids, "r2", "k")
+    assert chosen.deploy_job is not None
+    worker = asyncio.create_task(_drain_writes(database_url))
+    await asyncio.wait_for(writing.wait(), 20)
+
+    async def undo() -> None:
+        async with sessions() as session:
+            await review.revoke(session, event_id=chosen.outcome.event.id)
+
+    undoing = asyncio.create_task(undo())
+    done, _ = await asyncio.wait([undoing], timeout=0.5)
+    assert not done  # it waits for the file to be in place
+    go_on.set()
+    await undoing
+    await worker
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r2.jpg"]
+    assert await _count(sessions, Deployment) == 1
+
+
+async def test_undoing_the_second_choice_leaves_the_first_to_be_written(
+    sessions: async_sessionmaker[AsyncSession], movie_folder: Path, database_url: str
+) -> None:
+    ids = await _run(sessions)
+    await _choose(sessions, ids, "r2", "a")
+    second = await _choose(sessions, ids, "r3", "b")
+    async with sessions() as session:
+        await review.revoke(session, event_id=second.outcome.event.id)
+    await _drain_writes(database_url)
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r2.jpg"]
+
+
+# ── A folder that cannot be written ───────────────────────────────────────
+
+
+async def test_a_choice_for_a_folder_that_cannot_be_written_is_refused(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await _run(sessions)
+
+    async def choose(**values: Any) -> review.ReviewResult:
+        async with sessions() as session:
+            return await review.submit(
+                session, run_id=ids["run"], idempotency_key="k", **{"action": "approval", **values}
+            )
+
+    movie_folder.chmod(0o555)
+    try:
+        with pytest.raises(feedback.FeedbackRefusedError) as refused:
+            await choose()
+    finally:
+        movie_folder.chmod(0o755)
+    assert str(refused.value) == (
+        "Marquee has no permission to write to the folder of Dunkirk (2017)."
+    )
+    with monkeypatch.context() as patched:
+        patched.setattr(deploy, "mount_read_only", lambda folder: True)
+        with pytest.raises(feedback.FeedbackRefusedError) as refused:
+            await choose()
+        assert str(refused.value) == (
+            "The folder of Dunkirk (2017) is read-only, so its poster cannot be written."
+        )
+        # Nothing was recorded: the run still waits for its answer.
+        assert await _count(sessions, PreferenceEvent) == 0
+        assert await _count(sessions, Job) == 0
+        # An answer that writes no poster needs no folder.
+        assert (await choose(action="reject")).created
+    # Once the folder is mended the same run can be answered.
+    async with sessions() as session:
+        later = await review.submit(
+            session, run_id=ids["run"], action="approval", idempotency_key="later"
+        )
+    assert later.deploy_job is not None
 
 
 # ── An answer replaces the movie's older runs ─────────────────────────────

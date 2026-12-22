@@ -254,17 +254,10 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
     if job is not None:
         await session.commit()
         return job
-    job = await session.scalar(
-        update(Job)
-        .where(Job.id == job_id, Job.state == "queued")
-        .values(state="cancelled", cancel_requested=True, finished_at=func.now())
-        .returning(Job),
-        execution_options=FRESH,
-    )
-    if job is not None:
-        await add_event(session, job_id, "cancelled", "cancelled before it started")
-        await _finished(session, job)
+    if await cancel_queued(session, job_id, "cancelled before it started"):
         await session.commit()
+        job = await session.get(Job, job_id, populate_existing=True)
+        assert job is not None
         return job
     job = await session.scalar(
         update(Job)
@@ -286,6 +279,23 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
         await session.commit()
         return job
     raise await _missing_or_state(session, job_id, "only a queued or running job can be cancelled")
+
+
+async def cancel_queued(session: AsyncSession, job_id: int, message: str) -> bool:
+    """Cancel a job that is still queued, in the caller's transaction (not committed);
+    ``False`` when it is not queued any more."""
+    job = await session.scalar(
+        update(Job)
+        .where(Job.id == job_id, Job.state == "queued")
+        .values(state="cancelled", cancel_requested=True, finished_at=func.now())
+        .returning(Job),
+        execution_options=FRESH,
+    )
+    if job is None:
+        return False
+    await add_event(session, job_id, "cancelled", message)
+    await _finished(session, job)
+    return True
 
 
 async def retry(session: AsyncSession, job_id: int) -> Job:

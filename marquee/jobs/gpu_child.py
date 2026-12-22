@@ -66,9 +66,13 @@ class GpuJobError(JobError):
 
 
 def describe_error(exc: BaseException) -> str:
-    """One line: the message of a :class:`JobError`, else the type and first line."""
-    if isinstance(exc, JobError):
+    """One line: the message of a :class:`JobError`, or of an error whose class says its
+    message is written for the page (``plain_message``); the system's own words for a file
+    it refused, without the file's path; else the type and first line."""
+    if isinstance(exc, JobError) or getattr(exc, "plain_message", False):
         text = str(exc)
+    elif isinstance(exc, OSError) and exc.filename is not None and exc.strerror:
+        text = exc.strerror
     else:
         lines = str(exc).strip().splitlines()
         text = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__

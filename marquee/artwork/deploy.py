@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import io
 import json
 import logging
@@ -42,7 +43,7 @@ import os
 import stat
 import threading
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,7 +73,8 @@ from marquee.fs.boundary import (
     boundary_for_roots,
 )
 from marquee.fs.download_guard import DownloadRejectedError, ensure_image_response
-from marquee.fs.paths import PathMapper
+from marquee.fs.mounts import mount_read_only
+from marquee.fs.paths import PathMapper, PathMappingError
 from marquee.integrations import http_proxy
 from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
@@ -95,7 +97,10 @@ _DECODE_LOCK = threading.Lock()
 
 
 class DeployError(Exception):
-    """The write cannot go ahead; nothing was changed. The message says why."""
+    """The write cannot go ahead; nothing was changed. The message says why, in words for
+    the page: no path on this machine, no name of an exception."""
+
+    plain_message = True
 
 
 class NotAJpegError(DeployError):
@@ -111,6 +116,52 @@ class RefusedTargetError(DeployError):
     """The folder or its poster is not something Marquee writes to (missing, a symbolic link,
     not a regular file, outside the roots, a name that cannot be built); retrying will not
     change that."""
+
+
+class UnwritableError(DeployError):
+    """The movie's folder cannot be written now. A retry may find it mended."""
+
+
+READ_ONLY = "read-only file system"
+
+
+def unwritable(label: str, blocker: str) -> str:
+    """Why the folder of the movie ``label`` cannot be written, in one sentence."""
+    if blocker == READ_ONLY:
+        return f"The folder of {label} is read-only, so its poster cannot be written."
+    return f"Marquee has no permission to write to the folder of {label}."
+
+
+def _refused_by_system(label: str, exc: OSError) -> DeployError:
+    """The system's refusal of a write as a sentence of its own: the raw error names a path
+    inside the container."""
+    if exc.errno == errno.EROFS:
+        return UnwritableError(unwritable(label, READ_ONLY))
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return UnwritableError(unwritable(label, "permission"))
+    why = (exc.strerror or "unknown error").lower()
+    return DeployError(f"The poster of {label} could not be written: {why}.")
+
+
+def folder_blocker(mapper: PathMapper, movie: Movie) -> str | None:
+    """Why no poster can be written in the movie's folder now, judged without writing, or
+    ``None`` when one can (or when the folder is not known here, which the write itself
+    judges). Blocking."""
+    try:
+        folder = mapper.to_local(movie.radarr_path)
+    except PathMappingError:
+        return None
+    if not folder.is_dir():
+        return None
+    if mount_read_only(folder):
+        return unwritable(movie_label(movie), READ_ONLY)
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return unwritable(movie_label(movie), "permission")
+    return None
+
+
+def movie_label(movie: Movie) -> str:
+    return f"{movie.title} ({movie.year})" if movie.year else movie.title
 
 
 # ── The new bytes of a deploy ─────────────────────────────────────────────
@@ -528,8 +579,70 @@ def recorded(deployment: Deployment, outcome: str, note: str) -> WriteResult:
     )
 
 
+Proceed = Callable[[AsyncSession], Awaitable[None]]
+"""Asked last, just before the folder is changed: it raises when the write is not wanted any
+more. What it locks in its session stays locked until the file is in place."""
+
+
+@contextlib.asynccontextmanager
+async def _held(
+    sessions: async_sessionmaker[AsyncSession], proceed: Proceed | None
+) -> AsyncIterator[None]:
+    if proceed is None:
+        yield
+        return
+    async with sessions() as session:
+        await proceed(session)
+        yield
+
+
+async def _put(target: Target, write: Write, current: OnDisk | None, mode: int) -> None:
+    """Steps 5 and 6: the new poster into place (or the old one away), then read back."""
+    new_sha = backup.sha256_of(write.new) if write.new is not None else None
+    try:
+        if write.new is not None:
+            await asyncio.to_thread(write_file, target, write.new, mode)
+        else:
+            await asyncio.to_thread(remove_file, target)
+        after = await asyncio.to_thread(read_current, target)
+        if (after.sha256 if after is not None else None) == new_sha:
+            return
+        if current is not None:
+            await asyncio.to_thread(write_file, target, current.data, mode)
+        else:
+            await asyncio.to_thread(remove_file, target)
+    except OSError as exc:
+        raise _refused_by_system(movie_label(write.movie), exc) from exc
+    raise VerificationError(
+        f"{target.file_name} of {write.movie.title} did not read back as written; the previous "
+        "poster was put back"
+    )
+
+
+async def in_place(sessions: async_sessionmaker[AsyncSession], job_id: int, movie: Movie) -> bool:
+    """Whether an earlier attempt of this job put its file in the folder and stopped before
+    recording it: it kept an intent, and the folder holds what the intent names. A folder
+    that cannot be read now counts as yes: only the write itself can tell."""
+    intent = await asyncio.to_thread(read_intent, job_id)
+    if intent is None:
+        return False
+    try:
+        async with sessions() as session:
+            name = await current_name(session, movie)
+            mapper = await library_folders.mapper(session)
+        target = await asyncio.to_thread(locate, mapper, movie.radarr_path, movie.title, name)
+        current = await asyncio.to_thread(read_current, target)
+    except (DeployError, OSError, ValueError):
+        return True
+    return (current.sha256 if current is not None else None) == intent.new_sha256
+
+
 async def write_poster(
-    sessions: async_sessionmaker[AsyncSession], write: Write, *, guard: Guard | None = None
+    sessions: async_sessionmaker[AsyncSession],
+    write: Write,
+    *,
+    guard: Guard | None = None,
+    proceed: Proceed | None = None,
 ) -> WriteResult:
     """Put ``write.new`` in the movie's folder under its poster's name (or remove it), and
     record it."""
@@ -625,32 +738,27 @@ async def write_poster(
             known = row is not None and row.sha256 == current.sha256
             previous_origin = row.origin if known and row is not None else ORIGIN_LIBRARY
         mode = current.mode if current is not None else NEW_FILE_MODE
-        if write.job_id is not None:  # step 5
-            await asyncio.to_thread(
-                write_intent,
-                Intent(
-                    job_id=write.job_id,
-                    movie_id=movie.id,
-                    new_sha256=new_sha,
-                    previous_sha256=previous_sha,
-                    previous_origin=previous_origin,
-                    backup_file=backup_file,
-                ),
-            )
-        if write.new is not None:
-            await asyncio.to_thread(write_file, target, write.new, mode)
-        else:
-            await asyncio.to_thread(remove_file, target)
-        after = await asyncio.to_thread(read_current, target)  # step 6
-        if (after.sha256 if after is not None else None) != new_sha:
-            if current is not None:
-                await asyncio.to_thread(write_file, target, current.data, mode)
-            else:
-                await asyncio.to_thread(remove_file, target)
-            raise VerificationError(
-                f"{target.file_name} of {movie.title} did not read back as written; the previous "
-                "poster was put back"
-            )
+        async with _held(sessions, proceed):
+            if write.job_id is not None:  # step 5
+                await asyncio.to_thread(
+                    write_intent,
+                    Intent(
+                        job_id=write.job_id,
+                        movie_id=movie.id,
+                        new_sha256=new_sha,
+                        previous_sha256=previous_sha,
+                        previous_origin=previous_origin,
+                        backup_file=backup_file,
+                    ),
+                )
+            try:
+                await _put(target, write, current, mode)  # steps 5 and 6
+            except DeployError:
+                # The old poster is still there: nothing is left for a later attempt to
+                # record, and an undo or a newer write need not wait for one.
+                if write.job_id is not None and not await in_place(sessions, write.job_id, movie):
+                    await asyncio.to_thread(remove_intent, write.job_id)
+                raise
         outcome = "written" if write.new is not None else "removed"
 
     await asyncio.to_thread(_sync_deployed_backup, movie.id, write.new, new_origin)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 from datetime import UTC, datetime
@@ -441,10 +442,13 @@ async def test_a_failed_rename_leaves_no_temporary_file(
     movie = await _movie(sessions)
 
     def refuse(self: object, staged: object, destination: object) -> None:
-        raise OSError("the share went away")
+        raise OSError(errno.EIO, "Input/output error", "/media/movies/x")
 
     monkeypatch.setattr("marquee.fs.boundary.FilesystemBoundary.atomic_replace", refuse)
-    with pytest.raises(OSError, match="share went away"):
+    with pytest.raises(
+        deploy.DeployError,
+        match=r"^The poster of Heat \(1995\) could not be written: input/output error\.$",
+    ):
         await deploy.write_poster(sessions, _deploy(movie))
     assert sorted(p.name for p in library.iterdir()) == ["Heat (1995) - [1080p].mkv"]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import multiprocessing
 import os
@@ -16,6 +17,7 @@ from typing import Any
 import psutil
 import pytest
 
+from marquee.artwork.deploy import DeployError
 from marquee.cancellation import JobCancelledError
 from marquee.jobs.gpu_child import (
     GpuChild,
@@ -260,6 +262,11 @@ def test_describe_error() -> None:
     assert describe_error(RuntimeError()) == "RuntimeError"
     assert describe_error(GpuProcessDiedError("the GPU process died")) == "the GPU process died"
     assert len(describe_error(ValueError("x" * 2000))) == 500
+    # A file the system refused: its words, never the path inside the container.
+    refused = OSError(errno.EROFS, "Read-only file system", "/media/movies/Heat (1995)/.part")
+    assert describe_error(refused) == "Read-only file system"
+    # An error whose message is written for the page is given as it is.
+    assert describe_error(DeployError("The folder is read-only.")) == "The folder is read-only."
 
 
 @pytest.mark.parametrize(

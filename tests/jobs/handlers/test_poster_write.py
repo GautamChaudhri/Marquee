@@ -510,8 +510,9 @@ async def test_a_read_back_mismatch_and_an_io_error_still_retry(
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(deploy, "write_file", disk_error)
-    with pytest.raises(OSError, match="Input/output error"):
+    with pytest.raises(deploy.DeployError, match="could not be written: input/output error") as io:
         await _deploy(sessions, ids)
+    assert not isinstance(io.value, PermanentJobError)
     assert (library / "poster.jpg").read_bytes() == OWNERS
 
 
