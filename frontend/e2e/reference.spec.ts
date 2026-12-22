@@ -27,6 +27,19 @@ test('The UI reference is there only while developer mode is on', async ({ page 
 	await expect(page.getByRole('heading', { name: 'Button', exact: true })).toBeVisible();
 });
 
+test('A switch that cannot be used looks it', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.goto('/reference');
+	for (const name of ['On, disabled', 'Off, disabled']) {
+		const off = page.getByRole('switch', { name, exact: true });
+		await expect(off).toBeDisabled();
+		await expect(off).toHaveCSS('opacity', '0.55');
+		await expect(off).toHaveCSS('cursor', 'not-allowed');
+	}
+});
+
 for (const theme of ['dark', 'light'] as const) {
 	test(`Every shared component reads well in the ${theme} theme, also on a phone`, async ({
 		page
