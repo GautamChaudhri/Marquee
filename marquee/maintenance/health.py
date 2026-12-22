@@ -157,10 +157,12 @@ def check_ocr() -> CheckResult:
             warnings.simplefilter("ignore")
             # ocr_filter imports marquee.ml.hardware, which points PaddleX at the data
             # directory's model folder; that must happen before paddleocr is imported.
+            from marquee.ml.native_log import importing_paddle
             from marquee.pipeline import ocr_filter
 
-            paddle = importlib.import_module("paddle")
-            paddleocr = importlib.import_module("paddleocr")
+            with importing_paddle():
+                paddle = importlib.import_module("paddle")
+                paddleocr = importlib.import_module("paddleocr")
 
             # Importing paddleocr sets up PaddleX's own logger, which narrates every
             # model load; only its errors belong in the doctor's output.
