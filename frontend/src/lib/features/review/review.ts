@@ -97,12 +97,11 @@ export function rejectConfirmation(): string {
 /** The confirmation for "Keep the top pick" or "Use this one" when it replaces the owner's own
  *  poster; null when no confirmation is needed. */
 export function replaceConfirmation(
-	chosen: string,
 	deploy: boolean,
 	posterOrigin: string | null | undefined
 ): string | null {
 	if (!deploy || posterOrigin !== 'library') return null;
-	return `Replaces your poster with ${chosen}. Current poster is backed up and can be restored from Poster history.`;
+	return 'The current poster is backed up and can be restored from Poster history.';
 }
 
 /** The line under a run page's title: the run, when it ran, its run time, its text profile,

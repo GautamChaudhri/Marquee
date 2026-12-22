@@ -154,10 +154,10 @@ export function differsFromEngine(ranking: Ranking, cards: Card[]): boolean {
 }
 
 /** One line for the panel: how the owner's ranking compares with the engine's; nothing while
- *  it is the engine's. */
-export function rankingLine(ranking: Ranking, cards: Card[]): string {
+ *  it is the engine's. Beside "Ranking saved" the changed order goes without saying. */
+export function rankingLine(ranking: Ranking, cards: Card[], saved = false): string {
 	const kept = cards.map((card) => card.key).filter((key) => ranking.order.includes(key));
-	const moved = ranking.order.some((key, i) => key !== kept[i]);
+	const moved = !saved && ranking.order.some((key, i) => key !== kept[i]);
 	const hated = ranking.hated.length;
 	if (!moved && hated === 0) return '';
 	if (!moved) return `Hated: ${hated}`;

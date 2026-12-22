@@ -102,7 +102,7 @@
 	});
 
 	const byKey = $derived(new Map(cards.map((card) => [card.key, card])));
-	const line = $derived(rankingLine(ranking, cards));
+	const line = $derived(rankingLine(ranking, cards, saved));
 
 	function apply(next: Ranking) {
 		ranking = next;

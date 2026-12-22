@@ -121,6 +121,7 @@ describe('the order and the hate pile', () => {
 		const moved = moveUp(start, 'c16');
 		expect(differsFromEngine(moved, cards)).toBe(true);
 		expect(rankingLine(moved, cards)).toBe('Order changed');
+		expect(rankingLine(moved, cards, true)).toBe('');
 		expect(rankingLine(hate(hate(moved, 's1'), 's2'), cards)).toBe('Order changed · Hated: 2');
 	});
 });

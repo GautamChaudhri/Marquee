@@ -23,6 +23,7 @@
 	let {
 		runId,
 		candidate,
+		position = null,
 		deployed,
 		onShow,
 		onZoom,
@@ -30,6 +31,8 @@
 	}: {
 		runId: number;
 		candidate: Candidate | null;
+		/** Its design's number in the ranked list; null when it has none there. */
+		position?: number | null;
 		/** The poster in the movie's folder; null when it has none. */
 		deployed: Poster | null;
 		onShow: (candidateId: number) => void;
@@ -45,7 +48,7 @@
 	let shown = $state<{ id: number; frame: Frame } | null>(null);
 
 	const picture = $derived(candidate ? (candidate.large_image_url ?? candidate.image_url) : null);
-	const caption = $derived(candidate ? previewCaption(candidate) : '');
+	const caption = $derived(candidate ? previewCaption(candidate, position) : '');
 	const ranked = $derived(candidate?.group === 'ranked');
 	const currentCaption = $derived(
 		deployed?.origin === 'library'

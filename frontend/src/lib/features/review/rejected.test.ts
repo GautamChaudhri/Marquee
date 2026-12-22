@@ -96,7 +96,8 @@ describe('the preview', () => {
 
 	it('says what it shows', () => {
 		expect(previewCaption(candidate(1, 'ranked', 1))).toBe('Previewing · Top pick');
-		expect(previewCaption(candidate(3, 'ranked', 4))).toBe('Previewing · Rank 4');
+		expect(previewCaption(candidate(3, 'ranked', 7), 2)).toBe('Previewing · #2');
+		expect(previewCaption(candidate(3, 'ranked', 7))).toBe('Previewing');
 		expect(previewCaption(candidate(2, 'other_text'))).toBe('Previewing · Rejected');
 	});
 });

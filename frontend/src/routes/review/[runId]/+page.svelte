@@ -95,6 +95,11 @@
 	const previewedCard = $derived(
 		previewId === null ? undefined : cards.find((c) => c.variants.some((v) => v.id === previewId))
 	);
+	const previewedPosition = $derived.by(() => {
+		const card = cards.find((c) => c.variants.some((v) => v.id === previewId));
+		const index = card ? ranking.order.indexOf(card.key) : -1;
+		return index < 0 ? null : index + 1;
+	});
 	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
 	/** The source picked in the filter; null shows every source. */
 	let source = $state<string | null>(null);
@@ -325,11 +330,7 @@
 			});
 			return;
 		}
-		const message = replaceConfirmation(
-			used.answer.action === 'approval' ? 'the top pick' : 'the poster you chose',
-			true,
-			movie?.poster_origin
-		);
+		const message = replaceConfirmation(true, movie?.poster_origin);
 		ask(
 			used.answer,
 			message ? { title: 'Replace your poster?', message, label: 'Use this poster' } : null
@@ -613,6 +614,7 @@
 		<PreviewCard
 			runId={run.id}
 			candidate={previewed}
+			position={previewedPosition}
 			deployed={movie?.poster ?? null}
 			onShow={(id) => preview(id, true)}
 			onZoom={zoom}

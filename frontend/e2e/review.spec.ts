@@ -385,7 +385,7 @@ test('Use this poster on the top pick asks before replacing the owner’s poster
 	await expect(page.getByTestId('deploy-checkbox')).toHaveCount(0);
 	await usePreviewed(page);
 	const dialog = page.getByRole('dialog', { name: 'Replace your poster?' });
-	await expect(dialog).toContainText('Replaces your poster with');
+	await expect(dialog).toContainText('The current poster is backed up');
 	await dialog.getByRole('button', { name: 'Use this poster' }).click();
 
 	const result = page.getByTestId('answer-result');
@@ -505,7 +505,7 @@ test('a lone poster goes into the preview without a popup, and is chosen from th
 	await card(page, 's5').getByTestId('open-design').click();
 	// No popup: the poster is in the preview, its card marked, and the preview chooses it.
 	await expect(dialog).toHaveCount(0);
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #7');
 	await expect(card(page, 's5')).toHaveAttribute('aria-current', 'true');
 	await expect(card(page, 's1')).not.toHaveAttribute('aria-current', 'true');
 	await expect(page.getByTestId('see-variants')).toHaveCount(0);
@@ -573,7 +573,7 @@ test('a score of more than eight parts shows the largest eight until Show all, i
 	const box = page.getByTestId('preview');
 	const rows = box.getByTestId('score-breakdown').locator('tbody tr');
 	const more = box.getByTestId('score-breakdown-more');
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #4');
 	await expect(rows).toHaveCount(8);
 	await more.focus();
 	await page.keyboard.press('Enter');
@@ -587,11 +587,11 @@ test('a score of more than eight parts shows the largest eight until Show all, i
 
 	// Previewing another poster closes it: back on 1204 it shows eight again.
 	await card(page, 's5').getByTestId('open-design').click();
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #7');
 	await expect(more).toHaveCount(0);
 	await card(page, 's3').getByTestId('open-design').click();
 	await dialog.getByTestId('select-variant').click();
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #4');
 	await expect(rows).toHaveCount(8);
 	await expect(more).toHaveText('Show all 11');
 });
@@ -861,7 +861,7 @@ test('a saved ranking: reorder and hate with buttons, save, use a poster, send t
 		.getByTestId('design-dialog')
 		.getByRole('button', { name: 'Select', exact: true })
 		.click();
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 4');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #4');
 	await usePreviewed(page);
 	const dialog = page.getByRole('dialog', { name: 'Use this poster with your ranking?' });
 	await expect(dialog).toContainText('Writes the poster you chose to the movie folder');
@@ -918,7 +918,7 @@ test('the panel works from the keyboard alone', async ({ page }) => {
 	await card(page, 's5').getByTestId('open-design').focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 7');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #7');
 	await card(page, 's5')
 		.getByRole('button', { name: /^Move .* up$/ })
 		.focus();
@@ -1083,7 +1083,7 @@ test('Review keyboard shortcuts step through designs and toggle the legend', asy
 	await expect(page.getByTestId('shortcuts-legend')).toHaveCount(0);
 
 	await page.keyboard.press('ArrowRight');
-	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Rank 2');
+	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · #2');
 	await page.keyboard.press('ArrowLeft');
 	await expect(page.getByTestId('preview-caption')).toHaveText('Previewing · Top pick');
 });

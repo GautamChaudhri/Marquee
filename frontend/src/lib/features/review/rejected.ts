@@ -55,13 +55,16 @@ export function initialPreview(run: Pick<RunDetail, 'groups' | 'candidates'>): n
 	return rejectedInOrder(sectionsOf(run))[0]?.id ?? null;
 }
 
-/** "Previewing · Top pick", "Previewing · Rank 4", or "Previewing · Rejected". */
-export function previewCaption(candidate: Pick<Candidate, 'is_pick' | 'rank' | 'group'>): string {
+/** "Previewing · Top pick", "Previewing · #4", or "Previewing · Rejected". `position` is
+ *  the design's number in the list beside it, which counts designs and follows the owner's own
+ *  order; the engine's rank counts posters, so the two would disagree. */
+export function previewCaption(
+	candidate: Pick<Candidate, 'is_pick' | 'rank' | 'group'>,
+	position: number | null = null
+): string {
 	if (candidate.group !== 'ranked') return 'Previewing · Rejected';
 	if (candidate.is_pick || candidate.rank === 1) return 'Previewing · Top pick';
-	return candidate.rank === null || candidate.rank === undefined
-		? 'Previewing'
-		: `Previewing · Rank ${candidate.rank}`;
+	return position === null ? 'Previewing' : `Previewing · #${position}`;
 }
 
 /** Whether a section's grid labels each poster with its reason: only where the label

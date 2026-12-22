@@ -81,12 +81,12 @@ describe('confirmations', () => {
 	});
 
 	it('asks before replacing the owner’s own poster, and only then', () => {
-		expect(replaceConfirmation('the top pick', true, 'library')).toBe(
-			'Replaces your poster with the top pick. Current poster is backed up and can be restored from Poster history.'
+		expect(replaceConfirmation(true, 'library')).toBe(
+			'The current poster is backed up and can be restored from Poster history.'
 		);
-		expect(replaceConfirmation('the top pick', false, 'library')).toBeNull();
-		expect(replaceConfirmation('the top pick', true, 'marquee')).toBeNull();
-		expect(replaceConfirmation('the top pick', true, null)).toBeNull();
+		expect(replaceConfirmation(false, 'library')).toBeNull();
+		expect(replaceConfirmation(true, 'marquee')).toBeNull();
+		expect(replaceConfirmation(true, null)).toBeNull();
 	});
 });
 

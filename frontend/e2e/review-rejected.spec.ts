@@ -363,7 +363,7 @@ test('the design popup shows the evidence, and Use this poster sends the shown v
 		idempotency_key: expect.stringMatching(UUID)
 	});
 	// The preview shows the poster used.
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rank 2');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · #2');
 });
 
 test('Select in the popup puts the variant in the preview and records nothing', async ({
@@ -379,7 +379,7 @@ test('Select in the popup puts the variant in the preview and records nothing', 
 	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
 	await dialog.getByRole('button', { name: 'Select', exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rank 5');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · #5');
 	await expect(preview(page).getByAltText('Previewed poster')).toHaveAttribute(
 		'data-candidate',
 		'1205'
@@ -642,5 +642,5 @@ test('a masked run shows the preview and both tabs, read-only', async ({ page })
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
 	// Its ranked posters preview from the read-only grid.
 	await page.getByRole('button', { name: 'Preview rank 2' }).click();
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · Rank 2');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · #2');
 });
