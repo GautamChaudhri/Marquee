@@ -77,7 +77,9 @@ one data folder.
   runs as: 1000:1000 unless you choose other ids (see "If your library's owner is not user
   1000"). On a network share, mount it with that owner.
 - Radarr's URL and API key, and a TMDB API read access token (v4).
-- @DISK@
+- About 50 GB of free disk for building the NVIDIA image. The image keeps 20 GB of it (5 GB
+  without a GPU); `docker builder prune` returns the rest, and the next build then takes as
+  long as the first. The data folder starts at about 1 GB.
 
 ### Install
 
