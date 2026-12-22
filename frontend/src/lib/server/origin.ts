@@ -14,3 +14,16 @@ export function isSameOrigin(request: Request, url: URL): boolean {
 	if (origin !== null) return origin === url.origin;
 	return site === 'same-origin';
 }
+
+/** The refusal of a change that did not come from this site's own pages. Most often the page
+ *  itself was opened at another address, so it names the one that works. */
+export function wrongOrigin(url: URL): string {
+	return `Request refused: it did not come from Marquee's address, ${url.origin} (MARQUEE_WEB_ORIGIN).`;
+}
+
+/** The refusal of a form a page sent through `use:enhance` (sign-in, setup), in the shape
+ *  SvelteKit's client reads, so the form shows the message where it shows its others. */
+export function refusedForm(message: string): Response {
+	const data = JSON.stringify([{ message: 1 }, message]);
+	return Response.json({ type: 'failure', status: 403, data }, { status: 403 });
+}

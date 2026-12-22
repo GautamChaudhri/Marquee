@@ -4,7 +4,13 @@
  *  the API keeps only its SHA-256, and a session ends when it expires, when it signs out, or
  *  when the API key is regenerated elsewhere. */
 
-export const SESSION_COOKIE = 'marquee_session';
+/** The session cookie's name at `url`'s address. A browser shares its cookies between the
+ *  ports of one host, so the port, when the address has one, is part of the name: two
+ *  installations on one host keep a session each. */
+export function sessionCookie(url: Pick<URL, 'port'>): string {
+	return url.port ? `marquee_session_${url.port}` : 'marquee_session';
+}
+
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 /** The cookie that keeps a session the API handed out (at sign-in, or when setup made the
@@ -17,7 +23,7 @@ export function keepSession(
 	now: number = Date.now()
 ): void {
 	const remaining = Math.floor((session.expiresAt.getTime() - now) / 1000);
-	cookies.set(SESSION_COOKIE, session.token, {
+	cookies.set(sessionCookie(url), session.token, {
 		path: '/',
 		httpOnly: true,
 		sameSite: 'strict',

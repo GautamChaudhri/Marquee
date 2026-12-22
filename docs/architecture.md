@@ -1802,8 +1802,10 @@ a default.
 
 **Sign-in.** The owner signs in with the account's username and password at `/signin` (a form
 action), above which a small theatre sign names the page. The server sends them to the API
-(`POST /api/auth/sessions`) and puts the token the API answers in the cookie
-`marquee_session` (`src/lib/server/auth.ts`); `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`
+(`POST /api/auth/sessions`) and puts the token the API answers in the
+session cookie (`src/lib/server/session.ts`), named `marquee_session` and, when the address has a
+port, that port (`marquee_session_3000`): a browser shares cookies between the ports of one host,
+and two installations there must not sign each other out. It is `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure`
 when the site's address (`ORIGIN`) is `https://`, until the session's end. Each request's
 session is checked by asking the API (`GET /api/auth/state`); a positive answer is kept for 10 s
 per token, and a cookie that cannot be a token is never sent. `POST /signout` ends the session
@@ -1815,11 +1817,11 @@ the proxy's header. While developer mode is on, the API says no credential is ne
 request with no valid session is let through as open; that answer is never kept, so turning the
 mode off sends such browsers to sign-in at their next request.
 
-**Every request** passes two same-origin checks. SvelteKit's own, always on, comes first: a
-change (POST, PUT, PATCH, DELETE) sent as a form or with no `Content-Type` is refused with a
-plain-text 403 unless its `Origin` is this site's. Then `src/hooks.server.ts`: a request that
-changes something (anything but GET, HEAD, OPTIONS) is refused with 403 unless the browser's
-`Origin` (or, with none, `Sec-Fetch-Site: same-origin`) says it came from this site. Where a page
+**Every request** passes one same-origin check, in `src/hooks.server.ts`: a request that changes
+something (anything but GET, HEAD, OPTIONS) is refused with 403 unless the browser's `Origin`
+(or, with none, `Sec-Fetch-Site: same-origin`) says it came from this site. The refusal names
+the site's address, and the sign-in and setup forms show it. SvelteKit's own check, which covers
+forms alone and would answer first without the address, is off (`vite.config.ts`). Where a page
 goes is decided by one question to the API, in this order: with no account yet, every page
 goes to `/setup` (sign-in too, developer mode or not); without a valid session (and not
 developer mode), to `/signin?next=...`; while setup is not finished, to `/setup`; once it is,

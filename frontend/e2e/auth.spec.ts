@@ -2,6 +2,8 @@ import { expect, test } from './fixtures';
 import { APP_URL, E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
 import { failNext, lastBackendRequest, resetBackend, signIn } from './helpers';
 
+const COOKIE = `marquee_session_${new URL(APP_URL).port}`;
+
 test.beforeEach(async () => {
 	await resetBackend();
 });
@@ -71,7 +73,7 @@ test('/api without a session is 401 and reaches nothing', async ({ request }) =>
 test('the session cookie is HttpOnly, SameSite=Strict, and lasts 30 days', async ({ page }) => {
 	await signIn(page);
 	const cookies = await page.context().cookies();
-	const session = cookies.find((cookie) => cookie.name === 'marquee_session');
+	const session = cookies.find((cookie) => cookie.name === COOKIE);
 	expect(session).toBeDefined();
 	expect(session!.httpOnly).toBe(true);
 	expect(session!.sameSite).toBe('Strict');
@@ -119,7 +121,7 @@ async function sessionCount(): Promise<number> {
 
 async function sessionCookie(page: import('@playwright/test').Page) {
 	const cookies = await page.context().cookies();
-	return cookies.find((cookie) => cookie.name === 'marquee_session');
+	return cookies.find((cookie) => cookie.name === COOKIE);
 }
 
 test('signing in holds a session the API made, never the password or the key', async ({ page }) => {
@@ -142,7 +144,7 @@ test('signing in holds a session the API made, never the password or the key', a
 test('a cookie the API does not know goes to sign-in and is forgotten', async ({ page }) => {
 	await page.context().addCookies([
 		{
-			name: 'marquee_session',
+			name: COOKIE,
 			value: 'mqs_' + 'Z'.repeat(43),
 			url: APP_URL,
 			httpOnly: true,
@@ -162,9 +164,7 @@ test('a cookie the API does not know goes to sign-in and is forgotten', async ({
 test('a cookie that cannot be a session is never sent to the API', async ({ page }) => {
 	await page
 		.context()
-		.addCookies([
-			{ name: 'marquee_session', value: 'forged.cookie', url: APP_URL, sameSite: 'Strict' }
-		]);
+		.addCookies([{ name: COOKIE, value: 'forged.cookie', url: APP_URL, sameSite: 'Strict' }]);
 	await page.goto('/activity');
 	await expect(page).toHaveURL(/\/signin/);
 	// Only whether a sign-in is needed was asked, with no credential.
@@ -214,4 +214,26 @@ test('signing out ends the session at the API, for good', async ({ page }) => {
 	expect((await page.request.get('/api/movies')).status()).toBe(401);
 	await page.goto('/activity');
 	await expect(page).toHaveURL(/\/signin/);
+});
+
+test('another installation on the same host keeps its own session', async ({ page }) => {
+	// A browser sends a host's cookies to every port: the other installation's is neither read
+	// nor deleted here.
+	const other = { name: 'marquee_session_3999', value: 'mqs_' + 'o'.repeat(43), url: APP_URL };
+	await page.context().addCookies([other]);
+	await signIn(page);
+	await page.goto('/activity');
+	await expect(page).toHaveURL(/\/activity$/);
+	const kept = (await page.context().cookies()).find((c) => c.name === other.name);
+	expect(kept?.value).toBe(other.value);
+});
+
+test('the sign-in form opened at another address names the one that works', async ({ page }) => {
+	const port = new URL(APP_URL).port;
+	await page.goto(`http://localhost:${port}/signin`);
+	await page.getByLabel('Username').fill(E2E_USERNAME);
+	await page.getByLabel('Password').fill(E2E_PASSWORD);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await expect(page.getByRole('alert')).toContainText(`Marquee's address, ${APP_URL}`);
+	await expect(page.getByLabel('Password')).toBeVisible();
 });

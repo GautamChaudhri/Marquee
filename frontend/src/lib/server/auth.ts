@@ -1,6 +1,6 @@
 /** The web server's side of signing in. It holds no key and no password: the API checks
  *  the username and password typed at sign-in and hands out a session token, which the
- *  `marquee_session` cookie carries and the proxy presents on every `/api` request.
+ *  session cookie carries and the proxy presents on every `/api` request.
  *
  *  Every request asks the API one question (`GET /api/auth/state`): whether the session is
  *  valid, whether the administrator account exists, and whether first-run setup is

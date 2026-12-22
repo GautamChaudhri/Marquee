@@ -31,6 +31,9 @@ export default defineConfig({
 					'frame-ancestors': ['none']
 				}
 			},
+			// The hook's own check (`src/hooks.server.ts`) covers every form and is stricter; the
+			// built-in one would answer before it, without naming the address that works.
+			csrf: { trustedOrigins: ['*'] },
 			// This app's components are compiled in runes mode; dependencies keep their own.
 			dynamicCompileOptions: ({ filename, compileOptions }) => {
 				const isDependency = filename.split(/[/\\]/).includes('node_modules');

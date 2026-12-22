@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { safeNext } from './session';
+import { safeNext, sessionCookie } from './session';
 
 describe('where sign-in goes next', () => {
 	it('keeps a path of this site, with its query and fragment', () => {
@@ -62,5 +62,14 @@ describe('where sign-in goes next', () => {
 				given
 			).toBe(false);
 		}
+	});
+});
+
+describe('the session cookie', () => {
+	it('is named for the port, since a browser shares cookies between the ports of a host', () => {
+		const at = (address: string) => sessionCookie(new URL(address));
+		expect(at('http://nas.lan:3000')).toBe('marquee_session_3000');
+		expect(at('http://nas.lan:3001')).toBe('marquee_session_3001');
+		expect(at('https://marquee.example.org')).toBe('marquee_session');
 	});
 });

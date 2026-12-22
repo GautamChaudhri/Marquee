@@ -1,7 +1,7 @@
 import { isRedirect } from '@sveltejs/kit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SignIn } from '#lib/server/auth.ts';
-import { SESSION_COOKIE } from '#lib/server/session.ts';
+import { sessionCookie } from '#lib/server/session.ts';
 
 const TOKEN = 'mqs_' + 'b'.repeat(43);
 const answer = vi.fn<(username: string, password: string) => Promise<SignIn>>();
@@ -59,7 +59,7 @@ async function signInAt(origin: string, client: string) {
 	const { set } = await submit(origin, client);
 	expect(set).toHaveBeenCalledOnce();
 	const [name, value, options] = set.mock.calls[0]!;
-	expect(name).toBe(SESSION_COOKIE);
+	expect(name).toBe(sessionCookie(new URL(origin)));
 	expect(value).toBe(TOKEN);
 	return options as Record<string, unknown>;
 }

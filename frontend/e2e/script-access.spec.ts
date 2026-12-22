@@ -3,6 +3,8 @@ import { expect, test } from './fixtures';
 import { APP_URL, E2E_API_KEY } from '../playwright.config';
 import { lastBackendRequest, resetBackend, signIn } from './helpers';
 
+const COOKIE = `marquee_session_${new URL(APP_URL).port}`;
+
 /** A request from another visitor: the web server tells visitors apart by their address,
  *  and every loopback address reaches it. Wrong credentials are sent only this way, so the
  *  visitor every other spec signs in as (127.0.0.1) never has to wait. */
@@ -77,7 +79,7 @@ test('a session token works as a header too; the cookie alone still needs its Or
 	playwright
 }) => {
 	await signIn(page);
-	const token = (await page.context().cookies()).find((c) => c.name === 'marquee_session')!.value;
+	const token = (await page.context().cookies()).find((c) => c.name === COOKIE)!.value;
 	const script = await playwright.request.newContext({ baseURL: APP_URL });
 	try {
 		const answer = await script.get('/api/system', {
@@ -97,9 +99,9 @@ test('a wrong header beside a valid cookie is refused; the cookie is no fallback
 	page
 }) => {
 	await signIn(page);
-	const token = (await page.context().cookies()).find((c) => c.name === 'marquee_session')!.value;
+	const token = (await page.context().cookies()).find((c) => c.name === COOKIE)!.value;
 	const answer = await asVisitor('127.0.0.5', '/api/system', {
-		cookie: `marquee_session=${token}`,
+		cookie: `${COOKIE}=${token}`,
 		'x-api-key': 'not-the-key'
 	});
 	expect(answer.status).toBe(401);
@@ -112,9 +114,9 @@ test('a wrong header beside a valid cookie is refused; the cookie is no fallback
 	});
 });
 
-test('wrong credentials make a visitor wait, before the API is asked; others are not slowed', async () => {
+test('wrong credentials are answered 429 after ten in a minute; the right key is never slowed', async () => {
 	const visitor = '127.0.0.3';
-	// However they are sent, five wrong ones count: a wrong key, a wrong token, a value that
+	// However they are sent, ten wrong ones count: a wrong key, a wrong token, a value that
 	// cannot be a credential.
 	const wrongs: Record<string, string>[] = [
 		{ 'x-api-key': 'wrong-1' },
@@ -123,14 +125,16 @@ test('wrong credentials make a visitor wait, before the API is asked; others are
 		{ authorization: 'Basic d3Jvbmc6d3Jvbmc=' },
 		{ 'x-api-key': 'w'.repeat(600) }
 	];
-	for (const [i, headers] of wrongs.entries()) {
+	for (const [i, headers] of [...wrongs, ...wrongs].entries()) {
 		expect((await asVisitor(visitor, `/api/worker?try=${i}`, headers)).status).toBe(401);
 	}
-	const waiting = await asVisitor(visitor, '/api/jobs/summary', { 'x-api-key': E2E_API_KEY });
+	const waiting = await asVisitor(visitor, '/api/worker', wrongs[0]!);
 	expect(waiting.status).toBe(429);
 	expect(Number(waiting.retryAfter)).toBeGreaterThan(0);
-	expect(await lastBackendRequest('/api/jobs/summary')).toEqual({});
-	// Another visitor with the right key is not slowed.
+	// The same visitor with the right key.
+	const right = await asVisitor(visitor, '/api/jobs/summary', { 'x-api-key': E2E_API_KEY });
+	expect(right.status).toBe(200);
+	// And another visitor.
 	expect((await asVisitor('127.0.0.4', '/api/worker', { 'x-api-key': E2E_API_KEY })).status).toBe(
 		200
 	);

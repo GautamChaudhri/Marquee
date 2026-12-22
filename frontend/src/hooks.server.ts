@@ -8,7 +8,7 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    owner's reverse proxy serves it), also HSTS. Pages also carry the Content-Security-
  *    Policy, which SvelteKit itself sets from vite.config.ts.
  *  - A request that changes something (anything but GET, HEAD, OPTIONS) must come from this
- *    site's own pages, or it is refused with 403.
+ *    site's own pages, or it is refused with 403, naming the address that works.
  *  - One question to the API (`#lib/server/auth.ts`) decides where a page goes, in this
  *    order. No account yet: every page goes to `/setup`, sign-in too, developer mode or not.
  *    No valid session (and not developer mode): sign-in, which forgets the cookie. Setup
@@ -21,8 +21,10 @@ import type { Handle } from '@sveltejs/kit/hooks';
  *    `X-Api-Key: <value>` (`#lib/server/credential.ts`), passed on for the API to decide.
  *    Such a request is never checked for its origin (a page on another site cannot set
  *    either header: that needs a CORS preflight, and this server grants none), and its
- *    cookie is neither read nor sent, even when the header's value is wrong. Wrong ones
- *    count against the visitor with the sign-in page's failures, before the API is asked.
+ *    cookie is neither read nor sent, even when the header's value is wrong. After ten
+ *    wrong ones within a minute a visitor's further wrong ones are answered 429; the right
+ *    one is never slowed. A request that gives a password (`takesPassword`) counts and
+ *    waits with the sign-in page's failures.
  *  - A page is sent with the owner's theme, time format, and date format on `<html>`
  *    (`#lib/server/interface.ts`): read from the API with the browser's session, or,
  *    without one (sign-in, and setup before the account exists), the theme from the
@@ -41,9 +43,9 @@ import {
 	THEME_COOKIE,
 	themeOf
 } from '#lib/server/interface.ts';
-import { isSafeMethod, isSameOrigin } from '#lib/server/origin.ts';
-import { signInFailures } from '#lib/server/rate-limit.ts';
-import { SESSION_COOKIE, safeNext } from '#lib/server/session.ts';
+import { isSafeMethod, isSameOrigin, refusedForm, wrongOrigin } from '#lib/server/origin.ts';
+import { type FailureLimiter, keyFailures, signInFailures } from '#lib/server/rate-limit.ts';
+import { safeNext, sessionCookie } from '#lib/server/session.ts';
 
 const SIGN_IN_PATHS = new Set(['/signin', '/signin/']);
 const SETUP_PATHS = new Set(['/setup', '/setup/']);
@@ -73,33 +75,71 @@ function withSecurityHeaders(response: Response, url: URL): Response {
 	return response;
 }
 
-/** `/api/*` with a header credential: the visitor's wait first, then the value's shape; the
- *  API decides the rest, and a 401 from it counts one failure. */
+/** Whether the API checks a password in this request: signing in, making the account, and
+ *  changing it. Read from the path as the API reads it; one that cannot be read is taken for
+ *  one that does. */
+export function takesPassword(pathname: string): boolean {
+	let path: string;
+	try {
+		path = decodeURIComponent(pathname).replace(/\/+$/, '');
+	} catch {
+		return true;
+	}
+	return (
+		path === '/api/auth/sessions' ||
+		path === '/api/setup/account' ||
+		path === '/api/account' ||
+		path.startsWith('/api/account/')
+	);
+}
+
+/** The 429 for a visitor who must wait, or null when it need not. */
+function waitFor(limiter: FailureLimiter, client: string): Response | null {
+	const waitMs = limiter.retryAfterMs(client, Date.now());
+	if (waitMs <= 0) return null;
+	const seconds = Math.ceil(waitMs / 1000);
+	return Response.json(
+		{ detail: `Too many attempts. Try again in ${seconds} s.` },
+		{ status: 429, headers: { 'retry-after': String(seconds) } }
+	);
+}
+
+/** `/api/*` with a header credential. The API decides whether the credential is right, so
+ *  the right one is never slowed; only a wrong one is counted, and made to wait. */
 async function scriptRequest(
 	event: RequestEvent,
 	resolve: (event: RequestEvent) => Promise<Response>,
 	presented: NonNullable<HeaderCredential>
 ): Promise<Response> {
 	const client = event.getClientAddress();
-	const waitMs = signInFailures.retryAfterMs(client, Date.now());
-	if (waitMs > 0) {
-		const seconds = Math.ceil(waitMs / 1000);
-		return Response.json(
-			{ detail: `Too many attempts. Try again in ${seconds} s.` },
-			{ status: 429, headers: { 'retry-after': String(seconds) } }
-		);
-	}
+	/** Answer a wrong credential: `refusal` for the first ten in a minute, then 429. */
+	const wrong = (refusal: Response): Response => {
+		const wait = waitFor(keyFailures, client);
+		if (wait !== null) return wait;
+		keyFailures.fail(client, Date.now());
+		return refusal;
+	};
 	if (presented.value === null) {
-		signInFailures.fail(client, Date.now());
-		return Response.json(
-			{ detail: 'Invalid credential.' },
-			{ status: 401, headers: { 'www-authenticate': 'Bearer' } }
+		return wrong(
+			Response.json(
+				{ detail: 'Invalid credential.' },
+				{ status: 401, headers: { 'www-authenticate': 'Bearer' } }
+			)
 		);
 	}
+	const password = takesPassword(event.url.pathname);
+	const wait = password ? waitFor(signInFailures, client) : null;
+	if (wait !== null) return wait;
 	event.locals.scriptCredential = presented.value;
 	const response = await resolve(event);
-	if (response.status === 401) signInFailures.fail(client, Date.now());
-	return response;
+	if (response.status !== 401) return response;
+	// The API names the scheme when it refuses the credential, and not when it refuses the
+	// password in the body.
+	if (password && !response.headers.has('www-authenticate')) {
+		signInFailures.fail(client, Date.now());
+		return response;
+	}
+	return wrong(response);
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
@@ -112,11 +152,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 	if (!isSafeMethod(event.request.method) && !isSameOrigin(event.request, event.url)) {
 		return withSecurityHeaders(
-			refuse(pathname, 403, 'Cross-site requests are not allowed.'),
+			event.request.headers.get('x-sveltekit-action') === 'true'
+				? refusedForm(wrongOrigin(event.url))
+				: refuse(pathname, 403, wrongOrigin(event.url)),
 			event.url
 		);
 	}
-	const token = event.cookies.get(SESSION_COOKIE);
+	const token = event.cookies.get(sessionCookie(event.url));
 	const access = await checkAccess(token);
 	if (access.session === 'unreachable') {
 		return withSecurityHeaders(
@@ -146,7 +188,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// A cookie the API no longer knows (signed out elsewhere, expired, the password changed,
 	// or the key regenerated) is forgotten, so this browser stops presenting it.
 	if (access.session === 'invalid' && token) {
-		event.cookies.delete(SESSION_COOKIE, {
+		event.cookies.delete(sessionCookie(event.url), {
 			path: '/',
 			httpOnly: true,
 			sameSite: 'strict',

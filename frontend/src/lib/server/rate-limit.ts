@@ -1,5 +1,9 @@
-/** Failed sign-ins: five within a minute from one address, and that address waits until
- *  the minute has passed. Held in memory; a restart forgets it. */
+/** Failures counted per visitor's address, in memory; a restart forgets them.
+ *
+ *  - Passwords: five wrong ones within a minute, and that address waits until the minute has
+ *    passed before another is checked, the right one included.
+ *  - Keys and tokens sent in a header: after ten wrong ones within a minute, further wrong
+ *    ones are answered 429. The right one is never slowed: it is always asked about. */
 export const MAX_FAILURES = 5;
 export const WINDOW_MS = 60_000;
 const MAX_CLIENTS = 10_000;
@@ -38,3 +42,5 @@ export class FailureLimiter {
 }
 
 export const signInFailures = new FailureLimiter();
+export const MAX_KEY_FAILURES = 10;
+export const keyFailures = new FailureLimiter(MAX_KEY_FAILURES);

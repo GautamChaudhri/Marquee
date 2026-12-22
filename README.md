@@ -251,9 +251,10 @@ See [docs/architecture.md](docs/architecture.md#the-container) for how the conta
 - **Three limiters.** Five wrong sign-ins within a minute from one address, and the web
   server makes that address wait until the minute has passed. The API checks no password from
   an address that sent ten wrong ones within a minute, not even the right one, until the minute
-  has passed. And it answers 429 to an address that sent more than ten requests with a missing
-  or wrong key within a minute, until the minute has passed; the right key is never slowed.
-  All three are held in memory and forgotten on a restart.
+  has passed. And an address that sent more than ten requests with a wrong key within a minute
+  is answered 429, at the web address and at the API's own port alike, until the minute has
+  passed; the right key is never slowed. All three are held in memory and forgotten on a
+  restart.
 - **The pages' policy.** Every page carries a Content-Security-Policy: the browser runs only
   the app's own scripts and loads scripts, styles, images, and data from this site alone, and
   no other site can frame it. Every answer also says `nosniff`, `X-Frame-Options: DENY`, and
@@ -850,11 +851,11 @@ curl -X POST -H "Authorization: Bearer <your API key>" -H "Content-Type: applica
   -d '{}' http://<marquee host>:3000/api/sync
 ```
 
-A request that changes something must say `Content-Type: application/json`: the web server
-refuses a form post, or a change with no content type, that does not come from its own pages.
+A request with a body must say `Content-Type: application/json`.
 When a header is sent, the browser's session cookie is not read, so a wrong key is refused
-even beside a valid session. Five wrong keys or tokens within a minute make that address wait
-(the sign-in page's limit, shared), and a key in a query string is never accepted. The interactive documentation (`/docs`) and `/openapi.json` are served only while
+even beside a valid session. After ten wrong keys or tokens within a minute, further wrong ones
+from that address are answered 429; the right key is never slowed. A key in a query string is
+never accepted. The interactive documentation (`/docs`) and `/openapi.json` are served only while
 developer mode is on (Settings, General), and only on the API's own port: the web server does
 not forward them. The container does not publish that port, so using them means
 publishing it (a commented line in `compose.yaml`).

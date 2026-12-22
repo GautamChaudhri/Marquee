@@ -1,6 +1,6 @@
 import { isRedirect } from '@sveltejs/kit';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_COOKIE, safeNext } from '#lib/server/session.ts';
+import { safeNext } from '#lib/server/session.ts';
 
 // What the API says of each token; anything else is not a session it knows.
 const VALID = 'mqs_' + 'v'.repeat(43);
@@ -39,7 +39,7 @@ vi.mock('#lib/server/interface.ts', async (original) => ({
 	}
 }));
 
-const { handle } = await import('./hooks.server');
+const { handle, takesPassword } = await import('./hooks.server');
 const { HTML_TAG, THEME_COOKIE } = await import('#lib/server/interface.ts');
 
 // Each test that counts failures uses a visitor of its own: the limiter outlives a test.
@@ -59,7 +59,11 @@ function event(
 		request: new Request(url, init),
 		cookies: {
 			get: vi.fn((name: string) =>
-				name === SESSION_COOKIE ? cookie : name === THEME_COOKIE ? api.themeCookie : undefined
+				name.startsWith('marquee_session')
+					? cookie
+					: name === THEME_COOKIE
+						? api.themeCookie
+						: undefined
 			),
 			set: vi.fn(),
 			delete: vi.fn()
@@ -205,7 +209,7 @@ describe('the hooks', () => {
 		const { redirect, event: given } = await run('/activity', {}, EXPIRED);
 		expect(redirect?.location).toBe('/signin?next=%2Factivity');
 		expect(given.cookies.delete).toHaveBeenCalledWith(
-			SESSION_COOKIE,
+			'marquee_session_3000',
 			expect.objectContaining({ path: '/', httpOnly: true, sameSite: 'strict' })
 		);
 		// No cookie: nothing to forget; the API is still asked whether a sign-in is needed.
@@ -306,32 +310,79 @@ describe('the hooks', () => {
 		expect(response?.headers.get('www-authenticate')).toBe('Bearer');
 	});
 
-	it("counts the API's refusals; a visitor waits after five, before the API is asked", async () => {
+	/** One header request as the visitor, and what the API answers it. */
+	async function script(value: string, path = '/api/worker', answer?: () => Response) {
+		return run(path, { headers: { 'x-api-key': value } }, undefined, undefined, answer);
+	}
+	const wrongKey = () =>
+		Response.json(
+			{ detail: 'invalid credential' },
+			{ status: 401, headers: { 'www-authenticate': 'Bearer' } }
+		);
+	const wrongPassword = () => Response.json({ detail: 'Invalid password.' }, { status: 401 });
+
+	it('answers 429 to a visitor after ten wrong keys, and never slows the right one', async () => {
 		visitor = '192.0.2.13';
-		const refused = () => Response.json({ detail: 'invalid credential' }, { status: 401 });
-		for (let i = 0; i < 4; i++) {
-			const { response } = await run(
-				'/api/worker',
-				{ headers: { 'x-api-key': `wrong-${i}` } },
-				undefined,
-				undefined,
-				refused
-			);
-			expect(response?.status).toBe(401);
+		for (let i = 0; i < 9; i++) {
+			expect((await script(`wrong-${i}`, '/api/worker', wrongKey)).response?.status).toBe(401);
 		}
-		// The fifth, sent another way and not even asked about, counts the same.
-		expect((await run('/api/worker', { headers: { 'x-api-key': '' } })).response?.status).toBe(401);
-		const waiting = await run('/api/worker', { headers: { 'x-api-key': 'the-right-one' } });
-		expect(waiting.resolve).not.toHaveBeenCalled();
-		expect(waiting.response?.status).toBe(429);
-		expect(Number(waiting.response?.headers.get('retry-after'))).toBeGreaterThan(0);
-		expect(await waiting.response?.text()).not.toContain('the-right-one');
-		// Another visitor is not slowed, and an answer that is not a 401 counts nothing.
+		// The tenth, which cannot be a credential at all, counts the same.
+		expect((await script('')).response?.status).toBe(401);
+		const eleventh = await script('wrong-again', '/api/worker', wrongKey);
+		expect(eleventh.response?.status).toBe(429);
+		expect(Number(eleventh.response?.headers.get('retry-after'))).toBeGreaterThan(0);
+		expect((await script('')).response?.status).toBe(429);
+		// The right key, meanwhile: every time.
+		for (let i = 0; i < 12; i++) expect((await script('right')).response?.status).toBe(200);
+		// Neither do wrong keys hold up signing in with a password.
+		expect((await script('right', '/api/auth/sessions')).response?.status).toBe(200);
+		// Another visitor has a count of its own.
 		visitor = '192.0.2.14';
-		for (let i = 0; i < 6; i++) {
-			const { response } = await run('/api/worker', { headers: { 'x-api-key': 'right' } });
-			expect(response?.status).toBe(200);
+		expect((await script('wrong', '/api/worker', wrongKey)).response?.status).toBe(401);
+	});
+
+	it('makes a visitor wait after five wrong passwords, however the path is written', async () => {
+		visitor = '192.0.2.16';
+		const paths = [
+			'/api/auth/sessions',
+			'/api/auth/sessions/',
+			'/api/auth/%73essions',
+			'/api/account/password',
+			'/api/setup/account'
+		];
+		for (const path of paths) {
+			expect((await script('right', path, wrongPassword)).response?.status).toBe(401);
 		}
+		const waiting = await script('right', '/api/auth/sessions');
+		expect(waiting.response?.status).toBe(429);
+		expect(waiting.resolve).not.toHaveBeenCalled();
+		// Everything else goes on with the right key.
+		expect((await script('right')).response?.status).toBe(200);
+		expect(takesPassword('/api/%zz')).toBe(true);
+		expect(takesPassword('/api/accounts')).toBe(false);
+	});
+
+	it('names the address that works when a form or a change comes from another', async () => {
+		const elsewhere = { origin: 'http://192.0.2.200:3000' };
+		const change = await run('/api/sync', { method: 'POST', headers: elsewhere }, VALID);
+		const words =
+			"Request refused: it did not come from Marquee's address, http://localhost:3000 " +
+			'(MARQUEE_WEB_ORIGIN).';
+		expect(await change.response?.json()).toEqual({ detail: words });
+		const plain = await run('/signin', { method: 'POST', headers: elsewhere });
+		expect(await plain.response?.text()).toBe(words);
+		// The sign-in form itself sends this header and shows a failure's message.
+		const form = await run('/signin', {
+			method: 'POST',
+			headers: { ...elsewhere, 'x-sveltekit-action': 'true' }
+		});
+		expect(form.response?.status).toBe(403);
+		// In SvelteKit's own shape; the browser tests read it with SvelteKit's client.
+		expect(await form.response?.json()).toEqual({
+			type: 'failure',
+			status: 403,
+			data: JSON.stringify([{ message: 1 }, words])
+		});
 	});
 
 	it('never writes a header credential to the log or into an answer of its own', async () => {
@@ -342,7 +393,6 @@ describe('the hooks', () => {
 		);
 		try {
 			const secret = 'Secret-Value-0123456789';
-			const refused = () => Response.json({ detail: 'invalid credential' }, { status: 401 });
 			const answers: Response[] = [];
 			// Refused by the API, refused here as unusable (a control character, too long), and
 			// then waiting: every answer the web server writes itself, and anything it logs.
@@ -351,8 +401,8 @@ describe('the hooks', () => {
 					{ 'x-api-key': value },
 					{ authorization: `Bearer ${value}` }
 				];
-				for (const headers of headerSets) {
-					const { response } = await run('/api/worker', { headers }, VALID, undefined, refused);
+				for (const headers of headerSets.concat(headerSets)) {
+					const { response } = await run('/api/worker', { headers }, VALID, undefined, wrongKey);
 					if (response) answers.push(response);
 				}
 			}
