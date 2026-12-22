@@ -124,11 +124,6 @@
       "count": 1
     }
   },
-  "src/routes/signin/+page.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 3
-    }
-  },
   "src/routes/taste/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 4

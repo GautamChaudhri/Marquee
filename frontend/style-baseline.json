@@ -45,13 +45,11 @@
 	"src/lib/features/text-profiles/MovieTextSettings.svelte": 1,
 	"src/lib/features/text-profiles/ProfileRules.svelte": 14,
 	"src/lib/features/text-profiles/popup.css": 12,
-	"src/routes/+error.svelte": 1,
 	"src/routes/+page.svelte": 5,
 	"src/routes/activity/+page.svelte": 3,
 	"src/routes/movies/[id]/+page.svelte": 7,
 	"src/routes/review/+page.svelte": 5,
 	"src/routes/review/[runId]/+page.svelte": 8,
-	"src/routes/signin/+page.svelte": 2,
 	"src/routes/taste/+page.svelte": 10,
 	"src/routes/taste/evaluations/[id]/+page.svelte": 8,
 	"src/routes/taste/map/+page.svelte": 14

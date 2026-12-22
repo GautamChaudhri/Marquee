@@ -7,7 +7,7 @@ import type { Actions } from './$types';
 // Who may see this page is decided in hooks.server.ts: it goes to setup while no account
 // exists, and to where it was going once the browser is signed in.
 
-const WRONG = 'Invalid username or password.';
+const WRONG = 'Invalid username or password';
 
 export const actions: Actions = {
 	default: async ({ request, cookies, url, locals, getClientAddress }) => {

@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import MarqueeSign from '#lib/features/setup/MarqueeSign.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import Field from '#lib/ui/Field.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import type { ActionData } from './$types';
 
 	let { form }: { form: ActionData } = $props();
@@ -16,43 +20,45 @@
 <main class="signin">
 	<div class="stack">
 		<MarqueeSign board="Sign in" size="small" />
-		<form
-			method="POST"
-			class="card mq-rise"
-			use:enhance={() => {
-				busy = true;
-				return async ({ result, update }) => {
-					await update();
-					busy = false;
-					if (result.type === 'failure') password = '';
-				};
-			}}
-		>
-			<label for="username">Username</label>
-			<input
-				id="username"
-				name="username"
-				type="text"
-				autocomplete="username"
-				autocapitalize="none"
-				spellcheck="false"
-				maxlength="64"
-				value={form?.username ?? ''}
-				required
-			/>
-			<label for="password">Password</label>
-			<input
-				id="password"
-				name="password"
-				type="password"
-				autocomplete="current-password"
-				maxlength="256"
-				bind:value={password}
-				required
-			/>
-			{#if form?.message}<p class="message bad" role="alert">{form.message}</p>{/if}
-			<button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-		</form>
+		<Card pad="lg" as="div">
+			<form
+				method="POST"
+				use:enhance={() => {
+					busy = true;
+					return async ({ result, update }) => {
+						await update();
+						busy = false;
+						if (result.type === 'failure') password = '';
+					};
+				}}
+			>
+				<Field for="username" label="Username" large>
+					<TextField
+						size="lg"
+						name="username"
+						autocomplete="username"
+						autocapitalize="none"
+						spellcheck="false"
+						maxlength={64}
+						value={form?.username ?? ''}
+						required
+					/>
+				</Field>
+				<Field for="password" label="Password" large>
+					<TextField
+						size="lg"
+						name="password"
+						type="password"
+						autocomplete="current-password"
+						maxlength={256}
+						bind:value={password}
+						required
+					/>
+				</Field>
+				{#if form?.message}<p class="refused" role="alert">{form.message}</p>{/if}
+				<Button type="submit" variant="primary" size="lg" wide {busy}>Sign in</Button>
+			</form>
+		</Card>
 	</div>
 </main>
 
@@ -61,7 +67,7 @@
 		min-height: 100vh;
 		display: grid;
 		place-items: center;
-		padding: 16px;
+		padding: var(--space-16);
 	}
 	.stack {
 		width: 100%;
@@ -70,47 +76,14 @@
 		flex-direction: column;
 		gap: 14px;
 	}
-	.card {
-		width: 100%;
+	form {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-		padding: 24px;
-		background: var(--panel);
-		border: 1px solid var(--line2);
-		border-radius: var(--radius);
-		box-shadow: 0 24px 60px var(--shadow);
+		gap: 14px;
 	}
-	label {
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	input {
-		padding: 9px 11px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line2);
-		background: var(--ink2);
-		color: var(--text);
-		font: inherit;
-	}
-	button {
-		margin-top: 4px;
-		padding: 9px 16px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--gold-deep);
-		background: linear-gradient(180deg, var(--gold), var(--gold-deep));
-		color: var(--on-gold);
-		font-weight: 600;
-	}
-	button:disabled {
-		opacity: 0.6;
-		cursor: progress;
-	}
-	.message {
+	.refused {
 		margin: 0;
-		font-size: 13px;
-	}
-	.bad {
 		color: var(--bad);
+		font-size: var(--fs-control);
 	}
 </style>

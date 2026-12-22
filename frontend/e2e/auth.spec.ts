@@ -16,7 +16,7 @@ test('a page without a session goes to sign-in, and comes back after it', async 
 	await page.getByLabel('Username').fill(E2E_USERNAME);
 	await page.getByLabel('Password').fill('not-the-password');
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByRole('alert')).toHaveText('Invalid username or password.');
+	await expect(page.getByRole('alert')).toHaveText('Invalid username or password');
 	await expect(page).toHaveURL(/\/signin/);
 	// The username stays; the password does not.
 	await expect(page.getByLabel('Username')).toHaveValue(E2E_USERNAME);
@@ -25,7 +25,7 @@ test('a page without a session goes to sign-in, and comes back after it', async 
 	// The key no longer signs in.
 	await page.getByLabel('Password').fill(E2E_API_KEY);
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByRole('alert')).toHaveText('Invalid username or password.');
+	await expect(page.getByRole('alert')).toHaveText('Invalid username or password');
 
 	await signIn(page, '/movies/1');
 	await expect(page.getByRole('heading', { name: /Heat/ })).toBeVisible();

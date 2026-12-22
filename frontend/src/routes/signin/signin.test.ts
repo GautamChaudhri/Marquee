@@ -96,7 +96,7 @@ describe('signing in', () => {
 		expect(set).not.toHaveBeenCalled();
 		expect(result).toMatchObject({
 			status: 401,
-			data: { message: 'Invalid username or password.', username: 'owner' }
+			data: { message: 'Invalid username or password', username: 'owner' }
 		});
 	});
 
@@ -105,7 +105,7 @@ describe('signing in', () => {
 		expect(answer).not.toHaveBeenCalled();
 		expect(result).toMatchObject({
 			status: 401,
-			data: { message: 'Invalid username or password.' }
+			data: { message: 'Invalid username or password' }
 		});
 	});
 
