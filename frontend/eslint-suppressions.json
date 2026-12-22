@@ -1,0 +1,192 @@
+{
+  "src/lib/features/jobs/JobDetail.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/jobs/JobTable.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/library/MovieTile.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/review/DesignDialog.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 4
+    }
+  },
+  "src/lib/features/review/EvidenceList.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/review/Lightbox.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 3
+    }
+  },
+  "src/lib/features/review/PreviewCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/review/RejectedSections.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/review/ReviewCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 5
+    }
+  },
+  "src/lib/features/review/ScoreBreakdown.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/runs/CandidateGrid.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/AccountCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 4
+    }
+  },
+  "src/lib/features/settings/ApiKeyCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/AutomationTab.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/BackupsTab.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/settings/ConnectionCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 5
+    }
+  },
+  "src/lib/features/settings/DeployPolicyField.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/DestinationCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/EngineTab.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/settings/FolderPicker.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 4
+    }
+  },
+  "src/lib/features/settings/GeneralTab.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/settings/NetworkCard.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 6
+    }
+  },
+  "src/lib/features/settings/NotificationsTab.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/settings/PosterNameField.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/taste/PosterTile.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/taste/PostersDialog.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/taste/map/MapDetail.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/taste/map/MapLegend.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 2
+    }
+  },
+  "src/lib/features/text-profiles/MovieTextPopup.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 5
+    }
+  },
+  "src/lib/features/text-profiles/MovieTextSettings.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/text-profiles/ProfileRules.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/lib/features/text-profiles/TextProfilePopup.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 3
+    }
+  },
+  "src/routes/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 3
+    }
+  },
+  "src/routes/activity/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/routes/review/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 1
+    }
+  },
+  "src/routes/signin/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 3
+    }
+  },
+  "src/routes/taste/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 4
+    }
+  },
+  "src/routes/taste/map/+page.svelte": {
+    "svelte/no-restricted-html-elements": {
+      "count": 7
+    }
+  }
+}
