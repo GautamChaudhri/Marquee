@@ -43,6 +43,9 @@ const failForms = (page: Page, path: string) =>
 				: route.fallback()
 	);
 
+// The setup failure leaves a backend with no account, where the next file could not sign in.
+test.afterEach(() => resetBackend());
+
 for (const theme of ['dark', 'light'] as const) {
 	const setTheme = async (page: Page) => {
 		await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
