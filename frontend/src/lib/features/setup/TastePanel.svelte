@@ -61,13 +61,16 @@
 		preview = result.data;
 	}
 
-	// Read once the sync is done; follow a job a reload found under way.
+	/** Read what a seed would do, and follow a job found under way. */
+	async function load() {
+		await readPreview();
+		const found = preview?.job;
+		if (found && !isFinal(found.state) && action.job === null) void action.start();
+	}
+
+	// Once the sync is done.
 	$effect(() => {
-		if (!synced) return;
-		void readPreview().then(() => {
-			const found = preview?.job;
-			if (found && !isFinal(found.state) && action.job === null) void action.start();
-		});
+		if (synced) void load();
 	});
 	onDestroy(() => action.stop());
 </script>
@@ -83,7 +86,7 @@
 		{/snippet}
 	</CardHead>
 	{#if error}
-		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void readPreview()} />
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void load()} />
 	{:else}
 		<Row label="Status"><span data-testid="setup-profile">{profileWord}</span></Row>
 		{#if synced && preview && !built && !active && stage === null && preview.refusal === null}

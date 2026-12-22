@@ -115,7 +115,14 @@
 				{/if}
 			</div>
 		</Card>
-		<StepFooter label="Create account" type="submit" {busy} {onBack} testid="setup-create" />
+		<StepFooter
+			label="Create account"
+			type="submit"
+			size="lg"
+			{busy}
+			{onBack}
+			testid="setup-create"
+		/>
 	</form>
 {/if}
 

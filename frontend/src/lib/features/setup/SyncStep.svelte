@@ -67,16 +67,18 @@
 		window.location.assign('/');
 	}
 
-	onMount(() => {
+	/** Read what the step shows, and follow a sync found under way. */
+	async function load() {
+		error = null;
 		void refreshAccess();
-		void (async () => {
-			const settings = await call(api.GET('/api/settings'));
-			if (settings.ok) keyHint = settings.data.api_key_hint;
-			await readSystem();
-			const last = system?.last_sync;
-			if (last && !isFinal(last.state)) start();
-		})();
-	});
+		const settings = await call(api.GET('/api/settings'));
+		if (settings.ok) keyHint = settings.data.api_key_hint;
+		await readSystem();
+		const last = system?.last_sync;
+		if (last && !isFinal(last.state) && !sync.syncing) start();
+	}
+
+	onMount(() => void load());
 	onDestroy(() => sync.stop());
 </script>
 
@@ -89,7 +91,7 @@
 		{/snippet}
 	</CardHead>
 	{#if error}
-		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void readSystem()} />
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void load()} />
 	{:else}
 		<Row label="Status">
 			<span data-testid="setup-sync-state">

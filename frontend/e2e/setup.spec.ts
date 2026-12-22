@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 import { APP_URL, E2E_API_KEY, FAKE_URL } from '../playwright.config';
-import { receivedBodies, resetBackend } from './helpers';
+import { failNext, holdJobs, receivedBodies, releaseJobs, resetBackend } from './helpers';
 
 async function makeAccount(page: import('@playwright/test').Page) {
 	await page.goto('/setup?step=account');
@@ -21,6 +21,8 @@ test('setup walks from Welcome to the library', async ({ page }) => {
 	await expect(page.getByTestId('setup-check')).toHaveCount(5);
 	await expect(page.getByTestId('setup-check').first()).toContainText('Database');
 	await page.getByTestId('setup-begin').click();
+	// As tall as the fields above it, and as sign-in's button.
+	await expect(page.getByRole('button', { name: 'Create account' })).toHaveCSS('height', '40px');
 	await makeAccount(page);
 
 	// Radarr and the folders are in place: the step only shows them.
@@ -249,6 +251,69 @@ test('a reload while the profile is being built follows the same job', async ({ 
 		})
 	).json()) as { items: unknown[] };
 	expect(jobs.items).toHaveLength(1);
+});
+
+/** Queue a job past the page, as another tab would. */
+async function queue(path: '/api/sync' | '/api/taste/seed') {
+	const answer = await fetch(`${FAKE_URL}${path}`, {
+		method: 'POST',
+		headers: { 'x-api-key': E2E_API_KEY }
+	});
+	expect(answer.status).toBe(202);
+}
+
+test('"Try again" after a failed load follows the sync already under way', async ({ page }) => {
+	await resetBackend({ setup: 'incomplete', hold: true });
+	await signedInAtSync(page);
+	await queue('/api/sync');
+	await failNext('/api/system', 500, 'GET');
+	await page.reload();
+	await expect(page.getByRole('alert')).toContainText('Failed to load:');
+	await page.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Queued');
+	await releaseJobs();
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-open')).toBeEnabled();
+});
+
+test('"Try again" after a failed load follows the taste profile already being built', async ({
+	page
+}) => {
+	await resetBackend({ setup: 'incomplete' });
+	await signedInAtSync(page);
+	await page.getByTestId('setup-sync').click();
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await holdJobs();
+	await queue('/api/taste/seed');
+	await failNext('/api/taste/seed/preview', 500, 'GET');
+	await page.reload();
+	const panel = page.getByTestId('setup-taste');
+	await expect(panel.getByRole('alert')).toContainText('Failed to load:');
+	await panel.getByRole('button', { name: 'Try again' }).click();
+	await expect(panel.getByTestId('setup-profile')).toHaveText('Queued');
+	await releaseJobs();
+	await expect(panel.getByTestId('setup-profile')).toHaveText('Built', { timeout: 15_000 });
+});
+
+test('only the way on is gold: an optional source saves with a plain button', async ({ page }) => {
+	await resetBackend({ setup: 'incomplete' });
+	await signedInAtSync(page);
+	await page.goto('/setup?step=sources');
+	const fanart = page.getByTestId('connection-fanart');
+	await expect(fanart.getByTestId('fanart-save')).not.toHaveClass(/primary/);
+	await expect(page.getByTestId('setup-next')).toHaveClass(/primary/);
+	// Runs cannot ask fanart.tv before it has a key, so there is nothing to switch.
+	await expect(fanart.getByTestId('fanart-unused')).toHaveText('—');
+	await expect(fanart.getByRole('switch')).toHaveCount(0);
+	await fanart.getByTestId('fanart-key').fill('project-key-0a1b');
+	await fanart.getByTestId('fanart-test').click();
+	await fanart.getByTestId('fanart-save').click();
+	const used = fanart.getByRole('switch', { name: 'Used in runs' });
+	await expect(used).toBeVisible();
+	await expect(fanart.getByTestId('fanart-unused')).toHaveCount(0);
+	await fanart.getByTestId('fanart-edit').click();
+	await expect(used).toBeVisible();
+	await expect(fanart.getByTestId('fanart-save')).not.toHaveClass(/primary/);
 });
 
 test('with no poster in the library the reason is shown, and setup still finishes', async ({

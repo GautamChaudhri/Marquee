@@ -156,7 +156,13 @@ export async function queueRuns(movieIds: number[]): Promise<void> {
 	if (answer.status !== 202) throw new Error(`queueing runs answered ${answer.status}`);
 }
 
-/** Let the jobs `resetBackend({ hold: true })` kept move on by themselves. */
+/** Keep every job made from now on where it starts, until `releaseJobs()`. */
+export async function holdJobs(): Promise<void> {
+	const response = await fetch(`${FAKE_URL}/__fake/hold`, { method: 'POST' });
+	expect(response.ok).toBe(true);
+}
+
+/** Let the jobs `holdJobs()` or `resetBackend({ hold: true })` kept move on by themselves. */
 export async function releaseJobs(): Promise<void> {
 	const response = await fetch(`${FAKE_URL}/__fake/release`, { method: 'POST' });
 	expect(response.ok).toBe(true);

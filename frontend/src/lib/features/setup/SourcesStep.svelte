@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** Step 3: TMDB, which every run needs, then fanart.tv and Mediux under "Optional
 	 *  sources". The cards are the Connections tab's own and save themselves; each optional
-	 *  source's switch is saved when pressed. */
+	 *  source's switch is saved when pressed. fanart.tv has one once its key is stored. */
 	import { onMount } from 'svelte';
 	import ConnectionCard from '#lib/features/settings/ConnectionCard.svelte';
 	import MediuxCard from '#lib/features/settings/MediuxCard.svelte';
@@ -86,10 +86,12 @@
 			bind:dirty={fanartDirty}
 			onSaved={(entry) => connections.saved(entry)}
 			onCheck={() => connections.check(fanart)}
-			quietSave={needs.length === 0}
+			quietSave
 		>
 			{#snippet always()}
-				{#if switches.sources}
+				{#if fanart.id === null}
+					<Row label="Used in runs" compact><span data-testid="fanart-unused">—</span></Row>
+				{:else if switches.sources}
 					{@const on = switches.sources.fanart_enabled}
 					<Row label="Used in runs" compact>
 						{#snippet end()}

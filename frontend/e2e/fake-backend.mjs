@@ -4145,6 +4145,11 @@ createServer((req, res) => {
 			state.engineMeasured = { ...structuredClone(DEFAULT_ENGINE), min_width: 1000 };
 		return send(res, 200, { ok: true });
 	}
+	// From now on a new job stays where it starts, as after a reset with `hold`.
+	if (url.pathname === '/__fake/hold' && req.method === 'POST') {
+		state.holdJobs = true;
+		return send(res, 200, { ok: true });
+	}
 	// Held jobs move on by themselves from now on, as a worker would run them.
 	if (url.pathname === '/__fake/release' && req.method === 'POST') {
 		state.holdJobs = false;

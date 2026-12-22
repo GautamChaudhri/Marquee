@@ -12,6 +12,7 @@
 		busy = false,
 		note = null,
 		type = 'button',
+		size = 'md',
 		testid = 'setup-next'
 	}: {
 		label: string;
@@ -22,6 +23,8 @@
 		/** "Missing: TMDB connection" beside the button while it is disabled. */
 		note?: string | null;
 		type?: 'button' | 'submit';
+		/** `lg` under the account form, whose fields are that size, as at sign-in. */
+		size?: 'md' | 'lg';
 		testid?: string;
 	} = $props();
 </script>
@@ -32,7 +35,7 @@
 	{/if}
 	<span class="end">
 		{#if note}<span class="note" data-testid="setup-note">{note}</span>{/if}
-		<Button variant="primary" {type} {disabled} {busy} onclick={onNext} data-testid={testid}
+		<Button variant="primary" {type} {size} {disabled} {busy} onclick={onNext} data-testid={testid}
 			>{label}</Button
 		>
 	</span>
