@@ -174,10 +174,12 @@ COPY --from=web-deps /app/node_modules /opt/marquee/web/node_modules
 COPY --from=web-build /app/build /opt/marquee/web/build
 
 # The package is installed into the environment, not left as source in the image.
+# It is always built anew: uv keeps the package it built last in the cache mount and looks only
+# at pyproject.toml to see whether it changed, so changed code alone would not reach the image.
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,from=package-src,target=/src,rw \
-    uv sync --locked --extra "${MARQUEE_EXTRA}" --no-dev --no-editable
+    uv sync --locked --extra "${MARQUEE_EXTRA}" --no-dev --no-editable --reinstall-package marquee
 # The build ran in /src (the dependency stage's folder and the bind mount above); the image
 # keeps no empty folder of it.
 WORKDIR /home/marquee
