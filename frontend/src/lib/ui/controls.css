@@ -1,27 +1,32 @@
-/* Form controls shared by every page: one look for text fields and selects. */
+/* The one look of a field, for text and for choices. TextField.svelte and Select.svelte draw
+   with it; use those. It is global while pages still carry the class themselves. */
 
 .control {
-	min-height: 32px;
+	min-width: 0;
+	min-height: var(--control-h);
 	padding: 0 10px;
-	border-radius: var(--radius-sm);
 	border: 1px solid var(--line2);
-	background: var(--panel);
+	border-radius: var(--radius-sm);
+	background-color: var(--field-bg);
 	color: var(--text);
 	font: inherit;
-	font-size: 13px;
-	min-width: 0;
+	font-size: var(--fs-control);
 }
-.control:hover {
+.control::placeholder {
+	color: var(--faint);
+	opacity: 1;
+}
+.control:hover:not(:disabled) {
 	border-color: var(--faint);
 }
-select.control {
-	padding-right: 6px;
+.control[aria-invalid='true'],
+.control[aria-invalid='true']:hover:not(:disabled) {
+	border-color: var(--bad);
 }
-.field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	font-size: 11.5px;
-	color: var(--muted);
-	min-width: 0;
+.control:disabled {
+	opacity: var(--disabled-opacity);
+	cursor: not-allowed;
+}
+select.control {
+	padding-right: var(--space-6);
 }

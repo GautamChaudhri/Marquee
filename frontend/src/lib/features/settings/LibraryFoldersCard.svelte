@@ -202,7 +202,7 @@
 						<code class="radarr" data-testid="folder-radarr">{row.radarr}</code>
 						<span class="arrow" aria-hidden="true"><Icon name="arrow-right" size={16} /></span>
 						<span class="local">
-							<span class="field">
+							<span class="picker">
 								<FolderPicker
 									bind:value={rows[index].local}
 									label="Folder in Marquee for {row.radarr}"
@@ -400,7 +400,7 @@
 		gap: 6px 10px;
 		min-width: 0;
 	}
-	.field {
+	.picker {
 		flex: 1 1 240px;
 		min-width: 0;
 	}

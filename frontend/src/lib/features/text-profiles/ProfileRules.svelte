@@ -51,7 +51,7 @@
 	<div class="name">
 		{#if draft}
 			<input
-				class="field"
+				class="entry"
 				class:invalid={!!nameError}
 				type="text"
 				aria-label="Profile name"
@@ -156,7 +156,7 @@
 		color: var(--muted);
 		font-variant-numeric: tabular-nums;
 	}
-	.field {
+	.entry {
 		width: min(260px, 100%);
 		height: 34px;
 		padding: 0 10px;
@@ -167,14 +167,14 @@
 		font: inherit;
 		font-size: 13.5px;
 	}
-	.field::placeholder {
+	.entry::placeholder {
 		color: var(--muted);
 	}
-	.field:focus-visible {
+	.entry:focus-visible {
 		outline: 2px solid var(--gold);
 		outline-offset: 1px;
 	}
-	.field.invalid {
+	.entry.invalid {
 		border-color: var(--bad);
 	}
 	.err {

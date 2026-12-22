@@ -134,3 +134,25 @@ test('General: regenerating asks first, shows the new key, and keeps this browse
 	expect(oldKey.status).toBe(401);
 	await other.close();
 });
+
+/** A wrapper class once shared its name with the class of a field, and restyled the fields. */
+test('A field on the Settings page has the size and the color of a field', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings?tab=general');
+	await page.getByTestId('account-rename').click();
+	await page.getByTestId('proxy-enabled').click();
+	const text = await page.evaluate(() => {
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--text)';
+		document.body.append(probe);
+		const color = getComputedStyle(probe).color;
+		probe.remove();
+		return color;
+	});
+	for (const id of ['account-username-input', 'proxy-host']) {
+		await expect(page.getByTestId(id), id).toHaveCSS('font-size', '13px');
+		await expect(page.getByTestId(id), id).toHaveCSS('color', text);
+		await expect(page.getByTestId(id), id).toHaveCSS('height', '32px');
+	}
+});

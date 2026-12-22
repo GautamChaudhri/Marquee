@@ -108,7 +108,7 @@
 				<div class="st-value">
 					<input
 						id="account-username"
-						class="control field"
+						class="control entry"
 						type="text"
 						autocomplete="username"
 						autocapitalize="none"
@@ -153,7 +153,7 @@
 					<label for="account-current">Current password</label>
 					<input
 						id="account-current"
-						class="control field"
+						class="control entry"
 						type="password"
 						autocomplete="current-password"
 						maxlength={PASSWORD_MAX}
@@ -163,7 +163,7 @@
 					<label for="account-new">New password</label>
 					<input
 						id="account-new"
-						class="control field"
+						class="control entry"
 						type="password"
 						autocomplete="new-password"
 						maxlength={PASSWORD_MAX}
@@ -174,7 +174,7 @@
 					<label for="account-confirm">Confirm new password</label>
 					<input
 						id="account-confirm"
-						class="control field"
+						class="control entry"
 						type="password"
 						autocomplete="new-password"
 						maxlength={PASSWORD_MAX}
@@ -225,7 +225,7 @@
 </section>
 
 <style>
-	.field {
+	.entry {
 		width: 100%;
 		max-width: 320px;
 	}

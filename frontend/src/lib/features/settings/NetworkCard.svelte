@@ -124,7 +124,7 @@
 				<span class="address">
 					<input
 						id="proxy-host"
-						class="control field"
+						class="control entry"
 						type="text"
 						inputmode="url"
 						spellcheck="false"
@@ -171,7 +171,7 @@
 			<div class="st-value">
 				<input
 					id="proxy-username"
-					class="control field"
+					class="control entry"
 					type="text"
 					spellcheck="false"
 					autocomplete="off"
@@ -193,7 +193,7 @@
 			<div class="st-value">
 				<input
 					id="proxy-password"
-					class="control field"
+					class="control entry"
 					type="password"
 					spellcheck="false"
 					autocomplete="new-password"
@@ -228,7 +228,7 @@
 			<div class="st-value">
 				<input
 					id="proxy-ignored"
-					class="control field wide"
+					class="control entry wide"
 					type="text"
 					spellcheck="false"
 					autocomplete="off"
@@ -289,7 +289,7 @@
 	.line {
 		margin: 8px 0 0;
 	}
-	.field {
+	.entry {
 		width: min(100%, 320px);
 	}
 	.address {
@@ -298,7 +298,7 @@
 		gap: 6px;
 		max-width: 420px;
 	}
-	.address .field {
+	.address .entry {
 		flex: 1;
 		min-width: 0;
 	}
@@ -309,10 +309,10 @@
 	.colon {
 		color: var(--muted);
 	}
-	.field.wide {
+	.entry.wide {
 		width: min(100%, 520px);
 	}
-	.field[aria-invalid='true'] {
+	.entry[aria-invalid='true'] {
 		border-color: var(--bad);
 	}
 	.warn {

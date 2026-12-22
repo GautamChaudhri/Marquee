@@ -30,7 +30,9 @@
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import CountDot from '#lib/ui/CountDot.svelte';
+	import Field from '#lib/ui/Field.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Select from '#lib/ui/Select.svelte';
 
 	const filters = $derived(filtersFromParams(page.url.searchParams));
 	const currentOrder = $derived(effectiveOrder(filters));
@@ -244,80 +246,73 @@
 		oninput={(e) => onSearch(e.currentTarget.value)}
 	/>
 	<div class="filters">
-		<label class="field">
-			Poster
-			<select
-				class="control"
+		<Field label="Poster">
+			<Select
 				value={filters.poster}
-				onchange={(e) => apply({ poster: e.currentTarget.value as LibraryFilters['poster'] })}
-			>
-				<option value="any">Any</option>
-				<option value="yes">Present</option>
-				<option value="no">Missing</option>
-			</select>
-		</label>
-		<label class="field">
-			Source
-			<select
-				class="control"
+				onchange={(poster) => apply({ poster })}
+				options={[
+					{ value: 'any', label: 'Any' },
+					{ value: 'yes', label: 'Present' },
+					{ value: 'no', label: 'Missing' }
+				]}
+			/>
+		</Field>
+		<Field label="Source">
+			<Select
 				value={filters.origin}
-				onchange={(e) => apply({ origin: e.currentTarget.value as LibraryFilters['origin'] })}
-			>
-				<option value="any">Any</option>
-				<option value="library">Yours</option>
-				<option value="marquee">Marquee</option>
-			</select>
-		</label>
-		<label class="field">
-			Runs
-			<select
-				class="control"
+				onchange={(origin) => apply({ origin })}
+				options={[
+					{ value: 'any', label: 'Any' },
+					{ value: 'library', label: 'Yours' },
+					{ value: 'marquee', label: 'Marquee' }
+				]}
+			/>
+		</Field>
+		<Field label="Runs">
+			<Select
 				value={filters.run}
-				onchange={(e) => apply({ run: e.currentTarget.value as LibraryFilters['run'] })}
-			>
-				<option value="any">Any</option>
-				<option value="yes">Has run</option>
-				<option value="no">Never run</option>
-			</select>
-		</label>
-		<label class="field">
-			Review
-			<select
-				class="control"
+				onchange={(run) => apply({ run })}
+				options={[
+					{ value: 'any', label: 'Any' },
+					{ value: 'yes', label: 'Has run' },
+					{ value: 'no', label: 'Never run' }
+				]}
+			/>
+		</Field>
+		<Field label="Review">
+			<Select
 				value={filters.review}
-				onchange={(e) => apply({ review: e.currentTarget.value as LibraryFilters['review'] })}
-			>
-				<option value="any">Any</option>
-				<option value="yes">Awaiting</option>
-				<option value="no">Not awaiting</option>
-			</select>
-		</label>
-		<label class="field">
-			Text settings
-			<select
-				class="control"
+				onchange={(review) => apply({ review })}
+				options={[
+					{ value: 'any', label: 'Any' },
+					{ value: 'yes', label: 'Awaiting' },
+					{ value: 'no', label: 'Not awaiting' }
+				]}
+			/>
+		</Field>
+		<Field label="Text settings">
+			<Select
 				value={filters.text}
-				onchange={(e) => apply({ text: e.currentTarget.value as LibraryFilters['text'] })}
+				onchange={(text) => apply({ text })}
 				data-testid="filter-text"
-			>
-				<option value="any">Any</option>
-				<option value="custom">Custom</option>
-			</select>
-		</label>
+				options={[
+					{ value: 'any', label: 'Any' },
+					{ value: 'custom', label: 'Custom' }
+				]}
+			/>
+		</Field>
 		<div class="sort-group">
-			<label class="field">
-				Sort
-				<select
-					class="control"
+			<Field label="Sort">
+				<Select
 					value={filters.sort}
-					onchange={(e) =>
-						apply({ sort: e.currentTarget.value as LibraryFilters['sort'], order: null })}
-				>
-					<option value="title">Title</option>
-					<option value="year">Year</option>
-					<option value="added">Added</option>
-				</select>
-			</label>
+					onchange={(sort) => apply({ sort, order: null })}
+					options={[
+						{ value: 'title', label: 'Title' },
+						{ value: 'year', label: 'Year' },
+						{ value: 'added', label: 'Added' }
+					]}
+				/>
+			</Field>
 			<button
 				type="button"
 				class="control order-btn"

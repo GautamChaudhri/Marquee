@@ -7,6 +7,8 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import { PASSWORD_MAX, USERNAME_MAX } from '#lib/features/settings/account.ts';
+	import Field from '#lib/ui/Field.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import StepFooter from './StepFooter.svelte';
 
 	type Refusal = { message: string; username: string; keyNeeded: boolean; exists: boolean };
@@ -69,12 +71,10 @@
 		<section class="st-card" aria-labelledby="account-head">
 			<div class="st-head"><h2 id="account-head">Administrator account</h2></div>
 			<div class="fields">
-				<label class="field" for="username"
-					>Username
-					<input
-						id="username"
+				<Field for="username" label="Username" large>
+					<TextField
+						size="lg"
 						name="username"
-						class="control"
 						type="text"
 						autocomplete="username"
 						autocapitalize="none"
@@ -83,13 +83,11 @@
 						value={refusal?.username ?? ''}
 						required
 					/>
-				</label>
-				<label class="field" for="password"
-					>Password
-					<input
-						id="password"
+				</Field>
+				<Field for="password" label="Password" large>
+					<TextField
+						size="lg"
 						name="password"
-						class="control"
 						type="password"
 						autocomplete="new-password"
 						maxlength={PASSWORD_MAX}
@@ -97,34 +95,30 @@
 						bind:value={password}
 						required
 					/>
-				</label>
-				<label class="field" for="confirm"
-					>Confirm password
-					<input
-						id="confirm"
+				</Field>
+				<Field for="confirm" label="Confirm password" large>
+					<TextField
+						size="lg"
 						name="confirm"
-						class="control"
 						type="password"
 						autocomplete="new-password"
 						maxlength={PASSWORD_MAX}
 						bind:value={confirm}
 						required
 					/>
-				</label>
+				</Field>
 				<p class="st-note" id="password-note">Password: 8 characters minimum.</p>
 				{#if askKey}
-					<label class="field" for="key"
-						>API key
-						<input
-							id="key"
+					<Field for="key" label="API key" large>
+						<TextField
+							size="lg"
 							name="key"
-							class="control"
 							type="password"
 							autocomplete="off"
 							aria-describedby="key-note"
 							required
 						/>
-					</label>
+					</Field>
 					<p class="st-note" id="key-note">Where to find it: the README, under Security.</p>
 				{/if}
 				{#if refusal?.message}
@@ -149,16 +143,8 @@
 		padding: 12px 0 14px;
 		border-top: 1px solid var(--line);
 	}
-	.fields > * {
+	.fields > :global(*) {
 		max-width: 360px;
-	}
-	.field {
-		font-size: 12.5px;
-	}
-	.control {
-		min-height: 36px;
-		font-size: 14px;
-		background: var(--ink2);
 	}
 	.st-note {
 		margin: -4px 0 0;

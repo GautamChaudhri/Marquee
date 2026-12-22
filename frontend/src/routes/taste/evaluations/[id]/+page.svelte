@@ -12,7 +12,9 @@
 	import { formatWhen } from '#lib/format.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Field from '#lib/ui/Field.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Select from '#lib/ui/Select.svelte';
 
 	/** One blind evaluation: where every hand pick landed as the outcome bar, then a movie per
 	 *  row with your poster, the blind pick, and one badge for what happened. */
@@ -112,24 +114,30 @@
 	</section>
 
 	<div class="filters">
-		<label class="field">
-			Outcome
-			<select class="control" bind:value={outcome} onchange={() => (pageNo = 1)}>
-				<option value="">Any</option>
-				<option value="ranked">Ranked</option>
-				<option value="gated">Gated</option>
-				<option value="not_offered">Not on TMDB</option>
-				<option value="failed">Failed</option>
-			</select>
-		</label>
-		<label class="field">
-			Source
-			<select class="control" bind:value={source} onchange={() => (pageNo = 1)}>
-				<option value="">Any</option>
-				<option value="seed">Library</option>
-				<option value="feedback">Answer</option>
-			</select>
-		</label>
+		<Field label="Outcome">
+			<Select
+				bind:value={outcome}
+				onchange={() => (pageNo = 1)}
+				options={[
+					{ value: '', label: 'Any' },
+					{ value: 'ranked', label: 'Ranked' },
+					{ value: 'gated', label: 'Gated' },
+					{ value: 'not_offered', label: 'Not on TMDB' },
+					{ value: 'failed', label: 'Failed' }
+				]}
+			/>
+		</Field>
+		<Field label="Source">
+			<Select
+				bind:value={source}
+				onchange={() => (pageNo = 1)}
+				options={[
+					{ value: '', label: 'Any' },
+					{ value: 'seed', label: 'Library' },
+					{ value: 'feedback', label: 'Answer' }
+				]}
+			/>
+		</Field>
 		{#if rows !== null}<span class="count">Movies: {total}</span>{/if}
 	</div>
 

@@ -241,7 +241,7 @@
 			{/if}
 			<div class="add">
 				<input
-					class="field"
+					class="entry"
 					class:invalid={!!inputError}
 					type="text"
 					aria-label="Text to allow"
@@ -385,7 +385,7 @@
 		display: flex;
 		gap: 8px;
 	}
-	.field {
+	.entry {
 		flex: 1;
 		min-width: 0;
 		height: 34px;
@@ -397,14 +397,14 @@
 		font: inherit;
 		font-size: 13.5px;
 	}
-	.field::placeholder {
+	.entry::placeholder {
 		color: var(--muted);
 	}
-	.field:focus-visible {
+	.entry:focus-visible {
 		outline: 2px solid var(--gold);
 		outline-offset: 1px;
 	}
-	.field.invalid {
+	.entry.invalid {
 		border-color: var(--bad);
 	}
 	.err {
