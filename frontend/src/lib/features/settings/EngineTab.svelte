@@ -95,7 +95,7 @@
 		// Nothing to estimate from: said here, not asked for only to be refused.
 		if (!info.evaluation) {
 			estimate = null;
-			estimateError = 'No blind evaluation has finished yet';
+			estimateError = 'No blind evaluation has finished yet.';
 			return;
 		}
 		const weights = { ...form.weights };

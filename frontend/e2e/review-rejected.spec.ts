@@ -379,7 +379,7 @@ test('Select in the popup puts the variant in the preview and records nothing', 
 	await dialog.getByRole('button', { name: 'Select variant 2' }).click();
 	await dialog.getByRole('button', { name: 'Select', exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · #5');
+	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Previewing · #2');
 	await expect(preview(page).getByAltText('Previewed poster')).toHaveAttribute(
 		'data-candidate',
 		'1205'

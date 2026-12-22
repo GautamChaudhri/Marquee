@@ -74,7 +74,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await page.getByTestId('rerun-all').click();
 	await dialog.getByRole('button', { name: 'Rerun all' }).click();
 	await expect(dialog).toHaveCount(0);
-	expect(await receivedBodies('/api/runs/batch')).toEqual([{ movie_ids: movies }]);
+	expect(await receivedBodies('/api/runs/batch')).toEqual([{ movie_ids: movies, rerun: true }]);
 
 	// Every movie leaves the list, and the page says how many are being run again.
 	await expect(rows).toHaveCount(0);

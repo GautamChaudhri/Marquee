@@ -137,7 +137,7 @@ test('Backups and storage: dumps, the kept number, the retention preview, and Cl
 	await page.getByTestId('dumps-show-all').click();
 	await expect(dumps).toHaveCount(7);
 	await expect(dumps.last()).toContainText('Manual');
-	await expect(page.locator('main')).toContainText('Command line only: marquee db restore');
+	await expect(page.locator('main')).toContainText('Command line only. See the README.');
 	await expect(page.locator('main')).toContainText('Manual dumps: never deleted');
 	await expect(page.locator('main').getByRole('button', { name: /restore/i })).toHaveCount(0);
 

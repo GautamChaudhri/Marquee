@@ -1,13 +1,16 @@
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
-test('The System tab shows the installation in plain tables, and nothing is wrong', async ({
-	page
-}) => {
+test('The System tab shows the installation in plain tables', async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
 	await page.goto('/settings?tab=system');
-	await expect(page.getByTestId('no-problems')).toHaveText('No issues.');
+	// The header counts one issue (a job waiting to be tried again), so the tab does too.
+	await expect(page.getByTestId('worker-badge')).toContainText('Issues: 1');
+	await expect(page.getByTestId('problems').getByRole('listitem')).toHaveText([
+		/^Issues: 1\.\s*View in Activity$/
+	]);
+	await expect(page.getByTestId('no-problems')).toHaveCount(0);
 	await expect(page.getByTestId('schema')).toContainText('0005 (latest)');
 	await expect(page.getByTestId('worker')).toContainText('Running · Since:');
 	const settings = page.getByTestId('settings');
@@ -43,28 +46,27 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 	await signIn(page);
 	await page.goto('/settings?tab=system');
 	const problems = page.getByTestId('problems').locator('li');
-	await expect(problems).toHaveCount(6);
-	await expect(problems.nth(0)).toHaveText(
-		'Database schema at 0004 (needs 0005). Run marquee db upgrade.'
-	);
+	await expect(problems).toHaveCount(7);
+	await expect(problems.nth(0)).toHaveText('Database schema at 0004 (needs 0005). See the README.');
 	await expect(problems.nth(1)).toContainText('Model file missing: models/dinov2-vits14.onnx.');
 	await expect(problems.nth(2)).toContainText('Worker stopped; queued jobs will not run.');
 	await expect(problems.nth(2).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity'
 	);
-	await expect(problems.nth(3)).toContainText('Database dump overdue');
-	await expect(problems.nth(3).getByRole('link', { name: 'Backups and storage' })).toHaveAttribute(
+	await expect(problems.nth(3)).toContainText('Issues: ');
+	await expect(problems.nth(4)).toContainText('Database dump overdue');
+	await expect(problems.nth(4).getByRole('link', { name: 'Backups and storage' })).toHaveAttribute(
 		'href',
 		'/settings?tab=backups'
 	);
-	await expect(problems.nth(4)).toContainText('Last database backup failed (job 42).');
-	await expect(problems.nth(4).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+	await expect(problems.nth(5)).toContainText('Last database backup failed (job 42).');
+	await expect(problems.nth(5).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity?job=42'
 	);
-	await expect(problems.nth(5)).toContainText('Last retention pass failed (job 43).');
-	await expect(problems.nth(5).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
+	await expect(problems.nth(6)).toContainText('Last retention pass failed (job 43).');
+	await expect(problems.nth(6).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity?job=43'
 	);
