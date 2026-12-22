@@ -13,6 +13,7 @@ import re
 import signal
 import sys
 import time
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
@@ -898,6 +899,8 @@ def _load_ocr(device: str | None = None) -> object:
         if not cuda_available:
             raise RuntimeError(f"the text reader cannot use {device}: {cuda_diagnostic}")
     logger.info("Loading PaddleOCR on device=%s", device)
+    # The detection model is named below, so the library says it ignores the language. Known.
+    warnings.filterwarnings("ignore", message="`lang` and `ocr_version` will be ignored")
     # Without the document preprocessor nothing turns or unwarps the poster before it is
     # read, so every box is in the poster's own frame (see OCR_DOCUMENT_PREPROCESSOR).
     # Text-line orientation stays on: a single line set vertically is read through it.
