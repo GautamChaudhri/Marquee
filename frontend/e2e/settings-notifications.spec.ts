@@ -69,7 +69,16 @@ test('Notifications: send a test to the stored address, then remove it', async (
 	]);
 
 	await page.getByTestId('notify-webhook-edit').click();
-	await page.getByTestId('notify-webhook-remove').click();
+	// The removal stands at the left end of the foot, away from Save and Cancel.
+	const remove = page.getByTestId('notify-webhook-remove');
+	await expect(remove).toHaveClass(/danger/);
+	const left = async (id: string) => (await page.getByTestId(id).boundingBox())!.x;
+	const removeAt = (await remove.boundingBox())!.x;
+	const title = (await page.getByRole('heading', { name: 'Webhook' }).boundingBox())!.x;
+	expect(Math.abs(removeAt - title)).toBeLessThanOrEqual(1);
+	expect(removeAt).toBeLessThan(await left('notify-webhook-form-line'));
+	expect(removeAt).toBeLessThan(await left('notify-webhook-cancel'));
+	await remove.click();
 	await expect(page.getByText('Remove Webhook?')).toBeVisible();
 	await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
 	await expect(page.getByTestId('notify-webhook-state')).toHaveText('Not set');
@@ -84,6 +93,15 @@ test('Notifications: the switches save what changed, and the preview follows the
 	await expect(page.getByTestId('preview-event')).toHaveText('Lost connection');
 	await expect(page.getByTestId('preview-title')).toHaveText('Radarr: Unreachable');
 	await expect(page.getByTestId('event-failed_run')).toHaveAttribute('aria-checked', 'true');
+	await expect(page.getByTestId('event-failed_run')).toHaveAccessibleName('Failed run');
+	// An event under the pointer is filled, in another colour than the one previewed.
+	const fill = (key: string) =>
+		page
+			.getByTestId(`event-${key}-preview`)
+			.evaluate((button) => getComputedStyle(button.parentElement!, '::before').backgroundColor);
+	await page.getByTestId('event-failed_run-preview').hover();
+	expect(await fill('failed_run')).not.toBe(await fill('failed_backup'));
+	expect(await fill('failed_run')).not.toBe(await fill('lost_connection'));
 	await expect(page.getByTestId('event-ready_for_review')).toHaveAttribute('aria-checked', 'false');
 
 	await page.getByTestId('event-ready_for_review').click();

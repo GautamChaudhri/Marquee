@@ -17,7 +17,8 @@
 		label,
 		disabled = false,
 		testid,
-		start = '/'
+		start = '/',
+		refusal
 	}: {
 		value?: string;
 		label: string;
@@ -25,6 +26,8 @@
 		testid?: string;
 		/** Where the popup opens when the field holds no path. */
 		start?: string;
+		/** The id of the page's own error about the path, while it shows one. */
+		refusal?: string;
 	} = $props();
 
 	const uid = $props.id();
@@ -138,6 +141,9 @@
 				spellcheck="false"
 				placeholder="/path/to/movies"
 				width="100%"
+				invalid={problem !== null || refusal !== undefined}
+				aria-describedby={[problem ? `${id}-problem` : null, refusal].filter(Boolean).join(' ') ||
+					undefined}
 				{disabled}
 				{value}
 				oninput={typed}
@@ -176,7 +182,7 @@
 			data-testid="folder-browse"
 		/>
 	</div>
-	{#if problem}<p class="problem" data-testid="folder-problem">{problem}</p>{/if}
+	{#if problem}<p class="problem" id="{id}-problem" data-testid="folder-problem">{problem}</p>{/if}
 </div>
 
 {#if browsing}
@@ -257,7 +263,7 @@
 		padding: var(--space-4);
 		border: 1px solid var(--line2);
 		border-radius: var(--radius-sm);
-		background: var(--panel2);
+		background: var(--panel);
 		box-shadow: var(--shadow-pop);
 		list-style: none;
 		overflow-y: auto;
@@ -278,8 +284,10 @@
 		flex: none;
 		color: var(--faint);
 	}
-	.options li.active,
 	.options li:hover {
+		background: var(--panel2);
+	}
+	.options li.active {
 		background: var(--switched-bg);
 	}
 	.problem {
@@ -316,7 +324,7 @@
 		cursor: pointer;
 	}
 	.tree button:hover {
-		background: var(--switched-bg);
+		background: var(--panel2);
 	}
 	.tree button:focus-visible {
 		outline-offset: -2px;

@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
@@ -82,6 +83,12 @@ test.describe('pages fill a wide window', () => {
 	});
 
 	test('the sources line up in columns, whatever each one offers', async ({ page }) => {
+		// With a key stored fanart.tv has its switch, as Mediux does.
+		await fetch(`${FAKE_URL}/api/connections`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', 'x-api-key': E2E_API_KEY },
+			body: JSON.stringify({ kind: 'fanart', name: 'fanart.tv', api_key: 'project-key-0a1b' })
+		});
 		await page.goto('/settings?tab=connections');
 		const left = async (kind: string, id: string) =>
 			(await page.getByTestId(`connection-${kind}`).getByTestId(id).boundingBox())!;

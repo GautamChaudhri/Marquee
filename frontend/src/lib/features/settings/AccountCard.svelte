@@ -18,7 +18,14 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import Row from '#lib/ui/Row.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
-	import { PASSWORD_MAX, passwordProblem, USERNAME_MAX, usernameProblem } from './account.ts';
+	import {
+		changeProblem,
+		changeRefused,
+		PASSWORD_MAX,
+		type PasswordRefusal,
+		USERNAME_MAX,
+		usernameProblem
+	} from './account.ts';
 	import { ENTRY_WIDTH } from './settings.ts';
 
 	let info = $state<AccountInfo | null>(null);
@@ -33,7 +40,7 @@
 	let current = $state('');
 	let next = $state('');
 	let confirm = $state('');
-	let passwordError = $state<string | null>(null);
+	let refusal = $state<PasswordRefusal | null>(null);
 	let passwordBusy = $state(false);
 
 	async function load() {
@@ -70,15 +77,13 @@
 		current = '';
 		next = '';
 		confirm = '';
-		passwordError = null;
+		refusal = null;
 	}
 
 	async function changePassword(event: SubmitEvent) {
 		event.preventDefault();
-		passwordError = current
-			? passwordProblem(next, confirm, info?.username)
-			: 'Current password: Required';
-		if (passwordError) return;
+		refusal = changeProblem(current, next, confirm, info?.username);
+		if (refusal) return;
 		passwordBusy = true;
 		const result = await call(
 			api.PUT('/api/account/password', {
@@ -87,7 +92,7 @@
 		);
 		passwordBusy = false;
 		if (!result.ok) {
-			passwordError = result.message;
+			refusal = changeRefused(result.status, result.message);
 			current = '';
 			return;
 		}
@@ -95,6 +100,10 @@
 		await load();
 		toast(`Password: Changed · Sessions signed out: ${result.data.signed_out}`, 'good');
 	}
+
+	/** The refusal, for the place it is about. */
+	const refusedAt = (field: PasswordRefusal['field']) =>
+		refusal?.field === field ? refusal.message : null;
 
 	onMount(() => {
 		void load();
@@ -139,17 +148,14 @@
 		{/if}
 		{#if changing}
 			<form class="ruled" onsubmit={changePassword} data-testid="account-password-form">
-				<Row
-					label="Password"
-					top
-					note={passwordError
-						? null
-						: 'Minimum length: 8 characters · On save: Other browsers are signed out'}
-					error={passwordError}
-					errorTestid="account-password-error"
-				>
+				<Row label="Password" top error={refusedAt('form')} errorTestid="account-password-error">
 					<div class="fields">
-						<Field label="Current password" for="account-current">
+						<Field
+							label="Current password"
+							for="account-current"
+							error={refusedAt('current')}
+							errorTestid="account-password-error"
+						>
 							<TextField
 								type="password"
 								autocomplete="current-password"
@@ -158,7 +164,13 @@
 								data-testid="account-current"
 							/>
 						</Field>
-						<Field label="New password" for="account-new">
+						<Field
+							label="New password"
+							for="account-new"
+							note="Minimum length: 8 characters · On save: Other browsers are signed out"
+							error={refusedAt('next')}
+							errorTestid="account-password-error"
+						>
 							<TextField
 								type="password"
 								autocomplete="new-password"
@@ -167,7 +179,12 @@
 								data-testid="account-new"
 							/>
 						</Field>
-						<Field label="Confirm new password" for="account-confirm">
+						<Field
+							label="Confirm new password"
+							for="account-confirm"
+							error={refusedAt('confirm')}
+							errorTestid="account-password-error"
+						>
 							<TextField
 								type="password"
 								autocomplete="new-password"

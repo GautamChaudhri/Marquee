@@ -44,7 +44,7 @@
 		<div>{@render key()}</div>
 	</div>
 	<div class="cell">
-		<span class="cap">Used in runs</span>
+		<span class="cap" id="conn-{kind}-used">Used in runs</span>
 		<div>{@render used()}</div>
 	</div>
 	{#if actions}<div class="end">{@render actions()}</div>{/if}

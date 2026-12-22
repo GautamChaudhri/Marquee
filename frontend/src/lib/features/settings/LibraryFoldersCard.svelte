@@ -233,6 +233,7 @@
 					{@const line = statusLine(row.root, info.in_container)}
 					{@const changed = row.local.trim() !== row.saved}
 					{@const origin = fromEnvironment ? originOf(row) : null}
+					{@const refused = refusedRow === row.radarr && refusal !== null}
 					{@const envNote = fromEnvironment ? environmentNote(row) : null}
 					<div class="map" data-testid="folder-row">
 						<code data-testid="folder-radarr">{row.radarr}</code>
@@ -243,6 +244,7 @@
 								label="Folder in Marquee for {row.radarr}"
 								disabled={saving}
 								start={pickerStart}
+								refusal={refused ? `folder-refusal-${index}` : undefined}
 								testid="folder-picker"
 							/>
 							{#if origin}
@@ -261,8 +263,15 @@
 									{/if}
 								</div>
 							{/if}
-							{#if refusedRow === row.radarr && refusal}
-								<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
+							{#if refused}
+								<p
+									class="refusal"
+									id="folder-refusal-{index}"
+									role="alert"
+									data-testid="folder-refusal"
+								>
+									{refusal?.reason}
+								</p>
 							{/if}
 						</div>
 						<p class="status {changed ? 'muted' : line.tone}" data-testid="folder-status">

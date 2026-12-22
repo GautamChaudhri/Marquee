@@ -87,13 +87,14 @@
 						onclick={() => (previewed = row.key)}
 						data-testid="event-{row.key}-preview"
 					>
-						<span>{row.label}</span>
+						<span id="event-{row.key}-name">{row.label}</span>
 						{#if row.note}<span class="note">{row.note}</span>{/if}
 					</button>
 					<span onclick={() => (previewed = row.key)} role="presentation">
 						<Switch
 							bind:checked={form[row.key]}
 							label={form[row.key] ? 'On' : 'Off'}
+							labelledby="event-{row.key}-name"
 							testid="event-{row.key}"
 						/>
 					</span>
@@ -151,14 +152,18 @@
 		min-height: var(--row-h);
 		border-top: 1px solid var(--line);
 	}
-	/* The fill of the event being previewed reaches past the words on both sides, so they
+	/* The fill of the event being previewed, and of one under the pointer, reaches past the words on both sides, so they
 	   and the rules stay on the card's own edges. */
-	.event-row.on::before {
+	.event-row.on::before,
+	.event-row:has(.event:hover)::before {
 		content: '';
 		position: absolute;
 		inset: 0 calc(-1 * var(--space-12));
 		z-index: -1;
 		border-radius: var(--radius-sm);
+		background: var(--panel2);
+	}
+	.event-row.on::before {
 		background: var(--switched-bg);
 	}
 	.event {

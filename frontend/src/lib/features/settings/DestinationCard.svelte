@@ -149,6 +149,12 @@
 	}
 </script>
 
+{#snippet removal()}
+	<Button variant="danger" onclick={() => (confirmRemove = true)} data-testid="{prefix}-remove"
+		>Remove</Button
+	>
+{/snippet}
+
 <Card labelledby="{prefix}-name" testid={prefix}>
 	<CardHead title={label} id="{prefix}-name">
 		<Status tone={status.tone} label={status.label} testid="{prefix}-state" />
@@ -195,7 +201,7 @@
 				data-testid="{prefix}-address"
 			/>
 		</Row>
-		<CardFoot>
+		<CardFoot removal={target.set ? removal : undefined}>
 			<Note
 				live
 				tone={failure || (result && !result.delivered) ? 'bad' : result ? 'good' : 'muted'}
@@ -204,11 +210,6 @@
 				{failure ?? (result ? `Test: ${result.outcome}` : 'Save requires a delivered test')}
 			</Note>
 			{#snippet actions()}
-				{#if target.set}
-					<Button onclick={() => (confirmRemove = true)} data-testid="{prefix}-remove"
-						>Remove</Button
-					>
-				{/if}
 				<Button onclick={close} data-testid="{prefix}-cancel">Cancel</Button>
 				<Button
 					busy={testing}

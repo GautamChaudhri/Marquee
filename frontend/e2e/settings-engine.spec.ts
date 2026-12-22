@@ -1,3 +1,4 @@
+import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -95,6 +96,32 @@ test('Engine: Revert puts the form back; filters and reader rules save what chan
 	await page.reload();
 	await expect(page.getByTestId('filter-group_similarity')).toHaveValue('0.9');
 	await expect(page.getByTestId('rule-small_copy_retry')).toHaveAttribute('aria-checked', 'false');
+});
+
+test('Engine: two minimums that contradict each other are refused at the second', async ({
+	page
+}) => {
+	await resetBackend();
+	// The menus alone cannot make the pair; a value set elsewhere can.
+	const stored = await fetch(`${FAKE_URL}/api/settings/engine`, {
+		method: 'PUT',
+		headers: { 'content-type': 'application/json', 'x-api-key': E2E_API_KEY },
+		body: JSON.stringify({ min_aesthetic: 6, min_aesthetic_rescued: 5 })
+	});
+	expect(stored.ok).toBe(true);
+	await openEngine(page);
+	const rescued = page.getByTestId('filter-min_aesthetic_rescued');
+	await expect(rescued).toHaveValue('5');
+	await expect(rescued).not.toHaveAttribute('aria-invalid');
+	await page.getByTestId('filter-min_aesthetic').selectOption({ label: '4.0' });
+	const line = 'The minimum for a strong taste match must not exceed the minimum aesthetic score.';
+	await expect(page.getByTestId('filter-error')).toHaveText(line);
+	await expect(rescued).toHaveAttribute('aria-invalid', 'true');
+	await expect(rescued).toHaveAccessibleDescription(new RegExp(`${line}$`));
+	await expect(page.getByTestId('filter-min_aesthetic')).not.toHaveAttribute('aria-invalid');
+	await expect(page.getByTestId('save')).toBeDisabled();
+	await rescued.selectOption({ label: '2.0' });
+	await expect(page.getByTestId('filter-error')).toHaveCount(0);
 });
 
 test('Engine: the text profile row opens the popup, outside Save and Reset', async ({ page }) => {

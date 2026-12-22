@@ -60,7 +60,22 @@ test('Library folders: Detect proposes, the picker browses, and Save sends every
 	// Typing lists the folders that match in the folder typed so far.
 	const input = rows.nth(1).getByTestId('folder-input');
 	await input.fill('/media/movies/');
-	await expect(rows.nth(1).getByTestId('folder-option')).toHaveText(['1080p', '4K']);
+	const options = rows.nth(1).getByTestId('folder-option');
+	await expect(options).toHaveText(['1080p', '4K']);
+	// Gold marks the option the keys are on; the pointer's is grey, and can be told from the list.
+	const fill = (element: Element) => getComputedStyle(element).backgroundColor;
+	const resting = await options.nth(1).evaluate(fill);
+	await options.nth(1).hover();
+	const hovered = await options.nth(1).evaluate(fill);
+	expect(hovered).not.toBe(resting);
+	expect(hovered).not.toBe(await options.nth(1).locator('..').evaluate(fill));
+	await input.press('ArrowDown');
+	expect(await options.nth(0).evaluate(fill)).not.toBe(hovered);
+	await expect(input).not.toHaveAttribute('aria-invalid');
+	await input.fill('media/movies');
+	await expect(rows.nth(1).getByTestId('folder-problem')).toHaveText('Path must start with /');
+	await expect(input).toHaveAttribute('aria-invalid', 'true');
+	await expect(input).toHaveAccessibleDescription('Path must start with /');
 	await input.fill('/media/movies/4');
 	await expect(rows.nth(1).getByTestId('folder-option')).toHaveText(['4K']);
 	await input.press('ArrowDown');
@@ -156,6 +171,10 @@ test('Library folders: under the environment a mapping is edited, reset, and sav
 	await card.getByTestId('save').click();
 	await expect(rows.nth(0).getByTestId('folder-refusal')).toHaveText(
 		'Folder in Marquee is outside MOVIE_ROOTS.'
+	);
+	await expect(rows.nth(0).getByTestId('folder-input')).toHaveAttribute('aria-invalid', 'true');
+	await expect(rows.nth(0).getByTestId('folder-input')).toHaveAccessibleDescription(
+		/Folder in Marquee is outside MOVIE_ROOTS\.$/
 	);
 	await expect(card.getByTestId('folders-error')).toHaveCount(0);
 	await expect(card.getByTestId('save-state')).toHaveText('Unsaved changes');

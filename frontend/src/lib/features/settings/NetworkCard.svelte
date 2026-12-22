@@ -96,7 +96,7 @@
 {#snippet hostErrors()}
 	{#if hostLine}<span class="line" data-testid="proxy-host-line">{hostLine}</span>{/if}
 	{#if !portValid}
-		<span class="line" id="proxy-port-line" data-testid="proxy-port-line">
+		<span class="line" data-testid="proxy-port-line">
 			Port: Whole number, {NUMBER_BOUNDS.proxy_port.min} to {NUMBER_BOUNDS.proxy_port.max}
 		</span>
 	{/if}

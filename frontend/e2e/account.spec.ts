@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import { E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
-import { resetBackend, signIn } from './helpers';
+import { failNext, resetBackend, signIn } from './helpers';
 
 async function sessionCount(): Promise<number> {
 	return ((await (await fetch(`${FAKE_URL}/__fake/sessions`)).json()) as { count: number }).count;
@@ -113,13 +113,46 @@ test('the account card renames the account and changes the password', async ({ p
 	await expect(card.getByTestId('account-username')).toHaveText('Projectionist');
 
 	await card.getByTestId('account-password').click();
+	const [current, typed, confirm] = [
+		'Current password',
+		'New password',
+		'Confirm new password'
+	].map((name) => card.getByLabel(name, { exact: true }));
+	const note = 'Minimum length: 8 characters · On save: Other browsers are signed out';
+	const save = card.getByTestId('account-password-save');
+	await expect(typed).toHaveAccessibleDescription(note);
+	/** The one field that is refused, and why. */
+	const refused = async (field: typeof typed, why: string) => {
+		await expect(card.getByTestId('account-password-error')).toHaveText(why);
+		await expect(card.locator('[aria-invalid="true"]')).toHaveCount(1);
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+		await expect(field).toHaveAccessibleDescription(field === typed ? `${note} ${why}` : why);
+	};
+	await save.click();
+	await refused(current, 'Current password: Required');
+	await current.fill('anything');
+	await typed.fill('short');
+	await save.click();
+	await refused(typed, 'Password: 8 characters minimum');
+	await typed.fill('the next password');
+	await save.click();
+	await refused(confirm, 'Confirm password: Does not match');
+
 	await card.getByTestId('account-current').fill('not the password');
 	await card.getByTestId('account-new').fill('the next password');
 	await card.getByTestId('account-confirm').fill('the next password');
 	await card.getByTestId('account-password-save').click();
 	// Refused here, on the page: a wrong current password is not a lost session.
 	await expect(card.getByTestId('account-password-error')).toHaveText('Invalid current password.');
+	await refused(current, 'Invalid current password.');
 	await expect(page).toHaveURL(/\/settings/);
+
+	// A failure that is about no field is said once, beside none of them.
+	await failNext('/api/account/password', 500, 'PUT');
+	await current.fill(E2E_PASSWORD);
+	await save.click();
+	await expect(card.getByTestId('account-password-error')).toContainText('on purpose');
+	await expect(card.locator('[aria-invalid="true"]')).toHaveCount(0);
 
 	await card.getByTestId('account-current').fill(E2E_PASSWORD);
 	await card.getByTestId('account-password-save').click();

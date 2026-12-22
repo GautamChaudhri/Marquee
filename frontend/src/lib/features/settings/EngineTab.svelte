@@ -368,25 +368,25 @@
 		<Card labelledby="filters">
 			<CardHead title="Filters" id="filters" />
 			{#each FILTERS as filter (filter.key)}
-				<Row label={filter.label} for="filter-{filter.key}" note={filter.note}>
+				{@const refused =
+					filter.key === 'min_aesthetic_rescued' && form.min_aesthetic_rescued > form.min_aesthetic}
+				<Row
+					label={filter.label}
+					for="filter-{filter.key}"
+					note={filter.note}
+					error={refused
+						? 'The minimum for a strong taste match must not exceed the minimum aesthetic score.'
+						: null}
+					errorTestid="filter-error"
+				>
 					<Select
 						options={filterOptions(filter.key, stored[filter.key], defaults[filter.key])}
 						bind:value={form[filter.key]}
-						invalid={filter.key === 'min_aesthetic_rescued' &&
-							form.min_aesthetic_rescued > form.min_aesthetic}
 						width="160px"
 						data-testid="filter-{filter.key}"
 					/>
 				</Row>
 			{/each}
-			{#if form.min_aesthetic_rescued > form.min_aesthetic}
-				<Notice
-					plain
-					tone="bad"
-					message="The minimum for a strong taste match must not exceed the minimum aesthetic score."
-					testid="filter-error"
-				/>
-			{/if}
 		</Card>
 
 		<Card labelledby="reader">

@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** The poster and metadata sources on one card, a line each (SourceRow): TMDB, which every
-	 *  run asks, then fanart.tv and Mediux with the switch that lets runs ask them. Each
+	 *  run asks, then fanart.tv (once it has a key) and Mediux with the switch that lets runs ask
+	 *  them. Each
 	 *  service with a key opens its form under its own line. */
 	import { SvelteSet } from 'svelte/reactivity';
 	import { untrack } from 'svelte';
@@ -58,6 +59,7 @@
 	<Switch
 		checked={on}
 		label={on ? 'On' : 'Off'}
+		labelledby="conn-{which}-name conn-{which}-used"
 		disabled={saving}
 		onchange={(next) => onSwitch(which, next)}
 		testid="{which}-switch"
@@ -109,6 +111,7 @@
 					{/snippet}
 					{#snippet used()}
 						{#if item.kind !== 'fanart'}<span class="always">Always</span>
+						{:else if item.id === null}<span class="always" data-testid="fanart-unused">—</span>
 						{:else if sources}{@render sourceSwitch('fanart', sources.fanart_enabled)}{/if}
 					{/snippet}
 				</SourceRow>

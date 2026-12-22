@@ -58,6 +58,7 @@
 			<Switch
 				bind:checked={shown}
 				label={shown ? 'On' : 'Off'}
+				labelledby="developer-mode"
 				testid="developer-switch"
 				disabled={busy}
 				onchange={toggle}

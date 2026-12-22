@@ -39,6 +39,14 @@ test('The System tab shows the installation in plain tables', async ({ page }) =
 	await expect(page.getByTestId('storage')).toHaveCount(0);
 });
 
+test('The System tab says so when there is no issue', async ({ page }) => {
+	await resetBackend({ issues: 'none' });
+	await signIn(page);
+	await page.goto('/settings?tab=system');
+	await expect(page.getByTestId('no-problems')).toHaveText('Issues: None');
+	await expect(page.getByTestId('problems')).toHaveCount(0);
+});
+
 test('The System tab marks a schema behind, a missing model, a stopped worker, an overdue dump, and failed maintenance in words', async ({
 	page
 }) => {

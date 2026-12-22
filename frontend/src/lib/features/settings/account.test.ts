@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { passwordProblem, usernameProblem } from './account';
+import { changeProblem, changeRefused, passwordProblem, usernameProblem } from './account';
 
 describe('the account form', () => {
 	it('needs a username of 1 to 64 characters, counted as the API counts them', () => {
@@ -25,5 +25,28 @@ describe('the account form', () => {
 		);
 		expect(passwordProblem('a long password', 'a long password', 'owner')).toBeNull();
 		expect(passwordProblem('🎞'.repeat(8), '🎞'.repeat(8))).toBeNull();
+	});
+
+	it('says which field a refused change of password is about', () => {
+		expect(changeProblem('', 'short', 'other')).toEqual({
+			field: 'current',
+			message: 'Current password: Required'
+		});
+		expect(changeProblem('now', 'short', 'other')).toEqual({
+			field: 'next',
+			message: 'Password: 8 characters minimum'
+		});
+		expect(changeProblem('now', 'Projectionist', 'Projectionist', 'projectionist')?.field).toBe(
+			'next'
+		);
+		expect(changeProblem('now', 'a long password', 'a long passwore')).toEqual({
+			field: 'confirm',
+			message: 'Confirm password: Does not match'
+		});
+		expect(changeProblem('now', 'a long password', 'a long password')).toBeNull();
+		expect(changeRefused(401, 'Invalid current password.').field).toBe('current');
+		expect(changeRefused(422, 'Password: 8 characters minimum').field).toBe('next');
+		expect(changeRefused(429, 'Too many attempts.').field).toBe('form');
+		expect(changeRefused(0, 'Web server unreachable.').field).toBe('form');
 	});
 });

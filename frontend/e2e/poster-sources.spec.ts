@@ -60,8 +60,9 @@ test('Connections: fanart.tv takes two keys, and Mediux is a switch and a check'
 	await page.goto('/settings?tab=connections');
 	const fanart = page.getByTestId('connection-fanart');
 	await expect(fanart.getByTestId('fanart-status')).toHaveText('Not set');
-	// Its switch is there before it has a key, beside the open form.
-	await expect(fanart.getByTestId('fanart-switch')).toBeVisible();
+	// Runs cannot ask it before it has a key: there is nothing to switch yet.
+	await expect(fanart.getByTestId('fanart-unused')).toHaveText('—');
+	await expect(fanart.getByTestId('fanart-switch')).toHaveCount(0);
 	await fanart.getByTestId('fanart-key').fill('project-key-0a1b');
 	await fanart.getByTestId('fanart-personal-key').fill('personal-key-7c8d');
 	await fanart.getByTestId('fanart-test').click();
@@ -73,7 +74,15 @@ test('Connections: fanart.tv takes two keys, and Mediux is a switch and a check'
 		api_key: 'project-key-0a1b',
 		personal_key: 'personal-key-7c8d'
 	});
-	await expect(fanart.getByTestId('fanart-switch')).toHaveAttribute('aria-checked', 'true');
+	await expect(fanart.getByTestId('fanart-unused')).toHaveCount(0);
+	await expect(fanart.getByRole('switch', { name: 'fanart.tv Used in runs' })).toHaveAttribute(
+		'aria-checked',
+		'true'
+	);
+	// The switch stays while the form is open again.
+	await fanart.getByTestId('fanart-edit').click();
+	await expect(fanart.getByTestId('fanart-switch')).toBeVisible();
+	await fanart.getByTestId('fanart-cancel').click();
 	await fanart.getByTestId('fanart-switch').click();
 	await expect(fanart.getByTestId('fanart-switch')).toHaveAttribute('aria-checked', 'false');
 	expect((await receivedBodies('/api/settings')).at(-1)).toEqual({
