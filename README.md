@@ -213,8 +213,9 @@ build setup`. The web container runs as Node's own user and touches none of your
   proxy. The API is not published; to reach it from the host itself, uncomment the `ports`
   lines of the `api` service in `compose.yaml` (loopback only).
 - In the stack the services run in production mode: `marquee doctor` fails, rather than
-  warns, when the Processor setting chooses the GPU and the worker cannot use it, or when
-  the worker cannot write to the library. The CPU, chosen or found by Automatic, passes. It checks the library without writing to it.
+  warns, when the worker cannot write to the library. It checks the library without
+  writing to it. In every mode it fails when the Processor setting chooses the GPU and
+  the worker cannot use it; the CPU, chosen or found by Automatic, passes.
   `MARQUEE_ENVIRONMENT` does not decide whether the API serves its interactive
   documentation: developer mode does (see "Security").
 
@@ -852,9 +853,10 @@ never writes to a media folder (it judges whether one is writable from the mount
 and the folder's permission bits) and never prints a secret. `--role api` or `--role worker`
 checks what that service of the Compose stack needs (the stack sets `MARQUEE_ROLE` for
 each): the API runs no GPU work and only reads the library, the worker must be able to write
-it. With `MARQUEE_ENVIRONMENT=production`, as in the stack, a fall-back to the CPU, a missing
-GPU, a library the worker cannot write, and (for the worker) missing or old backup tools
-are failures instead of warnings.
+it. With `MARQUEE_ENVIRONMENT=production`, as in the stack, a library the worker cannot
+write and (for the worker) missing or old backup tools are failures instead of warnings.
+In every environment a GPU the Processor setting chooses and the worker cannot use is a
+failure, and the CPU, chosen or found by Automatic, passes.
 `marquee worker --health` is the worker service's health check: it runs nothing and exits 0
 only when a worker holds the queue's lock and the database answers.
 
