@@ -205,6 +205,11 @@ test('Engine: saved weights a blind evaluation measured read as measured, with i
 
 test('Engine: with no usable evaluation the sliders still work', async ({ page }) => {
 	await resetBackend({ noEvaluation: true });
+	// Nothing to estimate from is known already; asking would only put a 409 in the console.
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/engine/estimate')) asked.push(request.url());
+	});
 	await openEngine(page);
 	await expect(page.getByTestId('estimate-error')).toHaveText(
 		'Estimate: unavailable. No blind evaluation has finished yet.'
@@ -212,6 +217,8 @@ test('Engine: with no usable evaluation the sliders still work', async ({ page }
 	await page.getByTestId('weight-sharpness').fill('0.1');
 	await expect(page.getByTestId('weight-sharpness-value')).toHaveText('0.10');
 	await expect(page.getByTestId('save')).toBeEnabled();
+	await page.waitForTimeout(400);
+	expect(asked).toEqual([]);
 });
 
 test('Engine: the Processor offers the GPU by name and saves a change at once', async ({

@@ -91,7 +91,13 @@
 	let asked = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
-		if (!form || !advanced) return;
+		if (!form || !advanced || !info) return;
+		// Nothing to estimate from: said here, not asked for only to be refused.
+		if (!info.evaluation) {
+			estimate = null;
+			estimateError = 'No blind evaluation has finished yet';
+			return;
+		}
 		const weights = { ...form.weights };
 		clearTimeout(timer);
 		timer = setTimeout(() => void ask(weights), 250);
