@@ -75,3 +75,27 @@ def test_every_session_runs_on_the_active_backend(monkeypatch, tmp_path: Path) -
     monkeypatch.setattr(backends.registry, "_active", backends.get("cpu"))
     hardware.create_onnx_session(model)
     assert seen == [["CPUExecutionProvider"]]
+
+
+def test_a_session_that_fell_back_from_the_gpu_says_so(monkeypatch, tmp_path: Path, caplog) -> None:
+    from marquee.ml import backends, hardware
+
+    class Session:
+        def __init__(self, path: str, providers: list) -> None:
+            pass
+
+        def get_providers(self) -> list:
+            return ["CPUExecutionProvider"]
+
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"")
+    monkeypatch.setattr(hardware.ort, "InferenceSession", Session)
+    nvidia = backends.get("nvidia")
+    monkeypatch.setattr(backends.registry, "_active", nvidia)
+    monkeypatch.setattr(
+        type(nvidia), "onnx_providers", lambda self: [("CUDAExecutionProvider", {}), "CPU"]
+    )
+    hardware.create_onnx_session(model)
+    assert [record.getMessage() for record in caplog.records if record.levelname == "WARNING"] == [
+        "ONNX | m.onnx runs on CPUExecutionProvider: CUDAExecutionProvider did not start"
+    ]

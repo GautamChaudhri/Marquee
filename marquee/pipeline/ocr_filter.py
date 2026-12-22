@@ -27,7 +27,9 @@ from marquee.config.pipeline import OCR_DOCUMENT_PREPROCESSOR, pipeline_settings
 
 if TYPE_CHECKING:
     from marquee.pipeline.text_profiles import TextProfile
+from marquee.logging import setup_logging
 from marquee.ml.hardware import active_backend, effective_ocr_omp_threads, effective_ocr_workers
+from marquee.ml.native_log import importing_paddle
 from marquee.pipeline.types import BoundingBox, OCRCandidateResult, OCRTextBox
 
 
@@ -802,7 +804,8 @@ def _paddle_cuda_probe(*, allow_import: bool = False) -> tuple[bool, str]:
     if not allow_import and "paddle" not in sys.modules:
         return False, "Paddle is not imported in this process"
     try:
-        import paddle
+        with importing_paddle():
+            import paddle
 
         if not paddle.device.is_compiled_with_cuda():
             return False, "Paddle is not compiled with CUDA"
@@ -876,7 +879,8 @@ def _load_ocr(device: str | None = None) -> object:
     """PaddleOCR as the engine reads with it, on ``device`` (default: the active backend's
     text-reader device). A GPU device that does not work is an error, never a quiet move
     to the CPU: the backend was chosen because the GPU was usable."""
-    from paddleocr import PaddleOCR
+    with importing_paddle():
+        from paddleocr import PaddleOCR
 
     _quiet_text_reader()
 
@@ -2065,8 +2069,12 @@ def _worker_main(
     director_tokens: set[str],
     omp_threads: int = 0,
     paddle_device: str | None = None,
+    log_level: int = logging.WARNING,
 ) -> NoReturn:
     global _worker_device
+    # A new process has no logging of its own: without this a warning is a bare line.
+    setup_logging(level=logging.getLevelName(max(log_level, logging.WARNING)))
+    logging.captureWarnings(True)
     # The spawning process's backend decides the device; this process never resolves one.
     _worker_device = paddle_device
     # Grow GPU memory on demand instead of pre-reserving most of the card, so
@@ -3330,7 +3338,15 @@ class PosterTextFilter:
             for index in range(worker_count):
                 worker = context.Process(
                     target=_worker_main,
-                    args=(task_queue, result_queue, set(), set(), omp_threads, paddle_device),
+                    args=(
+                        task_queue,
+                        result_queue,
+                        set(),
+                        set(),
+                        omp_threads,
+                        paddle_device,
+                        logging.getLogger().level,
+                    ),
                     name=f"poster-ocr-{index + 1}",
                 )
                 pool.workers.append(worker)

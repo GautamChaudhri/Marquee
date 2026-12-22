@@ -18,6 +18,7 @@ import onnxruntime as ort
 from marquee.config import pipeline_settings, settings
 from marquee.ml import backends
 from marquee.ml.backends import Backend
+from marquee.ml.native_log import quiet_onnx_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,14 @@ def create_onnx_session(model_path: str | Path) -> ort.InferenceSession:
     if not path.exists():
         raise FileNotFoundError(f"ONNX model not found: {path}")
     backend = active_backend()
-    session = ort.InferenceSession(str(path), providers=backend.onnx_providers())
+    providers = backend.onnx_providers()
+    quiet_onnx_runtime()
+    session = ort.InferenceSession(str(path), providers=providers)
+    # ONNX Runtime moves to the next provider by itself, and its own warning is not shown.
+    wanted = providers[0] if isinstance(providers[0], str) else providers[0][0]
+    active = session.get_providers()[0]
+    if active != wanted:
+        logger.warning("ONNX | %s runs on %s: %s did not start", path.name, active, wanted)
     logger.info("ONNX session for %s: providers=%s", path.name, session.get_providers())
     return session
 
