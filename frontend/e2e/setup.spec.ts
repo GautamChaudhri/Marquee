@@ -270,6 +270,8 @@ async function queue(path: '/api/sync' | '/api/taste/seed') {
 test('"Try again" after a failed load follows the sync already under way', async ({ page }) => {
 	await resetBackend({ setup: 'incomplete', hold: true });
 	await signedInAtSync(page);
+	// The page has read the system: the failure below is for the reload.
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Not run');
 	await queue('/api/sync');
 	await failNext('/api/system', 500, 'GET');
 	await page.reload();
