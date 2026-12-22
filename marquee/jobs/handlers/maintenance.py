@@ -14,7 +14,8 @@ from marquee.maintenance import dumps, retention
 def _backup(ctx: JobContext, keep: int) -> dict[str, Any]:
     result = dumps.make_dump("scheduled", cancel=ctx.cancel)
     deleted = dumps.prune(keep, "scheduled")
-    return {**result.to_dict(), "deleted": deleted, "keep": keep}
+    kept = sum(dump.kind == "scheduled" for dump in dumps.list_dumps())
+    return {**result.to_dict(), "deleted": deleted, "keep": keep, "kept": kept}
 
 
 async def _keep() -> int:
@@ -30,10 +31,14 @@ async def _keep() -> int:
 
 async def db_backup(ctx: JobContext) -> dict[str, Any]:
     """Dump the database, check the dump reads back, then keep the newest scheduled dumps
-    as many as the settings say (read now, so a change applies to the next dump). Missing
-    or old client tools are permanent; anything
-    else (the database not answering, a full disk) is retried."""
+    as many as the settings say (read now, so a change applies to the next dump). A dump
+    asked for by hand (:data:`marquee.jobs.schedules.MANUAL_DUMP`) is a manual one, as ``marquee db backup`` makes:
+    never deleted, and nothing else is either. Missing or old client tools are permanent;
+    anything else (the database not answering, a full disk) is retried."""
     try:
+        if ctx.payload.get("kind") == "manual":
+            made = await asyncio.to_thread(dumps.make_dump, "manual", cancel=ctx.cancel)
+            return made.to_dict()
         keep = await _keep()
         return await asyncio.to_thread(_backup, ctx, keep)
     except dumps.DumpToolsError as exc:

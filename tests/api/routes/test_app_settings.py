@@ -138,6 +138,12 @@ async def test_run_now_queues_once_and_does_not_move_the_due_time(
     assert recovery_first.json()["kind"] == "poster_recovery"
 
 
+async def test_back_up_now_asks_for_a_manual_dump(client: AsyncClient) -> None:
+    queued = await client.post("/api/schedules/db_backup/run")
+    assert queued.status_code == 202
+    assert queued.json()["payload"] == {"kind": "manual"}
+
+
 async def test_run_now_of_an_unknown_schedule_is_404(client: AsyncClient) -> None:
     assert (await client.post("/api/schedules/nope/run")).status_code == 404
 

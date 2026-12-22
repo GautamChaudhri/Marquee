@@ -33,8 +33,10 @@ def _nothing_saved(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(maintenance_handler, "_keep", from_the_environment)
 
 
-def _context() -> JobContext:
-    return JobContext(job_id=1, payload={}, cancel=threading.Event(), progress=lambda *_: None)
+def _context(payload: dict[str, Any] | None = None) -> JobContext:
+    return JobContext(
+        job_id=1, payload=payload or {}, cancel=threading.Event(), progress=lambda *_: None
+    )
 
 
 @pytest.fixture
@@ -94,10 +96,25 @@ async def test_a_backup_records_its_dump_and_keeps_the_newest_few(
         "client_major": 19,
         "deleted": [older[0]],
         "keep": 2,
+        "kept": 2,
     }
     assert sorted(p.name for p in folder.iterdir()) == sorted(
         [older[1], manual, "marquee-20261128T120000Z-0007.dump"]
     )
+
+
+async def test_a_backup_asked_for_by_hand_is_a_manual_dump_and_deletes_nothing(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = [dumps.dump_name("scheduled", NOON + timedelta(days=d), "0006") for d in (0, 1)]
+    for name in older:
+        (folder / name).write_bytes(b"old")
+    monkeypatch.setattr(settings, "DB_BACKUP_KEEP", 1)
+    seen = _fake_dump(monkeypatch)
+    result = await db_backup(_context(payload={"kind": "manual"}))
+    assert [call["kind"] for call in seen] == ["manual"]
+    assert not result.get("deleted") and "keep" not in result
+    assert {name for name in older if (folder / name).exists()} == set(older)
 
 
 async def test_missing_tools_are_permanent_and_other_failures_retry(

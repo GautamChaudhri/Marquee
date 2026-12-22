@@ -3,7 +3,8 @@
 The schedules are declared here, in code, with their intervals in the settings store
 (``library/app_settings.py``: saved on the Settings page, else the environment); the
 ``job_schedules`` table holds only when each is next due. A schedule seen for the first time
-is due at once, unless it says to wait one whole interval first (retention does, so that
+is due at once (a sync or a recovery: once first-run setup is finished, since neither can do
+anything before), unless it says to wait one whole interval first (retention does, so that
 starting an updated installation never deletes anything before its owner has looked). When
 one is due, its job is queued under a dedupe key (so a schedule never
 has two jobs queued or running) and its due time moves on by the interval, in one
@@ -29,9 +30,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.db.models import Job, JobSchedule
 from marquee.jobs import queue
 from marquee.jobs.registry import JobKind, Registry
-from marquee.library import app_settings
+from marquee.library import account, app_settings
 
 logger = logging.getLogger(__name__)
+
+MANUAL_DUMP: dict[str, Any] = {"kind": "manual"}
+"""The ``db_backup`` payload of a dump asked for with "Back up now"."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,12 @@ class Schedule:
     setting: str | None = None
     """The settings store's key for the interval, read on every check so a save on the
     Settings page takes effect without a restart. ``None``: :attr:`interval` alone."""
+
+    by_hand: dict[str, Any] | None = None
+    """The payload when the owner asks for the job (:func:`run_now`); ``None``: the same."""
+    needs_setup: bool = False
+    """Whether the job can do nothing until first-run setup is finished (it reads the library
+    folders or Radarr). It is not queued before, and is due at once after."""
 
     async def current_interval(self, session: AsyncSession) -> timedelta:
         if self.setting is None:
@@ -65,9 +75,9 @@ def _builtin(name: str, **kwargs: Any) -> Schedule:
 
 
 SCHEDULES: tuple[Schedule, ...] = (
-    _builtin("library_sync"),
-    _builtin("poster_recovery"),
-    _builtin("db_backup"),
+    _builtin("library_sync", needs_setup=True),
+    _builtin("poster_recovery", needs_setup=True),
+    _builtin("db_backup", by_hand=MANUAL_DUMP),
     # Never at once: an updated installation deletes nothing before its owner has looked.
     _builtin("retention", first_due="after_one_interval"),
 )
@@ -86,13 +96,17 @@ async def run_now(
 ) -> tuple[Job, bool]:
     """Queue ``schedule``'s job at once under its dedupe key, whether or not the schedule
     is on; its due time does not move. Returns the job and whether it is new (``False``:
-    one was already queued or running, and that one is returned). It commits."""
+    one was already queued or running, and that one is returned). A schedule whose job
+    differs when asked for by hand (:attr:`Schedule.by_hand`) queues that one, under a key of
+    its own. It commits."""
     kind = registry.get(schedule.kind)
     if kind is None:
         raise LookupError(f"no job kind {schedule.kind}")
-    job, created = await queue.add_job(
-        session, kind, schedule.payload, dedupe_key=_dedupe_key(schedule, kind)
-    )
+    key = _dedupe_key(schedule, kind)
+    if schedule.by_hand is not None:
+        key = f"{key}:by_hand"
+    payload = schedule.payload if schedule.by_hand is None else schedule.by_hand
+    job, created = await queue.add_job(session, kind, payload, dedupe_key=key)
     await session.commit()
     logger.info(
         "SCHEDULE | %s: run now: %s job %d",
@@ -108,7 +122,11 @@ async def run_due(
 ) -> list[int]:
     """Queue the job of every schedule that is due; returns the ids of the jobs it queued."""
     queued: list[int] = []
+    set_up = await account.setup_complete(session)
+    await session.commit()
     for schedule in schedules:
+        if schedule.needs_setup and not set_up:
+            continue
         interval = await schedule.current_interval(session)
         kind = registry.get(schedule.kind)
         if interval <= timedelta(0) or kind is None:

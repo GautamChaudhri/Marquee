@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -266,3 +267,36 @@ def test_the_builtin_schedules_read_the_store() -> None:
     assert schedules.by_name("retention") is schedules.SCHEDULES[3]
     assert schedules.by_name("poster_recovery") is schedules.SCHEDULES[1]
     assert schedules.by_name("nope") is None
+
+
+async def test_nothing_that_needs_setup_is_queued_before_it_is_finished(
+    session: AsyncSession,
+) -> None:
+    """A sync or a recovery before setup can only fail, and counted as an issue on the first
+    Library page."""
+    from marquee.db.models import AppSetting
+    from marquee.library.account import SETUP_KEY
+
+    waits = replace(_every(60), needs_setup=True)
+    assert await schedules.run_due(session, [waits], REGISTRY) == []
+    session.add(AppSetting(key=SETUP_KEY, value="2026-12-22T00:00:00+00:00"))
+    await session.commit()
+    assert len(await schedules.run_due(session, [waits], REGISTRY)) == 1
+    named = {s.name for s in schedules.SCHEDULES if s.needs_setup}
+    assert named == {"library_sync", "poster_recovery"}
+
+
+async def test_back_up_now_queues_a_manual_dump_beside_a_scheduled_one(
+    session: AsyncSession,
+) -> None:
+    from marquee.jobs.registry import default_registry
+
+    backup = schedules.by_name("db_backup")
+    assert backup is not None
+    registry = default_registry()
+    (due,) = await schedules.run_due(session, [backup], registry)
+    job, created = await schedules.run_now(session, backup, registry)
+    assert created and job.id != due
+    assert job.payload == {"kind": "manual"}
+    again, created_again = await schedules.run_now(session, backup, registry)
+    assert (again.id, created_again) == (job.id, False)
