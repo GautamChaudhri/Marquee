@@ -2,6 +2,7 @@ import { expect, test } from './fixtures';
 import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async ({ page }) => {
+	await resetBackend();
 	await signIn(page);
 });
 
