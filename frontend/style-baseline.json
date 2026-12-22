@@ -22,7 +22,7 @@
 	"src/lib/features/review/ReviewCard.svelte": 9,
 	"src/lib/features/review/ScoreBar.svelte": 2,
 	"src/lib/features/review/ScoreBreakdown.svelte": 7,
-	"src/lib/features/review/SourceLine.svelte": 1,
+	"src/lib/features/review/SourceLine.svelte": 2,
 	"src/lib/features/runs/CandidateGrid.svelte": 4,
 	"src/lib/features/settings/AccountCard.svelte": 1,
 	"src/lib/features/settings/ConnectionCard.svelte": 9,
