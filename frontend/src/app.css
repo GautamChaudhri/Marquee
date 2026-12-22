@@ -2,6 +2,8 @@
    Dark-first; [data-theme="light"] overrides on the <html> root. */
 
 :root {
+	color-scheme: dark;
+
 	/* surfaces */
 	--ink: #0c0d11;
 	--ink2: #0f1116;
@@ -24,6 +26,8 @@
 	--gold-copy: #ffc24b;
 	--gold-soft: rgba(255, 194, 75, 0.14);
 	--on-gold: #241a04;
+	/* The fill of the one main button. Its text keeps 4.5:1 along the whole gradient. */
+	--gold-fill: linear-gradient(180deg, var(--gold), var(--gold-deep));
 
 	/* semantic */
 	--good: #46d18a;
@@ -43,11 +47,12 @@
 	--on-good: #10151c;
 	--on-warn: #16120a;
 	--on-info: #10151c;
-	--on-gold: #241a04;
 	--on-dovi: #17101d;
 	--on-teal: #10191a;
 	--on-magenta: #1a101c;
 	--on-bad: #1a1010;
+	--on-low: #1a1008;
+	--on-purple: #17101d;
 
 	/* system */
 	--cpu: #4a8cf0;
@@ -102,10 +107,79 @@
 		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 	--font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, 'Cascadia Code', Consolas, monospace;
 
+	/* Corners. A pill is pressed (buttons, tabs, switches, chips, navigation rows, and the
+	   search field); a 7 px corner is filled in or shown as a tile (fields, notices, posters);
+	   10 px is a card or a popup; 4 px a thumbnail, a meter, or a swatch. */
 	--radius: 10px;
 	--radius-sm: 7px;
-	/* Toolbars, tabs, chips, and buttons are pills across the workspaces. */
+	--radius-xs: 4px;
+	--radius-check: 5px;
 	--radius-pill: 999px;
+
+	/* Control heights, border included: every control; one in a table row, a card's foot, or a
+	   popup's filter row; and the sign-in and account forms. */
+	--control-h: 32px;
+	--control-h-sm: 28px;
+	--control-h-lg: 40px;
+
+	/* Text sizes. */
+	--fs-title: 20px;
+	--fs-popup: 17px;
+	--fs-card: 15px;
+	--fs-body: 14px;
+	--fs-control: 13px;
+	--fs-note: 12px;
+	--fs-label: 11.5px;
+	--fs-count: 11px;
+	--fs-figure: 28px;
+
+	/* Selected: the one view or option in use. Switched on: any number of filters or pressed
+	   buttons at once; the current place in the navigation and a selected row use its fill. */
+	--selected-bg: var(--gold);
+	--selected-text: var(--on-gold);
+	--selected-border: var(--gold-deep);
+	--switched-bg: var(--gold-soft);
+	--switched-text: var(--text);
+	--switched-border: var(--gold-deep);
+
+	/* The fill of every field, and of the frame an option switch sits in. */
+	--field-bg: var(--ink2);
+	--disabled-opacity: 0.55;
+
+	/* Toned surfaces (a danger button, a badge, a notice, a toast): how much of the tone goes
+	   into the fill, mixed with --panel, and into the border. */
+	--tone-fill: 12%;
+	--tone-fill-hover: 16%;
+	--tone-border: 45%;
+	--tone-border-hover: 80%;
+	/* A tab's count, tinted from the tab's own text colour: its fill, and a thin ring where the
+	   fill has to be faint for the number to keep its contrast. */
+	--count-fill: 16%;
+	--count-ring: 0%;
+
+	--shadow-pop: 0 8px 24px var(--shadow);
+	--shadow-modal: 0 24px 60px var(--shadow);
+	--shadow-dot: 0 1px 4px var(--shadow);
+
+	/* Layers, from the page up. */
+	--z-raised: 5;
+	--z-tip: 20;
+	--z-bar: 50;
+	--z-modal: 150;
+	--z-closeup: 160;
+	--z-confirm: 200;
+	--z-toast: 300;
+
+	/* Spacing steps of the shared components. */
+	--space-2: 2px;
+	--space-4: 4px;
+	--space-6: 6px;
+	--space-8: 8px;
+	--space-12: 12px;
+	--space-16: 16px;
+	--space-20: 20px;
+	--space-24: 24px;
+
 	--sidebar-w: 220px;
 	--sidebar-w-collapsed: 52px;
 	--header-h: 56px;
@@ -114,6 +188,7 @@
 /* Light: every colour used for text reaches 4.5:1 on the page, the panels, and its own tinted
    wash (checked with axe on every page at 1440 and 390 px). */
 [data-theme='light'] {
+	color-scheme: light;
 	--ink: #e7eaf0;
 	--ink2: #eef1f6;
 	--panel: #ffffff;
@@ -128,7 +203,8 @@
 	--gold-deep: #9c6c08;
 	--gold-copy: #7a5200;
 	--gold-soft: rgba(185, 129, 12, 0.13);
-	--on-gold: #2a1d02;
+	--on-gold: #241a04;
+	--gold-fill: linear-gradient(180deg, color-mix(in srgb, var(--gold) 84%, white), var(--gold));
 	--good: #177742;
 	--warn: #b9810c;
 	--warn-copy: #7a5200;
@@ -144,12 +220,16 @@
 	--on-good: #ffffff;
 	--on-warn: #16120a;
 	--on-info: #ffffff;
-	--on-gold: #241a04;
 	--on-dovi: #ffffff;
 	--on-teal: #ffffff;
 	--on-magenta: #ffffff;
 	--on-bad: #ffffff;
+	--on-low: #ffffff;
+	--on-purple: #ffffff;
 	--shadow: rgba(20, 28, 48, 0.18);
+	--field-bg: var(--panel);
+	--count-fill: 6%;
+	--count-ring: 26%;
 	--cpu: #2f6fd6;
 	--gpu: #1f9d57;
 	--map-cat-1: #2a6fd4;
@@ -216,7 +296,7 @@ body {
 	background: var(--ink);
 	color: var(--text);
 	font-family: var(--font-sans);
-	font-size: 14px;
+	font-size: var(--fs-body);
 	line-height: 1.45;
 	-webkit-font-smoothing: antialiased;
 }
@@ -248,7 +328,7 @@ button {
 }
 *::-webkit-scrollbar-thumb {
 	background: var(--line2);
-	border-radius: 8px;
+	border-radius: var(--radius-pill);
 	border: 2px solid transparent;
 	background-clip: content-box;
 }
@@ -299,4 +379,11 @@ button {
 	clip-path: inset(50%);
 	white-space: nowrap;
 	border: 0;
+}
+
+/* The turning mark of a busy button (lib/ui/Button.svelte). */
+@keyframes mq-spin {
+	to {
+		transform: rotate(360deg);
+	}
 }
