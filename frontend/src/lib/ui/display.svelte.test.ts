@@ -1,0 +1,227 @@
+import { render, screen, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import Badge from './Badge.svelte';
+import Card from './Card.svelte';
+import CardFoot from './CardFoot.svelte';
+import CardHead from './CardHead.svelte';
+import CountDot from './CountDot.svelte';
+import FactList from './FactList.svelte';
+import GroupHeading from './GroupHeading.svelte';
+import Nav from './Nav.svelte';
+import Notice from './Notice.svelte';
+import PageHeader from './PageHeader.svelte';
+import PosterPlaceholder from './PosterPlaceholder.svelte';
+import Row from './Row.svelte';
+import StatCard from './StatCard.svelte';
+import Status from './Status.svelte';
+import Table from './Table.svelte';
+import TextLink from './TextLink.svelte';
+import Toolbar from './Toolbar.svelte';
+import TopBar from './TopBar.svelte';
+import { markup, words } from './testing.ts';
+
+describe('Card and its parts', () => {
+	it('is a region named by its title', () => {
+		render(Card, { labelledby: 'radarr', testid: 'card', children: words('Rows') });
+		render(CardHead, {
+			id: 'radarr',
+			title: 'Radarr',
+			as: 'h3',
+			children: words('Connected'),
+			actions: markup('<button>Test</button>')
+		});
+		expect(screen.getByRole('heading', { name: 'Radarr', level: 3 })).toHaveAttribute(
+			'id',
+			'radarr'
+		);
+		expect(screen.getByRole('region', { name: 'Radarr' })).toBe(screen.getByTestId('card'));
+		expect(screen.getByText('Test').closest('.actions')).not.toBeNull();
+		expect(screen.getByText('Connected').closest('.facts')).not.toBeNull();
+	});
+
+	it('has a third column in a row only when something is there', () => {
+		render(Row, { label: 'Version', testid: 'plain', children: words('7.0.3') });
+		render(Row, {
+			label: 'Last sync',
+			testid: 'ended',
+			children: words('10:55 AM'),
+			end: markup('<button>Sync now</button>')
+		});
+		expect(screen.getByTestId('plain').children).toHaveLength(2);
+		expect(screen.getByTestId('plain')).not.toHaveClass('ended');
+		expect(screen.getByTestId('ended').children).toHaveLength(3);
+		expect(screen.getByTestId('ended')).toHaveClass('ended');
+	});
+
+	it('puts the note at the left of the foot and the actions at the right', () => {
+		render(CardFoot, {
+			children: words('No changes'),
+			actions: markup('<button>Save</button>')
+		});
+		expect(screen.getByText('No changes').closest('.note')).not.toBeNull();
+		expect(screen.getByText('Save').closest('.actions')).not.toBeNull();
+	});
+});
+
+describe('Page parts', () => {
+	it('heads a page with a way back, a title, facts, and actions', () => {
+		render(PageHeader, {
+			title: 'Alien',
+			back: { href: '/', label: 'Library' },
+			children: words('1979'),
+			actions: markup('<button>Run</button>')
+		});
+		expect(screen.getByRole('heading', { name: 'Alien', level: 1 })).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/');
+		expect(screen.getByText('1979')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument();
+	});
+
+	it('heads a group of cards', () => {
+		render(GroupHeading, { title: 'Media apps', id: 'apps' });
+		expect(screen.getByRole('heading', { name: 'Media apps', level: 2 })).toHaveAttribute(
+			'id',
+			'apps'
+		);
+	});
+
+	it('keeps filters and actions in two groups', () => {
+		render(Toolbar, {
+			label: 'Library',
+			children: markup('<input aria-label="Search">'),
+			actions: markup('<button>Sync now</button>')
+		});
+		const bar = screen.getByRole('group', { name: 'Library' });
+		expect(bar.children).toHaveLength(2);
+		expect(within(bar.children[1] as HTMLElement).getByRole('button')).toHaveTextContent(
+			'Sync now'
+		);
+	});
+
+	it('marks the current place in the navigation, and what waits there', () => {
+		render(Nav, {
+			items: [
+				{ href: '/review', label: 'Review', icon: 'eye', active: true, count: 4 },
+				{ href: '/taste', label: 'Taste', icon: 'taste', active: false, count: null }
+			]
+		});
+		const review = screen.getByRole('link', { name: /^Review 4 waiting$/ });
+		expect(review).toHaveAttribute('aria-current', 'page');
+		expect(screen.getByRole('link', { name: 'Taste' })).not.toHaveAttribute('aria-current');
+	});
+
+	it('has the theme and signing out in the top bar', () => {
+		render(TopBar, { title: 'Library' });
+		expect(screen.getByTestId('theme-toggle')).toHaveAccessibleName('Use the light theme');
+		const out = screen.getByRole('button', { name: 'Sign out' });
+		expect(out).toHaveAttribute('type', 'submit');
+		expect(out.closest('form')).toHaveAttribute('action', '/signout');
+	});
+});
+
+describe('Facts and states', () => {
+	it('lists facts by label, as words or as what a snippet draws', () => {
+		render(FactList, {
+			testid: 'facts',
+			facts: [
+				{ label: 'Movies', value: 0, testid: 'movies' },
+				{ label: 'State', value: words('Ready') }
+			]
+		});
+		expect(screen.getAllByRole('term').map((el) => el.textContent)).toEqual(['Movies', 'State']);
+		expect(screen.getByTestId('movies')).toHaveTextContent(/^0$/);
+		expect(screen.getAllByRole('definition')[1]).toHaveTextContent('Ready');
+	});
+
+	it('says a state once: the dot beside the word is for the eye only', () => {
+		render(Status, { tone: 'good', label: 'Connected', testid: 'state', pill: true });
+		const state = screen.getByTestId('state');
+		expect(state).toHaveTextContent(/^Connected$/);
+		expect(state).toHaveClass('good', 'pill');
+		expect(state.querySelector('.dot')).toHaveAttribute('aria-hidden', 'true');
+	});
+
+	it('takes every tone in a badge, outlined or filled', () => {
+		for (const tone of [
+			'neutral',
+			'gold',
+			'good',
+			'warn',
+			'low',
+			'bad',
+			'info',
+			'purple'
+		] as const) {
+			const { unmount } = render(Badge, { tone, filled: true, testid: 'b', children: words(tone) });
+			expect(screen.getByTestId('b')).toHaveClass('badge', tone, 'filled');
+			unmount();
+		}
+	});
+
+	it('counts in a dot, and says what for a screen reader', () => {
+		render(CountDot, { count: 3, word: 'variants', inline: true, testid: 'n' });
+		expect(screen.getByTestId('n')).toHaveTextContent('3 variants');
+		expect(screen.getByTestId('n')).toHaveAttribute('title', '3 variants');
+	});
+
+	it('names a table and heads its columns', () => {
+		render(Table, {
+			label: 'Jobs',
+			dense: true,
+			head: markup('<th>Job</th>'),
+			children: markup('<tr aria-selected="true"><td>Sync</td></tr>')
+		});
+		const table = screen.getByRole('table', { name: 'Jobs' });
+		expect(table).toHaveClass('dense');
+		expect(within(table).getByRole('columnheader', { name: 'Job' })).toBeInTheDocument();
+		expect(within(table).getByRole('cell', { name: 'Sync' })).toBeInTheDocument();
+	});
+
+	it('shows a figure, and is one button when it opens more', async () => {
+		const onclick = vi.fn();
+		const { rerender } = render(StatCard, { label: 'Jobs', value: '128' });
+		expect(screen.queryByRole('button')).toBeNull();
+		await rerender({ onclick });
+		await userEvent.click(screen.getByRole('button', { name: /Jobs\s*128/ }));
+		expect(onclick).toHaveBeenCalledOnce();
+	});
+
+	it('stands in for a missing poster', () => {
+		render(PosterPlaceholder);
+		expect(screen.getByText('No poster')).toBeInTheDocument();
+	});
+});
+
+describe('Notice', () => {
+	it('is an alert when something failed, a status otherwise', () => {
+		render(Notice, { message: 'Nothing awaiting review.' });
+		render(Notice, { tone: 'bad', message: 'Failed to load.' });
+		expect(screen.getByRole('status')).toHaveTextContent('Nothing awaiting review.');
+		expect(screen.getByRole('alert')).toHaveTextContent('Failed to load.');
+	});
+
+	it('offers "Try again" with `onRetry`, in the plain form too', async () => {
+		const onRetry = vi.fn();
+		render(Notice, { tone: 'bad', plain: true, message: 'Failed to load.', onRetry });
+		expect(screen.getByRole('alert')).toHaveClass('plain');
+		await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+});
+
+describe('TextLink', () => {
+	it('is a link with an address, and a button without one', async () => {
+		const onclick = vi.fn();
+		render(TextLink, { href: '/activity', children: words('Open activity') });
+		render(TextLink, { onclick, children: words('Change') });
+		expect(screen.getByRole('link', { name: 'Open activity' })).toHaveAttribute(
+			'href',
+			'/activity'
+		);
+		const button = screen.getByRole('button', { name: 'Change' });
+		expect(button).toHaveAttribute('type', 'button');
+		await userEvent.click(button);
+		expect(onclick).toHaveBeenCalledOnce();
+	});
+});
