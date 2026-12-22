@@ -133,8 +133,8 @@ repository root; `.env.example` lists every setting):
 - `PipelineSettings` (`marquee/config/pipeline.py`): every engine threshold, weight, and
   switch. Model and artifact paths default to locations under the data directory.
 
-`Settings` also holds `MARQUEE_ROLE` (`all`, `api`, or `worker`: which service of the Compose
-stack the process is, read by the doctor) and the two variables the CUDA driver reads,
+`Settings` also holds `MARQUEE_ROLE` (`all`, `api`, or `worker`: which of the container's
+services the process is, read by the doctor) and the two variables the CUDA driver reads,
 `CUDA_CACHE_PATH` and `CUDA_CACHE_MAXSIZE`, which Marquee only reports on. `production` is true
 when `MARQUEE_ENVIRONMENT` is `production`: it makes the doctor fail where development only
 warns, and the System tab shows it. It does not decide whether the API serves `/docs`;
@@ -155,8 +155,9 @@ Everything an operator runs goes through the `marquee` command:
 
 | Command | Does |
 |---|---|
-| `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the Compose stack sets) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, and the processor's own, such as the kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a chosen GPU that cannot be used (see [Processors](#processors); the CPU passes), a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
+| `marquee doctor [--role all\|api\|worker] [--json]` | Read-only checks of the machine, the backups directory, the models, the manifest, the taste profile (and, once one is registered, whether the file is that build), the CUDA kernel cache's size against the driver's limit, and every connection. The role (default `MARQUEE_ROLE`, which the container sets: `worker` for a command run there) decides what is checked: `api` leaves out the engine's checks (ONNX Runtime, GPU, OCR, and the processor's own, such as the kernel cache) and accepts a read-only library; `worker` needs to write the library. With `MARQUEE_ENVIRONMENT=production` a chosen GPU that cannot be used (see [Processors](#processors); the CPU passes), a library the worker cannot write, and (for the worker) missing or old backup tools fail instead of warning. Two lines report on backups: the client tools (`pg_dump`, `pg_restore`, `psql`, the server's major version or newer) and the newest dump's age against `DB_BACKUP_INTERVAL_HOURS` (a warning past two intervals, or with the schedule off). Whether the library is writable is read from the mount table (`/proc/self/mountinfo`: the options of the deepest mount holding the folder) and the folder's permission bits (`access(2)`), never by writing |
 | `marquee models fetch [--force ITEM]` | Builds every model that is missing (CLIP, DINOv2, zero-shot axes, YOLO person, OCR weights) and downloads the LAION aesthetic head and the SCRFD face detector. Every input is pinned in `marquee/model_fetch.py`: each downloaded file is checked against its SHA-256 before anything uses it (the CLIP files at a fixed Hugging Face revision, the DINOv2 code at a fixed commit and its weights, the YOLO weights, the aesthetic head, the face detector, and the three OCR folders by a digest over their files); the exported models are pinned through those inputs. Checks each build before putting it in place, and writes `data/models/manifest.json`, which records what each machine built. The models' licences are in [third-party.md](third-party.md). CLIP, DINOv2, the zero-shot axes, and the aesthetic head's conversion need the `export` dependency group; the YOLO exporter runs in its own isolated `uv` tool environment |
+| `marquee models install SOURCE` | Copies every model file under a folder laid out as the data folder that the data folder lacks, and adds what it copied to the manifest. A file that is present is never replaced. The container runs it at every start with the files its image holds (see [Container image](#container-image)) |
 | `marquee taste seed [--dry-run] [--rescan \| --reuse]` | The setup pages do the same, with `taste import-seed` after it, as the `taste_seed` job. Needs a finished sync: builds the first taste profile from the library poster the sync recorded for each present movie with a file, read at the folder Radarr reports, staged as lossless 500 px wide copies. Refuses to scan again unless given `--rescan`; `--reuse` rebuilds from the staged copies. `--rescan` is refused once Marquee has written a poster, and every form is refused once exemplar records exist |
 | `marquee taste import-seed` | Makes each staged seed poster an exemplar record (matched to its movie by Radarr id; a format-1 record by IMDb id, then by its folder) and registers the profile file as it is; writes nothing and exits 1 if anything does not match; a second run changes nothing |
 | `marquee taste rebuild [--force] [--no-wait]` | Queues a `taste_rebuild` of the active exemplars and follows it |
@@ -177,7 +178,7 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee deployments recover [--dry-run] [--json]` | Scans present movies with a file whose active poster is Marquee's: backfills missing deployed backups from intact files on disk, and restores missing deployed posters from their backups without overwriting existing files |
 | `marquee db backup` | Dumps the database now, in this process (no worker or job), to `backups/db/manual-<UTC time>-<revision>.dump`; never deleted by Marquee |
 | `marquee db backups [--json]` | Every dump in `backups/db/`, newest first |
-| `marquee db restore <file> --yes` | Replaces the database's contents with a dump (see [Database dumps](#database-dumps)) |
+| `marquee db restore <file> --yes` | Replaces the database's contents with a dump (see [Database dumps](#database-dumps)); in the container it stops the web app, the API, and the worker first and starts them again afterwards |
 | `marquee retention [--dry-run] [--json]` | One retention pass now, or with `--dry-run` the list of what it would delete, per rule, with counts and bytes (see [Retention](#retention)) |
 | `marquee db upgrade` | Applies every migration the database lacks |
 | `marquee db status` | Shows the database's revision and the newest one; exits 1 when they differ |
@@ -189,7 +190,7 @@ Everything an operator runs goes through the `marquee` command:
 | `marquee account show` | The username, when the password last changed, and whether first-run setup is finished |
 | `marquee api-key show` / `marquee api-key regenerate` | Prints the API key that scripts send; makes a new one and signs every browser out |
 | `marquee api-schema [--check] [--output PATH]` | Writes the API's OpenAPI document to `frontend/openapi.json`, which the web app's types are generated from; it needs no database and does not depend on `MARQUEE_ENVIRONMENT`. `--check` writes nothing and exits 1 when the file is missing or stale; the backend CI job runs it |
-| `marquee worker [--drain \| --health]` | Runs the job queue until SIGTERM or Ctrl-C, which stop it gracefully. Only one runs at a time; a second exits with "a worker is already running". `--drain` exits once nothing is running and nothing queued can start (a job that finishes while the worker looks keeps it going), and queues no scheduled work. `--health` runs nothing: it exits 0 when a worker holds the queue's lock and the database answers, 1 otherwise (the worker service's health check) |
+| `marquee worker [--drain \| --health]` | Runs the job queue until SIGTERM or Ctrl-C, which stop it gracefully. Only one runs at a time; a second exits with "a worker is already running". `--drain` exits once nothing is running and nothing queued can start (a job that finishes while the worker looks keeps it going), and queues no scheduled work. `--health` runs nothing: it exits 0 when a worker holds the queue's lock and the database answers, 1 otherwise (the worker's part of the container's health check) |
 | `marquee jobs list [--state] [--kind] [--json]` | The newest 50 jobs |
 | `marquee jobs show <id>` | One job and its events |
 | `marquee jobs enqueue <kind> [--payload JSON] [--priority N]` | Queues a job of a registered kind; a kind that allows one active job returns the one already queued or running |
@@ -264,8 +265,8 @@ which pairs apply:
 2. Otherwise the pairs saved on the Settings page (Connections, Library folders), one
    `app_settings` row (`library_folders`). **These two rows are the one place the database
    stores a local path**; movie and artwork rows still hold Radarr's paths only. They are
-   kept apart because a host process (with `MOVIE_ROOTS`) and the Compose containers (which
-   blank it) share one database and see the library at different paths.
+   kept apart because a host process (with `MOVIE_ROOTS`) and a container (which
+   blanks it) may share one database and see the library at different paths.
 3. Otherwise none, and anything that needs a movie's folder stops with "Library folders are
    not set" (the sync, a run's deploy, a restore, poster recovery, verify, the seed); the
    health check and the Activity page's "Needs attention" say so.
@@ -274,7 +275,7 @@ which pairs apply:
 hands the resulting `PathMapper` down: to the translation and, through
 `PathMapper.boundary_roots()`, to the filesystem boundary. Nothing keeps a mapper between
 requests or jobs, so a save on the page applies to the next request and the next job.
-Compose blanks both variables inside its containers, so the stack uses the page's folders;
+The container blanks both variables, so it uses the page's folders;
 a host process can still be given `MOVIE_ROOTS`.
 
 The page's card (`GET /api/library-folders`) asks Radarr for its root folders and, for each,
@@ -1563,7 +1564,11 @@ a restore the newest three pre-restore dumps, and manual dumps are never deleted
 
 **Restore** is a command only, never a job or a route. It refuses unless `--yes` is given,
 the file reads as a dump of a schema revision this code knows, no worker holds the queue's
-lock, and no other session is connected to the database. It dumps the database as it is
+lock, and no other session is connected to the database. In the container the `marquee`
+wrapper sees to the last two: for `db restore … --yes` it stops the `web`, `api`, and
+`worker` services, runs the command, and starts them again whatever came of it; meanwhile
+the health check, which would open a connection of its own, only says that a restore is in
+progress. It dumps the database as it is
 first (skipped when it has no tables), checked like any dump. Then `pg_restore` writes the
 whole dump out as one SQL script to a private temporary file and must succeed, and `psql
 --single-transaction` runs, in one transaction, a block that drops every table, view, and
@@ -1745,12 +1750,12 @@ another site's (`Sec-Fetch-Site` other than `same-origin` or `none`, or an `Orig
 host and port are not the request's own) unless it carries a valid credential. That rule
 does not hold against DNS rebinding: a page whose own name was pointed at the API's address
 is the same site to the browser, both for reads and for changes. The API's port is not
-published in the stack; at the web address, changes are still refused (see
+published by the container; at the web address, changes are still refused (see
 [The web app](#the-web-app)), but reads are not. After ten requests with a missing or wrong key
 within a minute from one client address, that address gets 429 with `Retry-After` until the
 minute has passed (`marquee/api/rate_limit.py`, in memory, per app, at most 10,000
 addresses); the right key is never slowed and clears nothing, and the health probes are
-outside `/api`. In the stack only the web server reaches the API, always with the right key. Every response is a pydantic model, so the
+outside `/api`. In the container only the web server reaches the API. It connects from 127.0.0.1 and passes a visitor's own headers on, so uvicorn's `proxy_headers` is off: with it on, uvicorn trusts `X-Forwarded-For` from that address, and a visitor could choose the address the limiter counts. Every response is a pydantic model, so the
 OpenAPI schema is fully typed, and no response carries Radarr's path or a local path, except
 `GET /api/system`'s movie roots and data directory, which are its point. The
 interactive documentation and `/openapi.json` are served only while developer mode is on,
@@ -2027,8 +2032,8 @@ data/
               large copies are made), taste-map/
               (the taste map of a profile, <profile sha256>.npz: the active profile's and
               the newest one other), numba/ (what numba compiled for the map's layout),
-              and in a container cuda-jit/, the CUDA driver's kernel cache (the image points the
-              driver there, not Marquee)
+              and in the container cuda-jit/, the CUDA driver's kernel cache (the driver writes
+              it, not Marquee)
   runs/       one folder per run, named <run id, 8 digits>-<title slug>: the candidates it
               downloaded, pipeline.log, the run archive pipeline_run.json, and large/: a copy
               up to 1500 px wide of each ranked poster, for the web app (retention removes it
@@ -2036,7 +2041,10 @@ data/
               runs, so an answered movie keeps one run folder. The engine's stage folders (ranked/,
               gated/, ...) exist only while a run runs
   secrets/    connections.key: the key that encrypts the stored connection secrets (mode 700
-              and 600; never listed by retention)
+              and 600; never listed by retention); in the container also postgres.password,
+              the database's own
+  postgres/   in the container only: PostgreSQL's cluster (mode 700; .postgres.lock beside it
+              keeps a second container out)
   backups/    posters/<movie id>/<sha256>.jpg: every poster a write replaced,
               deployed/<movie id>/<sha256>.jpg: each movie's last deployed poster for
               automatic restoration, and db/: the database dumps
@@ -2052,134 +2060,130 @@ or residual built under one model name fails loudly when loaded under another.
 
 ## Container image
 
-Marquee is deployed with Docker on a Linux host, with an NVIDIA GPU or without one. One
-`Dockerfile` at the
-repository root builds two targets:
+Marquee is deployed with Docker on a Linux host, with an NVIDIA GPU or without one: one image,
+one container, one data folder, one published port. The `Dockerfile` at the repository root
+builds it in stages, so that each kind of change rebuilds little:
 
-| Target | Holds | Used for |
-|---|---|---|
-| `runtime` | The package and its `nvidia` dependencies, installed from `uv.lock` into `/opt/venv`, and the PostgreSQL client tools. No PyTorch | Everything that runs the product |
-| `export` | `runtime` plus the `export` dependency group and `uv` | `marquee models fetch` only |
+| Stage | Holds |
+|---|---|
+| `base` | The slim Python image, three system libraries, and the users `marquee` and `web` |
+| `deps` | `base` plus the dependencies of the chosen extra, from `uv.lock` alone, in `/opt/venv` |
+| `package-src` | The package's source and lockfile, so a change to the web app does not install the package again |
+| `models` | `base` plus the `export` tools (PyTorch, CPU build) and `uv`: builds the model files |
+| `s6` | s6-overlay, unpacked |
+| `web-build`, `web-deps` | The built web app; its production dependencies |
+| `runtime` | The image: `deps` plus PostgreSQL 19 (server and client tools), s6-overlay, Node, the model files, the web app, the package, and the container's scripts (`docker/rootfs/`). No PyTorch and no build tool |
 
-CUDA and cuDNN come from the Python wheels, as on a bare-metal install. The base image is a
-slim Python image, and the NVIDIA Container Toolkit on the host supplies only the driver. The
-base images (`PYTHON_IMAGE`, `UV_IMAGE`) are pinned by tag and digest. The image runs as a
-non-root user whose user and group ids are build arguments (`MARQUEE_UID` and `MARQUEE_GID`,
-default 1000; Compose passes them from `.env`). Dependencies are installed from the lockfile
-in their own layer, before any source, so a code change rebuilds only the layer that installs
-the package. The build works in `/src`, which the images do not keep.
+The base images (`PYTHON_IMAGE`, `UV_IMAGE`, `NODE_IMAGE`) are pinned by tag and digest, and
+s6-overlay by version and SHA-256. CUDA and cuDNN come from the Python wheels, as on a
+bare-metal install; the NVIDIA Container Toolkit on the host supplies only the driver.
+`.dockerignore` is an allowlist: no `.env` file and no secret can reach a build.
 
 **The CPU image.** The build argument `MARQUEE_EXTRA` (default `nvidia`) names the dependency
 extra. The `nvidia` image runs either processor; the `cpu` image (ONNX Runtime and
 PaddlePaddle for the CPU only) is the one for a host without a GPU. `compose.cpu.yaml`, given
-after `compose.yaml`, builds it as `marquee:runtime-cpu` (and `marquee:export-cpu`) and takes
-the GPU reservation off the worker and the tool containers; the default
-`docker compose --profile app up -d` is unchanged. CI builds the `runtime` target with `MARQUEE_EXTRA=cpu`, since a hosted
-runner cannot build the 18 GB NVIDIA image, and smoke-tests it: a non-root user, `marquee
---help`, `pg_dump` 19, and the stack's `db`, `migrate`, `api`, and `web` started from the
-images CI built, with a sign-in through the web app and `/api/system` answering 200.
+after `compose.yaml`, builds it as `marquee:cpu` and reserves no GPU. CI builds this one, since
+a hosted runner cannot build the NVIDIA image, and starts the container from an empty folder.
 
-**The PostgreSQL client.** The `runtime` target installs `postgresql-client-19` (`pg_dump`,
-`pg_restore`, `psql`) for the database dumps and the restore. The client must be the server's
-major version or newer and Debian's own is older, so it comes from the PostgreSQL project's
-apt repository, set up as postgresql.org describes it: the repository's signing key, fetched
-with `ADD` and pinned by SHA-256 (its fingerprint is in the Dockerfile), and a deb822 source
-with `Signed-By`. Only the client package is installed (about 66 MB with the Perl it needs);
-its folder, `/usr/lib/postgresql/19/bin`, comes first on `PATH`. `PG_CLIENT_MAJOR` (a build
-argument, 19) follows the server's version in `compose.yaml`.
+**The models are in the image** (`/opt/marquee/models`, laid out as the data folder, with
+their manifest). The `models` stage runs `marquee models fetch` with the `cpu` extra whatever
+the image is for, so both variants hold the same files. It keeps what it built in a BuildKit
+cache mount, under a key made from the files that decide what a model is (`docker/build-models.sh`
+lists them: the pins, the exporters, the loaders, the lockfile). A code change therefore runs
+the step again but only copies the files out, and a changed pin builds them again, from cached
+downloads where it can. At every start the container copies whatever the data folder lacks
+from the image, never over a present file, so a first start downloads nothing and a deleted
+model file comes back with a restart. Some of the models' licences do not allow
+redistribution ([third-party.md](third-party.md)): the image is for the machine that built it.
 
-**State lives in one folder.** The image holds code and dependencies, never a model. The folder
-mounted at `/data` is the data directory (`DATA_DIR=/data`): models, taste data, caches, runs,
-and backups. It must be writable by the image's user; PaddleX also writes lock and temporary
-folders beside the OCR weights. The image also keeps the CUDA driver's kernel cache there (`CUDA_CACHE_PATH`, set to
-`/data/cache/cuda-jit`). The driver compiles some kernels for the card on first use; on a
-bare-metal host it keeps them in the user's home folder, but a container's home folder is
-discarded with the container, and compiling again made every run three times slower.
+**PostgreSQL** comes from the PostgreSQL project's apt repository, set up as postgresql.org
+describes it: the repository's signing key, fetched with `ADD` and pinned by SHA-256 (its
+fingerprint is in the Dockerfile), and a deb822 source with `Signed-By`. Its tools' folder is
+on `PATH`. The build argument `PG_MAJOR` (19) names the version; moving it means a dump and a
+restore for every installation.
 
-**Configuration comes from the environment.** The image sets `MARQUEE_ENV_FILE` to an empty
-string, so the application reads no dotenv file inside a container, and `marquee doctor` says
-the settings come from the environment. No `.env` file and no secret is ever copied into an
-image.
+## The container
 
-The web app has an image of its own, built from `frontend/Dockerfile` with its own allowlist
-`.dockerignore`: a build stage runs `npm ci` and `npm run build`, and the runtime stage, on the
-official Node 26 slim image (pinned by tag and digest), holds only the build output and the
-production dependencies and runs `node build` as the image's non-root `node` user (uid 1000).
-Nothing is read at build time: the server takes `MARQUEE_API_URL`, `ORIGIN`, `HOST`, `PORT`,
-`BODY_SIZE_LIMIT`, `ADDRESS_HEADER`, and `XFF_DEPTH` from its environment when it starts. It
-holds no key, in the image or at run time.
+`compose.yaml` holds one service, `marquee`; `docker compose up -d` starts it. The development
+database is a file of its own, `compose.dev.yaml` (project `marquee`, service `db`, volume
+`db-data`, published on loopback), and no part of a deployment.
 
-## The Compose stack
+s6-overlay is the container's init and supervisor. The services are in
+`docker/rootfs/etc/s6-overlay/s6-rc.d`, the scripts in `docker/rootfs/opt/marquee/bin`:
 
-`compose.yaml` is both development's database and the product. `docker compose up -d` with no
-profile starts only `db`, which is what development on the host needs. The stack is the `app`
-profile: `docker compose --profile app up -d`, or `docker compose up -d` where `.env` sets
-`COMPOSE_PROFILES=app`, as a machine that runs Marquee with Docker does. Two one-command
-containers sit behind the `tools` profile, which `docker compose run` turns on by itself.
+| Service | Runs | As | After | Stopping |
+|---|---|---|---|---|
+| `report` | nothing at the start; the last line of the log at the end | root | | |
+| `prepare` | the checks and first-start work below, once | root, then `marquee` | `report` | |
+| `postgres` | PostgreSQL on 127.0.0.1:5432; ready when `pg_isready` says so | `marquee` | `prepare` | SIGINT (fast shutdown), up to 30 s |
+| `migrate` | `marquee db upgrade`, once | `marquee` | `postgres` ready | |
+| `api` | `marquee api` on port 8000, not published | `marquee` | `migrate` | up to 10 s |
+| `worker` | `marquee worker` | `marquee` | `migrate` | up to 45 s |
+| `web` | `node build` on port 3000, published | `web` | `api` | up to 5 s |
 
-| Service | Profile | Image | Runs | GPU | Data folder | Library | Published | Health check | Restart |
-|---|---|---|---|---|---|---|---|---|---|
-| `db` | none | `postgres:19` | PostgreSQL | no | (volume `db-data`) | no | `127.0.0.1:POSTGRES_PORT` | `pg_isready` | `unless-stopped` |
-| `migrate` | `app` | `marquee:runtime` | `marquee db upgrade`, once | no | no | no | no | (exits 0) | no |
-| `api` | `app` | `marquee:runtime` | `marquee api` on `0.0.0.0:8000` | no | read-write | read-only | no | its own `/health/ready` | `unless-stopped` |
-| `worker` | `app` | `marquee:runtime` | `marquee worker` | yes | read-write | read-write | no | `marquee worker --health` | `unless-stopped` |
-| `web` | `app` | `marquee:web` | `node build` on `0.0.0.0:3000` | no | no | no | `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT` | its own `/signin` | `unless-stopped` |
-| `setup` | `tools` | `marquee:export` | `marquee models fetch` | yes | read-write | no | no | none | no |
-| `marquee` | `tools` | `marquee:runtime` | any `marquee` command | yes | read-write | read-only | no | none | no |
+- **`prepare`** refuses to go on without a web address, takes `PUID` and `PGID` (default 1000)
+  for the `marquee` user, checks that `/data` can be written, makes the PostgreSQL cluster on
+  the first start, and copies in missing model files. The cluster is made under another name
+  and renamed when complete, so an interrupted first start leaves nothing that looks like a
+  database. A cluster of another major version, or a `postgres/` folder with no database in it,
+  stops the start with nothing changed. It changes the owner of nothing it did not make, with
+  one exception: a data folder that Docker itself just made (empty, owned by root) is given
+  to the `marquee` user. It never touches the library's owner.
+- **Failures.** A failed `prepare` or `migrate` stops the container with a non-zero exit code,
+  and `report` prints the reason again as the log's last line. Docker's restart policy
+  (`unless-stopped`, which a reboot needs) then tries again with growing pauses, each time with
+  the same last line, and `docker compose ps` shows it restarting. A long-running service
+  that ends by itself is logged and started again alone, at most once a second. When PostgreSQL
+  comes back, the API reconnects, and the worker, which lost the queue's lock, ends and is
+  started again.
+- **Stopping** goes the other way: `web`, then `api` and `worker`, then `postgres`, inside the
+  Compose stop grace period (120 s). The worker signals cancel, waits up to 10 s, puts
+  unfinished jobs back in the queue without counting the attempt, and stops the GPU child. A
+  worker killed outright leaves its job `running`; the next one puts it back as an orphan.
+- **Settings.** Compose hands `.env` to the container. `environment`, sourced by every script
+  that starts a Marquee process, then sets what is the same everywhere, whatever `.env` says:
+  `MARQUEE_ENVIRONMENT=production`, no dotenv file, `DATA_DIR=/data`, `MOVIE_ROOTS` and
+  `RADARR_MOVIE_ROOTS` blank, the database's address and password, the API's address, the CUDA
+  kernel cache in `/data/cache/cuda-jit` (a container's home folder is discarded with it, and
+  compiling again made every run three times slower), and the role: `api` for the API, `worker`
+  for everything else.
+- **The database's password** is random, made on the first start in `/data/secrets/`
+  (`postgres.password`, mode 600) and never printed. If the file is lost, the next start sets a
+  new one. PostgreSQL listens on the container's loopback and asks for it on every connection.
+- **The web server** runs as a user of its own (`web`), started with an empty environment and
+  exactly seven settings: `MARQUEE_API_URL`, `ORIGIN` (from `MARQUEE_WEB_ORIGIN`), `HOST`, `PORT`,
+  `BODY_SIZE_LIMIT=1M` (the proxy's own limit; the server's default, 512 KiB, would cut a larger
+  body first), and `ADDRESS_HEADER` and `XFF_DEPTH` for a reverse proxy. It cannot read
+  `/data/secrets`, the database's files, or the container's environment as s6 keeps it
+  (`prepare` closes that folder; s6 leaves it readable by all).
+- **One container per data folder.** PostgreSQL's own lock does not see into another container,
+  so `postgres` runs under a lock on `/data/.postgres.lock`, and `prepare` refuses to start
+  while another container holds it.
+- **`docker compose exec marquee marquee …`** finds the wrapper in `/opt/marquee/bin` first: it
+  drops to the `marquee` user and loads the settings, so a command needs no flag and leaves no
+  file of root's. `docker run --rm marquee:latest <command>` runs one command with no service.
+- **Health.** `health` asks PostgreSQL (`pg_isready`), the API (`/health/ready`), the worker
+  (`marquee worker --health`: a worker holds the queue's advisory lock and the database
+  answers), and the web server (a static file) and names what does not answer. It does not
+  prove the worker makes progress: a worker stuck inside a job still holds the lock.
+- **Production mode.** `MARQUEE_ENVIRONMENT=production` makes `marquee doctor` strict (see
+  "Commands"): it fails when the Processor setting chooses the GPU and it cannot be used, or
+  when the library is not writable.
+- **Logs.** Each service's output passes through `s6-log`, which puts the service's name before
+  every line, into Docker's log (`json-file`, five files of 10 MB). Times are UTC. `httpx` (and
+  `httpx2`, the copy huggingface_hub uses) logs warnings only, so request lines with Radarr's
+  address and TMDB's URLs stay out; so do Alembic's plugin lines. An OCR process stopped with
+  SIGTERM ends quietly instead of printing PaddlePaddle's C++ traceback. The API logs each
+  request's method, path, status, and time.
 
-- **Order.** `migrate` waits for `db` to be healthy; `api` and `worker` start only after
-  `migrate` has exited successfully; `web` starts after `api`. A change of schema is applied by
-  `docker compose up -d` before anything uses it.
-- **One data directory.** The application containers bind-mount one host folder at `/data`
-  (`MARQUEE_DATA_HOST_PATH`, default `./data`, the repository's own `data/`), not a named
-  volume. Commands on the host and the containers therefore see the same models, taste
-  profile, exemplars, runs, and backups, and the owner can back the folder up. The containers'
-  user (1000:1000 unless `MARQUEE_UID` and `MARQUEE_GID` in `.env` say otherwise) must own it. The database is the one thing that lives in a Docker
-  volume (`db-data`).
-- **The library** is mounted from `MOVIE_LIBRARY_HOST_PATH` at `/media/movies`, read-write in
-  the worker, the only service that writes posters, and read-only everywhere else.
-- **Settings.** `api`, `worker`, `migrate`, `setup`, and `marquee` take `.env` through
-  `env_file` and override what differs inside the stack: `MARQUEE_ENVIRONMENT=production`,
-  `MARQUEE_ENV_FILE` empty (the containers read no dotenv file), `DATA_DIR=/data`, `MOVIE_ROOTS`
-  and `RADARR_MOVIE_ROOTS` empty (the library folders come from the Settings page),
-  `POSTGRES_HOST=db`, `POSTGRES_PORT=5432`; the API also gets `API_HOST=0.0.0.0` and
-  `API_PORT=8000`. Each long-running service is told its role (`MARQUEE_ROLE=api` or `worker`).
-  **`web` gets no `env_file` and no secret**: only `MARQUEE_API_URL` (`http://api:8000`),
-  `ORIGIN` (from `MARQUEE_WEB_ORIGIN`), `HOST`, `PORT`, `BODY_SIZE_LIMIT=1M`, the proxy's own
-  limit (the server's default, 512 KiB, would cut a larger body first), and `ADDRESS_HEADER` and
-  `XFF_DEPTH` (from `MARQUEE_WEB_ADDRESS_HEADER`, empty, and `MARQUEE_WEB_XFF_DEPTH`, 1 when
-  empty), for a reverse proxy. The web container never holds the API key, the database password,
-  the TMDB token, or Radarr's key.
-- **The browser's address is required.** Without `ORIGIN` every form post would be refused, so
-  the `web` service refuses to start without `MARQUEE_WEB_ORIGIN` and says why in its log. It
-  is checked in the service's command rather than with `${MARQUEE_WEB_ORIGIN:?}`, because
-  Compose reads the whole file even to start `db` alone, and development's `.env` has no reason
-  to set it. `MOVIE_LIBRARY_HOST_PATH` is required that way already.
-- **Only `web` is published.** The API is reached through the web server's proxy inside the
-  stack's network; a commented `ports` entry in `compose.yaml` publishes it on loopback.
-- **Health and restarts.** The four long-running services restart `unless-stopped`: a crash
-  brings a service back by itself, while `docker compose stop` (or `docker kill`) is taken as
-  meaning it. Health checks use what the images hold (Python and Node; no `curl`). The worker's
-  check, `marquee worker --health`, runs nothing: it exits 0 only when a worker holds the
-  queue's advisory lock and the database answers, on one short connection. It does not prove
-  the worker makes progress: a worker stuck inside a job still holds the lock.
-- **The worker** runs with `init: true` (as PID 1 nothing would reap the GPU child and the OCR
-  processes it stops) and a 45-second stop grace period, enough for its own shutdown: it
-  signals cancel, waits up to 10 s, puts unfinished jobs back in the queue without counting
-  the attempt, and stops the GPU child. A worker killed outright leaves its job `running`; the
-  next worker to start puts it back as an orphan. Only one worker can run: a second one, in a
-  container or on the host, finds the lock taken and exits.
-- **Production mode.** `MARQUEE_ENVIRONMENT=production` hides the API's interactive
-  documentation and makes `marquee doctor` strict (see "Commands"): run in the `worker` it
-  fails when the Processor setting chooses the GPU and it cannot be used, or when the library
-  is not writable (the CPU, chosen or found by Automatic, passes); run in the `api` it leaves the GPU checks out and accepts a read-only library.
-- **Logs** go to Docker's log (`docker compose logs`). Times are UTC, and the text format says
-  so (`2026-11-26T01:02:03.456Z`). `httpx` (and `httpx2`, the copy huggingface_hub uses) logs
-  warnings only, so request lines with Radarr's address and TMDB's URLs stay out; so do
-  Alembic's plugin lines. An OCR process stopped with SIGTERM ends quietly instead of printing
-  PaddlePaddle's C++ traceback. The API logs each request's method, path, status, and time.
-  Every service, the database included, uses Docker's `json-file` driver with `max-size: 10m`
-  and `max-file: "5"` (the `x-logging` block), so no log grows without limit.
+**What one container gives up.** When the API had a container of its own, its mount of the
+library was read-only, so even a flaw in it could not write there. Now the API and the worker
+share one read-write mount and one user, and only the code keeps the API from writing: no
+route writes to the library; each queues a job, and the worker's one write path
+(`marquee/artwork/deploy.py`, see [Writing a poster](#writing-a-poster)) backs up what it
+replaces. The web server, the only part the network reaches, still runs as another user. The
+services also share one memory limit and one fate: a container killed for memory takes the
+database down with it, which PostgreSQL recovers from at the next start.
 
 ## Adding a module
 

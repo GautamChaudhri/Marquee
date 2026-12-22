@@ -16,8 +16,8 @@ the CPU otherwise; the Processor setting on the Settings page chooses.
 > the movie folder with byte-for-byte backup and restore. The web interface covers Library,
 > Review, Taste (including the Taste Map and blind evaluations), Activity, and Settings
 > (Connections, Automation, Engine, Notifications, Backups and storage, and System). A learned
-> correction activates automatically once enough feedback is collected. All services run in a
-> Docker Compose stack with scheduled database dumps and rule-based retention. See
+> correction activates automatically once enough feedback is collected. Everything runs in one
+> Docker container, with scheduled database dumps and rule-based retention. See
 > [docs/architecture.md#deferred](docs/architecture.md#deferred) for deferred work.
 
 ## Why
@@ -59,11 +59,11 @@ title. The cheapest signals run first:
 
 ## Running Marquee with Docker
 
-Docker is the supported way to run Marquee: a Docker Compose stack on a Linux host, with an
-NVIDIA GPU or without one. The stack is five services: PostgreSQL (`db`), a one-shot schema migration
-(`migrate`), the HTTP API (`api`), the job worker, which runs the engine and writes
-posters (`worker`), and the web interface (`web`), the only one published on the network.
-Each long-running service has a health check and restarts by itself unless you stop it.
+Docker is the supported way to run Marquee: one image and one container on a Linux host, with
+an NVIDIA GPU or without one. The container holds everything: PostgreSQL, the database
+migration, the HTTP API, the job worker (which runs the engine and writes posters), and the
+web interface, which is the only thing published on the network. Everything it keeps is in
+one data folder.
 
 ### What you need
 
@@ -73,11 +73,11 @@ Each long-running service has a health check and restarts by itself unless you s
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   configured for Docker (`sudo nvidia-ctk runtime configure --runtime=docker`, then restart
   Docker). `docker run --rm --gpus all ubuntu nvidia-smi` must list your GPU.
-- Your movie library on the host, laid out as Radarr manages it, writable by the user the
-  containers run as: 1000:1000 unless you choose other ids (see "If your library's owner is
-  not user 1000"). On a network share, mount it with that owner.
+- Your movie library on the host, laid out as Radarr manages it, writable by the user Marquee
+  runs as: 1000:1000 unless you choose other ids (see "If your library's owner is not user
+  1000"). On a network share, mount it with that owner.
 - Radarr's URL and API key, and a TMDB API read access token (v4).
-- About 25 GB of disk for the images and their build, and 2 GB for models and data to start.
+- @DISK@
 
 ### Install
 
@@ -86,81 +86,58 @@ Each long-running service has a health check and restarts by itself unless you s
 git clone <this repository's URL> marquee
 cd marquee
 
-# 2. Settings. Every setting is listed, with a comment, in .env.example.
+# 2. Settings: two lines in .env are required.
 cp .env.example .env
-#    Then edit .env:
-#    - COMPOSE_PROFILES=app (uncomment it), so `docker compose up -d` starts the stack
-#    - POSTGRES_PASSWORD: a long random value, for example from
-#      python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-#    - API_KEY (optional): the starting value of the API key that scripts send, a long
-#      random value like the password. Left empty, the API makes one at its first start.
-#      Either way it is copied into the database once and changed on the Settings page from
-#      then on. It does not open the web app: the account you make in step 6 does.
 #    - MOVIE_LIBRARY_HOST_PATH: the library's folder on this host: a folder that holds
 #      Radarr's root folders, at any depth (it may be one of them, or hold several, such
 #      as 1080p/ and 4K/)
-#    - TMDB_READ_ACCESS_TOKEN, RADARR_URL, RADARR_API_KEY: starting values only. Marquee
-#      copies them into its database once, encrypted, and from then on they are edited on
-#      the Settings page (Connections) and these lines are no longer read. They may also be
-#      left empty and entered on the Settings page after the first start.
 #    - MARQUEE_WEB_ORIGIN: the address you will type in the browser, for example
-#      http://marquee.example.lan:3000 (MARQUEE_WEB_PORT changes the port)
-#    The data folder is ./data unless MARQUEE_DATA_HOST_PATH says otherwise; if you move it,
-#    create the folder first and give it to the containers' user (`sudo chown 1000:1000
-#    <folder>`, or the ids in MARQUEE_UID and MARQUEE_GID).
+#      http://marquee.example.lan:3000
 
-# 3. Build the images (marquee:runtime, about 7 minutes the first time, and marquee:web).
-docker compose build
+# 3. Build the image and start it. The first build downloads several gigabytes and builds
+#    the model files; the first start makes the database.
+docker compose up -d --build
+docker compose ps                    # wait until it says (healthy)
 
-# 4. Build the models into the data folder (about 3 minutes; it downloads about 1.5 GB and
-#    builds its own image, marquee:export, the first time).
-docker compose run --rm setup
-
-# 5. Start the stack. The migration creates the database schema, then the API, the worker,
-#    and the web app start.
-docker compose up -d
-docker compose ps                    # wait until api, worker, and web say (healthy)
-
-# 6. Open MARQUEE_WEB_ORIGIN in your browser and follow setup. The first visitor makes the
+# 4. Open MARQUEE_WEB_ORIGIN in your browser and follow setup. The first visitor makes the
 #    administrator account (a username and a password), and from then on the page asks for
 #    them; nobody else can make one. Setup then checks the database, the worker, the model
 #    files, the processor, and the library mount; saves Radarr's address and key and the
 #    library folders (where each of Radarr's root folders is under /media/movies; "Detect"
 #    proposes them); TMDB's token, and fanart.tv's and Mediux's switches if you want them;
 #    the poster file name and when Marquee may write posters; then runs the first library
-#    sync. What .env already gave shows as saved.
+#    sync.
 
-# 7. On setup's last page, once the sync is done, press "Build taste profile": a worker job
-#    reads the posters already in your library and builds the first taste profile from them,
-#    as `marquee taste seed` and `marquee taste import-seed` do. A library with no posters
-#    starts from your reviews instead. The page also shows the API key for scripts. "Open
-#    Marquee" finishes setup.
+# 5. On setup's last page, once the sync is done, press "Build taste profile": a worker job
+#    reads the posters already in your library and builds the first taste profile from them.
+#    A library with no posters starts from your reviews instead. The page also shows the API
+#    key for scripts. "Open Marquee" finishes setup.
 
-# 8. Check each service.
-docker compose exec worker marquee doctor
-docker compose exec api marquee doctor
+# 6. Check it.
+docker compose exec marquee marquee doctor
 ```
 
-Any `marquee` command runs in the worker's container while the stack is up:
-`docker compose exec worker marquee <command>` (for example `marquee sync`, or
-`marquee run "Die Hard"`). When the stack is down, `docker compose run --rm marquee marquee
-<command>` runs one in a container of its own.
+Any `marquee` command runs in the container the same way: `docker compose exec marquee
+marquee <command>` (for example `marquee sync`, or `marquee run "Die Hard"`). It runs as
+Marquee's own user with the container's settings, so it needs no flag.
+
+**The image is for the machine that built it.** It holds model files whose licences do not
+all allow redistribution (see [docs/third-party.md](docs/third-party.md)): do not publish it.
+
+**If the container does not start,** the last line of `docker compose logs` says why: no web
+address, a data folder it cannot write, a database of another PostgreSQL version, or a
+migration that failed. Docker tries again, waiting longer each time, until you fix it or run
+`docker compose stop`.
 
 **The first run of a movie takes about a minute** instead of about 20 seconds: the CUDA
 driver compiles GPU kernels for your card on first use. It keeps them in the data folder
 (`cache/cuda-jit`), so this happens once, not on every start.
 
 **On a machine with no browser at hand**, make the account from the command line instead
-(`docker compose exec api marquee account create --username <name>`; the password is read from
-a prompt or from standard input, never from an argument), then sync with `marquee sync` and
-build the profile with `marquee taste seed` and `marquee taste import-seed`. Setup stays open
-in the browser until it is finished there.
-
-**Updating an installation that already holds movies.** The migration marks setup finished, so
-the next visit shows only one page: make the account there. Because the installation was in
-use before accounts existed, that page also asks for the API key (`docker compose exec api
-marquee api-key show` prints it), or make the account with `marquee account create`. From
-then on the web app asks for the username and password, and the key works only for scripts.
+(`docker compose exec marquee marquee account create --username <name>`; the password is read
+from a prompt or from standard input, never from an argument), then sync with `marquee sync`
+and build the profile with `marquee taste seed` and `marquee taste import-seed`. Setup stays
+open in the browser until it is finished there.
 
 **A small library.** `marquee taste seed` builds the first taste profile from however many
 posters you picked by hand, but rebuilding the profile from your feedback needs at least 50
@@ -171,62 +148,67 @@ positive, and the first rebuild happens once there are 50.
 ### Without a GPU
 
 On a host without an NVIDIA GPU, give `compose.cpu.yaml` after `compose.yaml` in every
-command. It builds the CPU image (`MARQUEE_EXTRA=cpu`, much smaller) and reserves no GPU; the
-NVIDIA Container Toolkit is not needed:
+command. It builds the CPU image (`marquee:cpu`, much smaller) and reserves no GPU; the NVIDIA
+Container Toolkit is not needed:
 
 ```bash
-docker compose -f compose.yaml -f compose.cpu.yaml build
-docker compose -f compose.yaml -f compose.cpu.yaml run --rm setup
-docker compose -f compose.yaml -f compose.cpu.yaml --profile app up -d
+docker compose -f compose.yaml -f compose.cpu.yaml up -d --build
 ```
 
 The Processor setting (Settings, Engine) then offers Automatic and CPU only. Runs
 take minutes a title instead of seconds and usually, not always, pick the same poster as on a
-GPU (see docs/architecture.md, "Processors"). On a GPU host the setting can choose the CPU too, with the default stack.
+GPU (see docs/architecture.md, "Processors"). On a GPU host the setting can choose the CPU too, with the default image.
 
 ### If your library's owner is not user 1000
 
-The application containers run as user and group 1000 by default, and that user must be able
-to write in the movie folders (the worker writes posters) and own the data folder. If your
-library belongs to another user, set `MARQUEE_UID` and `MARQUEE_GID` in `.env` to that user's
-ids (`id -u` and `id -g` as that user), give the data folder to the same ids (`sudo chown
-<uid>:<gid> data`), and build the images again: `docker compose build` and `docker compose
-build setup`. The web container runs as Node's own user and touches none of your folders.
+Marquee runs as user and group 1000 by default, and that user must be able to write in the
+movie folders and owns the data folder. If your library belongs to another user, set `PUID`
+and `PGID` in `.env` to that user's ids (`id -u` and `id -g` as that user) and run `docker
+compose up -d`; nothing is built again. A data folder that already holds data must go to the
+same ids (`docker compose stop`, then `sudo chown -R <uid>:<gid> data`). The container never
+changes the owner of your library, nor of anything in the data folder it did not make.
 
 ### Running it
 
-- `docker compose ps` shows each service and its health; `docker compose logs -f worker`
-  follows one service's log (times are UTC). Each service keeps at most five log files of
-  10 MB; older lines are dropped.
-- `docker compose stop` stops the stack and `docker compose up -d` starts it again; a job
-  that was running goes back to the queue and runs again. **Never run `docker compose down
-  -v`:** `-v` deletes the database volume, and with it every run, answer, and exemplar.
+- `docker compose ps` shows the container and its health. It is healthy only while PostgreSQL,
+  the API, the worker, and the web server all are; `docker inspect --format
+  '{{(index .State.Health.Log 0).Output}}' <container>` names what is not.
+- `docker compose logs -f` follows every service in one stream, each line beginning with its
+  service (`postgres`, `api`, `worker`, `web`); times are UTC. Docker keeps at most five log
+  files of 10 MB.
+- `docker compose stop` stops it and `docker compose up -d` starts it again; a job that was
+  running goes back to the queue and runs again. A service that crashes is restarted by
+  itself, without the others.
 - To update, see "Updating and going back" below.
-- Everything Marquee keeps on disk is in the data folder: models, the taste profile and the
-  exemplars' images, every run, a backup of every poster it replaced and of every poster
-  currently deployed, and the database dumps. The database itself lives in the Docker volume
-  `<project>_db-data`.
-- Only one worker runs at a time. A second one, in a container or on the host, finds the
-  first one's lock and exits.
+- **Everything is in the data folder** (`./data` unless `MARQUEE_DATA_HOST_PATH` says
+  otherwise): the database (`postgres/`), the keys (`secrets/`), models, the taste profile and
+  the exemplars' images, every run, a backup of every poster it replaced and of every poster
+  currently deployed, and the database dumps. Removing the container loses nothing; removing
+  this folder loses everything. Keep it on a local disk: a database on a network share can be
+  damaged. A folder you choose yourself must belong to Marquee's user, unless Docker makes it.
+- Only one container can use a data folder at a time; a second one says so and does not start.
 - The web app is published on `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT` (every address, port 3000,
   by default), over plain HTTP; "Serving Marquee over HTTPS" below puts it behind a reverse
-  proxy. The API is not published; to reach it from the host itself, uncomment the `ports`
-  lines of the `api` service in `compose.yaml` (loopback only).
-- In the stack the services run in production mode: `marquee doctor` fails, rather than
-  warns, when the worker cannot write to the library. It checks the library without
-  writing to it. In every mode it fails when the Processor setting chooses the GPU and
-  the worker cannot use it; the CPU, chosen or found by Automatic, passes.
-  `MARQUEE_ENVIRONMENT` does not decide whether the API serves its interactive
-  documentation: developer mode does (see "Security").
+  proxy. The API is not published; to reach it from the host itself, uncomment its line under
+  `ports` in `compose.yaml` (loopback only). PostgreSQL listens inside the container only.
+- The container runs in production mode: `marquee doctor` fails, rather than warns, when the
+  worker cannot write to the library. It checks the library without writing to it. In every
+  mode it fails when the Processor setting chooses the GPU and the worker cannot use it; the
+  CPU, chosen or found by Automatic, passes. The mode does not decide whether the API serves
+  its interactive documentation: developer mode does (see "Security").
 
-See [docs/architecture.md](docs/architecture.md#the-compose-stack) for what each service
-mounts and receives.
+See [docs/architecture.md](docs/architecture.md#the-container) for how the container works.
 
 ### Security
 
 - **What is reachable.** Only the web app, on `MARQUEE_WEB_BIND:MARQUEE_WEB_PORT`. The API is
-  not published, and the database is published on this machine's loopback address only (for
-  `marquee` commands run on the host).
+  not published, and the database listens inside the container only, behind a password made
+  on the first start.
+- **Who runs what.** PostgreSQL, the API, and the worker run as Marquee's user (`PUID`). The
+  web server, the part that faces the network, runs as a user of its own that cannot read the
+  data folder's `secrets/` or the database, and is given no key, token, or password. The API
+  and the worker share one read-write mount of the library; only the worker's code writes to
+  it.
 - **The account.** One administrator account opens the web app: a username and a password,
   made by the first visitor of a fresh installation (after that the setup page refuses to
   make another) or with `marquee account create`. Only a hash of the password is kept
@@ -238,7 +220,7 @@ mounts and receives.
   sign in to the web app. It lives in the database, encrypted with the key file in the data
   folder (`secrets/`): the API copies `API_KEY` in at its first start, or makes a random key
   when that is empty, and never reads `API_KEY` again. See it or make a new one on the
-  Settings page (General, API key), on setup's last page, or with `docker compose exec api
+  Settings page (General, API key), on setup's last page, or with `docker compose exec marquee
   marquee api-key show` and `marquee api-key regenerate`. No secret is built into an image or
   written to a log.
 - **Sessions.** Signing in trades the username and password for a session the API makes: a
@@ -282,7 +264,7 @@ mounts and receives.
 Set a new one from the command line, without the old one:
 
 ```bash
-docker compose exec api marquee account reset-password
+docker compose exec marquee marquee account reset-password
 ```
 
 It asks for the new password (or reads one line from standard input) and signs every browser
@@ -303,8 +285,7 @@ the address or by a local name (`localhost`, one with no dot, or one ending in
 first: a name of your own that points at a local address goes in "Ignored addresses", the
 hosts that go direct. Test asks TMDB through the proxy in the form and saves nothing.
 Over a plain-HTTP Radarr address with the bypass off, the proxy sees Radarr's API key.
-`marquee models fetch` does not use this proxy; it follows the shell's standard
-`HTTPS_PROXY` and `NO_PROXY`.
+Building the image does not use this proxy; Docker has settings of its own for that.
 
 A Radarr served over HTTPS with a certificate your machine does not trust (a self-signed
 one) can be reached with its "Certificate validation" switch off (Settings, Connections,
@@ -315,19 +296,20 @@ Radarr). Its connection is then not protected from interception, and the card sa
 Most settings live in the database and are changed on the Settings page; `.env` keeps what
 is needed before the database can be read, or what Docker itself needs:
 
-- **Always from `.env`:** the database's connection (`POSTGRES_*`), the data folder
-  (`DATA_DIR`, `MARQUEE_DATA_HOST_PATH`), the library's host path
-  (`MOVIE_LIBRARY_HOST_PATH`, a mount), the web app's address and port
-  (`MARQUEE_WEB_*`), the API's own address (`API_HOST`, `API_PORT`), the containers' ids
-  (`MARQUEE_UID`, `MARQUEE_GID`), `MARQUEE_ENVIRONMENT`, and the engine's settings the
-  Engine tab does not edit.
+- **Required:** the library's host path (`MOVIE_LIBRARY_HOST_PATH`) and the web app's address
+  (`MARQUEE_WEB_ORIGIN`).
+- **Optional, always from `.env`:** the data folder's host path (`MARQUEE_DATA_HOST_PATH`), the
+  ids (`PUID`, `PGID`), the web app's port, bind address, and reverse-proxy header
+  (`MARQUEE_WEB_*`), and the engine's settings the Engine tab does not edit.
 - **Starting values,** read until the page saves its own: `API_KEY` (copied once into the
   database), `TMDB_READ_ACCESS_TOKEN`, `RADARR_URL`, and `RADARR_API_KEY` (copied once),
   `LOG_LEVEL`, `DEBUG`, the GPU process's limits, the schedules, retention, the deploy
   policy, and the Engine tab's values.
-- **Only outside Compose:** `MOVIE_ROOTS` with `RADARR_MOVIE_ROOTS` pin the library folders
-  (the page then saves mappings on top of them, each inside `MOVIE_ROOTS`). Compose blanks
-  both inside its containers, so the stack uses the folders chosen on the page.
+- **Only for development on the host:** the database's connection (`POSTGRES_*`), `DATA_DIR`,
+  `API_HOST`, `API_PORT`, `MARQUEE_ENVIRONMENT`, and `MOVIE_ROOTS` with `RADARR_MOVIE_ROOTS`,
+  which pin the library folders (the page then saves mappings on top of them, each inside
+  `MOVIE_ROOTS`). The container sets these itself and ignores such a line, so it uses the
+  library folders chosen on the page.
 - **Only on the Settings page:** developer mode, the outbound proxy, the theme and the time
   and date formats, and the poster file name.
 
@@ -346,7 +328,7 @@ in front of the web app, and set in `.env`:
   own rather than every visitor as the proxy. With a header set, a request that does not come
   through the proxy cannot sign in.
 
-Then `docker compose up -d` recreates the web container. With [Caddy](https://caddyserver.com/)
+Then `docker compose up -d` recreates the container. With [Caddy](https://caddyserver.com/)
 on the same host, which obtains the certificate and sets `X-Forwarded-For` itself, the whole
 `Caddyfile` is:
 
@@ -362,56 +344,90 @@ network unencrypted.
 ### Updating and going back
 
 ```bash
+docker compose exec marquee marquee db backup   # a dump first: the way back
 git pull
-docker compose run --rm marquee marquee db backup   # a dump first: the way back
-docker compose pull db                              # PostgreSQL's newest 19.x release
-docker compose --profile app up -d --build
+docker compose up -d --build
 ```
 
-`up -d --build` builds the images again and recreates what changed; the migration brings the
-database's schema up to date before the API and the worker start. The `manual-…` dump the
-second line makes is never deleted by Marquee.
+This builds the image again and replaces the container; the migration brings the database's
+schema up to date before the API and the worker start. The `manual-…` dump the first line
+makes is never deleted by Marquee.
 
 **Going back to older code after an update migrated the database.** Checking out the older
-code is not enough: its migration does not know the newer schema, so the API and the worker
-would not start. And `marquee db restore` always brings a dump up to the running code's
-newest schema. So restore the dump you made before the update with the older code itself:
+code is not enough: its migration does not know the newer schema, so the container would not
+start. And `marquee db restore` always brings a dump up to the running code's newest schema.
+So let the older code make an empty database and load the dump you made before the update:
 
 ```bash
-docker compose --profile app stop api worker web
+docker compose stop
+mv data/postgres data/postgres.newer      # the newer database, kept until you are sure
 git checkout <the version you updated from>
-docker compose --profile app build
-docker compose run --rm marquee marquee db restore manual-<time>-<revision>.dump --yes
-docker compose --profile app up -d
+docker compose up -d --build
+docker compose exec marquee marquee db restore manual-<time>-<revision>.dump --yes
 ```
 
 The dump's schema is the older code's own, so it loads as it is. Everything the database
 recorded after the dump is gone (runs, answers, deployments since); files written since stay
 in the data folder and the library, and `marquee doctor` and `marquee deployments verify` say
-what no longer matches. This needs a version with `marquee db restore` (this one and later).
-There is no downgrade command.
+what no longer matches. There is no downgrade command. This needs a version that runs as one
+container (this one and later).
+
+**Another PostgreSQL version.** The container refuses to start on a database another major
+version of PostgreSQL made, and changes nothing. Go back to the Marquee version that made it,
+run `docker compose exec marquee marquee db backup`, then `docker compose stop`, move
+`data/postgres` away, start the new version, and restore the dump as above.
 
 **Moving a pin.** The base images are pinned by digest in `Dockerfile` (`PYTHON_IMAGE`,
-`UV_IMAGE`) and `frontend/Dockerfile` (`NODE_IMAGE`), and every model input in
-`marquee/model_fetch.py` (a Hugging Face revision, a commit, and a SHA-256 for each
+`UV_IMAGE`, `NODE_IMAGE`), s6-overlay by version and SHA-256 beside them, and every model input
+in `marquee/model_fetch.py` (a Hugging Face revision, a commit, and a SHA-256 for each
 download). To move an image, put the new tag's digest (`docker buildx imagetools inspect
 <image>:<tag>`) in its line and build again. To move a model, change its revision or address
-and its SHA-256, build `setup` again, and run `docker compose run --rm setup marquee models
-fetch --force <item>`. A changed model is a different model: `marquee doctor`'s manifest
-check must pass again, and measurements made with the old model no longer describe it.
+and its SHA-256 and build again. A model file already in the data folder is never replaced:
+delete it there, then `docker compose restart marquee` copies the new one from the image. A
+changed model is a different model: `marquee doctor`'s manifest check must pass again, and
+measurements made with the old model no longer describe it.
+
+### Moving from the older stack, or from a development copy
+
+Marquee used to run as several containers, with its database in a Docker volume. To move such
+an installation, or one run from a checkout on the host, into the container:
+
+```bash
+# 1. In the old installation: dump the database, then stop everything that uses it. (From a
+#    checkout: uv run marquee db backup. In the older stack, with its own code still checked
+#    out, the line below.) The dump lands in the old data folder's backups/db/.
+docker compose run --rm marquee marquee db backup
+
+# 2. In the new one: a data folder of its own in .env (MARQUEE_DATA_HOST_PATH), and PUID and
+#    PGID where the old .env had MARQUEE_UID and MARQUEE_GID. Copy what the database refers
+#    to before the first start: the key that decrypts the stored connections, the taste
+#    profile and its images, the runs, and the backups with the dump in them. Not models/
+#    or cache/, which the container makes itself.
+mkdir <new data folder>
+cp -a <old data folder>/{secrets,ml,runs,backups} <new data folder>/
+docker compose up -d --build
+
+# 3. Restore the dump (its file name is enough) and check.
+docker compose exec marquee marquee db restore manual-<time>-<revision>.dump --yes
+docker compose exec marquee marquee doctor
+docker compose exec marquee marquee deployments verify
+```
+
+If the older installation set `MOVIE_ROOTS`, choose the library folders on the Settings page
+(Connections, Library folders) afterwards. Without `secrets/connections.key` everything else
+moves, but the keys for Radarr and TMDB must be entered again. Never run the old and the new
+one at the same time: both would write to the same library. The old data folder and database
+volume are left as they were; delete them yourself once you are sure.
 
 ### Operations notes
 
 - **`docker kill` is not a crash** to Docker's restart policy: it is taken as a deliberate
-  stop, and the service stays down until `docker compose up -d`. A process that dies on its
-  own is restarted.
-- **Start a stopped service with `docker compose up -d`,** not `docker compose start
-  <service>`: `start` runs the one-shot `migrate` again as well, while `up -d` starts what is
-  stopped and leaves the rest alone.
+  stop, and the container stays down until `docker compose up -d`. PostgreSQL recovers by
+  itself at the next start. Give a stop its time instead (up to two minutes; usually seconds).
 - **The health check in the browser:** the Settings page's System tab runs `marquee
   doctor`'s checks with Run health check. The four that need the GPU run in the worker, so
   with the worker stopped they read "Not checked".
-- **What the worker's health check proves:** that a worker holds the queue's lock and the
+- **What the worker's part of the health check proves:** that a worker holds the queue's lock and the
   database answers. It does not prove that the worker makes progress: a worker stuck inside a
   job still holds the lock. The Activity page shows what is running and how far it has got.
 
@@ -462,8 +478,7 @@ the newest under "Needs attention" when it is older than two intervals, or when 
 backup job failed; `marquee doctor` reports its age too.
 
 - `marquee db backup` makes a dump now, in the command's own process: no worker or job is
-  needed, so it works while the stack is stopped (the database must be running) and before
-  an update's migration. Its name starts with `manual-`; Marquee never deletes one.
+  needed. Its name starts with `manual-`; Marquee never deletes one.
 - `marquee db backups` lists every dump, newest first.
 
 **What to copy off the machine.** The dumps hold the database; the files the database
@@ -474,20 +489,18 @@ at least. A dump alone brings back the records, not those files. Marquee does no
 encrypt anything off the machine for you.
 
 **Restoring.** A restore replaces everything in the database with the dump. It is a
-command, never a job or a button, and it refuses to start while anything else uses the
-database, so stop the API, the worker, and the web app first (the database keeps running):
+command, never a job or a button. In the container it stops the web app, the API, and the
+worker first, because nothing else may use the database meanwhile, and starts them again
+afterwards, whether it succeeded or not:
 
 ```bash
-# 1. Stop everything that uses the database.
-docker compose --profile app stop api worker web
-# 2. Pick a dump.
-docker compose run --rm marquee marquee db backups
-# 3. Restore it (a file name in backups/db/, or a path inside the data folder as /data/...).
-docker compose run --rm marquee marquee db restore marquee-20261127T010000Z-0007.dump --yes
-# 4. Start the stack again and check it.
-docker compose --profile app up -d
-docker compose exec worker marquee doctor
-docker compose exec worker marquee deployments verify
+# 1. Pick a dump.
+docker compose exec marquee marquee db backups
+# 2. Restore it (a file name in backups/db/, or a path inside the data folder as /data/...).
+docker compose exec marquee marquee db restore marquee-20261127T010000Z-0007.dump --yes
+# 3. Check it.
+docker compose exec marquee marquee doctor
+docker compose exec marquee marquee deployments verify
 ```
 
 Before it drops anything the restore dumps the database as it is to
@@ -502,9 +515,9 @@ records register (if not, `marquee taste rebuild --force` builds it from the res
 exemplars), and `marquee deployments verify` compares the library's posters with the
 restored deployments.
 
-On a new machine: follow the install steps up to building the images, copy the old data
-folder into place, start only the database (`docker compose up -d db`), restore the dump as
-in step 3, then start the stack.
+On a new machine, copy the old data folder into place without its `postgres/` folder before
+the first start, then restore the dump as above. (A copy of `postgres/` is good only when it
+was made while the container was stopped.)
 
 ### What Marquee deletes by itself
 
@@ -573,13 +586,14 @@ uv sync --extra nvidia
 
 # 2. Configure. Every setting is listed, with a comment, in .env.example.
 cp .env.example .env
-#    then edit .env: database password, TMDB token, Radarr URL and key, and an API key.
+#    then edit .env: under "Development on the host", uncomment the POSTGRES_* lines and
+#    set a database password; and the TMDB token, Radarr URL and key, and an API key.
 #    The library folders are chosen on the Settings page; MOVIE_ROOTS (with
 #    RADARR_MOVIE_ROOTS, if Radarr sees the library at other paths) sets them instead,
 #    and the page then maps folders inside it.
 
 # 3. Start PostgreSQL (published on 127.0.0.1 only) and create the schema.
-docker compose up -d
+docker compose -f compose.dev.yaml up -d
 uv run marquee db upgrade
 
 # 4. Build the models into data/models/. The exports need the export tools (PyTorch,
@@ -773,8 +787,8 @@ JSON. The sync reads the library; it never writes to it.
 The database stores paths as Radarr reports them. **The library folders** turn them into
 local ones: for each of Radarr's root folders, the same folder as Marquee sees it. Choose
 them on the Settings page (Connections, Library folders), which lists Radarr's root folders,
-says how many movie folders it finds under each, and can detect them. In the Compose stack
-the library is at `/media/movies`. Outside Compose, `MOVIE_ROOTS` in the environment (with
+says how many movie folders it finds under each, and can detect them. In the container
+the library is at `/media/movies`. Outside it, `MOVIE_ROOTS` in the environment (with
 `RADARR_MOVIE_ROOTS`, the same folders as Radarr sees them, in the same order) sets them
 instead and stays the limit of where the library is: the page can still map a root folder
 to another folder inside `MOVIE_ROOTS`, and such a mapping wins for that root folder and
@@ -825,7 +839,7 @@ after a cursor), cancel and retry, `POST /api/sync` to queue a sync, and `/api/w
 was lost) the API answers 503.
 
 The web address takes the same header on `/api/*` and passes it on, so a script needs only
-the port the Compose stack publishes:
+the port the container publishes:
 
 ```bash
 curl -H "X-Api-Key: <your API key>" http://<marquee host>:3000/api/worker
@@ -839,8 +853,8 @@ When a header is sent, the browser's session cookie is not read, so a wrong key 
 even beside a valid session. Five wrong keys or tokens within a minute make that address wait
 (the sign-in page's limit, shared), and a key in a query string is never accepted. The interactive documentation (`/docs`) and `/openapi.json` are served only while
 developer mode is on (Settings, General), and only on the API's own port: the web server does
-not forward them. In the Compose stack that port is not published, so using them means
-publishing it (or opening them from inside the stack's network).
+not forward them. The container does not publish that port, so using them means
+publishing it (a commented line in `compose.yaml`).
 
 `marquee doctor` prints one line per check (Python, settings, developer mode and whether the
 API key is stored, data directory, backups,
@@ -851,13 +865,13 @@ TMDB, Radarr, path mapping) with `PASS`, `WARN`, or
 `FAIL`, and exits non-zero if anything fails. `--json` prints the same report as JSON. It
 never writes to a media folder (it judges whether one is writable from the mount's options
 and the folder's permission bits) and never prints a secret. `--role api` or `--role worker`
-checks what that service of the Compose stack needs (the stack sets `MARQUEE_ROLE` for
-each): the API runs no GPU work and only reads the library, the worker must be able to write
-it. With `MARQUEE_ENVIRONMENT=production`, as in the stack, a library the worker cannot
+checks what that service needs (the container sets `MARQUEE_ROLE`; a command there is judged
+as the worker): the API runs no GPU work and only reads the library, the worker must be able to write
+it. With `MARQUEE_ENVIRONMENT=production`, as in the container, a library the worker cannot
 write and (for the worker) missing or old backup tools are failures instead of warnings.
 In every environment a GPU the Processor setting chooses and the worker cannot use is a
 failure, and the CPU, chosen or found by Automatic, passes.
-`marquee worker --health` is the worker service's health check: it runs nothing and exits 0
+`marquee worker --health` is the worker's part of the container's health check: it runs nothing and exits 0
 only when a worker holds the queue's lock and the database answers.
 
 Use `uv sync --extra nvidia` (or `--extra cpu`) whenever you sync: a plain `uv sync` removes
@@ -870,9 +884,8 @@ The web interface is a SvelteKit app in `frontend/` (Node 26, through
 the administrator account's username and password, and the API answers with a session; the
 web server holds no key and no password and forwards `/api/*` to the API with the browser's
 session. Until the account exists, and until setup is finished, every page leads to the setup
-pages (`/setup`). In the Compose stack it runs from its own
-image (`frontend/Dockerfile`, built by `docker compose build`); the steps below are for
-development.
+pages (`/setup`). The container's image holds it built; the steps below are
+for development.
 
 Its look is a setting (Settings, General, Interface): the theme (dark, light, or auto, which
 follows the device's own setting), the time format (12-hour or 24-hour), and the date format
@@ -949,9 +962,10 @@ tests/          mirrors marquee/ one-to-one
 data/           runtime state: models, caches, runs, backups (not committed)
 docs/           architecture and other documentation
 frontend/       the web interface (SvelteKit)
-compose.yaml    PostgreSQL for development, and the whole stack (profile app)
-Dockerfile      the application image (targets runtime and export)
-frontend/Dockerfile   the web interface's image
+docker/         what the container runs: s6-overlay's services and Marquee's scripts
+Dockerfile      the image: everything in one container
+compose.yaml    the deployment (compose.cpu.yaml after it: without a GPU)
+compose.dev.yaml   PostgreSQL alone, for development
 ```
 
 See [docs/architecture.md](docs/architecture.md) for what each package is for, the layering
@@ -967,7 +981,7 @@ weights are AGPL-3.0, and the face detector (SCRFD, from InsightFace's `buffalo_
 published for non-commercial research use only, so a Marquee installation with the default
 models is for personal, non-commercial use.** NVIDIA's CUDA libraries are installed on your
 machine under NVIDIA's terms. The project publishes no image and no model: you build both
-on your own machine. The taste map's layout uses UMAP (`umap-learn`, BSD) and scikit-learn
+on your own machine, and the image, which holds the models, must not be published. The taste map's layout uses UMAP (`umap-learn`, BSD) and scikit-learn
 (BSD-3-Clause), with numba and llvmlite (BSD-2-Clause and Apache-2.0 with the LLVM
 exception) beneath them.
 

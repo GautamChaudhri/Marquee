@@ -3,8 +3,14 @@
 Marquee is free software under the GNU General Public License, version 3 only
 ([LICENSE](../LICENSE)). The project publishes its source code and nothing else: no
 container image and no model file. Everything below reaches a machine because its owner
-builds or downloads it there, with `docker compose build` and `marquee models fetch`
-(`docker compose run --rm setup`). None of it is in this repository.
+builds or downloads it there, with `docker compose build` (or, outside Docker, `uv sync` and
+`marquee models fetch`). None of it is in this repository.
+
+**The image must not be published.** `docker compose build` puts the model files below into
+the image it makes. Not all of their licences allow passing them on (the face detector is for
+non-commercial research only, the person detector is AGPL-3.0), and the image also holds
+NVIDIA's libraries, licensed to the user who installed them. The image is for the machine that
+built it: do not push it to a registry or hand it to anyone else.
 
 Checked on 2026-11-27, against the versions this repository pins.
 
@@ -12,7 +18,8 @@ Checked on 2026-11-27, against the versions this repository pins.
 
 `marquee models fetch` downloads each of these from its publisher, or builds it on the
 user's machine from what it downloads, and checks every download against a SHA-256 written
-in `marquee/model_fetch.py`. The files land in the data folder (`models/`, and the zero-shot
+in `marquee/model_fetch.py`. The image's build runs it, and the container copies the files it
+lacks into the data folder at its start. They land in the data folder (`models/`, and the zero-shot
 axes in `ml/`), and `models/manifest.json` records where each came from.
 
 | Model | Used for | Comes from | Licence | On the machine |
@@ -40,7 +47,7 @@ from each installed package's own metadata (`License-Expression`, else the `Lice
 else the licence classifiers; NumPy and SciPy state theirs as BSD in their classifiers):
 
 ```bash
-docker run --rm -i --entrypoint python marquee:runtime - < licences.py
+docker run --rm -i marquee:latest python - < licences.py
 # licences.py prints, for every importlib.metadata.distributions() entry, its name,
 # version, License-Expression, License, and "License ::" classifiers
 ```
@@ -70,7 +77,8 @@ own metadata. About 230 MB installed, 175 MB of it `llvmlite`. Only the taste ma
 short-lived process imports them; the selection engine never does.
 
 The `export` dependency group (PyTorch 2.15 CPU build, Transformers, ONNX), which only
-`marquee models fetch` uses, is installed in the `marquee:export` image. Ultralytics 8.4.216
+`marquee models fetch` uses, is installed in the image's `models` build stage and is not in the
+image. Ultralytics 8.4.216
 (AGPL-3.0) runs in its own isolated `uv tool` environment during that one export and never
 enters Marquee's environment.
 
@@ -88,7 +96,7 @@ and PaddlePaddle load them too. The GPU driver is the user's own, on the host.
 
 ## The web app's packages
 
-The production dependencies in the `marquee:web` image (`npm ls --omit=dev --all`, licences
+The production dependencies in the image (`/opt/marquee/web`; `npm ls --omit=dev --all`, licences
 from each package's `package.json`): `openapi-fetch` 0.17.0 and `svelte-dnd-action` 0.9.80,
 which Marquee depends on, and what they need (`openapi-typescript-helpers`, `svelte` and its
 runtime dependencies) are all MIT, except `aria-query` and `axobject-query` (Apache-2.0).
@@ -99,9 +107,11 @@ The build also bundles SvelteKit 3.4.1, `@sveltejs/adapter-node` 6.0.6, Svelte 5
 
 Built on the user's machine from public base images: `python:3.12.16-slim-trixie` (Debian
 13 and Python, under their own licences), `ghcr.io/astral-sh/uv` 0.13.9 (MIT or Apache-2.0;
-only during the build), `node:26.13.1-trixie-slim` (Debian and Node.js, MIT), and
-`postgres:19` (the PostgreSQL License). The runtime image adds the PostgreSQL 19 client
-tools from the PostgreSQL project's apt repository (the PostgreSQL License).
+only during the build), and `node:26.13.1-trixie-slim` (the `node` program is copied from it:
+Node.js, MIT, with the licences of the libraries it bundles). The image adds PostgreSQL 19,
+the server and its client tools, from the PostgreSQL project's apt repository (the PostgreSQL
+License), and s6-overlay 3.2.3.2 with the skarnet.org programs it bundles, the process
+supervisor (ISC). Development uses the public `postgres:19` image.
 
 ## Services
 
