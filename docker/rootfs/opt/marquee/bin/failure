@@ -1,0 +1,6 @@
+#!/bin/sh
+# failure <service> <message>: say why the container cannot start, now and as its last log
+# line (the `report` service prints it again once everything has stopped).
+mkdir -p /run/marquee
+printf '%-8s | %s\n' "$1" "$2" | tee /run/marquee/failure
+exit 1

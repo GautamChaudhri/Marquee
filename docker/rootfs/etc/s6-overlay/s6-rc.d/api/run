@@ -1,0 +1,4 @@
+#!/command/with-contenv sh
+exec 2>&1
+export MARQUEE_SERVICE=api
+exec marquee api

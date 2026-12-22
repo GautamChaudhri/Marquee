@@ -1,10 +1,10 @@
-# The image is built from the package source and the lockfile, nothing else. Everything is
-# excluded, then only what the build needs is let back in. A new top-level file or folder
-# the image needs (migrations, for example) must be added here.
+# The image is built from the package source, the web app's source, their lockfiles, and the
+# container's own scripts, nothing else. Everything is excluded, then only what the build
+# needs is let back in. A new top-level file or folder the image needs must be added here.
 #
 # This keeps the local settings (.env), git history, runtime data and models (data/), the
-# local environment (.venv), agent notes, the frontend, and the tests out of every build
-# context.
+# local environments (.venv, node_modules), generated types, agent notes, and the tests out
+# of every build context.
 *
 
 !pyproject.toml
@@ -13,6 +13,18 @@
 !README.md
 !LICENSE
 !marquee/
+!docker/
 
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/.npmrc
+!frontend/openapi.json
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/src/
+!frontend/static/
+
+frontend/src/lib/api/generated/
+**/*.test.ts
 **/__pycache__/
 **/*.py[cod]

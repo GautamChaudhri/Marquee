@@ -1,0 +1,23 @@
+# Sourced by every script that runs a Marquee process: the settings that are the same in
+# every container, whatever .env says (it may come from an installation outside Docker, with
+# another database). The rest of the environment is passed on as it is.
+export HOME=/home/marquee USER=marquee LOGNAME=marquee
+export MARQUEE_ENVIRONMENT=production
+# No settings file is read inside the container.
+export MARQUEE_ENV_FILE=
+export DATA_DIR=/data
+# The library folders are chosen on the Settings page (Connections, Library folders).
+export MOVIE_ROOTS= RADARR_MOVIE_ROOTS=
+# PostgreSQL listens inside the container only; its password is made on the first start.
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_USER=marquee POSTGRES_DB=marquee
+POSTGRES_PASSWORD=$(cat /data/secrets/postgres.password 2>/dev/null) || POSTGRES_PASSWORD=
+export POSTGRES_PASSWORD
+# The CUDA driver compiles, on first use, the GPU kernels a wheel ships without machine code
+# for the card, and caches the result. On the data volume that cache outlives the container;
+# without it every new container compiles again, which made a run three times slower. The
+# driver's default size limit, 1 GiB, holds what Marquee compiles (about 0.6 GB).
+export CUDA_CACHE_PATH=/data/cache/cuda-jit
+export API_HOST=0.0.0.0 API_PORT=8000
+# The API's service sets `api`. Any other command is judged as the worker is: `marquee
+# doctor` then checks the engine and that posters can be written.
+export MARQUEE_ROLE="${MARQUEE_SERVICE:-worker}"

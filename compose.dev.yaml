@@ -1,0 +1,37 @@
+# The development database: only PostgreSQL, for running Marquee from a checkout on this
+# host. A deployment uses compose.yaml, which holds its own database.
+#
+#   docker compose -f compose.dev.yaml up -d
+#
+# The project, service, and volume names are fixed: they are the ones an existing development
+# database was made with, so it is found unchanged. Reads POSTGRES_* from .env.
+
+name: marquee
+
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    # At most five log files of 10 MB.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  db-data:

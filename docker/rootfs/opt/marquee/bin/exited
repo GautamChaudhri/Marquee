@@ -1,0 +1,8 @@
+#!/bin/sh
+# exited <exit code> <signal>: a service's finish script. s6 starts the service again unless
+# it was asked to stop.
+if [ "$1" = 256 ]; then
+	echo "stopped by signal $2"
+else
+	echo "exited with code $1"
+fi

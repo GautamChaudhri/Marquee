@@ -1,0 +1,19 @@
+#!/command/with-contenv sh
+# The web server runs as its own user with an environment of exactly these settings (and
+# PATH): no key, token, or password, and no way to read one.
+exec 2>&1
+cd /opt/marquee/web || exit 1
+# BODY_SIZE_LIMIT: the proxy refuses bodies over 1 MiB itself; the server's default limit
+# (512 KiB) would cut them first, with a 502.
+# ADDRESS_HEADER and XFF_DEPTH: behind a reverse proxy, where the visitor's address is (see
+# .env.example); unset, the connection's own address.
+exec s6-setuidgid web env -i \
+	PATH=/usr/local/bin:/usr/bin:/bin \
+	MARQUEE_API_URL=http://127.0.0.1:8000 \
+	ORIGIN="$MARQUEE_WEB_ORIGIN" \
+	HOST=0.0.0.0 \
+	PORT=3000 \
+	BODY_SIZE_LIMIT=1M \
+	ADDRESS_HEADER="$MARQUEE_WEB_ADDRESS_HEADER" \
+	XFF_DEPTH="${MARQUEE_WEB_XFF_DEPTH:-1}" \
+	node build

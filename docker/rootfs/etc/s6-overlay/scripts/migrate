@@ -1,0 +1,7 @@
+#!/command/with-contenv bash
+# Bring the database's schema to the newest migration before anything uses it.
+set -o pipefail
+if ! marquee db upgrade 2>&1 | tee /run/marquee/migrate.log | sed -u 's/^/migrate  | /'; then
+	reason=$(grep -v '^[[:space:]]*$' /run/marquee/migrate.log | tail -n 1)
+	exec failure migrate "Database migration failed, so Marquee did not start: ${reason:-no output}"
+fi

@@ -1,0 +1,10 @@
+#!/bin/sh
+# What the container runs. With no command it hands over to s6-overlay, which starts and
+# watches every service (/etc/s6-overlay/s6-rc.d). With a command it runs only that, with no
+# service beside it:  docker run --rm marquee:latest marquee --help
+if [ "$#" -eq 0 ]; then
+	rm -rf /run/marquee
+	exec /init
+fi
+/opt/marquee/bin/set-ids || exit 1
+exec "$@"

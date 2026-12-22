@@ -1,0 +1,18 @@
+#!/bin/sh
+# Give the marquee user the ids in PUID and PGID (default 1000). Prints one line and exits 1
+# when they cannot be used.
+uid=${PUID:-1000} gid=${PGID:-1000}
+for id in "$uid" "$gid"; do
+	case $id in
+	'' | *[!0-9]* | 0* | ??????????*)
+		echo "PUID and PGID must be the numeric ids of a user other than root (now: PUID=$uid, PGID=$gid)." >&2
+		exit 1
+		;;
+	esac
+done
+# The web server's own user must never be the one that owns the data.
+if [ "$uid" = "$(id -u web)" ]; then usermod -o -u 10002 web; fi
+if [ "$gid" = "$(id -g web)" ]; then groupmod -o -g 10002 web && usermod -g 10002 web; fi
+if [ "$gid" != "$(id -g marquee)" ]; then groupmod -o -g "$gid" marquee || exit 1; fi
+if [ "$uid" != "$(id -u marquee)" ]; then usermod -o -u "$uid" marquee || exit 1; fi
+chown -R marquee:marquee /home/marquee

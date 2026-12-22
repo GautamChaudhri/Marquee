@@ -1,0 +1,31 @@
+#!/bin/sh
+# The container's health check: healthy only while PostgreSQL, the API, the worker, and the
+# web server all are. The output names what is not (docker inspect shows it).
+if [ -e /run/marquee/restoring ]; then
+	echo 'Not running: web, api, worker (a database restore is in progress)'
+	exit 1
+fi
+if [ "$(id -u)" = 0 ]; then
+	exec /command/s6-setuidgid marquee "$0"
+fi
+answers() { # address
+	/opt/venv/bin/python -c \
+		'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=4)' "$1" 2>/dev/null
+}
+failed=
+# The API answers 503 when it cannot reach the database, so name only what is down itself.
+if pg_isready -q -h 127.0.0.1; then
+	answers http://127.0.0.1:8000/health/ready || failed="$failed api"
+	# Healthy only while a worker holds the queue's lock.
+	marquee worker --health >/dev/null 2>&1 || failed="$failed worker"
+else
+	failed="$failed postgres"
+	answers http://127.0.0.1:8000/health/live || failed="$failed api"
+fi
+# A static file: a page asks the API first, and would tie this answer to the API's.
+answers http://127.0.0.1:3000/robots.txt || failed="$failed web"
+if [ -n "$failed" ]; then
+	echo "Not healthy:$failed"
+	exit 1
+fi
+echo 'Healthy: postgres, api, worker, web'

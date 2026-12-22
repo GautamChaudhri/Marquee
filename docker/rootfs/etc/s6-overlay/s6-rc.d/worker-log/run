@@ -1,0 +1,2 @@
+#!/bin/sh
+exec s6-setuidgid nobody s6-log -b p"worker   |" 1

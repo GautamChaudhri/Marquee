@@ -1,0 +1,8 @@
+#!/bin/sh
+# The first service to start and the last to stop: when the container stops because it could
+# not start, the reason is the last line of its log.
+if [ -s /run/marquee/failure ]; then
+	cat /run/marquee/failure
+else
+	echo 'marquee  | stopped'
+fi

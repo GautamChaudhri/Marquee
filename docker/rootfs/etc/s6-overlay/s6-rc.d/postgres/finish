@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/marquee/bin/exited "$1" "$2"

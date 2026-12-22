@@ -1,0 +1,5 @@
+#!/command/with-contenv sh
+# SIGTERM signals cancel to running jobs, puts unfinished ones back in the queue, and stops
+# the GPU process; it gets 45 s (timeout-kill).
+exec 2>&1
+exec marquee worker

@@ -1,0 +1,45 @@
+#!/bin/sh
+# The marquee command inside the container: first on PATH, so `docker compose exec marquee
+# marquee <command>` runs as the marquee user, with the container's settings, and leaves no
+# file that belongs to root.
+#
+# `marquee db restore <file> --yes` needs the database without anything that uses it: the
+# web app, the API, and the worker are stopped for it and started again afterwards.
+. /opt/marquee/bin/environment
+
+run() {
+	if [ "$(id -u)" = 0 ]; then
+		/command/s6-setuidgid marquee /opt/venv/bin/marquee "$@"
+	else
+		/opt/venv/bin/marquee "$@"
+	fi
+}
+
+confirmed=no
+if [ "$1 $2" = 'db restore' ] && [ "$(id -u)" = 0 ] && [ -d /run/s6-rc ]; then
+	for argument in "$@"; do
+		[ "$argument" = --yes ] && confirmed=yes
+	done
+fi
+if [ "$confirmed" = no ]; then
+	if [ "$(id -u)" = 0 ]; then
+		exec /command/s6-setuidgid marquee /opt/venv/bin/marquee "$@"
+	fi
+	exec /opt/venv/bin/marquee "$@"
+fi
+
+PATH=/command:$PATH
+start_again() {
+	trap '' INT TERM HUP
+	echo 'Starting: worker, API, web app'
+	s6-rc -b -u change web api worker
+	rm -f /run/marquee/restoring
+}
+# The health check leaves the database alone while this file exists: a restore refuses to run
+# beside any other connection.
+: > /run/marquee/restoring
+trap start_again EXIT
+trap 'exit 130' INT TERM HUP
+echo 'Stopping: web app, API, worker'
+s6-rc -b -d change web api worker || exit 1
+run "$@"

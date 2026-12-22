@@ -1,0 +1,10 @@
+#!/bin/sh
+# Listens inside the container only. s6 stops it with SIGINT: PostgreSQL's fast shutdown.
+# The lock keeps a second container from opening the same cluster.
+exec 2>&1
+exec s6-notifyoncheck -d -n 0 -w 500 -c 'pg_isready -q -h 127.0.0.1' \
+	s6-setuidgid marquee env HOME=/home/marquee \
+	flock --nonblock --no-fork /data/.postgres.lock \
+	postgres -D /data/postgres \
+	-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=/run/postgresql \
+	-c logging_collector=off -c log_timezone=UTC -c timezone=UTC

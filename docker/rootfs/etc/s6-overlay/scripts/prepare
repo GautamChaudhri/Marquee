@@ -1,0 +1,94 @@
+#!/command/with-contenv bash
+# Before any service: check the settings and the data folder, make the database on the first
+# start, and copy in the model files that are missing. Everything it makes in /data belongs to
+# the marquee user; it changes the owner of nothing else.
+set -o pipefail
+umask 022
+
+fail() { exec failure prepare "$*"; }
+say() { printf 'prepare  | %s\n' "$*"; }
+as_marquee() { s6-setuidgid marquee env HOME=/home/marquee "$@"; }
+
+mkdir -p /run/marquee
+# s6 leaves the container's environment, keys included, readable by every user in here.
+chmod 700 /run/s6/container_environment
+
+# ── Settings ────────────────────────────────────────────────────────────────
+case $MARQUEE_WEB_ORIGIN in
+http://?* | https://?*) ;;
+*) fail 'No web address. Set MARQUEE_WEB_ORIGIN in .env to the address your browser uses, for example http://marquee.example.lan:3000' ;;
+esac
+ids=$(set-ids 2>&1) || fail "${ids##*$'\n'}"
+uid=$(id -u marquee) gid=$(id -g marquee)
+
+# ── The data folder ─────────────────────────────────────────────────────────
+# Docker makes a missing host folder itself, empty and owned by root: that one is given to
+# the marquee user. A folder with anything in it is left as it is.
+if [ "$(stat -c %u /data)" = 0 ] && [ -z "$(find /data -mindepth 1 -maxdepth 1 ! -name .gitkeep -print -quit)" ]; then
+	chown marquee:marquee /data 2>/dev/null
+fi
+probe=/data/.write-test.$$
+if ! as_marquee sh -c "touch $probe && rm $probe" 2>/dev/null; then
+	fail "The data folder is not writable by user $uid:$gid. On the host, give that user the folder MARQUEE_DATA_HOST_PATH names (sudo chown $uid:$gid <folder>), or set PUID and PGID in .env to its owner."
+fi
+for folder in postgres secrets; do
+	[ -e "/data/$folder" ] || continue
+	owner=$(stat -c %u "/data/$folder")
+	[ "$owner" = "$uid" ] || fail "The data folder's $folder/ belongs to user $owner, but Marquee runs as user $uid. Set PUID in .env to $owner, or give the whole data folder to user $uid (sudo chown -R $uid:$gid <folder>)."
+done
+as_marquee mkdir -p -m 700 /data/secrets && chmod 700 /data/secrets || fail 'The data folder'"'"'s secrets/ cannot be made.'
+
+# ── PostgreSQL ──────────────────────────────────────────────────────────────
+cluster=/data/postgres
+password=/data/secrets/postgres.password
+version=$(postgres --version | grep -oE '[0-9]+' | head -n 1)
+install -d -o marquee -g marquee -m 755 /run/postgresql
+
+# Held only for this check and the work below; the postgres service takes it for good.
+as_marquee touch /data/.postgres.lock
+exec 9</data/.postgres.lock
+flock --nonblock 9 || fail 'Another container is using this data folder. Stop it first.'
+
+make_password() {
+	(umask 077 && as_marquee sh -c "head -c 32 /dev/urandom | base64 | tr -d '\n=' | tr '+/' '-_' > $password.new && mv $password.new $password")
+}
+single() { # cluster, one line of SQL; no server listens. It exits 0 even when the SQL fails.
+	local said
+	said=$(printf '%s\n' "$2" | as_marquee postgres --single -D "$1" postgres 2>&1 >/dev/null) &&
+		! grep -qE '(ERROR|FATAL|PANIC):' <<<"$said"
+}
+
+if [ -e "$cluster/PG_VERSION" ]; then
+	found=$(cat "$cluster/PG_VERSION")
+	[ "$found" = "$version" ] || fail "The database in the data folder's postgres/ is PostgreSQL $found and this image runs PostgreSQL $version. Nothing was changed. Dump it with the Marquee version that made it (marquee db backup), move postgres/ away, start this version, and restore the dump (README, \"Another PostgreSQL version\")."
+	if [ ! -s "$password" ]; then
+		say 'The database password file is missing: setting a new password.'
+		make_password || fail 'The database password cannot be written to the data folder.'
+		if ! single $cluster "ALTER ROLE marquee PASSWORD '$(cat $password)'"; then
+			rm -f $password
+			fail 'The database password could not be set.'
+		fi
+	fi
+elif [ -e "$cluster" ] && [ -n "$(ls -A $cluster)" ]; then
+	fail "The data folder's postgres/ holds files but no database (PG_VERSION is missing). Nothing was changed. Restore the folder from a backup, or move it away to start with an empty database."
+else
+	say "First start: making the database (PostgreSQL $version)."
+	new=$cluster.new
+	rm -rf $new
+	make_password || fail 'The database password cannot be written to the data folder.'
+	# Made under another name and renamed when it is complete, so a start that is cut short
+	# leaves nothing that looks like a database.
+	if ! made=$(as_marquee initdb -D $new --username=marquee --pwfile=$password --auth=scram-sha-256 \
+		--encoding=UTF8 --locale=en_US.UTF-8 2>&1) || ! single $new 'CREATE DATABASE marquee'; then
+		rm -rf $new
+		fail "The database could not be made: ${made##*$'\n'}"
+	fi
+	[ ! -d $cluster ] || rmdir $cluster
+	mv $new $cluster || fail 'The database could not be put in place.'
+fi
+exec 9<&-
+
+# ── Models ──────────────────────────────────────────────────────────────────
+if ! marquee models install /opt/marquee/models 2>&1 | tee /run/marquee/models.log | sed -u 's/^/prepare  | /'; then
+	fail "The model files could not be copied into the data folder: $(tail -n 1 /run/marquee/models.log)"
+fi
