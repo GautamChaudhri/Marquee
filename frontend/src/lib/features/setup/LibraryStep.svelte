@@ -35,13 +35,13 @@
 		dirty = radarrDirty || foldersDirty;
 	});
 
-	onMount(() => {
-		void connections.load(['radarr']);
-	});
+	const load = () => void connections.load(['radarr']);
+
+	onMount(load);
 </script>
 
 {#if connections.error && !connections.items}
-	<Notice tone="bad" message="Failed to load: {connections.error}" />
+	<Notice tone="bad" message="Failed to load: {connections.error}" onRetry={load} />
 {:else if !radarr}
 	<Notice tone="loading" message="Loading…" />
 {:else}
@@ -55,9 +55,14 @@
 			onChanged();
 		}}
 		onCheck={() => connections.check(radarr)}
+		quietSave={needs.length === 0}
 	/>
 	{#if radarr.id !== null && radarr.status === 'connected'}
-		<LibraryFoldersCard bind:dirty={foldersDirty} onSaved={onChanged} />
+		<LibraryFoldersCard
+			bind:dirty={foldersDirty}
+			onSaved={onChanged}
+			quietSave={needs.length === 0}
+		/>
 	{/if}
 {/if}
 

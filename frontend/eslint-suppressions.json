@@ -74,11 +74,6 @@
       "count": 2
     }
   },
-  "src/lib/features/settings/ConnectionCard.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 5
-    }
-  },
   "src/lib/features/settings/DeployPolicyField.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
@@ -96,7 +91,7 @@
   },
   "src/lib/features/settings/FolderPicker.svelte": {
     "svelte/no-restricted-html-elements": {
-      "count": 4
+      "count": 1
     }
   },
   "src/lib/features/settings/GeneralTab.svelte": {

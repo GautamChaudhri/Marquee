@@ -60,11 +60,13 @@ test('Connections: fanart.tv takes two keys, and Mediux is a switch and a check'
 	await page.goto('/settings?tab=connections');
 	const fanart = page.getByTestId('connection-fanart');
 	await expect(fanart.getByTestId('fanart-status')).toHaveText('Not set');
+	// Its switch is there before it has a key, beside the open form.
+	await expect(fanart.getByTestId('fanart-switch')).toBeVisible();
 	await fanart.getByTestId('fanart-key').fill('project-key-0a1b');
 	await fanart.getByTestId('fanart-personal-key').fill('personal-key-7c8d');
 	await fanart.getByTestId('fanart-test').click();
 	await fanart.getByTestId('fanart-save').click();
-	await expect(fanart.getByTestId('fanart-personal')).toHaveText('Set, ends in 7c8d');
+	await expect(fanart.getByTestId('fanart-personal')).toHaveText('Stored, ends in 7c8d');
 	const sent = (await receivedBodies('/api/connections')).at(-1) as Record<string, unknown>;
 	expect(sent).toMatchObject({
 		kind: 'fanart',

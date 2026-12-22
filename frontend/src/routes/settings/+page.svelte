@@ -67,6 +67,7 @@
 </div>
 
 <div
+	class="panel"
 	role="tabpanel"
 	id="settings-panel-{active}"
 	aria-labelledby="settings-tab-{active}"
@@ -103,5 +104,12 @@
 <style>
 	.tabs {
 		margin-bottom: 18px;
+	}
+	/* Forms keep their width on a wide window, so a label and its value stay together. */
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		max-width: 1100px;
 	}
 </style>

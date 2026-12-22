@@ -14,7 +14,7 @@ test('Library folders: each root folder, what was found there, and an example', 
 	await expect(rows.nth(0).getByTestId('folder-radarr')).toHaveText('/data/movies/1080p');
 	await expect(rows.nth(0).getByTestId('folder-input')).toHaveValue('/media/movies/1080p');
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText(
-		'Movie folders: 62 of 62 found. Writable.'
+		'Movie folders found: 62 of 62 · Writable'
 	);
 	await expect(card.getByTestId('folders-example')).toContainText('/data/movies/1080p/Heat (1995)');
 	await expect(card.getByTestId('folders-example')).toContainText(
@@ -31,10 +31,10 @@ test('Library folders: each failure says what is wrong', async ({ page }) => {
 	await expect(card.getByTestId('folders-summary')).toHaveText('Found: 1 of 2');
 	const rows = card.getByTestId('folder-row');
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText(
-		'Not found in this container. compose.yaml mounts the library at /media/movies.'
+		'Not found in this container · Library mount in compose.yaml: /media/movies'
 	);
 	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
-		'Movie folders: 92 of 94 found. Missing: 2. Read-only: posters cannot be written here.'
+		'Movie folders found: 92 of 94 · Read-only: Posters cannot be written'
 	);
 });
 
@@ -47,16 +47,14 @@ test('Library folders: Detect proposes, the picker browses, and Save sends every
 	const card = page.getByTestId('library-folders');
 	await expect(card.getByTestId('folders-summary')).toHaveText('Found: 0 of 2');
 	const rows = card.getByTestId('folder-row');
-	await expect(rows.nth(0).getByTestId('folder-status')).toContainText('No folder chosen.');
+	await expect(rows.nth(0).getByTestId('folder-status')).toContainText('Folder: Not set');
 
 	await card.getByTestId('folders-detect').click();
 	await expect(card.getByTestId('folders-detected')).toHaveText(
-		'Detect: Proposed: 2. Not found: 0. Check them, then save.'
+		'Proposed: 2 · Not found: 0 · Review, then save'
 	);
 	await expect(rows.nth(0).getByTestId('folder-input')).toHaveValue('/media/movies/1080p');
-	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
-		'Changed: save to check it.'
-	);
+	await expect(rows.nth(1).getByTestId('folder-status')).toContainText('Unsaved · Checked on save');
 	expect(await receivedBodies('/api/library-folders')).toEqual([]);
 
 	// Typing lists the folders that match in the folder typed so far.
@@ -118,7 +116,7 @@ test('Library folders: under the environment each row says where its folder come
 	await page.goto('/settings?tab=connections');
 	const card = page.getByTestId('library-folders');
 	await expect(card.getByTestId('folders-env')).toHaveText(
-		'Location: set by MOVIE_ROOTS in the environment. Mappings: editable inside it.'
+		'Source: MOVIE_ROOTS (environment) · Allowed folders: Inside MOVIE_ROOTS'
 	);
 	await expect(card.getByTestId('folders-summary')).toHaveText('Found: 2 of 2');
 	const rows = card.getByTestId('folder-row');
@@ -149,9 +147,7 @@ test('Library folders: under the environment a mapping is edited, reset, and sav
 	await rows.nth(1).getByTestId('folder-reset').click();
 	await expect(rows.nth(1).getByTestId('folder-input')).toHaveValue('/media/movies/4K');
 	await expect(rows.nth(1).getByTestId('folder-origin')).toHaveText('Environment');
-	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
-		'Changed: save to check it.'
-	);
+	await expect(rows.nth(1).getByTestId('folder-status')).toContainText('Unsaved · Checked on save');
 
 	// A folder outside MOVIE_ROOTS is refused on its own row, and nothing is saved.
 	await rows.nth(0).getByTestId('folder-input').fill('/mnt/share/Movies');

@@ -11,12 +11,18 @@
 	import { toast } from '#lib/stores/toast.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import GroupHeading from '#lib/ui/GroupHeading.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import StatusDot from '#lib/ui/StatusDot.svelte';
 	import FolderPicker from './FolderPicker.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
+		detectedLine,
 		environmentNote,
 		isDirty,
 		ORIGIN_LABEL,
@@ -31,9 +37,14 @@
 	} from './folders.ts';
 
 	let {
+		heading = 'h2',
+		quietSave = false,
 		dirty = $bindable(false),
 		onSaved
 	}: {
+		heading?: 'h2' | 'h3';
+		/** Another button on the page is the gold one. */
+		quietSave?: boolean;
 		dirty?: boolean;
 		/** After a save the server accepted (the setup page reads what setup still needs). */
 		onSaved?: () => void;
@@ -49,6 +60,7 @@
 	let detecting = $state(false);
 	let detected = $state<string | null>(null);
 
+	const subheading = $derived(heading === 'h2' ? 'h3' : 'h4');
 	const fromEnvironment = $derived(info?.source === 'environment');
 	const ignored = $derived(fromEnvironment ? (info?.ignored ?? []) : []);
 	const kept = $derived(
@@ -133,13 +145,7 @@
 			}
 		}
 		const missed = answer.proposals.length - proposed;
-		if (answer.proposals.length === 0) detected = 'Detect: every folder is already found.';
-		else {
-			detected =
-				`Detect: Proposed: ${proposed}. Not found: ${missed}.` +
-				(answer.complete ? '' : ' Stopped at the time limit.') +
-				(proposed > 0 ? ' Check them, then save.' : '');
-		}
+		detected = detectedLine(proposed, missed, answer.complete);
 	}
 
 	onMount(() => {
@@ -147,371 +153,290 @@
 	});
 </script>
 
-<section class="card" aria-labelledby="folders-title" data-testid="library-folders">
-	<header>
-		<h2 id="folders-title">Library folders</h2>
+{#snippet detectButton()}
+	<Button
+		busy={detecting}
+		disabled={!info?.roots || info.roots.length === 0}
+		onclick={detect}
+		data-testid="folders-detect">Detect</Button
+	>
+{/snippet}
+
+{#snippet savedPairs(pairs: LibraryFoldersInfo['ignored'], testid: string, removeId: string)}
+	<ul data-testid={testid}>
+		{#each pairs as pair (pair.radarr)}
+			{@const gone = removed.has(pair.radarr)}
+			<li class:gone>
+				<code>{pair.radarr}</code>
+				<span class="arrow" aria-hidden="true"><Icon name="arrow-right" size={14} /></span>
+				<code>{pair.local}</code>
+				<span class="end">
+					<Button
+						size="sm"
+						onclick={() => toggle(pair.radarr)}
+						data-testid={gone ? undefined : removeId}>{gone ? 'Keep' : 'Remove'}</Button
+					>
+				</span>
+				{#if !refusedRow && refusal?.radarr === pair.radarr}
+					<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
+<Card labelledby="folders-title" testid="library-folders">
+	<CardHead
+		title="Library folders"
+		id="folders-title"
+		as={heading}
+		actions={info ? detectButton : undefined}
+	>
 		{#if info && summary(info)}
-			<span class="summary" data-testid="folders-summary">{summary(info)}</span>
+			<span data-testid="folders-summary">{summary(info)}</span>
 		{/if}
-		{#if info}
-			<span class="end">
-				<Button
-					busy={detecting}
-					disabled={!info.roots || info.roots.length === 0}
-					onclick={detect}
-					data-testid="folders-detect">Detect</Button
-				>
-			</span>
-		{/if}
-	</header>
+	</CardHead>
 
 	{#if loadError}
-		<Notice tone="bad" message="Failed to load: {loadError}">
-			{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-		</Notice>
+		<Notice plain tone="bad" message="Failed to load: {loadError}" onRetry={load} />
 	{:else if !info}
-		<Notice tone="loading" message="Loading…" />
+		<Notice plain tone="loading" message="Loading…" />
 	{:else}
-		{#if fromEnvironment}
-			<p class="note" data-testid="folders-env">
-				Location: set by MOVIE_ROOTS in the environment. Mappings: editable inside it.
-			</p>
+		{#if fromEnvironment || info.radarr_note || detected}
+			<div class="notes">
+				{#if fromEnvironment}
+					<Note testid="folders-env">
+						Source: MOVIE_ROOTS (environment) · Allowed folders: Inside MOVIE_ROOTS
+					</Note>
+				{/if}
+				{#if info.radarr_note}
+					<Note testid="folders-radarr-note">{info.radarr_note}</Note>
+				{/if}
+				{#if detected}<Note live testid="folders-detected">{detected}</Note>{/if}
+			</div>
 		{/if}
-		{#if info.radarr_note}
-			<p class="note" data-testid="folders-radarr-note">{info.radarr_note}</p>
-		{/if}
-		{#if detected}<p class="note" role="status" data-testid="folders-detected">{detected}</p>{/if}
 
 		{#if rows.length === 0}
-			<p class="note">
-				{info.roots ? 'Radarr reports no root folders.' : 'No library folders are saved.'}
-			</p>
+			<Notice
+				plain
+				message={info.roots ? 'Root folders in Radarr: None' : 'Saved library folders: None'}
+			/>
 		{:else}
-			<div class="grid">
-				<div class="row head" aria-hidden="true">
+			<div class="box">
+				<div class="map head" aria-hidden="true">
 					<span>Folder in Radarr</span>
-					<span class="arrow"></span>
+					<span></span>
 					<span>Folder in Marquee</span>
+					<span>Movie folders</span>
 				</div>
 				{#each rows as row, index (row.radarr)}
 					{@const line = statusLine(row.root, info.in_container)}
 					{@const changed = row.local.trim() !== row.saved}
 					{@const origin = fromEnvironment ? originOf(row) : null}
 					{@const envNote = fromEnvironment ? environmentNote(row) : null}
-					<div class="row" data-testid="folder-row">
-						<code class="radarr" data-testid="folder-radarr">{row.radarr}</code>
+					<div class="map" data-testid="folder-row">
+						<code data-testid="folder-radarr">{row.radarr}</code>
 						<span class="arrow" aria-hidden="true"><Icon name="arrow-right" size={16} /></span>
-						<span class="local">
-							<span class="picker">
-								<FolderPicker
-									bind:value={rows[index].local}
-									label="Folder in Marquee for {row.radarr}"
-									disabled={saving}
-									start={pickerStart}
-									testid="folder-picker"
-								/>
-							</span>
-							{#if fromEnvironment}
-								<!-- Always there under the environment, so every field ends at one line. -->
-								<span class="origin" class:empty={!origin}>
-									{#if origin}
-										<Badge tone={origin === 'page' ? 'info' : 'neutral'} testid="folder-origin"
-											>{ORIGIN_LABEL[origin]}</Badge
+						<div class="local">
+							<FolderPicker
+								bind:value={rows[index].local}
+								label="Folder in Marquee for {row.radarr}"
+								disabled={saving}
+								start={pickerStart}
+								testid="folder-picker"
+							/>
+							{#if origin}
+								<div class="origin">
+									<Badge tone={origin === 'page' ? 'info' : 'neutral'} testid="folder-origin"
+										>{ORIGIN_LABEL[origin]}</Badge
+									>
+									{#if envNote}<Note testid="folder-environment">{envNote}</Note>{/if}
+									{#if origin === 'page'}
+										<Button
+											size="sm"
+											disabled={saving}
+											onclick={() => (rows[index].local = resetValue(row))}
+											data-testid="folder-reset">Reset</Button
 										>
-										{#if origin === 'page'}
-											<Button
-												disabled={saving}
-												onclick={() => (rows[index].local = resetValue(row))}
-												data-testid="folder-reset">Reset</Button
-											>
-										{/if}
 									{/if}
-								</span>
+								</div>
 							{/if}
-						</span>
-						<p class="status" data-testid="folder-status">
+							{#if refusedRow === row.radarr && refusal}
+								<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
+							{/if}
+						</div>
+						<p class="status {changed ? 'muted' : line.tone}" data-testid="folder-status">
 							{#if changed}
-								<span class="dot"></span>
-								<span class="muted">Changed: save to check it.</span>
+								Unsaved · Checked on save
 							{:else}
 								<span class="dot"
 									><StatusDot tone={line.tone} inline quiet label={line.text} /></span
 								>
-								<span class={line.tone}>{line.text}</span>
+								<span>{line.text}</span>
 							{/if}
 						</p>
-						{#if envNote}
-							<p class="aside" data-testid="folder-environment">{envNote}</p>
-						{/if}
-						{#if refusedRow === row.radarr && refusal}
-							<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
-						{/if}
 					</div>
 				{/each}
 			</div>
 		{/if}
 
 		{#if info.unreported.length > 0}
-			<h3>Not reported by Radarr</h3>
-			<ul class="unreported" data-testid="folders-unreported">
-				{#each info.unreported as pair (pair.radarr)}
-					{@const gone = removed.has(pair.radarr)}
-					<li class:gone>
-						<code>{pair.radarr}</code>
-						<Icon name="arrow-right" size={14} />
-						<code>{pair.local}</code>
-						<span class="end">
-							{#if gone}
-								<Button onclick={() => toggle(pair.radarr)}>Keep</Button>
-							{:else}
-								<Button onclick={() => toggle(pair.radarr)} data-testid="folders-remove"
-									>Remove</Button
-								>
-							{/if}
-						</span>
-						{#if !refusedRow && refusal?.radarr === pair.radarr}
-							<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+			<div class="group"><GroupHeading as={subheading} title="Not reported by Radarr" /></div>
+			{@render savedPairs(info.unreported, 'folders-unreported', 'folders-remove')}
 		{/if}
 
 		{#if ignored.length > 0}
-			<h3>Not used: outside MOVIE_ROOTS</h3>
-			<ul class="unreported" data-testid="folders-ignored">
-				{#each ignored as pair (pair.radarr)}
-					{@const gone = removed.has(pair.radarr)}
-					<li class:gone>
-						<code>{pair.radarr}</code>
-						<Icon name="arrow-right" size={14} />
-						<code>{pair.local}</code>
-						<span class="end">
-							{#if gone}
-								<Button onclick={() => toggle(pair.radarr)}>Keep</Button>
-							{:else}
-								<Button onclick={() => toggle(pair.radarr)} data-testid="folders-ignored-remove"
-									>Remove</Button
-								>
-							{/if}
-						</span>
-						{#if !refusedRow && refusal?.radarr === pair.radarr}
-							<p class="refusal" role="alert" data-testid="folder-refusal">{refusal.reason}</p>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+			<div class="group">
+				<GroupHeading as={subheading} title="Not used: Outside MOVIE_ROOTS" />
+			</div>
+			{@render savedPairs(ignored, 'folders-ignored', 'folders-ignored-remove')}
 		{/if}
 
 		{#if info.example}
-			<div class="example" data-testid="folders-example">
-				<span class="label">Example</span>
-				<code>{info.example.radarr}</code>
-				<Icon name="arrow-right" size={14} />
-				<code>{info.example.local ?? 'No library folder covers it'}</code>
-			</div>
+			<Row label="Example" testid="folders-example">
+				<span class="example">
+					<code>{info.example.radarr}</code>
+					<span class="arrow" aria-hidden="true"><Icon name="arrow-right" size={14} /></span>
+					{#if info.example.local}<code>{info.example.local}</code>
+					{:else}<span>Not covered by a library folder</span>{/if}
+				</span>
+			</Row>
 		{/if}
 
-		{#if saveError}<p class="save-error" role="alert" data-testid="folders-error">
-				{saveError}
-			</p>{/if}
+		{#if saveError}
+			<Notice plain tone="bad" message={saveError} testid="folders-error" />
+		{/if}
 		<SaveFooter
 			{dirty}
 			{saving}
-			note="Applies to the next sync, run, and deploy."
+			note="Applies to: Next sync, run, and deploy"
+			quiet={quietSave}
 			onSave={save}
 			onRevert={revert}
 		/>
 	{/if}
-</section>
+</Card>
 
 <style>
-	.card {
-		grid-column: 1 / -1;
-		background: var(--panel);
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		padding: 16px 18px 18px;
-	}
-	header {
+	.notes {
 		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px 14px;
-		margin-bottom: 6px;
+		flex-direction: column;
+		gap: var(--space-4);
+		padding-bottom: var(--space-12);
 	}
-	h2 {
-		margin: 0;
-		font-size: 15px;
-		font-weight: 650;
+	/* The columns give way by the card's own width: it is narrower on the setup page. */
+	.box {
+		container: folders / inline-size;
 	}
-	h3 {
-		margin: 18px 0 6px;
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--muted);
-	}
-	.summary {
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.end {
-		margin-left: auto;
-	}
-	.note {
-		margin: 8px 0 0;
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.grid {
-		margin-top: 10px;
-	}
-	.row {
+	.map {
 		display: grid;
-		grid-template-columns: minmax(160px, 0.7fr) 32px minmax(0, 1.5fr);
+		grid-template-columns: minmax(130px, 1fr) 18px minmax(190px, 1.4fr) minmax(170px, 1.1fr);
 		align-items: center;
-		column-gap: 10px;
-		padding: 10px 0;
+		gap: var(--space-6) 14px;
+		min-height: var(--row-h);
+		padding: var(--space-8) 0;
 		border-top: 1px solid var(--line);
+		font-size: var(--fs-control);
 	}
-	.row.head {
-		padding: 0 0 6px;
+	.map.head {
+		min-height: 0;
+		padding-top: 0;
 		border-top: 0;
-		font-size: 12px;
 		color: var(--faint);
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12px;
-		overflow-wrap: anywhere;
-	}
-	.radarr {
-		color: var(--text);
+		font-size: var(--fs-label);
 	}
 	.arrow {
 		display: inline-flex;
-		justify-content: center;
 		color: var(--gold-copy);
 	}
 	.local {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px 10px;
-		min-width: 0;
-	}
-	.picker {
-		flex: 1 1 240px;
+		flex-direction: column;
+		gap: var(--space-6);
 		min-width: 0;
 	}
 	.origin {
-		display: inline-flex;
+		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px;
-		min-width: 148px;
-	}
-	.aside,
-	.refusal {
-		grid-column: 3;
-		margin: 2px 0 0 16px;
-		font-size: 12px;
-		line-height: 1.5;
-	}
-	.aside {
-		color: var(--faint);
-		overflow-wrap: anywhere;
+		gap: var(--space-6) var(--space-12);
+		min-height: var(--control-h-sm);
 	}
 	.refusal {
-		color: var(--bad);
-	}
-	.unreported .refusal {
-		flex-basis: 100%;
 		margin: 0;
+		color: var(--bad);
+		font-size: var(--fs-note);
 	}
 	/* The dot keeps to the first line of its text, however the text wraps. */
 	.status {
-		grid-column: 3;
-		display: grid;
-		grid-template-columns: 8px minmax(0, 1fr);
-		column-gap: 8px;
-		margin: 6px 0 0;
-		font-size: 12px;
+		display: flex;
+		gap: 7px;
+		margin: 0;
+		font-size: var(--fs-note);
 		line-height: 1.5;
 	}
 	.status .dot {
 		display: inline-flex;
 		align-items: center;
-		height: 18px;
+		height: 1lh;
 	}
-	.status .good {
-		color: var(--good);
+	.good {
+		color: var(--muted);
 	}
-	.status .bad {
+	.bad {
 		color: var(--bad);
 	}
-	.status .muted {
+	.muted {
 		color: var(--faint);
 	}
-	.unreported {
-		list-style: none;
+	.group {
+		margin: var(--space-12) 0 var(--space-6);
+	}
+	ul {
 		margin: 0;
 		padding: 0;
+		list-style: none;
 	}
-	.unreported li {
+	li {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px 10px;
-		padding: 8px 0;
-		border-top: 1px solid var(--line);
+		gap: var(--space-6) var(--space-12);
+		min-height: var(--row-h);
+		padding: var(--space-8) 0;
 		color: var(--muted);
 	}
-	.unreported li.gone code {
-		text-decoration: line-through;
+	li + li {
+		border-top: 1px solid var(--line);
+	}
+	li .end {
+		margin-left: auto;
+	}
+	li .refusal {
+		flex-basis: 100%;
+	}
+	.gone code {
 		color: var(--faint);
+		text-decoration: line-through;
 	}
 	.example {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px 10px;
-		margin-top: 14px;
-		padding-top: 10px;
-		border-top: 1px solid var(--line);
+		gap: var(--space-4) var(--space-12);
 		color: var(--muted);
 	}
-	.example .label {
-		font-size: 13px;
-		margin-right: 4px;
-	}
-	.save-error {
-		margin: 12px 0 0;
-		font-size: 13px;
-		color: var(--bad);
-	}
-	@media (max-width: 640px) {
-		.row {
+	@container folders (max-width: 600px) {
+		.map {
 			grid-template-columns: minmax(0, 1fr);
-			row-gap: 4px;
+			padding: var(--space-12) 0;
 		}
-		.row.head {
+		.map.head {
 			display: none;
 		}
-		.origin {
-			min-width: 0;
-		}
-		.origin.empty {
-			display: none;
-		}
-		.arrow {
-			justify-content: flex-start;
-			transform: rotate(90deg);
+		.map .arrow {
 			width: 16px;
-		}
-		.status,
-		.aside,
-		.refusal {
-			grid-column: 1;
+			transform: rotate(90deg);
 		}
 	}
 </style>

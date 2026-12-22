@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LibraryFoldersInfo, LibraryRootFolder } from '#lib/api/types.ts';
 import {
+	detectedLine,
 	environmentNote,
 	isDirty,
 	originOf,
@@ -66,7 +67,7 @@ describe('rows and summary', () => {
 		expect(summary(info({ roots: null }))).toBe('');
 		expect(statusLine(null, false)).toEqual({
 			tone: 'muted',
-			text: 'Not checked: Radarr did not answer.'
+			text: 'Not checked: No answer from Radarr'
 		});
 	});
 });
@@ -75,13 +76,13 @@ describe('the line under a row', () => {
 	it('says found and writable in the good tone', () => {
 		expect(statusLine(root(), false)).toEqual({
 			tone: 'good',
-			text: 'Movie folders: 412 of 412 found. Writable.'
+			text: 'Movie folders found: 412 of 412 · Writable'
 		});
 	});
 
 	it('leaves writability out when it is not known', () => {
 		const unchecked = root({ writable: null });
-		expect(statusLine(unchecked, false).text).toBe('Movie folders: 412 of 412 found.');
+		expect(statusLine(unchecked, false).text).toBe('Movie folders found: 412 of 412');
 	});
 
 	it('gives each failure its own words, in the bad tone', () => {
@@ -96,13 +97,13 @@ describe('the line under a row', () => {
 		];
 		expect(lines.every((line) => line.tone === 'bad')).toBe(true);
 		expect(lines.map((line) => line.text)).toEqual([
-			'No folder chosen.',
-			'Not found on this machine.',
-			'Not found in this container. compose.yaml mounts the library at /media/movies.',
-			'Not a folder.',
-			'Cannot be read.',
-			'Movie folders: 410 of 412 found. Missing: 2. Writable.',
-			'Movie folders: 412 of 412 found. Read-only: posters cannot be written here.'
+			'Folder: Not set',
+			'Not found on this machine',
+			'Not found in this container · Library mount in compose.yaml: /media/movies',
+			'Not a folder',
+			'Not readable',
+			'Movie folders found: 410 of 412 · Writable',
+			'Movie folders found: 412 of 412 · Read-only: Posters cannot be written'
 		]);
 		expect(new Set(lines.map((line) => line.text)).size).toBe(lines.length);
 	});
@@ -110,11 +111,11 @@ describe('the line under a row', () => {
 	it('says when there is nothing to count yet, or the count ran out of time', () => {
 		expect(statusLine(root({ movies_total: 0, movies_found: 0, writable: null }), false)).toEqual({
 			tone: 'good',
-			text: 'Found. Movie folders: none listed yet.'
+			text: 'Found · Movie folders: None yet'
 		});
 		expect(statusLine(root({ movies_found: null, writable: null }), false)).toEqual({
 			tone: 'muted',
-			text: 'Found. Movie folders: not counted (no answer in time).'
+			text: 'Found · Movie folders: Not counted (timed out)'
 		});
 	});
 });
@@ -241,5 +242,13 @@ describe('the folder picker', () => {
 		const children = [{ name: 'Movies' }, { name: 'music' }, { name: 'tv' }];
 		expect(matching(children, 'm').map((child) => child.name)).toEqual(['Movies', 'music']);
 		expect(matching(children, '')).toHaveLength(3);
+	});
+});
+
+describe('detectedLine', () => {
+	it('gives both counts, a search cut short, and what to do with a proposal', () => {
+		expect(detectedLine(0, 0, true)).toBe('Detect: All folders already found');
+		expect(detectedLine(2, 1, true)).toBe('Proposed: 2 · Not found: 1 · Review, then save');
+		expect(detectedLine(0, 2, false)).toBe('Proposed: 0 · Not found: 2 · Stopped: Time limit');
 	});
 });

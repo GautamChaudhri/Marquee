@@ -84,43 +84,53 @@ export function summary(info: LibraryFoldersInfo): string {
 }
 
 function movieLine(root: LibraryRootFolder): StatusLine {
-	if (root.movies_total === 0)
-		return { tone: 'good', text: 'Found. Movie folders: none listed yet.' };
+	if (root.movies_total === 0) return { tone: 'good', text: 'Found · Movie folders: None yet' };
 	if (root.movies_found === null || root.movies_found === undefined) {
-		return { tone: 'muted', text: 'Found. Movie folders: not counted (no answer in time).' };
+		return { tone: 'muted', text: 'Found · Movie folders: Not counted (timed out)' };
 	}
-	const counted = `Movie folders: ${root.movies_found} of ${root.movies_total} found.`;
-	if (root.movies_found < root.movies_total) {
-		return { tone: 'bad', text: `${counted} Missing: ${root.movies_total - root.movies_found}.` };
-	}
-	return { tone: 'good', text: counted };
+	return {
+		tone: root.movies_found < root.movies_total ? 'bad' : 'good',
+		text: `Movie folders found: ${root.movies_found} of ${root.movies_total}`
+	};
 }
 
 /** The one line under a row: what was found at its saved folder. A failure is in the bad
  *  tone, and each kind of failure says something different. */
 export function statusLine(root: LibraryRootFolder | null, inContainer: boolean): StatusLine {
-	if (!root) return { tone: 'muted', text: 'Not checked: Radarr did not answer.' };
+	if (!root) return { tone: 'muted', text: 'Not checked: No answer from Radarr' };
 	switch (root.state) {
 		case 'not_set':
-			return { tone: 'bad', text: 'No folder chosen.' };
+			return { tone: 'bad', text: 'Folder: Not set' };
 		case 'not_found':
 			return {
 				tone: 'bad',
 				text: inContainer
-					? 'Not found in this container. compose.yaml mounts the library at /media/movies.'
-					: 'Not found on this machine.'
+					? 'Not found in this container · Library mount in compose.yaml: /media/movies'
+					: 'Not found on this machine'
 			};
 		case 'not_a_folder':
-			return { tone: 'bad', text: 'Not a folder.' };
+			return { tone: 'bad', text: 'Not a folder' };
 		case 'unreadable':
-			return { tone: 'bad', text: 'Cannot be read.' };
+			return { tone: 'bad', text: 'Not readable' };
 	}
 	const line = movieLine(root);
 	if (root.writable === false) {
-		return { tone: 'bad', text: `${line.text} Read-only: posters cannot be written here.` };
+		return { tone: 'bad', text: `${line.text} · Read-only: Posters cannot be written` };
 	}
-	if (root.writable === true) return { tone: line.tone, text: `${line.text} Writable.` };
+	if (root.writable === true) return { tone: line.tone, text: `${line.text} · Writable` };
 	return line;
+}
+
+/** What Detect found: how many folders it proposed and how many roots it found none for,
+ *  whether it ran out of time, and that nothing is saved yet. */
+export function detectedLine(proposed: number, missed: number, complete: boolean): string {
+	if (proposed + missed === 0) return 'Detect: All folders already found';
+	return [
+		`Proposed: ${proposed}`,
+		`Not found: ${missed}`,
+		...(complete ? [] : ['Stopped: Time limit']),
+		...(proposed > 0 ? ['Review, then save'] : [])
+	].join(' · ');
 }
 
 /** What a save sends: one pair per row with a folder, then the saved pairs Radarr does not
@@ -171,8 +181,8 @@ export function matching<T extends { name: string }>(children: T[], prefix: stri
 }
 
 export const LISTING_ERRORS: Record<string, string> = {
-	not_absolute: 'Type a path that starts with /.',
-	not_found: 'No such folder.',
-	not_a_folder: 'Not a folder.',
-	permission_denied: 'Cannot be read: permission denied.'
+	not_absolute: 'Path must start with /',
+	not_found: 'Not found',
+	not_a_folder: 'Not a folder',
+	permission_denied: 'Not readable: Permission denied'
 };

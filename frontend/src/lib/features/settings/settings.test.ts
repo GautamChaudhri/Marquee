@@ -3,6 +3,7 @@ import type { AppSettings, Connection } from '#lib/api/types.ts';
 import {
 	AUTOMATION_KEYS,
 	BACKUP_KEYS,
+	boundsLine,
 	changes,
 	durationWords,
 	GENERAL_KEYS,
@@ -88,13 +89,13 @@ describe('a status in words', () => {
 		expect(statusView('key_refused')).toEqual({ label: 'Key refused', tone: 'bad' });
 		expect(statusView('key_unreadable').tone).toBe('bad');
 		expect(statusView('not_set')).toEqual({ label: 'Not set', tone: 'muted' });
-		expect(statusView('checking')).toEqual({ label: 'Checking', tone: 'muted' });
+		expect(statusView('checking')).toEqual({ label: 'Checking…', tone: 'info' });
 	});
 
 	it('shows only the last four characters of a secret', () => {
 		const stored = { key_set: true, key_hint: '4f2a' };
-		expect(keyPlaceholder(stored, false)).toBe('Unchanged, ends in 4f2a');
-		expect(keyPlaceholder({ key_set: true, key_hint: null }, false)).toBe('Unchanged');
+		expect(keyPlaceholder(stored, false)).toBe('Stored, ends in 4f2a');
+		expect(keyPlaceholder({ key_set: true, key_hint: null }, false)).toBe('Stored');
 		// A key must be typed: no stored key, or the address moved elsewhere.
 		expect(keyPlaceholder({ key_set: false, key_hint: null }, true)).toBe('');
 		expect(keyPlaceholder(stored, true)).toBe('');
@@ -103,7 +104,7 @@ describe('a status in words', () => {
 	it('says a test result in one line', () => {
 		expect(
 			resultLine({ status: 'connected', detail: null, app_version: '7.0.3', folders: [] })
-		).toBe('Connected. Version: 7.0.3');
+		).toBe('Connected · Version: 7.0.3');
 		expect(
 			resultLine({
 				status: 'key_refused',
@@ -287,7 +288,7 @@ describe('the Automation and Backups tabs', () => {
 		];
 		expect(previewSummary({ days: 90, rules, count: 7, bytes: 3072, kept: 0 })).toEqual({
 			total: 'Deletes: 7 items · Frees: 3.0 KB',
-			rules: ['Finished jobs: 4', 'Thumbnails: 2', 'Retired movie backups: 1']
+			rules: ['Finished jobs: 4', 'Thumbnails: 2', 'Deployed poster backups of retired movies: 1']
 		});
 		expect(previewSummary({ days: 90, rules: [], count: 0, bytes: 0, kept: 0 }).total).toBe(
 			'Nothing to delete'
@@ -312,18 +313,18 @@ describe('the poster file name', () => {
 	});
 
 	it.each([
-		['', 'Enter a name.'],
-		['x'.repeat(101), 'At most 100 characters.'],
+		['', 'Name: Required'],
+		['x'.repeat(101), '100 characters maximum'],
 		['a/b', 'Not allowed in a file name: /'],
 		['a\\b', 'Not allowed in a file name: \\'],
 		['a<b>:', 'Not allowed in a file name: : < >'],
-		['a\tb', 'Control characters are not allowed.'],
-		['{filename}{filename}', '{filename} may appear once.'],
-		['{title}', 'Braces are allowed only as {filename}.'],
-		['.poster', 'Must not start with a dot or a space.'],
-		['poster ', 'Must not end with a dot or a space.'],
-		['poster.jpg', 'Leave out the extension; .jpg is added.'],
-		['cover.PNG', 'Leave out the extension; .jpg is added.']
+		['a\tb', 'Not allowed: Control characters'],
+		['{filename}{filename}', '{filename}: Once only'],
+		['{title}', 'Braces: Only in {filename}'],
+		['.poster', 'Not allowed at the start: Dot, space'],
+		['poster ', 'Not allowed at the end: Dot, space'],
+		['poster.jpg', 'Extension: Added automatically (.jpg)'],
+		['cover.PNG', 'Extension: Added automatically (.jpg)']
 	])('refuses %j as the server does', (pattern, says) => {
 		expect(posterPatternProblem(pattern)).toBe(says);
 	});
@@ -357,10 +358,12 @@ describe('the poster file name', () => {
 		expect(needsNameConfirm(stored, { poster_file_name: 'poster' }, 59)).toBe(false);
 		expect(needsNameConfirm(stored, { deploy_policy: 'all' }, 59)).toBe(false);
 		expect(nameChangeMessage(59, 'Die Hard.jpg')).toBe(
-			'Posters recorded: 59. Files in the library are not renamed; the sync looks for, and a ' +
-				'deploy writes, the new name from now on. New example: Die Hard.jpg'
+			'Existing files are not renamed. Syncs and deploys use the new name only. ' +
+				'Posters recorded: 59 · Example: Die Hard.jpg'
 		);
-		expect(nameChangeMessage(null, null)).not.toContain('Posters recorded');
+		expect(nameChangeMessage(null, null)).toBe(
+			'Existing files are not renamed. Syncs and deploys use the new name only.'
+		);
 	});
 });
 
@@ -371,9 +374,9 @@ describe('fanart.tv and Mediux on the Connections tab', () => {
 		const none = { personal_key_set: false, personal_key_hint: null };
 		const set = { personal_key_set: true, personal_key_hint: '7c8d' };
 		expect(personalKeyLine(none)).toBe('Not set');
-		expect(personalKeyLine(set)).toBe('Set, ends in 7c8d');
+		expect(personalKeyLine(set)).toBe('Stored, ends in 7c8d');
 		expect(personalPlaceholder(none)).toBe('Optional');
-		expect(personalPlaceholder(set)).toBe('Unchanged, ends in 7c8d');
+		expect(personalPlaceholder(set)).toBe('Stored, ends in 7c8d');
 	});
 
 	it('counts a typed or removed personal key as a change that needs a new test', async () => {
@@ -389,15 +392,15 @@ describe('fanart.tv and Mediux on the Connections tab', () => {
 
 describe('the General tab', () => {
 	it('says what an idle timeout of 0 does, else the time', () => {
-		expect(idleLine(0)).toBe('Stops after each GPU job, within a few seconds.');
-		expect(idleLine(300)).toBe('Stops after 5 min without a GPU job, freeing its GPU memory.');
+		expect(idleLine(0)).toBe('Stops: A few seconds after each GPU job');
+		expect(idleLine(300)).toBe('Stops: After 5 min idle, freeing GPU memory');
 		expect(idleLine(45)).toContain('45 s');
 		expect(idleLine(7200)).toContain('2 h');
 	});
 
 	it('says 0 is no memory limit', () => {
 		expect(memoryLine(0)).toMatch(/^No limit/);
-		expect(memoryLine(4096)).toBe('Replaced after a GPU job once it holds more than this.');
+		expect(memoryLine(4096)).toBe('When exceeded: Process replaced after the current GPU job');
 	});
 
 	it('gives durations in the largest whole unit', () => {
@@ -484,16 +487,16 @@ describe('the outbound proxy', () => {
 		expect(hostProblem('fd00::2')).toBeNull();
 		expect(hostProblem('http://proxy')).toContain('without http://');
 		expect(hostProblem('proxy/x')).toContain('without a path');
-		expect(hostProblem('proxy:8080')).toContain('its own box');
-		expect(hostProblem('pro_xy')).toContain('host name');
+		expect(hostProblem('proxy:8080')).toContain('Separate field');
+		expect(hostProblem('pro_xy')).toContain('Host name');
 	});
 
 	it('checks the ignored list and the username', () => {
 		expect(ignoredProblem('a.example, *.b.example, 10.0.0.2')).toBeNull();
-		expect(ignoredProblem('a.example, *.')).toBe('*.: A host after *.');
+		expect(ignoredProblem('a.example, *.')).toBe('*.: Host name required after *.');
 		expect(ignoredProblem('a b')).toContain('a b:');
 		expect(usernameProblem('marquee')).toBeNull();
-		expect(usernameProblem('a:b')).toContain('No colon');
+		expect(usernameProblem('a:b')).toContain('Colon');
 	});
 
 	it('binds a kept password to the address, kind, and port', () => {
@@ -517,7 +520,7 @@ describe('the outbound proxy', () => {
 		expect(passwordSent({ typed: 'new', remove: true })).toBe('');
 		expect(passwordPlaceholder({ set: false, hint: '' })).toBe('None');
 		expect(passwordPlaceholder({ set: true, hint: '' })).toBe('Stored');
-		expect(passwordPlaceholder({ set: true, hint: 'x9' })).toBe('Stored, ending in x9');
+		expect(passwordPlaceholder({ set: true, hint: 'x9' })).toBe('Stored, ends in x9');
 	});
 
 	it('allows a save only with a host while on, and valid values', () => {
@@ -537,9 +540,17 @@ describe('the outbound proxy', () => {
 			username: 'm',
 			password: null
 		});
-		expect(proxyTestLine({ ok: true })).toBe('Connected: TMDB answered through the proxy.');
+		expect(proxyTestLine({ ok: true })).toBe('Connected: TMDB reached through the proxy');
 		expect(proxyTestLine({ ok: false, detail: 'The proxy could not be reached' })).toBe(
 			'Failed: The proxy could not be reached'
 		);
+	});
+});
+
+describe('a number field', () => {
+	it('says what it allows, for every setting with bounds', () => {
+		expect(boundsLine('db_backup_keep')).toBe('Allowed: Whole numbers, 1 to 365');
+		expect(boundsLine('retention_days')).toBe('Allowed: Whole numbers, 1 to 3650');
+		expect(boundsLine('gpu_idle_seconds')).toBe('Allowed: Whole numbers, 0 to 86400');
 	});
 });

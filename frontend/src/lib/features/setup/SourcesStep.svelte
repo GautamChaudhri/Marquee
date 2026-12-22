@@ -6,7 +6,9 @@
 	import ConnectionCard from '#lib/features/settings/ConnectionCard.svelte';
 	import MediuxCard from '#lib/features/settings/MediuxCard.svelte';
 	import { PosterSourceSwitches } from '#lib/features/settings/posterSources.svelte.ts';
+	import GroupHeading from '#lib/ui/GroupHeading.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import { SetupConnections } from './connections.svelte.ts';
 	import StepFooter from './StepFooter.svelte';
@@ -47,14 +49,16 @@
 		refused = await switches.checkMediux();
 	}
 
-	onMount(() => {
+	function load() {
 		void connections.load(['tmdb', 'fanart']);
 		void switches.read();
-	});
+	}
+
+	onMount(load);
 </script>
 
 {#if connections.error && !connections.items}
-	<Notice tone="bad" message="Failed to load: {connections.error}" />
+	<Notice tone="bad" message="Failed to load: {connections.error}" onRetry={load} />
 {:else if !tmdb}
 	<Notice tone="loading" message="Loading…" />
 {:else}
@@ -70,29 +74,34 @@
 			onChanged();
 		}}
 		onCheck={() => connections.check(tmdb)}
+		quietSave={needs.length === 0}
 	/>
 
-	<h2 class="group">Optional sources</h2>
+	<GroupHeading title="Optional sources" />
 	{#if fanart}
 		<ConnectionCard
 			connection={fanart}
+			heading="h3"
 			checking={connections.isChecking(fanart)}
 			bind:dirty={fanartDirty}
 			onSaved={(entry) => connections.saved(entry)}
 			onCheck={() => connections.check(fanart)}
+			quietSave={needs.length === 0}
 		>
-			{#snippet facts()}
+			{#snippet always()}
 				{#if switches.sources}
-					<dt>Used in runs</dt>
-					<dd>
-						<Switch
-							checked={switches.sources.fanart_enabled}
-							label={switches.sources.fanart_enabled ? 'On' : 'Off'}
-							disabled={switches.saving}
-							onchange={(on) => setSource('fanart', on)}
-							testid="fanart-switch"
-						/>
-					</dd>
+					{@const on = switches.sources.fanart_enabled}
+					<Row label="Used in runs" compact>
+						{#snippet end()}
+							<Switch
+								checked={on}
+								label={on ? 'On' : 'Off'}
+								disabled={switches.saving}
+								onchange={(next) => setSource('fanart', next)}
+								testid="fanart-switch"
+							/>
+						{/snippet}
+					</Row>
 				{/if}
 			{/snippet}
 		</ConnectionCard>
@@ -100,6 +109,7 @@
 	{#if switches.sources}
 		<MediuxCard
 			sources={switches.sources}
+			heading="h3"
 			checking={switches.mediuxChecking}
 			saving={switches.saving}
 			onCheck={checkMediux}
@@ -115,12 +125,3 @@
 	disabled={needs.length > 0}
 	note={missingLine(needs)}
 />
-
-<style>
-	.group {
-		margin: 10px 0 -4px;
-		font-size: 13px;
-		font-weight: 600;
-		color: var(--muted);
-	}
-</style>

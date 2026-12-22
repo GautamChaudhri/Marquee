@@ -15,7 +15,7 @@ import type {
 	ScheduleName,
 	SourceCheck
 } from '#lib/api/types.ts';
-import { formatBytes } from '#lib/format.ts';
+import { formatBytes, formatWhen } from '#lib/format.ts';
 
 export const TABS = [
 	{ key: 'general', label: 'General' },
@@ -34,7 +34,11 @@ export function tabFromParam(value: string | null): SettingsTab {
 	return TABS.some((tab) => tab.key === value) ? (value as SettingsTab) : DEFAULT_TAB;
 }
 
-export type Tone = 'good' | 'bad' | 'muted';
+export type Tone = 'good' | 'info' | 'bad' | 'muted';
+
+/** How wide the tabs' text fields are: one figure, so fields line up from card to card. */
+export const ENTRY_WIDTH = 'min(100%, 420px)';
+export const NUMBER_WIDTH = '96px';
 
 /** A status as the card shows it: its word and its dot's colour. */
 export function statusView(status: ConnectionStatus | 'checking'): { label: string; tone: Tone } {
@@ -50,7 +54,7 @@ export function statusView(status: ConnectionStatus | 'checking'): { label: stri
 		case 'key_unreadable':
 			return { label: 'Key unreadable', tone: 'bad' };
 		case 'checking':
-			return { label: 'Checking', tone: 'muted' };
+			return { label: 'Checking…', tone: 'info' };
 		case 'unchecked':
 			return { label: 'Not checked', tone: 'muted' };
 		case 'not_set':
@@ -66,18 +70,33 @@ export function sourceStatusView(status: SourceCheck['status'] | 'checking'): {
 	return statusView(status);
 }
 
+/** The line beside a service's status: when it was last checked. */
+export function lastCheckLine(at: string | null | undefined): string {
+	return `Last check: ${at ? formatWhen(at) : 'Never'}`;
+}
+
 /** What the secret is called on a kind's card. */
 export function secretLabel(kind: ConnectionKind): string {
 	if (kind === 'fanart') return 'Project key';
 	return kind === 'radarr' ? 'API key' : 'Read access token';
 }
 
-/** fanart.tv's optional personal key at rest: "Set, ends in 7c8d" or "Not set". */
+/** Whether a service's key is stored, without saying which one: the form tells that. */
+export function storedKeyLine(connection: Pick<Connection, 'key_set'>): string {
+	return connection.key_set ? 'Stored' : 'Not set';
+}
+
+/** Which secret is stored, by its last characters when they are known. */
+function storedLine(hint: string | null | undefined): string {
+	return hint ? `Stored, ends in ${hint}` : 'Stored';
+}
+
+/** fanart.tv's optional personal key at rest: "Stored, ends in 7c8d" or "Not set". */
 export function personalKeyLine(
 	connection: Pick<Connection, 'personal_key_set' | 'personal_key_hint'>
 ): string {
 	if (!connection.personal_key_set) return 'Not set';
-	return connection.personal_key_hint ? `Set, ends in ${connection.personal_key_hint}` : 'Set';
+	return storedLine(connection.personal_key_hint);
 }
 
 /** The personal key field's placeholder: which one is stored, or that it is optional. */
@@ -85,26 +104,17 @@ export function personalPlaceholder(
 	connection: Pick<Connection, 'personal_key_set' | 'personal_key_hint'>
 ): string {
 	if (!connection.personal_key_set) return 'Optional';
-	return connection.personal_key_hint
-		? `Unchanged, ends in ${connection.personal_key_hint}`
-		: 'Unchanged';
+	return storedLine(connection.personal_key_hint);
 }
 
 /** The key field's placeholder in the edit form, which tells which key is stored:
- *  "Unchanged, ends in 4f2a". Empty when a key must be typed. Never the secret itself. */
+ *  "Stored, ends in 4f2a". Empty when a key must be typed. Never the secret itself. */
 export function keyPlaceholder(
 	connection: Pick<Connection, 'key_set' | 'key_hint'>,
 	needsKey: boolean
 ): string {
 	if (needsKey || !connection.key_set) return '';
-	return connection.key_hint ? `Unchanged, ends in ${connection.key_hint}` : 'Unchanged';
-}
-
-/** The environment lines a kind no longer reads, named for the card's note. */
-export function envNote(kind: ConnectionKind): string {
-	return kind === 'radarr'
-		? 'RADARR_URL and RADARR_API_KEY in .env are no longer read.'
-		: 'TMDB_READ_ACCESS_TOKEN in .env is no longer read.';
+	return storedLine(connection.key_hint);
 }
 
 /** The values in an edit form. `key` is what is typed; empty keeps a stored key. */
@@ -196,7 +206,7 @@ export function isDirty(form: ConnectionForm, connection: Connection): boolean {
 export function resultLine(result: ConnectionTestResult): string {
 	const { label } = statusView(result.status);
 	if (result.status === 'connected') {
-		return result.app_version ? `${label}. Version: ${result.app_version}` : label;
+		return result.app_version ? `${label} · Version: ${result.app_version}` : label;
 	}
 	return result.detail || label;
 }
@@ -259,22 +269,22 @@ export const LOG_LEVELS: readonly { value: LogLevel; label: string }[] = [
 ];
 /** What each level writes, one line under the choice. */
 export const LOG_LEVEL_LINES: Record<LogLevel, string> = {
-	error: 'Writes failures only.',
-	warning: 'Writes failures and warnings.',
-	info: 'Writes what each job and request did.',
-	debug: 'Writes everything, including each step of a run. The log grows quickly.'
+	error: 'Logged: Failures',
+	warning: 'Logged: Failures and warnings',
+	info: 'Logged: Failures, warnings, jobs, and requests',
+	debug: 'Logged: Everything, including each run step · Log growth: Fast'
 };
 
 /** The idle timeout in words: what 0 does, else the time. */
 export function idleLine(seconds: number): string {
-	if (seconds === 0) return 'Stops after each GPU job, within a few seconds.';
-	return `Stops after ${durationWords(seconds)} without a GPU job, freeing its GPU memory.`;
+	if (seconds === 0) return 'Stops: A few seconds after each GPU job';
+	return `Stops: After ${durationWords(seconds)} idle, freeing GPU memory`;
 }
 
 /** The memory limit in words: 0 is no limit. */
 export function memoryLine(mib: number): string {
-	if (mib === 0) return 'No limit: the process is kept however much memory it holds.';
-	return 'Replaced after a GPU job once it holds more than this.';
+	if (mib === 0) return 'No limit';
+	return 'When exceeded: Process replaced after the current GPU job';
 }
 
 /** 300 → "5 min", 90 → "90 s", 7200 → "2 h", 5400 → "90 min". */
@@ -291,10 +301,9 @@ export const POLICY_LABELS: Record<DeployPolicy, string> = {
 	all: 'All'
 };
 export const POLICY_LINES: Record<DeployPolicy, string> = {
-	off: 'Writes nothing until you answer in Review.',
-	missing:
-		'Writes the top pick only when a movie has no poster, or has one written by this policy.',
-	all: 'Writes the top pick after every run, replacing your posters.'
+	off: 'Posters written: Only after an answer in Review',
+	missing: 'Posters written: Top pick, if a movie has no poster or one written by this policy',
+	all: 'Posters written: Top pick after every run, replacing your posters'
 };
 
 export const SCHEDULE_LABELS: Record<ScheduleName, string> = {
@@ -353,6 +362,12 @@ export function validNumber(key: keyof typeof NUMBER_BOUNDS, value: unknown): bo
 	return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 }
 
+/** What a number field out of its bounds says. */
+export function boundsLine(key: keyof typeof NUMBER_BOUNDS): string {
+	const { min, max } = NUMBER_BOUNDS[key];
+	return `Allowed: Whole numbers, ${min} to ${max}`;
+}
+
 /** A Save that turns the deploy policy to "All" asks first: from then on every run replaces
  *  posters the owner chose. */
 export function needsAllConfirm(stored: AppSettings, update: AppSettingsUpdate): boolean {
@@ -386,22 +401,21 @@ export function posterNameMode(pattern: string): PosterNameMode {
 
 const FORBIDDEN = '/\\:*?"<>|';
 
-/** Why a pattern is refused, or `null`: the server's rules (`library/poster_name.py`), word
- *  for word, so the page says why before Save. */
+/** Why a pattern is refused, or `null`: the server's rules (`library/poster_name.py`),
+ *  in the same order, so the page says why before Save. */
 export function posterPatternProblem(pattern: string): string | null {
-	if (pattern === '') return 'Enter a name.';
-	if (pattern.length > POSTER_PATTERN_MAX) return `At most ${POSTER_PATTERN_MAX} characters.`;
+	if (pattern === '') return 'Name: Required';
+	if (pattern.length > POSTER_PATTERN_MAX) return `${POSTER_PATTERN_MAX} characters maximum`;
 	const found = [...new Set([...pattern].filter((c) => FORBIDDEN.includes(c)))].sort();
 	if (found.length > 0) return `Not allowed in a file name: ${found.join(' ')}`;
 	if ([...pattern].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
-		return 'Control characters are not allowed.';
-	if (pattern.split(POSTER_TOKEN).length > 2) return `${POSTER_TOKEN} may appear once.`;
-	if (/[{}]/.test(pattern.replace(POSTER_TOKEN, '')))
-		return `Braces are allowed only as ${POSTER_TOKEN}.`;
-	if (/^[. ]/.test(pattern)) return 'Must not start with a dot or a space.';
-	if (/[. ]$/.test(pattern)) return 'Must not end with a dot or a space.';
+		return 'Not allowed: Control characters';
+	if (pattern.split(POSTER_TOKEN).length > 2) return `${POSTER_TOKEN}: Once only`;
+	if (/[{}]/.test(pattern.replace(POSTER_TOKEN, ''))) return `Braces: Only in ${POSTER_TOKEN}`;
+	if (/^[. ]/.test(pattern)) return 'Not allowed at the start: Dot, space';
+	if (/[. ]$/.test(pattern)) return 'Not allowed at the end: Dot, space';
 	if (/\.(jpe?g|png|webp)$/i.test(pattern))
-		return `Leave out the extension; ${POSTER_EXTENSION} is added.`;
+		return `Extension: Added automatically (${POSTER_EXTENSION})`;
 	return null;
 }
 
@@ -447,12 +461,11 @@ export function needsNameConfirm(
 /** The confirmation's message for a changed poster name; `recorded` is `null` when the count
  *  could not be read. */
 export function nameChangeMessage(recorded: number | null, example: string | null): string {
-	const lines = [
-		...(recorded === null ? [] : [`Posters recorded: ${recorded}.`]),
-		'Files in the library are not renamed; the sync looks for, and a deploy writes, the new name from now on.'
+	const facts = [
+		...(recorded === null ? [] : [`Posters recorded: ${recorded}`]),
+		...(example ? [`Example: ${example}`] : [])
 	];
-	if (example) lines.push(`New example: ${example}`);
-	return lines.join(' ');
+	return `Existing files are not renamed. Syncs and deploys use the new name only. ${facts.join(' · ')}`.trim();
 }
 
 export const DUMP_KINDS: Record<BackupDump['kind'], string> = {
@@ -469,13 +482,13 @@ export const RETENTION_RULES: Record<string, string> = {
 	runs: 'Old runs',
 	run_copies: 'Stage folder copies',
 	run_slim: 'Large poster copies',
-	run_folders: 'Orphan run folders',
+	run_folders: 'Orphaned run folders',
 	thumbnails: 'Thumbnails',
 	embeddings: 'Embeddings',
 	leftovers: 'Leftover files',
 	profiles: 'Old profile copies',
 	residuals: 'Old residual files',
-	deployed_backups: 'Retired movie backups',
+	deployed_backups: 'Deployed poster backups of retired movies',
 	notifications: 'Old notifications'
 };
 
@@ -505,8 +518,8 @@ export const PROXY_KINDS: readonly { value: AppSettings['proxy_kind']; label: st
 ];
 
 export const PROXY_KIND_LINES: Record<AppSettings['proxy_kind'], string> = {
-	http: 'The connection to the proxy is not encrypted. Secure sites stay encrypted through it.',
-	https: 'The connection to the proxy is encrypted, and its certificate is checked.'
+	http: 'Connection to proxy: Not encrypted · HTTPS sites: Still encrypted',
+	https: 'Connection to proxy: Encrypted, certificate checked'
 };
 
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -517,30 +530,30 @@ function looksIpv6(text: string): boolean {
 	return text.includes(':') && /^[0-9a-f:.]+$/i.test(text) && text.split(':').length >= 3;
 }
 
-/** Why a host is not a host name or an IP address, in the server's words and order; null
+/** Why a host is not a host name or an IP address, in the server's order; null
  *  when it is one or is empty (the caller decides whether one is needed). */
 export function hostProblem(host: string): string | null {
 	const value = host.trim();
 	if (value === '') return null;
-	if (value.includes('://')) return 'The host alone, without http:// or https://.';
-	if (/[\s/@?#]/.test(value)) return 'The host alone, without a path, a user, or spaces.';
+	if (value.includes('://')) return 'Host only, without http:// or https://';
+	if (/[\s/@?#]/.test(value)) return 'Host only, without a path, user, or spaces';
 	const bare = value.replace(/^\[/, '').replace(/\]$/, '');
 	if (IPV4.test(bare) || looksIpv6(bare)) return null;
-	if (value.includes(':')) return 'The host alone: the port has its own box.';
+	if (value.includes(':')) return 'Host only · Port: Separate field';
 	if (value.length > 253 || !value.split('.').every((label) => HOST_LABEL.test(label))) {
-		return 'A host name (letters, digits, hyphens, and dots) or an IP address.';
+		return 'Allowed: Host name (letters, digits, hyphens, dots) or IP address';
 	}
 	return null;
 }
 
 /** Why the ignored addresses are not a list of hosts; null when they are. */
 export function ignoredProblem(text: string): string | null {
-	if (text.length > 2000) return 'At most 2000 characters.';
+	if (text.length > 2000) return '2000 characters maximum';
 	for (const item of text.split(',')) {
 		const entry = item.trim();
 		if (entry === '') continue;
 		const host = entry.startsWith('*.') ? entry.slice(2) : entry;
-		const problem = host === '' ? 'A host after *.' : hostProblem(host);
+		const problem = host === '' ? 'Host name required after *.' : hostProblem(host);
 		if (problem !== null) return `${entry}: ${problem}`;
 	}
 	return null;
@@ -548,9 +561,9 @@ export function ignoredProblem(text: string): string | null {
 
 /** Why a proxy username will not do; null when it will. */
 export function usernameProblem(name: string): string | null {
-	if (name.trim().length > 255) return 'At most 255 characters.';
+	if (name.trim().length > 255) return '255 characters maximum';
 	// eslint-disable-next-line no-control-regex
-	if (/[:\u0000-\u001f\u007f]/.test(name)) return 'No colon and no control character.';
+	if (/[:\u0000-\u001f\u007f]/.test(name)) return 'Not allowed: Colon, control characters';
 	return null;
 }
 
@@ -594,7 +607,7 @@ export function passwordNeeded(
 /** The password field's placeholder: what is kept, by its last characters when shown. */
 export function passwordPlaceholder(state: { set: boolean; hint: string }): string {
 	if (!state.set) return 'None';
-	return state.hint ? `Stored, ending in ${state.hint}` : 'Stored';
+	return state.hint ? `Stored, ends in ${state.hint}` : 'Stored';
 }
 
 /** Whether the Network card's values can be saved; the server checks again. */
@@ -612,7 +625,7 @@ export function proxyValid(values: AppSettings, needsPassword: boolean): boolean
 /** A proxy test's outcome in one line. */
 export function proxyTestLine(result: { ok: boolean; detail?: string | null }): string {
 	return result.ok
-		? 'Connected: TMDB answered through the proxy.'
+		? 'Connected: TMDB reached through the proxy'
 		: `Failed: ${result.detail ?? 'Unknown'}`;
 }
 

@@ -8,6 +8,8 @@
 	import Icon from '#lib/ui/Icon.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import { LISTING_ERRORS, matching, pickerQuery } from './folders.ts';
 
 	let {
@@ -122,275 +124,201 @@
 
 <div class="picker" data-testid={testid}>
 	<div class="entry">
-		<input
-			type="text"
-			{id}
-			role="combobox"
-			aria-label={label}
-			aria-autocomplete="list"
-			aria-expanded={open}
-			aria-controls="{id}-list"
-			aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
-			autocomplete="off"
-			spellcheck="false"
-			placeholder="/path/to/movies"
-			{disabled}
-			{value}
-			oninput={typed}
-			onkeydown={keydown}
-			onfocus={() => value.trim() && void suggest(value)}
-			onblur={() => setTimeout(() => (open = false), 120)}
-			data-testid="folder-input"
-		/>
-		<button
-			type="button"
-			class="browse"
-			aria-label="Browse folders for {label}"
+		<div class="field">
+			<TextField
+				mono
+				{id}
+				role="combobox"
+				aria-label={label}
+				aria-autocomplete="list"
+				aria-expanded={open}
+				aria-controls="{id}-list"
+				aria-activedescendant={open && active >= 0 ? `${id}-${active}` : undefined}
+				autocomplete="off"
+				spellcheck="false"
+				placeholder="/path/to/movies"
+				width="100%"
+				{disabled}
+				{value}
+				oninput={typed}
+				onkeydown={keydown}
+				onfocus={() => value.trim() && void suggest(value)}
+				onblur={() => setTimeout(() => (open = false), 120)}
+				data-testid="folder-input"
+			/>
+			{#if open}
+				<ul class="options" id="{id}-list" role="listbox" aria-label="Folders">
+					{#each options as option, index (option.path)}
+						<li
+							id="{id}-{index}"
+							role="option"
+							aria-selected={index === active}
+							class:active={index === active}
+							onmousedown={(event) => {
+								event.preventDefault();
+								choose(option);
+							}}
+							data-testid="folder-option"
+						>
+							<Icon name="folder" size={14} />
+							<span>{option.name}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+		<Button
+			icon="folder"
+			aria-label="Browse: {label}"
 			title="Browse folders"
 			{disabled}
 			onclick={startBrowsing}
 			data-testid="folder-browse"
-		>
-			<Icon name="folder" size={16} />
-		</button>
+		/>
 	</div>
-	{#if open}
-		<ul class="options" id="{id}-list" role="listbox" aria-label="Folders">
-			{#each options as option, index (option.path)}
-				<li
-					id="{id}-{index}"
-					role="option"
-					aria-selected={index === active}
-					class:active={index === active}
-					onmousedown={(event) => {
-						event.preventDefault();
-						choose(option);
-					}}
-					data-testid="folder-option"
-				>
-					<Icon name="folder" size={14} />
-					<span>{option.name}</span>
-				</li>
-			{/each}
-		</ul>
-	{/if}
 	{#if problem}<p class="problem" data-testid="folder-problem">{problem}</p>{/if}
 </div>
 
 {#if browsing}
 	<Modal
-		label="Choose a folder"
+		label="Select folder"
 		onClose={() => (browsing = false)}
 		maxWidth="560px"
 		testid="folder-modal"
 	>
-		<ModalHead label="Choose a folder" onClose={() => (browsing = false)} />
-		<div class="body">
-			<div class="where">
-				<button
-					type="button"
-					class="up"
-					disabled={!listing?.parent || loading}
-					onclick={() => listing?.parent && void browseTo(listing.parent)}
-					aria-label="Up one folder"
-					data-testid="folder-up"
-				>
-					<Icon name="folder-up" size={16} />
-				</button>
-				<code class="path" data-testid="folder-path">{listing?.path ?? '…'}</code>
-			</div>
-			{#if listing?.error}
-				<p class="problem">{LISTING_ERRORS[listing.error]}</p>
-			{:else if listing && listing.children.length === 0}
-				<p class="empty">No folders here.</p>
-			{:else if listing}
-				<ul class="tree" aria-label="Folders in {listing.path}">
-					{#each listing.children as child (child.path)}
-						<li>
-							<button
-								type="button"
-								onclick={() => void browseTo(child.path)}
-								data-testid="folder-child"
-							>
-								<Icon name="folder" size={14} />
-								<span>{child.name}</span>
-							</button>
-						</li>
-					{/each}
-				</ul>
-				{#if listing.truncated}<p class="empty">
-						Showing the first {listing.children.length}.
-					</p>{/if}
-			{/if}
-			<div class="actions">
-				<Button onclick={() => (browsing = false)}>Cancel</Button>
-				<Button
-					variant="primary"
-					disabled={!listing || !!listing.error || loading}
-					onclick={useListed}
-					data-testid="folder-use">Use this folder</Button
-				>
-			</div>
+		{#snippet head()}
+			<ModalHead label="Select folder" onClose={() => (browsing = false)} />
+		{/snippet}
+		<div class="where">
+			<Button
+				icon="folder-up"
+				aria-label="Up one folder"
+				disabled={!listing?.parent || loading}
+				onclick={() => listing?.parent && void browseTo(listing.parent)}
+				data-testid="folder-up"
+			/>
+			<code data-testid="folder-path">{listing?.path ?? '…'}</code>
 		</div>
+		{#if listing?.error}
+			<Notice plain tone="bad" message={LISTING_ERRORS[listing.error]} />
+		{:else if listing && listing.children.length === 0}
+			<Notice plain message="Folders: None" />
+		{:else if listing}
+			<ul class="tree" aria-label="Folders in {listing.path}">
+				{#each listing.children as child (child.path)}
+					<li>
+						<button
+							type="button"
+							onclick={() => void browseTo(child.path)}
+							data-testid="folder-child"
+						>
+							<Icon name="folder" size={14} />
+							<span>{child.name}</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+			{#if listing.truncated}
+				<Notice plain message="Shown: First {listing.children.length}" />
+			{/if}
+		{/if}
+		{#snippet foot()}
+			<Button onclick={() => (browsing = false)}>Cancel</Button>
+			<Button
+				variant="primary"
+				disabled={!listing || !!listing.error || loading}
+				onclick={useListed}
+				data-testid="folder-use">Select folder</Button
+			>
+		{/snippet}
 	</Modal>
 {/if}
 
 <style>
 	.picker {
-		position: relative;
 		min-width: 0;
 	}
 	.entry {
 		display: flex;
+		gap: var(--space-8);
 		min-width: 0;
 	}
-	input {
+	.field {
+		position: relative;
 		flex: 1;
 		min-width: 0;
-		height: 34px;
-		padding: 0 10px;
-		border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-		border: 1px solid var(--line2);
-		border-right: 0;
-		background: var(--ink);
-		color: var(--text);
-		font-family: var(--font-mono);
-		font-size: 12px;
-	}
-	input:focus-visible,
-	.browse:focus-visible,
-	.up:focus-visible,
-	.tree button:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 1px;
-	}
-	input:disabled {
-		opacity: 0.6;
-	}
-	.browse {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 36px;
-		height: 34px;
-		border: 1px solid var(--line2);
-		border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-		background: var(--panel2);
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.browse:hover:not(:disabled) {
-		color: var(--gold-copy);
 	}
 	.options {
 		position: absolute;
-		z-index: 20;
-		left: 0;
-		right: 36px;
-		top: 36px;
+		z-index: var(--z-tip);
+		inset: calc(100% + var(--space-4)) 0 auto;
+		max-height: 280px;
 		margin: 0;
-		padding: 4px;
-		list-style: none;
-		background: var(--panel2);
+		padding: var(--space-4);
 		border: 1px solid var(--line2);
 		border-radius: var(--radius-sm);
-		max-height: 280px;
+		background: var(--panel2);
+		box-shadow: var(--shadow-pop);
+		list-style: none;
 		overflow-y: auto;
 	}
 	.options li {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 6px 8px;
-		border-radius: var(--radius-sm);
-		font-family: var(--font-mono);
-		font-size: 12px;
+		gap: var(--space-8);
+		padding: var(--space-6) var(--space-8);
+		border-radius: var(--radius-xs);
 		color: var(--text);
+		font-family: var(--font-mono);
+		font-size: var(--fs-note);
 		cursor: pointer;
 	}
 	.options li :global(svg),
 	.tree :global(svg) {
-		color: var(--faint);
 		flex: none;
+		color: var(--faint);
 	}
 	.options li.active,
 	.options li:hover {
-		background: var(--gold-soft);
+		background: var(--switched-bg);
 	}
 	.problem {
-		margin: 6px 0 0;
-		font-size: 12px;
+		margin: var(--space-6) 0 0;
 		color: var(--bad);
-	}
-	.body {
-		display: flex;
-		flex-direction: column;
-		min-height: 0;
-		padding: 16px 22px 22px;
+		font-size: var(--fs-note);
 	}
 	.where {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		margin-bottom: 12px;
-	}
-	.up {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 34px;
-		height: 32px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--panel2);
-		color: var(--muted);
-		cursor: pointer;
-	}
-	.up:disabled {
-		opacity: 0.4;
-		cursor: default;
-	}
-	.path {
-		font-family: var(--font-mono);
-		font-size: 12px;
-		overflow-wrap: anywhere;
+		gap: var(--space-12);
+		margin-bottom: var(--space-12);
 	}
 	.tree {
-		list-style: none;
 		margin: 0;
 		padding: 0;
-		min-height: 0;
-		max-height: 50vh;
-		overflow-y: auto;
 		border-top: 1px solid var(--line);
+		list-style: none;
 	}
 	.tree button {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 		width: 100%;
-		padding: 8px 6px;
+		min-height: var(--control-h);
+		padding: var(--space-6);
 		border: 0;
 		border-bottom: 1px solid var(--line);
 		background: none;
 		color: var(--text);
 		font-family: var(--font-mono);
-		font-size: 12px;
+		font-size: var(--fs-note);
 		text-align: left;
 		cursor: pointer;
 	}
 	.tree button:hover {
-		background: var(--gold-soft);
+		background: var(--switched-bg);
 	}
-	.empty {
-		margin: 10px 0 0;
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.actions {
-		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
-		margin-top: 14px;
+	.tree button:focus-visible {
+		outline-offset: -2px;
 	}
 </style>
