@@ -1,7 +1,6 @@
 <script lang="ts">
-	/** A count in a dot. By default a yellow dot at the top right of a poster, whose container
-	 *  must be positioned; `inline` sets it in the line instead (inside a button, say), in the
-	 *  side menu's gold. `word` says what is counted, for a tooltip and for a screen reader. */
+	/** A count in a gold dot. By default at the top right of a poster, whose container must be
+	 *  positioned; `inline` sets it in the line instead (inside a button or a menu row). `word` says what is counted, for a tooltip and for a screen reader. */
 	let {
 		count,
 		word,
@@ -27,22 +26,21 @@
 		display: grid;
 		place-items: center;
 		border-radius: var(--radius-pill);
-		background: var(--warn);
-		color: var(--on-warn);
-		font-size: 11px;
+		background: var(--gold);
+		color: var(--on-gold);
+		font-size: var(--fs-count);
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 		line-height: 1;
 		box-shadow:
 			0 0 0 1.5px var(--poster-shade),
-			0 1px 4px var(--shadow);
+			var(--shadow-dot);
 	}
 	.inline {
 		position: static;
+		display: inline-grid;
 		min-width: 20px;
 		height: 20px;
-		background: var(--gold);
-		color: var(--on-gold);
 		box-shadow: none;
 	}
 </style>

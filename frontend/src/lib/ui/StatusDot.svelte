@@ -41,7 +41,7 @@
 		background: var(--gold);
 		box-shadow:
 			0 0 0 2px var(--poster-shade),
-			0 1px 4px var(--shadow);
+			var(--shadow-dot);
 	}
 	.good {
 		background: var(--good);

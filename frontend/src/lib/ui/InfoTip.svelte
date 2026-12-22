@@ -33,14 +33,14 @@
 		border: 1px solid var(--line2);
 		background: var(--panel2);
 		color: var(--muted);
-		font-size: 11px;
+		font-size: var(--fs-count);
 		font-style: italic;
 		font-weight: 700;
 		cursor: help;
 	}
-	.i:focus-visible {
-		outline: 2px solid var(--text);
-		outline-offset: 2px;
+	.i:hover {
+		border-color: var(--faint);
+		color: var(--text);
 	}
 	.bubble {
 		position: absolute;
@@ -48,16 +48,16 @@
 		   right would run off a phone's screen. */
 		top: calc(100% + 6px);
 		right: -6px;
-		z-index: 20;
+		z-index: var(--z-tip);
 		width: max-content;
 		max-width: min(320px, 80vw);
 		padding: 8px 10px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line2);
 		background: var(--panel2);
-		box-shadow: 0 8px 24px var(--shadow);
+		box-shadow: var(--shadow-pop);
 		color: var(--text);
-		font-size: 12px;
+		font-size: var(--fs-note);
 		font-weight: 400;
 		line-height: 1.45;
 		white-space: normal;

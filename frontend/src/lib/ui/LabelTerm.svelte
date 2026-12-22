@@ -37,18 +37,18 @@
 	}
 	.sm .label {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: var(--fs-control);
 		font-weight: 500;
 	}
 	.md .label {
-		font-size: 15px;
+		font-size: var(--fs-card);
 	}
 	.lg .label {
-		font-size: 17px;
+		font-size: var(--fs-popup);
 	}
 	.term {
 		color: var(--faint);
-		font-size: 11.5px;
+		font-size: var(--fs-label);
 		line-height: 1.2;
 	}
 </style>

@@ -1,26 +1,26 @@
 <script lang="ts">
 	import { theme, toggleTheme } from '#lib/stores/theme.ts';
 	import type { Snippet } from 'svelte';
-	import Icon from './Icon.svelte';
+	import Button from './Button.svelte';
 
 	let { title, actions }: { title: string; actions?: Snippet } = $props();
+
+	const themeLabel = $derived($theme === 'dark' ? 'Use the light theme' : 'Use the dark theme');
 </script>
 
 <header>
 	<span class="title">{title}</span>
 	<div class="actions">
 		{#if actions}{@render actions()}{/if}
-		<button
-			class="icon"
+		<Button
+			icon={$theme === 'dark' ? 'sun' : 'moon'}
 			onclick={() => toggleTheme($theme)}
-			title={$theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
-			aria-label={$theme === 'dark' ? 'Use the light theme' : 'Use the dark theme'}
+			title={themeLabel}
+			aria-label={themeLabel}
 			data-testid="theme-toggle"
-		>
-			<Icon name={$theme === 'dark' ? 'sun' : 'moon'} size={17} />
-		</button>
+		/>
 		<form method="POST" action="/signout">
-			<button class="signout" type="submit">Sign out</button>
+			<Button type="submit">Sign out</Button>
 		</form>
 	</div>
 </header>
@@ -32,18 +32,18 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		padding: 0 16px;
+		gap: var(--space-12);
+		padding: 0 var(--space-16);
 		border-bottom: 1px solid var(--line);
 		background: color-mix(in srgb, var(--ink) 80%, transparent);
 		backdrop-filter: blur(8px);
 		position: sticky;
 		top: 0;
-		z-index: 50;
+		z-index: var(--z-bar);
 	}
 	.title {
-		font-weight: 650;
-		font-size: 15px;
+		font-weight: 600;
+		font-size: var(--fs-card);
 		line-height: 1.2;
 		white-space: nowrap;
 		overflow: hidden;
@@ -52,33 +52,10 @@
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 		min-width: 0;
 	}
 	form {
 		margin: 0;
-	}
-	.icon,
-	.signout {
-		display: grid;
-		place-items: center;
-		height: 32px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line2);
-		background: var(--panel);
-		color: var(--muted);
-	}
-	.icon {
-		width: 32px;
-	}
-	.signout {
-		padding: 0 10px;
-		font-size: 12.5px;
-		white-space: nowrap;
-	}
-	.icon:hover,
-	.signout:hover {
-		color: var(--gold-copy);
-		border-color: var(--faint);
 	}
 </style>

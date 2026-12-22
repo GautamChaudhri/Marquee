@@ -1,21 +1,24 @@
 <script lang="ts">
-	import Icon from './Icon.svelte';
+	import Button from './Button.svelte';
 	import InfoTip from './InfoTip.svelte';
 	import LabelTerm from './LabelTerm.svelte';
 
 	/** A popup's heading: the plain label with its term beneath, an optional count beside it,
-	 *  an optional "i" that says what the popup measures, and the close button. */
+	 *  an optional "i" that says what the popup measures, and the close button (`closable`
+	 *  false while something runs that must not be left). */
 	let {
 		label,
 		term = null,
 		count = null,
 		tip = null,
+		closable = true,
 		onClose
 	}: {
 		label: string;
 		term?: string | null;
 		count?: string | null;
 		tip?: string | null;
+		closable?: boolean;
 		onClose: () => void;
 	} = $props();
 </script>
@@ -26,44 +29,35 @@
 	{#if tip}<span class="tip"
 			><InfoTip label="About {label}" text={tip} span testid="head-tip" /></span
 		>{/if}
-	<button class="close" type="button" onclick={onClose} aria-label="Close">
-		<Icon name="x" size={18} />
-	</button>
+	<span class="close">
+		<Button icon="x" look="bare" aria-label="Close" disabled={!closable} onclick={onClose} />
+	</span>
 </header>
 
 <style>
+	/* The title is centred on the close button; a term beneath it makes the head taller. */
 	.head {
 		position: relative;
 		flex: none;
 		display: flex;
 		align-items: flex-start;
-		gap: 12px;
-		padding: 18px 22px 16px;
+		gap: var(--space-12);
+		padding: var(--space-16) var(--space-16) var(--space-12) var(--modal-pad);
 		border-bottom: 1px solid var(--line);
 	}
+	.head > :global(.pair) {
+		padding-top: 5px;
+	}
 	.count {
+		padding-top: var(--space-6);
 		color: var(--muted);
-		font-size: 14px;
-		padding-top: 1px;
+		font-size: var(--fs-body);
 		font-variant-numeric: tabular-nums;
 	}
 	.tip {
-		padding-top: 2px;
+		padding-top: 7px;
 	}
 	.close {
 		margin-left: auto;
-		display: grid;
-		place-items: center;
-		width: 32px;
-		height: 32px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		color: var(--muted);
-	}
-	.close:hover {
-		background: var(--panel2);
-		color: var(--text);
 	}
 </style>

@@ -1,98 +1,174 @@
 <script lang="ts" generics="T extends string">
-	/** One choice of a few, side by side in one outline, the chosen one lit. A radio group:
-	 *  Tab reaches the chosen option, the arrow keys move between them. `small` is the compact
-	 *  size a table row uses. */
+	import Icon from './Icon.svelte';
+
+	/** One choice of a few, side by side in one pill frame, the chosen one in solid gold. It is
+	 *  a radio group: Tab reaches the chosen option, the arrow keys move between them. With
+	 *  `buttons` it is a group of toggle buttons instead (`aria-pressed`), for switching how a
+	 *  page is shown rather than filling in a form. An option may have an icon and a count.
+	 *  `small` is the size a table row uses; `stack` sets long options under one another on a
+	 *  narrow screen. */
 	let {
-		name,
+		name = undefined,
 		options,
 		value = $bindable(),
 		label = undefined,
 		labelledby = undefined,
 		small = false,
+		buttons = false,
+		stack = false,
+		disabled = false,
 		testid = undefined,
 		onchange = undefined
 	}: {
-		name: string;
-		options: readonly { value: T; label: string }[];
+		/** The radio group's name; a group of buttons needs none. */
+		name?: string;
+		options: readonly {
+			value: T;
+			label: string;
+			icon?: string;
+			count?: number;
+			disabled?: boolean;
+		}[];
 		value: T;
 		label?: string;
 		labelledby?: string;
 		small?: boolean;
+		buttons?: boolean;
+		stack?: boolean;
+		disabled?: boolean;
 		testid?: string;
 		onchange?: (value: T) => void;
 	} = $props();
+
+	const uid = $props.id();
+
+	function choose(next: T) {
+		value = next;
+		onchange?.(next);
+	}
 </script>
+
+{#snippet words(option: (typeof options)[number])}
+	{#if option.icon}<Icon name={option.icon} size={14} />{/if}
+	{option.label}
+	{#if option.count !== undefined}<span class="n">{option.count}</span>{/if}
+{/snippet}
 
 <span
 	class="seg"
 	class:small
-	role="radiogroup"
+	class:stack
+	role={buttons ? 'group' : 'radiogroup'}
 	aria-label={label}
 	aria-labelledby={labelledby}
 	data-testid={testid}
 >
 	{#each options as option (option.value)}
-		<label class:on={value === option.value}>
-			<input
-				type="radio"
-				{name}
-				value={option.value}
-				checked={value === option.value}
-				onchange={() => {
-					value = option.value;
-					onchange?.(option.value);
-				}}
-				data-testid={testid ? `${testid}-${option.value}` : undefined}
-			/>
-			{option.label}
-		</label>
+		{@const on = value === option.value}
+		{@const off = disabled || option.disabled}
+		{@const id = testid ? `${testid}-${option.value}` : undefined}
+		{#if buttons}
+			<button
+				type="button"
+				class="option"
+				class:on
+				class:off
+				aria-pressed={on}
+				disabled={off}
+				onclick={() => choose(option.value)}
+				data-testid={id}>{@render words(option)}</button
+			>
+		{:else}
+			<label class="option" class:on class:off>
+				<input
+					type="radio"
+					name={name ?? uid}
+					value={option.value}
+					checked={on}
+					disabled={off}
+					onchange={() => choose(option.value)}
+					data-testid={id}
+				/>
+				{@render words(option)}
+			</label>
+		{/if}
 	{/each}
 </span>
 
 <style>
+	/* The frame's height is the control's: 1 px of border and 3 px of padding on each side
+	   leave the option 24 px, or 20 in the small size. */
 	.seg {
+		--frame: 8px;
 		display: inline-flex;
+		gap: var(--space-2);
+		max-width: 100%;
+		padding: 3px;
 		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		overflow: hidden;
+		border-radius: var(--radius-pill);
+		background: var(--field-bg);
 	}
-	.seg label {
+	.option {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 32px;
-		padding: 0 14px;
+		gap: var(--space-6);
+		min-height: calc(var(--control-h) - var(--frame));
+		padding: 0 var(--space-12);
+		border: 1px solid transparent;
+		border-radius: var(--radius-pill);
+		background: none;
 		color: var(--muted);
-		font-size: 13px;
+		font: inherit;
+		font-size: var(--fs-control);
+		font-weight: 500;
+		line-height: 1.3;
 		white-space: nowrap;
 		cursor: pointer;
 	}
-	.seg.small label {
-		min-height: 28px;
+	.small .option {
+		min-height: calc(var(--control-h-sm) - var(--frame));
 		padding: 0 9px;
-		font-size: 12.5px;
 	}
-	.seg label + label {
-		border-left: 1px solid var(--line2);
-	}
-	.seg label:hover {
+	.option:hover:not(.off) {
 		color: var(--text);
 	}
-	.seg label.on {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-weight: 600;
+	.option.on,
+	.option.on:hover:not(.off) {
+		border-color: var(--selected-border);
+		background: var(--selected-bg);
+		color: var(--selected-text);
 	}
-	.seg input {
+	.option.off {
+		opacity: var(--disabled-opacity);
+		cursor: not-allowed;
+	}
+	.n {
+		font-variant-numeric: tabular-nums;
+	}
+	input {
 		position: absolute;
 		opacity: 0;
 		inset: 0;
 		margin: 0;
-		cursor: pointer;
+		cursor: inherit;
 	}
-	.seg label:has(input:focus-visible) {
+	/* Inside the frame, so a neighbour does not cut the ring. */
+	.option:focus-visible,
+	.option:has(input:focus-visible) {
 		outline: 2px solid var(--gold);
-		outline-offset: -2px;
+		outline-offset: 1px;
+		z-index: 1;
+	}
+	@media (max-width: 720px) {
+		.stack {
+			display: flex;
+			flex-direction: column;
+			border-radius: var(--radius);
+		}
+		.stack .option {
+			justify-content: flex-start;
+		}
 	}
 </style>

@@ -121,6 +121,8 @@
 	--control-h: 32px;
 	--control-h-sm: 28px;
 	--control-h-lg: 40px;
+	/* The least height of a card's row, so rows with and without a button match. */
+	--row-h: 48px;
 
 	/* Text sizes. */
 	--fs-title: 20px;
@@ -179,6 +181,9 @@
 	--space-16: 16px;
 	--space-20: 20px;
 	--space-24: 24px;
+	/* The inset of a popup's head, body, and foot; the popups that still pad their own body
+	   use the same figure. */
+	--modal-pad: 22px;
 
 	--sidebar-w: 220px;
 	--sidebar-w-collapsed: 52px;
@@ -363,6 +368,8 @@ button {
 	*::before,
 	*::after {
 		animation-duration: 0.001ms !important;
+		/* Once: an endless one would flicker, or rest at its faintest. */
+		animation-iteration-count: 1 !important;
 		transition-duration: 0.001ms !important;
 	}
 }

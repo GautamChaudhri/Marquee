@@ -263,7 +263,7 @@
 		title: string;
 		message: string;
 		label: string;
-		tone: 'gold' | 'bad';
+		tone: 'good' | 'bad';
 		answer: Answer;
 	} | null>(null);
 
@@ -302,13 +302,13 @@
 	/** Send now, or ask first when the decision says to. */
 	function ask(
 		next: Answer,
-		confirmation: { title: string; message: string; label: string; tone?: 'gold' | 'bad' } | null
+		confirmation: { title: string; message: string; label: string; tone: 'good' | 'bad' } | null
 	) {
 		if (!confirmation) {
 			void send(next);
 			return;
 		}
-		confirming = { tone: 'gold', ...confirmation, answer: next };
+		confirming = { ...confirmation, answer: next };
 	}
 
 	/** "Use this poster", from the preview or from a design's popup: the plain choice, or
@@ -326,14 +326,17 @@
 			ask(used.answer, {
 				title: 'Use this poster with your ranking?',
 				message: used.moved ? `${message} It moves to the top of your saved order.` : message,
-				label: 'Use this poster'
+				label: 'Use this poster',
+				tone: 'good'
 			});
 			return;
 		}
 		const message = replaceConfirmation(true, movie?.poster_origin);
 		ask(
 			used.answer,
-			message ? { title: 'Replace your poster?', message, label: 'Use this poster' } : null
+			message
+				? { title: 'Replace your poster?', message, label: 'Use this poster', tone: 'good' }
+				: null
 		);
 	}
 

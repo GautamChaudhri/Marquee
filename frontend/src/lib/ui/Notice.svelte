@@ -1,16 +1,28 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import Button from './Button.svelte';
 
-	/** An empty, loading, or failed state, in words, with an optional action. */
+	/** An empty, loading, or failed state, in words, with an optional action. `onRetry` adds
+	 *  the usual "Try again"; `action` takes any other. `plain` has no border or fill, for use
+	 *  inside a card, which already has both. */
 	let {
 		tone = 'info',
 		message,
+		plain = false,
+		onRetry,
 		action
-	}: { tone?: 'info' | 'bad' | 'loading'; message: string; action?: Snippet } = $props();
+	}: {
+		tone?: 'info' | 'bad' | 'loading';
+		message: string;
+		plain?: boolean;
+		onRetry?: () => void;
+		action?: Snippet;
+	} = $props();
 </script>
 
-<div class="notice {tone}" role={tone === 'bad' ? 'alert' : 'status'}>
+<div class="notice {tone}" class:plain role={tone === 'bad' ? 'alert' : 'status'}>
 	<span>{message}</span>
+	{#if onRetry}<Button size="sm" onclick={onRetry}>Try again</Button>{/if}
 	{#if action}{@render action()}{/if}
 </div>
 
@@ -19,17 +31,24 @@
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 10px 14px;
-		padding: 12px 14px;
+		gap: var(--space-8) 14px;
+		padding: var(--space-12) 14px;
 		border-radius: var(--radius-sm);
 		border: 1px solid var(--line);
 		background: var(--panel);
 		color: var(--muted);
-		font-size: 13px;
+		font-size: var(--fs-control);
 	}
 	.bad {
-		border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+		border-color: color-mix(in srgb, var(--bad) var(--tone-border), transparent);
+		background: color-mix(in srgb, var(--bad) var(--tone-fill), var(--panel));
 		color: var(--bad);
+	}
+	.plain {
+		padding: var(--space-8) 0;
+		border: 0;
+		border-radius: 0;
+		background: none;
 	}
 	.loading span {
 		animation: mq-pulse 1.4s ease-in-out infinite;

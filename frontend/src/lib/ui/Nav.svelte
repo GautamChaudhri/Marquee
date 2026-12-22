@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+	import CountDot from './CountDot.svelte';
 	import Icon from './Icon.svelte';
 	import StatusDot from './StatusDot.svelte';
 
@@ -36,7 +37,8 @@
 					{#if item.alert}<span class="alert"
 							><StatusDot inline tone="bad" label={item.alert} testid="nav-alert" /></span
 						>{/if}
-					{#if item.count}<span class="count" aria-label="{item.count} waiting">{item.count}</span
+					{#if item.count}<span class="count"
+							><CountDot inline count={item.count} word="waiting" /></span
 						>{/if}
 				</a>
 			</li>
@@ -52,11 +54,11 @@
 		padding: 16px 12px;
 	}
 	.brand {
-		font-weight: 750;
-		font-size: 17px;
+		font-weight: 700;
+		font-size: var(--fs-popup);
 		letter-spacing: -0.01em;
 		color: var(--gold-copy);
-		padding: 0 8px;
+		padding: 0 var(--space-12);
 	}
 	ul {
 		list-style: none;
@@ -70,8 +72,8 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding: 8px 10px;
-		border-radius: var(--radius-sm);
+		padding: var(--space-8) var(--space-12);
+		border-radius: var(--radius-pill);
 		color: var(--muted);
 	}
 	ul a:hover {
@@ -80,7 +82,7 @@
 	}
 	ul a.on {
 		color: var(--text);
-		background: var(--gold-soft);
+		background: var(--switched-bg);
 	}
 	.alert {
 		margin-left: auto;
@@ -88,15 +90,7 @@
 	}
 	.count {
 		margin-left: auto;
-		min-width: 20px;
-		padding: 0 6px;
-		border-radius: var(--radius-pill);
-		background: var(--gold);
-		color: var(--on-gold);
-		font-size: 11px;
-		font-weight: 700;
-		text-align: center;
-		font-variant-numeric: tabular-nums;
+		display: inline-flex;
 	}
 	@media (max-width: 720px) {
 		nav {
@@ -126,11 +120,6 @@
 		.alert {
 			margin-left: -2px;
 			align-self: flex-start;
-		}
-		.count {
-			min-width: 16px;
-			padding: 0 4px;
-			font-size: 10px;
 		}
 	}
 </style>

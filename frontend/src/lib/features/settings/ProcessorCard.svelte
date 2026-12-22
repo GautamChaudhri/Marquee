@@ -63,6 +63,7 @@
 					bind:value
 					onchange={choose}
 					testid="processor"
+					stack
 				/>
 			{/if}
 		</span>
@@ -70,24 +71,6 @@
 </section>
 
 <style>
-	/* The GPU's name makes the choices too wide for a phone: below 640 px, where the row
-	   stacks, they stack too, in the same outline. */
-	@media (max-width: 640px) {
-		.choice {
-			align-self: stretch;
-		}
-		.choice :global(.seg) {
-			flex-direction: column;
-			width: 100%;
-		}
-		.choice :global(.seg label) {
-			justify-content: flex-start;
-		}
-		.choice :global(.seg label + label) {
-			border-left: 0;
-			border-top: 1px solid var(--line2);
-		}
-	}
 	.notes {
 		display: flex;
 		flex-direction: column;

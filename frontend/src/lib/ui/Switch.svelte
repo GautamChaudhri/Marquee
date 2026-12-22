@@ -38,49 +38,53 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 9px;
-		padding: 2px 0;
+		min-height: var(--control-h);
+		padding: 0;
 		border: 0;
+		border-radius: var(--radius-pill);
 		background: none;
 		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 		cursor: pointer;
 	}
-	.switch:hover,
-	.switch.on {
+	.switch.on,
+	.switch:hover:not(:disabled) {
 		color: var(--text);
 	}
 	.track {
 		position: relative;
 		flex: none;
-		width: 30px;
-		height: 17px;
+		width: 34px;
+		height: 20px;
 		border-radius: var(--radius-pill);
 		border: 1px solid var(--line2);
 		background: var(--panel2);
 		transition: background 0.15s ease;
 	}
+	.switch:hover:not(:disabled):not(.on) .track {
+		border-color: var(--faint);
+	}
 	.knob {
 		position: absolute;
 		top: 2px;
 		left: 2px;
-		width: 11px;
-		height: 11px;
+		width: 14px;
+		height: 14px;
 		border-radius: var(--radius-pill);
 		background: var(--muted);
 		transition: transform 0.15s ease;
 	}
 	.on .track {
-		border-color: var(--gold-deep);
-		background: var(--gold);
+		border-color: var(--selected-border);
+		background: var(--selected-bg);
 	}
 	.on .knob {
-		background: var(--on-gold);
-		transform: translateX(13px);
+		background: var(--selected-text);
+		transform: translateX(14px);
 	}
-	.switch:focus-visible {
-		outline: 2px solid var(--text);
-		outline-offset: 3px;
-		border-radius: var(--radius-sm);
+	.switch:disabled {
+		opacity: var(--disabled-opacity);
+		cursor: not-allowed;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.track,

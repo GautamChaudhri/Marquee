@@ -3,16 +3,19 @@
 
 	/** A small pill that carries one fact: a state ("Up to date"), an outcome ("Top pick"),
 	 *  or what something changed ("Added"). `tone` colours it from the app's tokens; `token`
-	 *  names any other colour token instead (the taste outcomes' `--land-*`). */
+	 *  names any other colour token instead (the taste outcomes' `--land-*`). `filled` is the
+	 *  solid form, for a mark that sits on a poster or must be seen first. */
 	let {
 		tone = 'neutral',
 		token = null,
+		filled = false,
 		title = null,
 		testid,
 		children
 	}: {
-		tone?: 'neutral' | 'good' | 'warn' | 'low' | 'bad' | 'info';
+		tone?: 'neutral' | 'gold' | 'good' | 'warn' | 'low' | 'bad' | 'info' | 'purple';
 		token?: string | null;
+		filled?: boolean;
 		title?: string | null;
 		testid?: string;
 		children: Snippet;
@@ -22,57 +25,91 @@
 <span
 	class="badge {tone}"
 	class:token={token !== null}
+	class:filled
 	style:--badge={token ? `var(${token})` : undefined}
 	title={title ?? undefined}
 	data-testid={testid}>{@render children()}</span
 >
 
 <style>
+	/* A tone gives its colour, the colour of words in it, and of words on it. */
 	.badge {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
+		gap: var(--space-6);
 		padding: 1px 9px;
 		border-radius: var(--radius-pill);
-		border: 1px solid var(--line2);
-		color: var(--muted);
-		font-size: 11.5px;
+		border: 1px solid color-mix(in srgb, var(--tone) var(--tone-border), transparent);
+		background: color-mix(in srgb, var(--tone) var(--tone-fill), var(--panel));
+		color: var(--words);
+		font-size: var(--fs-label);
 		font-weight: 500;
 		line-height: 1.6;
 		white-space: nowrap;
 	}
+	.neutral {
+		border-color: var(--line2);
+		background: none;
+		color: var(--muted);
+	}
+	.gold {
+		--tone: var(--gold);
+		--words: var(--gold-copy);
+		--on-tone: var(--on-gold);
+	}
 	.good {
-		color: var(--good);
-		border-color: color-mix(in srgb, var(--good) 45%, transparent);
+		--tone: var(--good);
+		--words: var(--good);
+		--on-tone: var(--on-good);
 	}
 	.warn {
-		color: var(--warn-copy);
-		border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+		--tone: var(--warn);
+		--words: var(--warn-copy);
+		--on-tone: var(--on-warn);
 	}
 	.low {
-		color: var(--low);
-		border-color: color-mix(in srgb, var(--low) 50%, transparent);
+		--tone: var(--low);
+		--words: var(--low);
+		--on-tone: var(--on-low);
 	}
 	.bad {
-		color: var(--bad);
-		border-color: color-mix(in srgb, var(--bad) 50%, transparent);
+		--tone: var(--bad);
+		--words: var(--bad);
+		--on-tone: var(--on-bad);
 	}
 	.info {
-		color: var(--info);
-		border-color: color-mix(in srgb, var(--info) 50%, transparent);
+		--tone: var(--info);
+		--words: var(--info);
+		--on-tone: var(--on-info);
 	}
-	/* A colour token of its own: a border, a faint wash, and a dot in that colour, the words
+	.purple {
+		--tone: var(--purple);
+		--words: var(--purple);
+		--on-tone: var(--on-purple);
+	}
+	/* A colour token of its own: a border, a faint wash, and a square in that colour, the words
 	   in the text colour, so any shade reads in either theme. */
 	.token {
-		color: var(--text);
 		border-color: color-mix(in srgb, var(--badge) 75%, transparent);
 		background: color-mix(in srgb, var(--badge) 16%, transparent);
+		color: var(--text);
 	}
 	.token::before {
 		content: '';
 		width: 8px;
 		height: 8px;
-		border-radius: 2px;
+		border-radius: calc(var(--radius-xs) / 2);
 		background: var(--badge);
+	}
+	.filled {
+		border-color: transparent;
+		background: var(--tone);
+		color: var(--on-tone);
+		font-weight: 600;
+	}
+	.filled.neutral {
+		border-color: var(--line2);
+		background: var(--panel2);
+		color: var(--text);
 	}
 </style>

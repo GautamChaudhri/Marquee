@@ -117,6 +117,8 @@
 		border-top: 1px solid var(--line);
 	}
 	dt {
+		display: flex;
+		align-items: center;
 		color: var(--muted);
 	}
 	.note {

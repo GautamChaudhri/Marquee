@@ -89,17 +89,17 @@
 		margin-top: 2px;
 	}
 	.value {
-		font-size: 28px;
+		font-size: var(--fs-figure);
 		font-weight: 600;
 		line-height: 1;
 		font-variant-numeric: tabular-nums;
 	}
 	.unit {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: var(--fs-control);
 	}
 	.line {
-		font-size: 13px;
+		font-size: var(--fs-control);
 		line-height: 1.35;
 	}
 	.line.muted {
