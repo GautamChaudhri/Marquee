@@ -5,7 +5,7 @@ import logging
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from marquee.api.app import create_app
+from marquee.api.app import create_app, serve
 from marquee.api.auth import ModeCache
 from marquee.api.rate_limit import WrongKeyLimiter
 from marquee.config import settings
@@ -116,3 +116,14 @@ async def test_requests_are_logged_without_headers_or_query(
     assert line.endswith(" ms")
     assert "secret-query" not in caplog.text
     assert "a-presented-key-value" not in caplog.text
+
+
+def test_a_visitors_forwarded_address_is_not_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The web server passes X-Forwarded-For on from 127.0.0.1, the address uvicorn trusts by
+    # default: a visitor could then choose the address the wrong-key limiter counts.
+    import uvicorn
+
+    given: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: given.update(options))
+    serve("127.0.0.1", 8000)
+    assert given["proxy_headers"] is False

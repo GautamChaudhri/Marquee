@@ -268,4 +268,8 @@ def serve(host: str, port: int) -> None:
         log_config=None,
         access_log=False,
         server_header=False,
+        # The web server passes a visitor's own headers on, and in the container it connects
+        # from 127.0.0.1, which uvicorn trusts by default: a made-up X-Forwarded-For would then
+        # choose the address the limiters count.
+        proxy_headers=False,
     )
