@@ -215,7 +215,8 @@ test('the confirmation asks first, and Escape closes only it', async ({ page }) 
 });
 
 test('while the confirmation is busy, Escape does not close it', async ({ page }) => {
-	await resetBackend();
+	// The evaluation stays running until the end of the test, so its line can be read.
+	await resetBackend({ hold: true });
 	// Hold the browser's request to queue the evaluation, so the confirmation stays busy.
 	let release: () => void = () => {};
 	const held = new Promise<void>((resolve) => (release = resolve));
