@@ -122,7 +122,7 @@ describe('the line under a run page’s title', () => {
 			'Run 786 · Dec 10, 2026, 03:17 PM · Running · Text profile: Title Only'
 		);
 		expect(runMeta({ ...run, state: 'failed', error: 'TMDB answered 500' }, when, '3 s')).toBe(
-			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 3 s · Failed · TMDB answered 500 · Text profile: Title Only'
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 3 s · Failed: TMDB answered 500 · Text profile: Title Only'
 		);
 	});
 });

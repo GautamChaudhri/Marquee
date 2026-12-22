@@ -89,11 +89,6 @@
       "count": 2
     }
   },
-  "src/lib/features/text-profiles/MovieTextSettings.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
   "src/routes/activity/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1

@@ -111,11 +111,11 @@ test('A poster restored after a folder wipe keeps its source and creator on the 
 }) => {
 	await resetBackend({ recoveredMediux: true });
 	await page.goto('/movies/2');
-	await expect(page.getByTestId('poster-origin')).toHaveText('Source: Marquee · Deploy policy');
-	await expect(page.getByTestId('poster-source')).toHaveText(
-		'Poster source: Mediux · Creator: sexten'
+	await expect(page.getByTestId('poster-origin')).toHaveText(
+		'Origin: Marquee · Chosen by: Deploy policy'
 	);
+	await expect(page.getByTestId('poster-source')).toHaveText('Source: Mediux · Creator: sexten');
 	await expect(page.getByTestId('poster-history')).toContainText(
-		'Restored missing poster · Deploy policy'
+		'Restored: Missing poster · Chosen by: Deploy policy'
 	);
 });

@@ -3,28 +3,40 @@
 	import { onDestroy } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Deployment, Job, Movie, RunDetail } from '#lib/api/types.ts';
+	import JobNote from '#lib/features/jobs/JobNote.svelte';
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
 	import SourceLine from '#lib/features/review/SourceLine.svelte';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
-	import { restoreMessage, runSummary } from '#lib/features/runs/runs.ts';
+	import { restoreQuestion, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import FactList, { type Fact } from '#lib/ui/FactList.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 
 	const movieId = $derived(Number(page.params.id));
 
 	let movie = $state<Movie | null>(null);
 	let movieError = $state<string | null>(null);
+	let notFound = $state(false);
 	let run = $state<RunDetail | null>(null);
 	let runError = $state<string | null>(null);
 	let runLoading = $state(false);
+	/** The run the page shows: none while it loads, or when it could not be read. */
+	const shownRun = $derived(
+		movie && movie.latest_run_id !== null && !runLoading && !runError ? run : null
+	);
 	let history = $state<Deployment[] | null>(null);
 	let historyError = $state<string | null>(null);
 	let posterBroken = $state(false);
@@ -43,12 +55,14 @@
 
 	async function loadMovie(id: number) {
 		movieError = null;
+		notFound = false;
 		const result = await call(
 			api.GET('/api/movies/{movie_id}', { params: { path: { movie_id: id } } })
 		);
 		if (id !== movieId) return;
 		if (!result.ok) {
-			movieError = result.status === 404 ? 'Movie not found.' : result.message;
+			if (result.status === 404) notFound = true;
+			else movieError = result.message;
 			return;
 		}
 		movie = result.data;
@@ -87,7 +101,8 @@
 		run = null;
 		history = null;
 		if (!Number.isInteger(id) || id < 1) {
-			movieError = 'Movie not found.';
+			movieError = null;
+			notFound = true;
 			return;
 		}
 		void loadMovie(id);
@@ -112,7 +127,7 @@
 		);
 		if (!result.ok) {
 			runBusy = false;
-			runNote = result.message;
+			runNote = `Not queued: ${result.message}`;
 			return;
 		}
 		runJob = result.data;
@@ -121,13 +136,14 @@
 			result.data.id,
 			(job) => {
 				runJob = job;
+				runNote = null;
 				if (!isFinal(job.state)) return;
 				runBusy = false;
 				toast(`Run: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				void loadMovie(movieId);
 				void refreshPendingReviews();
 			},
-			(message) => (runNote = message)
+			(message) => (runNote = `Failed to load: ${message}`)
 		);
 	}
 
@@ -149,8 +165,7 @@
 		);
 		if (!result.ok) {
 			restoringId = null;
-			restoreNote = result.message;
-			toast(result.message, 'bad');
+			restoreNote = `Not restored: ${result.message}`;
 			return;
 		}
 		restoreJob = result.data;
@@ -159,14 +174,34 @@
 			result.data.id,
 			(job) => {
 				restoreJob = job;
+				restoreNote = null;
 				if (!isFinal(job.state)) return;
 				restoringId = null;
 				toast(`Restore: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				void loadMovie(movieId);
 				void loadHistory(movieId);
 			},
-			(message) => (restoreNote = message)
+			(message) => (restoreNote = `Failed to load: ${message}`)
 		);
+	}
+
+	const question = $derived(confirming ? restoreQuestion(confirming, !!movie?.poster) : null);
+
+	/** The movie's facts, those about its text settings among them. */
+	function facts(of: Movie, text: Fact[]): Fact[] {
+		const rows: (Fact | null)[] = [
+			of.genres.length ? { label: 'Genres', value: of.genres.join(', ') } : null,
+			of.director ? { label: 'Director', value: of.director } : null,
+			of.production_companies?.length
+				? { label: 'Studios', value: of.production_companies.join(', ') }
+				: null,
+			...text,
+			{ label: 'Movie file', value: of.has_file ? formatBytes(of.file_size_bytes) : 'None' },
+			{ label: 'Added', value: formatWhen(of.added_at) },
+			of.tmdb_id !== null ? { label: 'TMDB ID', value: of.tmdb_id } : null,
+			of.imdb_id ? { label: 'IMDb ID', value: of.imdb_id } : null
+		];
+		return rows.filter((row) => row !== null);
 	}
 
 	onDestroy(() => {
@@ -179,266 +214,203 @@
 	<title>{movie ? `${movie.title} · Marquee` : 'Movie · Marquee'}</title>
 </svelte:head>
 
-<a class="back" href="/">← Library</a>
+<PageHeader title={movie?.title ?? null} back={{ href: '/', label: 'Library' }}>
+	{#if movie?.year}<span>{movie.year}</span>{/if}
+	{#if movie?.tagline}<span>{movie.tagline}</span>{/if}
+	{#snippet actions()}<Button variant="primary" busy={runBusy} onclick={startRun}>Run</Button
+		>{/snippet}
+</PageHeader>
 
-{#if movieError}
-	<Notice tone="bad" message={movieError}>
-		{#snippet action()}
-			<Button onclick={() => loadMovie(movieId)}>Try again</Button>
-		{/snippet}
-	</Notice>
+{#if notFound}
+	<Notice tone="bad" message="Movie not found" />
+{:else if movieError}
+	<Notice
+		tone="bad"
+		message="Failed to load: {movieError}"
+		onRetry={() => void loadMovie(movieId)}
+	/>
 {:else if !movie}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<section class="head">
-		<div class="poster">
-			{#if movie.poster && !posterBroken}
-				<img
-					src={thumbnailUrl(movie.poster, 640)}
-					alt="Poster of {movie.title}"
-					width="640"
-					height="960"
-					onerror={() => (posterBroken = true)}
-				/>
-			{:else}
-				<div class="none">{movie.poster ? 'Poster unavailable' : 'No poster'}</div>
-			{/if}
-			{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
-			{#if writer?.provider}
-				<SourceLine
-					provider={writer.provider}
-					creator={writer.creator}
-					label="Poster source"
-					testid="poster-source"
-				/>
-			{/if}
+	{#if runJob || runNote}
+		<div class="notes">
+			{#if runJob}<JobNote label="Run" job={runJob} testid="run-job" />{/if}
+			{#if runNote}<Notice tone="bad" message={runNote} testid="run-note" />{/if}
 		</div>
-		<div class="facts">
-			<h1>{movie.title} <span class="year">{movie.year ?? ''}</span></h1>
-			{#if movie.tagline}<p class="tagline">{movie.tagline}</p>{/if}
-			<dl>
-				{#if movie.genres.length}<dt>Genres</dt>
-					<dd>{movie.genres.join(', ')}</dd>{/if}
-				{#if movie.director}<dt>Director</dt>
-					<dd>{movie.director}</dd>{/if}
-				{#if movie.production_companies?.length}
-					<dt>Studios</dt>
-					<dd>{movie.production_companies.join(', ')}</dd>
+	{/if}
+
+	<div class="sections">
+		<div class="about">
+			<div class="poster">
+				<div class="frame">
+					{#if movie.poster && !posterBroken}
+						<img
+							src={thumbnailUrl(movie.poster, 640)}
+							alt="Poster of {movie.title}"
+							width="640"
+							height="960"
+							onerror={() => (posterBroken = true)}
+						/>
+					{:else}
+						<PosterPlaceholder fill label={movie.poster ? 'Poster not loaded' : 'No poster'} />
+					{/if}
+				</div>
+				{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
+				{#if writer?.provider}
+					<SourceLine provider={writer.provider} creator={writer.creator} wrap />
 				{/if}
+			</div>
+			<Card pad="even">
 				{#key movie.id}
 					<MovieTextSettings
 						mode="rows"
 						movieId={movie.id}
 						movieTitle={movie.title}
 						onResorted={() => void loadRun(movie?.latest_run_id ?? null)}
-					/>
+					>
+						{#snippet children(text)}
+							{#if movie}<FactList ruled facts={facts(movie, text)} testid="movie-facts" />{/if}
+						{/snippet}
+					</MovieTextSettings>
 				{/key}
-				<dt>File</dt>
-				<dd>{movie.has_file ? formatBytes(movie.file_size_bytes) : 'None'}</dd>
-				<dt>Added</dt>
-				<dd>{formatWhen(movie.added_at)}</dd>
-				{#if movie.tmdb_id !== null}<dt>TMDB</dt>
-					<dd>{movie.tmdb_id}</dd>{/if}
-				{#if movie.imdb_id}<dt>IMDb</dt>
-					<dd>{movie.imdb_id}</dd>{/if}
-			</dl>
-			<div class="actions">
-				<Button variant="primary" busy={runBusy} onclick={startRun}>Run</Button>
-				{#if runJob}
-					<span class="job" data-testid="run-job">
-						Run: job {runJob.id} · {describeJob(runJob)}
-						<a href="/activity?job={runJob.id}">View in Activity</a>
-					</span>
+			</Card>
+		</div>
+
+		<Card pad="even" labelledby="latest-run">
+			<div data-testid={shownRun ? 'run-meta' : undefined}>
+				<CardHead id="latest-run" title="Latest run">
+					{#if shownRun?.state === 'completed'}
+						<Badge tone={shownRun.reviewed ? 'good' : 'gold'}
+							>{shownRun.reviewed ? 'Reviewed' : 'Awaiting review'}</Badge
+						>
+					{/if}
+					{#snippet actions()}
+						{#if shownRun?.state === 'completed'}
+							<Button href="/review/{shownRun.id}" data-testid="review-this-run"
+								>View in Review</Button
+							>
+						{/if}
+					{/snippet}
+				</CardHead>
+				{#if shownRun}
+					<p class="run">
+						Run {shownRun.id} · {formatWhen(shownRun.started_at)} · Run time: {formatDuration(
+							shownRun.started_at,
+							shownRun.finished_at
+						)} · {runSummary(shownRun)}
+					</p>
 				{/if}
 			</div>
-			{#if runNote}<p class="note" role="status" data-testid="run-note">{runNote}</p>{/if}
-		</div>
-	</section>
+			{#if runError}
+				<Notice
+					plain
+					tone="bad"
+					message="Failed to load: {runError}"
+					onRetry={() => void loadRun(movie?.latest_run_id ?? null)}
+				/>
+			{:else if movie.latest_run_id === null}
+				<Notice plain message="No runs" />
+			{:else if !shownRun}
+				<Notice plain tone="loading" message="Loading…" />
+			{:else if shownRun.candidates.some((c) => c.rank !== null)}
+				<CandidateGrid candidates={shownRun.candidates} scoreTip="Score" stackTip="Design" />
+			{/if}
+		</Card>
 
-	<section class="block">
-		<h2>Latest run</h2>
-		{#if runError}
-			<Notice tone="bad" message="Failed to load: {runError}">
-				{#snippet action()}
-					<Button onclick={() => loadRun(movie?.latest_run_id ?? null)}>Try again</Button>
-				{/snippet}
-			</Notice>
-		{:else if movie.latest_run_id === null}
-			<Notice message="No runs." />
-		{:else if !run || runLoading}
-			<Notice tone="loading" message="Loading…" />
-		{:else}
-			<p class="run-meta" data-testid="run-meta">
-				Run {run.id} · {formatWhen(run.started_at)} · Run time: {formatDuration(
-					run.started_at,
-					run.finished_at
-				)}
-				· {runSummary(run)}{run.state === 'completed'
-					? ` · ${run.reviewed ? 'Reviewed' : 'Awaiting review'}`
-					: ''}
-				{#if run.state === 'completed'}
-					<a class="review" href="/review/{run.id}" data-testid="review-this-run">Open in Review</a>
+		<Card labelledby="poster-history">
+			<CardHead id="poster-history" title="Poster history" />
+			{#if historyError}
+				<Notice
+					plain
+					tone="bad"
+					message="Failed to load: {historyError}"
+					onRetry={() => void loadHistory(movieId)}
+				/>
+			{:else if history === null}
+				<Notice plain tone="loading" message="Loading…" />
+			{:else if history.length === 0}
+				<Notice plain message="No deployments" />
+			{:else}
+				{#if restoreJob}
+					<JobNote label="Restore" job={restoreJob} testid="restore-job" />
 				{/if}
-			</p>
-			{#if run.candidates.some((c) => c.rank !== null)}
-				<CandidateGrid candidates={run.candidates} scoreTip="Score" stackTip="Design" />
+				{#if restoreNote}
+					<Notice tone="bad" message={restoreNote} testid="restore-note" />
+				{/if}
+				<PosterHistory
+					deployments={history}
+					busyId={restoringId}
+					disabled={restoringId !== null}
+					onRestore={(deployment) => (confirming = deployment)}
+				/>
 			{/if}
-		{/if}
-	</section>
-
-	<section class="block">
-		<h2>Poster history</h2>
-		{#if historyError}
-			<Notice tone="bad" message="Failed to load: {historyError}">
-				{#snippet action()}
-					<Button onclick={() => loadHistory(movieId)}>Try again</Button>
-				{/snippet}
-			</Notice>
-		{:else if history === null}
-			<Notice tone="loading" message="Loading…" />
-		{:else if history.length === 0}
-			<Notice message="No deployments." />
-		{:else}
-			{#if restoreJob}
-				<p class="note" role="status" data-testid="restore-job">
-					Restore: job {restoreJob.id} · {describeJob(restoreJob)}
-					<a href="/activity?job={restoreJob.id}">View in Activity</a>
-				</p>
-			{/if}
-			{#if restoreNote}<p class="note bad" role="alert">{restoreNote}</p>{/if}
-			<PosterHistory
-				deployments={history}
-				busyId={restoringId}
-				disabled={restoringId !== null}
-				onRestore={(deployment) => (confirming = deployment)}
-			/>
-		{/if}
-	</section>
+		</Card>
+	</div>
 {/if}
 
 <ConfirmDialog
-	open={confirming !== null}
-	title="Restore previous poster?"
-	message={confirming ? restoreMessage(confirming) : ''}
-	confirmLabel="Restore"
+	open={question !== null}
+	title={question?.title ?? ''}
+	message={question?.message ?? ''}
+	confirmLabel={question?.confirmLabel}
+	tone={question?.tone}
 	onConfirm={() => confirming && restore(confirming)}
 	onCancel={() => (confirming = null)}
 />
 
 <style>
-	.back {
-		display: inline-block;
-		margin-bottom: 14px;
-		color: var(--muted);
-		font-size: 13px;
+	.notes {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-8) var(--space-24);
+		margin-bottom: var(--space-16);
 	}
-	.back:hover {
-		color: var(--text);
+	.sections {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-16);
 	}
-	.head {
+	.about {
 		display: grid;
 		grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
-		gap: 24px;
+		gap: var(--space-24);
 		align-items: start;
 	}
 	.poster {
-		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: var(--space-6);
+		min-width: 0;
 	}
-	.poster img,
-	.none {
-		width: 100%;
-		height: auto;
+	/* The page's main picture: a card's corners, not a tile's. */
+	.frame {
+		position: relative;
 		aspect-ratio: 2 / 3;
-		object-fit: cover;
-		border-radius: var(--radius);
 		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		overflow: hidden;
 		background: var(--panel2);
 	}
-	.none {
-		display: grid;
-		place-items: center;
-		color: var(--faint);
-		border-style: dashed;
+	img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
 	}
 	.origin {
-		font-size: 12px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
-	h1 {
-		margin: 0 0 4px;
-		font-size: 22px;
-		letter-spacing: -0.01em;
-	}
-	.year {
+	.run {
+		margin: 0 0 var(--space-16);
+		font-size: var(--fs-control);
 		color: var(--muted);
-		font-weight: 400;
-	}
-	.tagline {
-		margin: 0 0 12px;
-		color: var(--muted);
-		font-style: italic;
-	}
-	dl {
-		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 6px 14px;
-		margin: 0 0 16px;
-		font-size: 13px;
-	}
-	/* Global inside the list: the text settings' two rows come from a child component. */
-	dl :global(dt) {
-		color: var(--muted);
-	}
-	dl :global(dd) {
-		margin: 0;
-		overflow-wrap: anywhere;
-	}
-	.actions {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px 12px;
-	}
-	.job,
-	.note {
-		font-size: 13px;
-		color: var(--muted);
-	}
-	.job a,
-	.note a {
-		color: var(--gold-copy);
-		margin-left: 6px;
-	}
-	.note {
-		margin: 8px 0;
-	}
-	.note.bad {
-		color: var(--bad);
-	}
-	.block {
-		margin-top: 32px;
-	}
-	h2 {
-		margin: 0 0 10px;
-		font-size: 15px;
-	}
-	.run-meta {
-		margin: 0 0 12px;
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.review {
-		margin-left: 8px;
-		color: var(--gold-copy);
-		font-weight: 550;
 	}
 	@media (max-width: 720px) {
-		.head {
+		.about {
 			grid-template-columns: minmax(0, 1fr);
-			gap: 16px;
+			gap: var(--space-16);
 		}
 		.poster {
 			max-width: 240px;

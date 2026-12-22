@@ -1,15 +1,17 @@
 <script lang="ts">
 	/** A movie's text settings and the popup that changes them, shown two ways: `button`, the
-	 *  Review page's "Text profile: {name}" button with its tags; `rows`, the movie page's two
-	 *  facts ("Text profile" with "Change", and "Additional allowed text"), to sit inside its
-	 *  `<dl>`.
+	 *  Review page's "Text profile: {name}" button with its tags; `rows`, two facts ("Text
+	 *  profile" with "Change", and "Additional allowed text"), handed to `children` for the list
+	 *  they stand in.
 	 *  A failed load leaves the button without a name; opening it tries again. */
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { MovieTextSettings, TextProfileList } from '#lib/api/types.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import type { Fact } from '#lib/ui/FactList.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import MovieTextPopup from './MovieTextPopup.svelte';
 	import { movieTags } from './movieText.ts';
 	import PopupLoading from './PopupLoading.svelte';
@@ -19,7 +21,8 @@
 		movieTitle,
 		mode,
 		open = $bindable(false),
-		onResorted
+		onResorted,
+		children
 	}: {
 		movieId: number;
 		movieTitle: string;
@@ -28,6 +31,8 @@
 		open?: boolean;
 		/** Called after the movie's run awaiting review was re-sorted. */
 		onResorted?: () => void;
+		/** Draws the two facts, in `rows`. */
+		children?: Snippet<[Fact[]]>;
 	} = $props();
 
 	let info = $state<MovieTextSettings | null>(null);
@@ -78,40 +83,43 @@
 		</Button>
 	</span>
 {:else}
-	<dt>Text profile</dt>
-	<dd data-testid="movie-text-profile">
-		{#if info}
-			<span class="row">
-				<span>{info.effective.name}</span>
-				{#if info.profile_id !== null}
-					<Badge tone="purple">Override</Badge>
-				{:else}
-					<span class="muted">Active profile</span>
-				{/if}
-				<button
-					type="button"
-					class="change"
-					aria-haspopup="dialog"
-					aria-label="Change text settings"
-					onclick={openPopup}
-					data-testid="movie-text-change">Change</button
-				>
-			</span>
-		{:else if error}
-			<span class="muted">Not loaded</span>
-		{:else}
-			<span class="muted">Loading…</span>
-		{/if}
-	</dd>
-	<dt>Additional allowed text</dt>
-	<dd data-testid="movie-text-extra">
-		{#if info}
-			{info.extra_allowed.length > 0 ? info.extra_allowed.join(', ') : 'None'}
-		{:else}
-			<span class="muted">{error ? 'Not loaded' : 'Loading…'}</span>
-		{/if}
-	</dd>
+	{@render children?.([
+		{ label: 'Text profile', value: profile, testid: 'movie-text-profile' },
+		{ label: 'Additional allowed text', value: extra, testid: 'movie-text-extra' }
+	])}
 {/if}
+
+{#snippet profile()}
+	{#if info}
+		<span class="row">
+			<span>{info.effective.name}</span>
+			{#if info.profile_id !== null}
+				<Badge tone="purple">Override</Badge>
+			{:else}
+				<span class="muted">Active profile</span>
+			{/if}
+			<TextLink
+				inline
+				aria-haspopup="dialog"
+				aria-label="Change text settings"
+				onclick={openPopup}
+				data-testid="movie-text-change">Change</TextLink
+			>
+		</span>
+	{:else}
+		{@render waiting()}
+	{/if}
+{/snippet}
+
+{#snippet extra()}
+	{#if info}
+		{info.extra_allowed.length > 0 ? info.extra_allowed.join(', ') : 'None'}
+	{:else}
+		{@render waiting()}
+	{/if}
+{/snippet}
+
+{#snippet waiting()}<span class="muted">{error ? 'Not loaded' : 'Loading…'}</span>{/snippet}
 
 {#if open}
 	{#if info && list}
@@ -156,20 +164,5 @@
 	}
 	.muted {
 		color: var(--muted);
-	}
-	.change {
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--gold-copy);
-		font: inherit;
-		text-decoration: underline;
-		text-underline-offset: 2px;
-		cursor: pointer;
-	}
-	.change:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 2px;
-		border-radius: 2px;
 	}
 </style>

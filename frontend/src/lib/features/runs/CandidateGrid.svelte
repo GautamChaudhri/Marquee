@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { Candidate } from '#lib/api/types.ts';
 	import { formatScore } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import { rankedCandidates } from './runs';
 
 	/** A run's ranked candidates, best first, read-only: choosing one is the Review page's.
@@ -35,15 +37,16 @@
 						{#if candidate.image_url}
 							<img src={candidate.image_url} alt="" loading="lazy" />
 						{:else}
-							<div class="none">No image</div>
+							<PosterPlaceholder fill label="No image" />
 						{/if}
 					</button>
 				{:else if candidate.image_url}
 					<img src={candidate.image_url} alt="Poster ranked {candidate.rank}" loading="lazy" />
 				{:else}
-					<div class="none">No image</div>
+					<PosterPlaceholder fill label="No image" />
 				{/if}
-				{#if candidate.is_pick}<span class="mark">Top pick</span>{/if}
+				{#if candidate.is_pick}<span class="mark"><Badge tone="gold" filled>Top pick</Badge></span
+					>{/if}
 			</div>
 			<div class="facts">
 				<span class="rank">#{candidate.rank}</span>
@@ -61,12 +64,12 @@
 		padding: 0;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-		gap: 14px 12px;
+		gap: var(--space-16) var(--space-12);
 	}
 	li {
 		display: flex;
 		flex-direction: column;
-		gap: 5px;
+		gap: var(--space-6);
 		min-width: 0;
 	}
 	.frame {
@@ -77,8 +80,9 @@
 		background: var(--panel2);
 		border: 1px solid var(--line);
 	}
+	/* Outside the frame, so the picture is as large as its neighbours. */
 	.pick .frame {
-		border: 2px solid var(--gold);
+		outline: 2px solid var(--gold);
 	}
 	img {
 		width: 100%;
@@ -95,37 +99,26 @@
 		background: none;
 		cursor: pointer;
 	}
+	/* Inside the frame, which cuts off what is outside it. */
 	.select:focus-visible {
-		outline: 2px solid var(--text);
+		outline: 2px solid var(--focus-ring);
 		outline-offset: -2px;
-	}
-	.none {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
-		color: var(--faint);
-		font-size: 12px;
 	}
 	.mark {
 		position: absolute;
-		top: 6px;
-		left: 6px;
-		padding: 2px 7px;
-		border-radius: var(--radius-pill);
-		background: var(--gold);
-		color: var(--on-gold);
-		font-size: 10.5px;
-		font-weight: 700;
+		top: var(--space-6);
+		left: var(--space-6);
+		display: flex;
+		pointer-events: none;
 	}
 	.facts {
 		display: flex;
-		gap: 8px;
-		font-size: 12px;
+		gap: var(--space-8);
+		font-size: var(--fs-note);
 		font-variant-numeric: tabular-nums;
 	}
 	.rank {
-		font-weight: 650;
+		font-weight: 600;
 	}
 	.score {
 		color: var(--muted);
@@ -134,7 +127,6 @@
 		margin-left: auto;
 		color: var(--faint);
 		font-family: var(--font-mono);
-		font-size: 11px;
 	}
 	@media (max-width: 720px) {
 		.candidates {

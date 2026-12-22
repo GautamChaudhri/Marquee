@@ -4,7 +4,7 @@ import {
 	blindLabel,
 	deploymentSummary,
 	rankedCandidates,
-	restoreMessage,
+	restoreQuestion,
 	restoreTarget,
 	runSummary
 } from './runs';
@@ -55,7 +55,7 @@ describe('runs', () => {
 			'Ranked: 0 of 40'
 		);
 		expect(runSummary({ ...done, state: 'failed', error: 'TMDB answered 500' })).toBe(
-			'Failed · TMDB answered 500'
+			'Failed: TMDB answered 500'
 		);
 		expect(runSummary({ ...done, state: 'running' })).toBe('Running');
 		expect(blindLabel(true)).toBe('Blind');
@@ -75,14 +75,14 @@ describe('runs', () => {
 		};
 		expect(deploymentSummary(deploy)).toBe('Deployed: Marquee pick');
 		expect(deploymentSummary({ ...deploy, initiated_by: 'policy' })).toBe(
-			'Deployed: Marquee pick · Deploy policy'
+			'Deployed: Marquee pick · Chosen by: Deploy policy'
 		);
-		expect(deploymentSummary({ ...deploy, action: 'recover' })).toBe('Restored missing poster');
+		expect(deploymentSummary({ ...deploy, action: 'recover' })).toBe('Restored: Missing poster');
 		expect(deploymentSummary({ ...deploy, action: 'recover', initiated_by: 'policy' })).toBe(
-			'Restored missing poster · Deploy policy'
+			'Restored: Missing poster · Chosen by: Deploy policy'
 		);
 		expect(deploymentSummary({ ...deploy, action: 'restore', restores_deployment_id: 4 })).toBe(
-			'Restored: before deployment 4'
+			'Restored: Poster from before deployment 4'
 		);
 		expect(
 			deploymentSummary({
@@ -91,15 +91,36 @@ describe('runs', () => {
 				new_sha256: null,
 				restores_deployment_id: 4
 			})
-		).toBe('Removed: before deployment 4');
-		expect(restoreTarget(deploy)).toBe('Your poster');
-		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe("Marquee's poster");
+		).toBe('Removed: Poster (none before deployment 4)');
+		expect(restoreTarget(deploy)).toBe('Yours');
+		expect(restoreTarget({ ...deploy, previous_origin: 'marquee' })).toBe('Marquee');
 		expect(restoreTarget({ previous_sha256: null, previous_origin: null })).toBe('None');
-		expect(restoreMessage({ ...deploy, id: 2 })).toBe(
-			'Restores your poster (from before deployment 2). Current poster is backed up first.'
+	});
+
+	it('ask before a restore in the words and the colour of what it does', () => {
+		const deployed = {
+			id: 2,
+			previous_sha256: 'b'.repeat(64),
+			previous_origin: 'library' as const
+		};
+		expect(restoreQuestion(deployed, true)).toEqual({
+			title: 'Restore previous poster?',
+			message:
+				'Restores your poster from before deployment 2. The current poster is backed up first.',
+			confirmLabel: 'Restore',
+			tone: 'bad'
+		});
+		expect(restoreQuestion({ ...deployed, previous_origin: 'marquee' }, true).message).toBe(
+			"Restores Marquee's poster from before deployment 2. The current poster is backed up first."
 		);
-		expect(restoreMessage({ id: 2, previous_sha256: null, previous_origin: null })).toBe(
-			'Removes the current poster (state before deployment 2). Current poster is backed up first.'
-		);
+		// With no poster in the folder nothing is overwritten.
+		expect(restoreQuestion(deployed, false).tone).toBe('gold');
+		expect(restoreQuestion({ id: 2, previous_sha256: null, previous_origin: null }, true)).toEqual({
+			title: 'Remove current poster?',
+			message:
+				'Removes the current poster: there was none before deployment 2. It is backed up first.',
+			confirmLabel: 'Remove',
+			tone: 'bad'
+		});
 	});
 });
