@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
 
 /** Start the fake backend afresh. `review: 'none'` leaves no run waiting for a review;
@@ -200,4 +200,17 @@ export async function signIn(page: Page, next = '/'): Promise<void> {
 	await page.getByLabel('Password').fill(E2E_PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await page.waitForURL((url) => url.pathname === next.split('?')[0]);
+}
+
+/** The entries of a text settings popup's list whose names show in full without scrolling it. */
+export async function namesInSight(popup: Locator): Promise<string[]> {
+	return popup.getByTestId('profile-list').evaluate((list) => {
+		const box = list.getBoundingClientRect();
+		return [...list.querySelectorAll('button .words')]
+			.filter((name) => {
+				const { left, right } = name.getBoundingClientRect();
+				return left >= box.left && right <= box.right && name.scrollWidth <= name.clientWidth;
+			})
+			.map((name) => name.textContent!.trim());
+	});
 }

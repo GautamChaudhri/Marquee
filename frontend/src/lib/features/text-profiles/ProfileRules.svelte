@@ -43,6 +43,12 @@
 	const options = (element: TextElement) =>
 		rulesOf(element).map((rule) => ({ value: rule, label: RULE_LABELS[rule] }));
 
+	let nameField = $state<HTMLInputElement | null>(null);
+	/** Put the cursor in the name field, scrolled to where it is seen. */
+	export function focusName() {
+		nameField?.focus();
+	}
+
 	function setRule(key: ElementKey, rule: TextRule) {
 		if (draft) draft.rules = { ...draft.rules, [key]: rule };
 	}
@@ -52,6 +58,7 @@
 	<div class="name">
 		{#if draft}
 			<TextField
+				bind:element={nameField}
 				width="260px"
 				invalid={!!nameError}
 				aria-label="Profile name"

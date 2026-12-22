@@ -15,7 +15,6 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
 	import ListButton from '#lib/ui/ListButton.svelte';
 	import Note from '#lib/ui/Note.svelte';
 	import Tag from '#lib/ui/Tag.svelte';
@@ -72,6 +71,12 @@
 
 	function choose(profile: TextProfile | null) {
 		draft.profileId = profile?.id ?? null;
+		edited();
+	}
+
+	/** What failed is over once nothing is unsaved. */
+	function edited() {
+		if (!movieDraftChanged(draft, info)) failure = null;
 	}
 
 	function addPhrase() {
@@ -83,10 +88,12 @@
 		draft.phrases = [...draft.phrases, input.trim()];
 		input = '';
 		inputError = null;
+		edited();
 	}
 
 	function removePhrase(index: number) {
 		draft.phrases = draft.phrases.filter((_, i) => i !== index);
+		edited();
 	}
 
 	function leave(next: () => void) {
@@ -146,6 +153,7 @@
 	 *  override whose profile was deleted is gone). */
 	async function editClosed() {
 		editing = false;
+		failure = null;
 		const [fresh, settings] = await Promise.all([
 			call(api.GET('/api/text-profiles')),
 			call(
@@ -174,6 +182,12 @@
 		label="Text settings: {movieTitle}"
 		onClose={() => leave(onClose)}
 		testid="movie-text"
+		add={{
+			label: 'Edit profiles',
+			icon: 'settings',
+			onclick: () => leave(() => (editing = true)),
+			testid: 'edit-profiles'
+		}}
 		{failure}
 	>
 		{#snippet list()}
@@ -196,11 +210,6 @@
 					{#each customs(profiles) as profile (profile.id)}{@render item(profile)}{/each}
 				</div>
 			{/if}
-		{/snippet}
-		{#snippet add()}
-			<Button wide onclick={() => leave(() => (editing = true))} data-testid="edit-profiles">
-				<Icon name="settings" size={14} />Edit profiles
-			</Button>
 		{/snippet}
 
 		<ProfileRules
@@ -296,6 +305,7 @@
 		const next = pending;
 		pending = null;
 		draft = movieDraftOf(info);
+		failure = null;
 		next?.();
 	}}
 	onCancel={() => (pending = null)}

@@ -2,9 +2,12 @@
 	/** The frame of both text settings popups: the profiles in a list at the left with one
 	 *  button under it (`add`), the chosen one beside it, anything else about the movie beneath
 	 *  both (`below`), and the foot. In a narrow popup the list is a row at the top, scrolled
-	 *  sideways, and the rest scrolls as one. What failed (`failure`) stands above the foot,
-	 *  where it is seen however far the rest is scrolled. */
+	 *  sideways, and the rest scrolls as one; narrower still, the button is its icon alone, so
+	 *  the list keeps the width. What failed (`failure`) stands above the foot, where it is
+	 *  seen however far the rest is scrolled. */
 	import type { Snippet } from 'svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import Icon from '#lib/ui/Icon.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -26,7 +29,14 @@
 		testid: string;
 		onClose: () => void;
 		list: Snippet;
-		add: Snippet;
+		add: {
+			label: string;
+			icon: string;
+			/** It makes a new item. */
+			dashed?: boolean;
+			onclick: () => void;
+			testid: string;
+		};
 		below?: Snippet;
 		failure?: string | null;
 		foot: Snippet;
@@ -41,7 +51,17 @@
 		<div class="body">
 			<nav class="side" aria-label="Profiles">
 				<div class="list" data-testid="profile-list">{@render list()}</div>
-				<div class="add">{@render add()}</div>
+				<div class="add">
+					<Button
+						variant={add.dashed ? 'dashed' : 'secondary'}
+						wide
+						title={add.label}
+						onclick={add.onclick}
+						data-testid={add.testid}
+					>
+						<Icon name={add.icon} size={14} /><span class="words">{add.label}</span>
+					</Button>
+				</div>
 			</nav>
 			<div class="detail">{@render children()}</div>
 			{#if below}<div class="below">{@render below()}</div>{/if}
@@ -85,7 +105,7 @@
 		padding: var(--space-12) var(--space-12) var(--space-4);
 		color: var(--muted);
 		font-size: var(--fs-label);
-		font-weight: 500;
+		font-weight: 600;
 	}
 	.add {
 		flex: none;
@@ -109,9 +129,11 @@
 	}
 
 	@container profiles (max-width: 760px) {
+		/* What takes the focus stops under the list, not behind it. */
 		.body {
 			display: block;
 			overflow-y: auto;
+			scroll-padding-top: calc(var(--control-h) + 2 * var(--space-16));
 		}
 		.side {
 			position: sticky;
@@ -146,6 +168,23 @@
 		}
 		.detail {
 			overflow: visible;
+		}
+	}
+	/* The button's words are kept for a screen reader; its tooltip says them to a pointer. */
+	@container profiles (max-width: 640px) {
+		.add {
+			padding: var(--space-8);
+		}
+		.add :global(.btn) {
+			width: var(--control-h);
+			padding: 0;
+		}
+		.words {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 </style>

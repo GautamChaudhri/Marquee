@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
+import { failNext, namesInSight, receivedBodies, resetBackend, signIn } from './helpers';
 
 /** Run 12 is Film 05's, awaiting review, sorted with Title only. */
 async function openOnRun(page: Page): Promise<Locator> {
@@ -189,7 +189,7 @@ test('Movie text: "Edit profiles" opens the profile popup and comes back with th
 	// Film 05 follows the active profile, so the question counts it.
 	const apply = page.getByRole('dialog', { name: 'Apply to movies awaiting review' });
 	await apply.getByRole('button', { name: 'New runs only' }).click();
-	await profiles.getByRole('button', { name: 'Close' }).click();
+	await profiles.getByTestId('cancel-profiles').click();
 
 	const back = page.getByTestId('movie-text');
 	await expect(back).toBeVisible();
@@ -324,7 +324,7 @@ test('Movie text: a profile that is not active asks nothing, and its delete coun
 	await expect(profiles.getByTestId('save-profile')).toHaveCount(0);
 	const apply = page.getByRole('dialog', { name: 'Apply to movies awaiting review' });
 	await expect(apply).toHaveCount(0);
-	await profiles.getByRole('button', { name: 'Close' }).click();
+	await profiles.getByTestId('cancel-profiles').click();
 
 	// Film 05 overrides with it; the profile then counts one movie.
 	const back = page.getByTestId('movie-text');
@@ -340,7 +340,7 @@ test('Movie text: a profile that is not active asks nothing, and its delete coun
 	);
 	await confirm.getByRole('button', { name: 'Delete' }).click();
 	await expect(custom).toHaveCount(0);
-	await profiles.getByRole('button', { name: 'Close' }).click();
+	await profiles.getByTestId('cancel-profiles').click();
 	// Film 05 returned to the active profile.
 	await expect(back.getByTestId('follow-active')).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByTestId('movie-text-button')).toHaveText('Text profile: Title only');
@@ -377,6 +377,11 @@ test('Movie text: at 390 px the popup fits and nothing scrolls sideways', async 
 	await popup.getByTestId('phrase-add').click();
 	const fits = await popup.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
 	expect(fits).toBe(true);
+	expect(await namesInSight(popup)).toEqual(['Active profile: Title only', 'Title only']);
+	const edit = popup.getByRole('button', { name: 'Edit profiles' });
+	await expect(edit).toHaveAttribute('title', 'Edit profiles');
+	const round = (await edit.boundingBox())!;
+	expect(Math.abs(round.width - round.height)).toBeLessThan(1);
 	for (const id of ['phrase-add', 'save', 'cancel', 'edit-profiles']) {
 		const box = await popup.getByTestId(id).boundingBox();
 		expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
@@ -419,9 +424,14 @@ test('Movie text: a failed save and a failed re-sort each say which', async ({ p
 	await failNext('/api/movies/5/text-settings', 500, 'PUT');
 	await popup.getByTestId('save').click();
 	await expect(failure).toHaveText(`Not saved: ${why}`);
+	// What was chosen is kept, to save again.
+	await expect(popup.getByTestId('profile-item-textless')).toHaveAttribute('aria-pressed', 'true');
+	await expect(popup.getByTestId('save')).toBeEnabled();
 
 	// Another active profile leaves the run sorted with the old one.
 	await popup.getByTestId('follow-active').click();
+	// Nothing is unsaved any more, so nothing is "Not saved".
+	await expect(failure).toHaveCount(0);
 	await popup.getByTestId('edit-profiles').click();
 	const profiles = page.getByTestId('text-profiles');
 	await profiles.getByTestId('profile-item-textless').click();
@@ -450,4 +460,24 @@ test('Movie text: on a phone the rules and the additional text scroll as one, er
 	await failNext('/api/movies/5/text-settings', 500, 'PUT');
 	await popup.getByTestId('save').click();
 	await expect(popup.getByTestId('popup-failure')).toBeInViewport();
+});
+
+test('Movie text: a failed save goes with the edits it was about', async ({ page }) => {
+	await resetBackend();
+	const popup = await openOnRun(page);
+	const failure = popup.getByTestId('popup-failure');
+	await popup.getByTestId('profile-item-textless').click();
+	await failNext('/api/movies/5/text-settings', 500, 'PUT');
+	await popup.getByTestId('save').click();
+	await expect(failure).toContainText('Not saved:');
+
+	await popup.getByTestId('edit-profiles').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+	const profiles = page.getByTestId('text-profiles');
+	await expect(profiles).toBeVisible();
+	await profiles.getByTestId('cancel-profiles').click();
+	await expect(profiles).toHaveCount(0);
+	await expect(popup.getByTestId('follow-active')).toHaveAttribute('aria-pressed', 'true');
+	await expect(popup.getByTestId('save')).toBeDisabled();
+	await expect(failure).toHaveCount(0);
 });

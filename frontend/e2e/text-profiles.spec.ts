@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
+import { failNext, namesInSight, receivedBodies, resetBackend, signIn } from './helpers';
 
 async function openFromReview(page: Page) {
 	await signIn(page);
@@ -29,6 +29,7 @@ test('Text profile: opens from Review on the active built-in, read only', async 
 	await expect(popup.getByTestId('profile-item-title_only')).toContainText('Active');
 	// With no custom profile there is no "Custom" heading.
 	await expect(popup.getByRole('heading', { name: 'Custom' })).toHaveCount(0);
+	await expect(popup.getByRole('heading', { name: 'Built-in' })).toHaveCSS('font-weight', '600');
 	await expect(ruleOf(popup, 'title')).toContainText('Required');
 	await expect(ruleOf(popup, 'studio')).toContainText('Not allowed');
 	await expect(
@@ -111,7 +112,7 @@ test('Text profile: a new profile needs a free name, then saves and can be set a
 		.getByRole('dialog', { name: 'Apply to movies awaiting review' })
 		.getByRole('button', { name: 'New runs only' })
 		.click();
-	await popup.getByRole('button', { name: 'Close' }).click();
+	await popup.getByTestId('cancel-profiles').click();
 	await expect(page.getByTestId('text-profile-button')).toHaveText(
 		'Text profile: Title and rating'
 	);
@@ -215,7 +216,12 @@ test('Text profile: at 390 px the list sits above the rules and nothing scrolls 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await resetBackend();
 	const popup = await openFromReview(page);
-	await popup.getByTestId('new-profile').click();
+	expect(await namesInSight(popup)).toEqual(['Title only', 'Textless']);
+	const add = popup.getByRole('button', { name: 'New profile' });
+	await expect(add).toHaveAttribute('title', 'New profile');
+	const round = (await add.boundingBox())!;
+	expect(Math.abs(round.width - round.height)).toBeLessThan(1);
+	await add.click();
 	const list = await popup.getByTestId('profile-list').boundingBox();
 	const rules = await popup.getByTestId('profile-rules').boundingBox();
 	expect(list && rules && list.y + list.height <= rules.y).toBe(true);
@@ -248,6 +254,8 @@ test('Text profile: each failure says what failed', async ({ page }) => {
 	await failNext('/api/text-profiles', 500);
 	await popup.getByTestId('save-profile').click();
 	await expect(failure).toHaveText(`Not saved: ${why}`);
+	await expect(popup.getByTestId('profile-name')).toHaveValue('Studio');
+	await expect(popup.getByTestId('save-profile')).toBeEnabled();
 
 	// Saved, but the list that shows it did not load again.
 	await failNext('/api/text-profiles', 500, 'GET');
@@ -275,14 +283,19 @@ test('Text profile: each failure says what failed', async ({ page }) => {
 	await expect(popup.getByTestId('profile-item-custom-4')).toBeVisible();
 });
 
-test('Text profile: Cancel closes, Delete stands apart, and Save waits for a change', async ({
+test('Text profile: the way out names itself, Delete stands apart, and Save waits for a change', async ({
 	page
 }) => {
 	await resetBackend();
 	const popup = await openFromReview(page);
+	// "Close" with nothing to lose, "Cancel" while something is not saved.
+	const out = popup.getByTestId('cancel-profiles');
+	await expect(out).toHaveText('Close');
 	await popup.getByTestId('new-profile').click();
+	await expect(out).toHaveText('Cancel');
 	await popup.getByTestId('profile-name').fill('Studio');
 	await popup.getByTestId('save-profile').click();
+	await expect(out).toHaveText('Close');
 	const remove = (await popup.getByTestId('delete-profile').boundingBox())!;
 	const duplicate = (await popup.getByTestId('duplicate-profile').boundingBox())!;
 	const cancel = (await popup.getByTestId('cancel-profiles').boundingBox())!;
@@ -295,8 +308,10 @@ test('Text profile: Cancel closes, Delete stands apart, and Save waits for a cha
 	await popup.getByTestId('activate-profile').click();
 	await page.getByRole('button', { name: 'New runs only' }).click();
 	await expect(popup.getByTestId('save-profile')).toBeDisabled();
+	await expect(out).toHaveText('Close');
 	await ruleOf(popup, 'format').getByText('Optional').click();
 	await expect(popup.getByTestId('save-profile')).toBeEnabled();
+	await expect(out).toHaveText('Cancel');
 	await popup.getByTestId('cancel-profiles').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
 	await expect(popup).toHaveCount(0);
@@ -316,4 +331,46 @@ test('Text profile: the rules fit their column at every popup width', async ({ p
 		});
 		expect(over, `${width} px`).toBeLessThanOrEqual(1);
 	}
+});
+
+test('Text profile: on a phone a refused name is shown, and the focus is never behind the list', async ({
+	page
+}) => {
+	// As short as with the keyboard up, so the name scrolls out of sight.
+	await page.setViewportSize({ width: 390, height: 560 });
+	await resetBackend();
+	const popup = await openFromReview(page);
+	await popup.getByTestId('new-profile').click();
+	const name = popup.getByTestId('profile-name');
+	const bar = popup.getByRole('navigation', { name: 'Profiles' });
+	/** How far the focused control reaches up behind the list; a radio is drawn as its option. */
+	const behind = async () => {
+		const edge = (await bar.boundingBox())!;
+		const top = await page.evaluate(() => {
+			const at = document.activeElement!;
+			return (at.closest('label') ?? at).getBoundingClientRect().top;
+		});
+		return edge.y + edge.height - top;
+	};
+	for (const [typed, problem] of [
+		['', 'Name: Required'],
+		['Title only', 'Name: Already in use']
+	]) {
+		await name.fill(typed);
+		await ruleOf(popup, 'other').scrollIntoViewIfNeeded();
+		await expect(name).not.toBeInViewport();
+		await popup.getByTestId('save-profile').click();
+		await expect(name).toBeFocused();
+		await expect(name).toBeInViewport({ ratio: 1 });
+		await expect(popup.getByTestId('name-error')).toHaveText(problem);
+		await expect(popup.getByTestId('name-error')).toBeInViewport({ ratio: 1 });
+		expect(await behind()).toBeLessThanOrEqual(0);
+	}
+	// From the last rule back up to the name.
+	await ruleOf(popup, 'other').getByRole('radio', { checked: true }).focus();
+	for (let i = 0; i < 20 && !(await name.evaluate((el) => el === document.activeElement)); i++) {
+		await page.keyboard.press('Shift+Tab');
+		expect(await behind(), `step ${i}`).toBeLessThanOrEqual(0);
+	}
+	await expect(name).toBeFocused();
 });

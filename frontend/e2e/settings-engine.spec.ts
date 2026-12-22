@@ -141,7 +141,7 @@ test('Engine: the text profile row opens the popup, outside Save and Reset', asy
 		.getByRole('dialog', { name: 'Apply to movies awaiting review' })
 		.getByRole('button', { name: 'New runs only' })
 		.click();
-	await popup.getByRole('button', { name: 'Close' }).click();
+	await popup.getByTestId('cancel-profiles').click();
 	await expect(row.getByTestId('text-profile-button')).toHaveText('Textless');
 	await expect(row.getByTestId('text-profile-button')).toBeFocused();
 	// A change in the popup applies at once: the tab has nothing to save.

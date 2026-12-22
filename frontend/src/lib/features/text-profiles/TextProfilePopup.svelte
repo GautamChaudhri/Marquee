@@ -52,6 +52,7 @@
 	/** The name's error, shown once Save was pressed (and until the name changes). */
 	let shownError = $state<string | null>(null);
 	let busy = $state(false);
+	let rules = $state<ProfileRules | null>(null);
 	/** What failed, and why, as the popup says it. */
 	let failure = $state<string | null>(null);
 	/** What to do once unsaved changes are discarded. */
@@ -67,6 +68,8 @@
 	/** The one main action: Save for a custom profile (once something changed), unless it can
 	 *  be set active instead. A built-in has nothing to save. */
 	const saves = $derived(!!draft && !actions.activate);
+	/** Something is not saved yet, a new profile included. */
+	const unsaved = $derived(dirty || draft?.id === null);
 	const builtin = $derived(builtIns(profiles));
 	const custom = $derived(customs(profiles));
 
@@ -142,12 +145,18 @@
 		onApplied?.();
 	}
 
+	/** Say what is wrong with the name, at the field: it may be scrolled out of sight. */
+	function refuseName(problem: string) {
+		shownError = problem;
+		errorFor = draft?.name ?? '';
+		rules?.focusName();
+	}
+
 	async function save() {
 		if (!draft) return;
 		const problem = checkName(draft, profiles.profiles);
 		if (problem) {
-			shownError = problem;
-			errorFor = draft.name;
+			refuseName(problem);
 			return;
 		}
 		// Saving the active profile's rules changes what the active profile means.
@@ -174,8 +183,7 @@
 		if (!result) return;
 		if (!result.ok) {
 			if (result.status === 409) {
-				shownError = 'Name: Already in use';
-				errorFor = draft.name;
+				refuseName('Name: Already in use');
 			} else {
 				failure = `Not saved: ${result.message}`;
 			}
@@ -230,7 +238,19 @@
 	}
 </script>
 
-<ProfilePopup label="Text profiles" onClose={() => leave(onClose)} testid="text-profiles" {failure}>
+<ProfilePopup
+	label="Text profiles"
+	onClose={() => leave(onClose)}
+	testid="text-profiles"
+	add={{
+		label: 'New profile',
+		icon: 'plus',
+		dashed: true,
+		onclick: () => leave(() => startNew(newDraft())),
+		testid: 'new-profile'
+	}}
+	{failure}
+>
 	{#snippet list()}
 		<div class="group">
 			<h3>Built-in</h3>
@@ -248,18 +268,14 @@
 			</div>
 		{/if}
 	{/snippet}
-	{#snippet add()}
-		<Button
-			variant="dashed"
-			wide
-			onclick={() => leave(() => startNew(newDraft()))}
-			data-testid="new-profile"
-		>
-			<Icon name="plus" size={14} />New profile
-		</Button>
-	{/snippet}
 
-	<ProfileRules profile={selected} bind:draft elements={profiles.elements} nameError={shownError} />
+	<ProfileRules
+		bind:this={rules}
+		profile={selected}
+		bind:draft
+		elements={profiles.elements}
+		nameError={shownError}
+	/>
 
 	{#snippet footStart()}
 		{#if actions.delete}
@@ -285,7 +301,9 @@
 				<Icon name="copy" size={14} />Duplicate
 			</Button>
 		{/if}
-		<Button onclick={() => leave(onClose)} data-testid="cancel-profiles">Cancel</Button>
+		<Button onclick={() => leave(onClose)} data-testid="cancel-profiles"
+			>{unsaved ? 'Cancel' : 'Close'}</Button
+		>
 		{#if saves}
 			<Button
 				variant="primary"
