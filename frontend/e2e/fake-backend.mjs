@@ -267,12 +267,7 @@ function setupChecksState(mode) {
 	if (mode === 'problems') {
 		return [
 			row('Database', 'passed', 'Connected', true),
-			row(
-				'Worker',
-				'failed',
-				'Not running. Run: docker compose restart marquee',
-				true
-			),
+			row('Worker', 'failed', 'Not running. Run: docker compose restart marquee', true),
 			row('Model files', 'warning', 'Missing. Run: docker compose restart marquee', false),
 			row('Processor', 'warning', 'Unknown until the worker starts.', false),
 			row('Library mount', 'warning', 'Not set. Step 2 sets the library folders.', false)

@@ -216,12 +216,14 @@ jobs:
         run: |
           docker compose exec -T marquee bash -c '
             set -e
-            web=$(pgrep -u web -x node)
-            tr "\0" "\n" < "/proc/$web/environ" | cut -d= -f1 | sort | tee /tmp/names
+            web=$(pgrep -u web node)
+            s6-setuidgid web cat "/proc/$web/environ" | tr "\0" "\n" | cut -d= -f1 | sort \
+              | tee /tmp/names
             printf "%s\n" ADDRESS_HEADER BODY_SIZE_LIMIT HOST MARQUEE_API_URL ORIGIN PATH PORT \
               XFF_DEPTH | diff - /tmp/names
-            ! s6-setuidgid web ls /data/secrets
-            ! s6-setuidgid web ls /run/s6/container_environment
+            for private in /data/secrets /data/postgres /run/s6/container_environment; do
+              if s6-setuidgid web ls "$private"; then exit 1; fi
+            done
             test -n "$(pgrep -u marquee -f "marquee worker")"
             test -n "$(pgrep -u marquee -f "marquee api")"
             test -n "$(pgrep -u marquee -x postgres)"

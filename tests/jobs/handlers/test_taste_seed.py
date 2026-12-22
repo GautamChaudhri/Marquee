@@ -286,7 +286,9 @@ async def test_the_seed_refuses_as_the_command_does(
 
     # Missing model files.
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP", "DINOv2"])
-    with pytest.raises(PermanentJobError, match="missing CLIP, DINOv2; put the model files back first"):
+    with pytest.raises(
+        PermanentJobError, match="missing CLIP, DINOv2; put the model files back first"
+    ):
         await handler.taste_seed(_context(await _job(sessions), None))
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
 

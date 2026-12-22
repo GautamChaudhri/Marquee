@@ -72,9 +72,7 @@ test('Welcome waits for the database and the worker, and names each fix', async 
 	await resetBackend({ setup: 'fresh', checks: 'problems' });
 	await page.goto('/setup');
 	const rows = page.getByTestId('setup-check');
-	await expect(rows.nth(1)).toContainText(
-		'Not running. Run: docker compose restart marquee'
-	);
+	await expect(rows.nth(1)).toContainText('Not running. Run: docker compose restart marquee');
 	await expect(rows.nth(2)).toContainText('Missing. Run: docker compose restart marquee');
 	await expect(page.getByTestId('setup-begin')).toBeDisabled();
 });
