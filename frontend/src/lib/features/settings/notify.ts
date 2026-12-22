@@ -45,12 +45,6 @@ export const KIND_NOTES: Record<NotificationTargetKind, string> = {
 	webhook: 'Posts JSON payloads to a webhook URL (e.g., Home Assistant).'
 };
 
-/** Shown on each card: the webhook has been proven only against a receiver on the
- *  development machine, and finishing it is deferred. */
-export const KIND_STATUS: Record<NotificationTargetKind, string> = {
-	webhook: 'Status: Untested with a real receiver. Deferred.'
-};
-
 export const KIND_PLACEHOLDERS: Record<NotificationTargetKind, string> = {
 	webhook: 'https://…'
 };

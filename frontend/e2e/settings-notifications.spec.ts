@@ -14,11 +14,9 @@ test('Notifications: set up the webhook, test, save only after a delivered test'
 }) => {
 	await resetBackend();
 	await openTab(page);
-	// One destination, marked untested and deferred.
+	// One destination, with no note of the project's own on it.
 	await expect(page.locator('[data-testid^="notify-"][data-testid$="-state"]')).toHaveCount(1);
-	await expect(page.getByTestId('notify-webhook-status')).toHaveText(
-		'Status: Untested with a real receiver. Deferred.'
-	);
+	await expect(page.locator('main')).not.toContainText(/untested|deferred/i);
 	await expect(page.getByTestId('notify-webhook-state')).toHaveText('Not set');
 	await page.getByTestId('notify-webhook-edit').click();
 	const field = page.getByTestId('notify-webhook-address');

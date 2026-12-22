@@ -19,7 +19,6 @@
 		canSaveAddress,
 		KIND_LABELS,
 		KIND_NOTES,
-		KIND_STATUS,
 		lastLine,
 		targetState
 	} from './notify.ts';
@@ -158,7 +157,6 @@
 		</span>
 	</div>
 
-	<p class="st-note" data-testid="{prefix}-status">{KIND_STATUS[kind]}</p>
 	{#if target.set}
 		<div class="st-row">
 			<span class="st-note" data-testid="{prefix}-last">{lastLine(target)}</span>
