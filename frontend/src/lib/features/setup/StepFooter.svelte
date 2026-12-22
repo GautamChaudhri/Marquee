@@ -19,7 +19,7 @@
 		onBack?: (() => void) | null;
 		disabled?: boolean;
 		busy?: boolean;
-		/** "Missing: TMDB connection." beside the button while it is disabled. */
+		/** "Missing: TMDB connection" beside the button while it is disabled. */
 		note?: string | null;
 		type?: 'button' | 'submit';
 		testid?: string;
@@ -43,8 +43,8 @@
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 10px 14px;
-		padding-top: 16px;
+		gap: var(--space-8) var(--space-12);
+		padding-top: var(--space-16);
 		border-top: 1px solid var(--line);
 	}
 	.end {
@@ -53,10 +53,10 @@
 		align-items: center;
 		flex-wrap: wrap;
 		justify-content: flex-end;
-		gap: 8px 14px;
+		gap: var(--space-8) var(--space-12);
 	}
 	.note {
 		color: var(--muted);
-		font-size: 13px;
+		font-size: var(--fs-control);
 	}
 </style>

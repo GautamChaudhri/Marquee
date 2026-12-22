@@ -10,8 +10,12 @@
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
 	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import ProgressBar from '#lib/ui/ProgressBar.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import { postersRead, seedStage, sentence, wallTiles } from './taste';
 
 	let { synced }: { synced: boolean } = $props();
@@ -68,41 +72,27 @@
 	onDestroy(() => action.stop());
 </script>
 
-<section class="st-card" aria-labelledby="taste-profile" data-testid="setup-taste">
-	<div class="st-head">
-		<h2 id="taste-profile">Taste profile</h2>
-		<span class="st-end">
+<Card labelledby="taste-profile" testid="setup-taste">
+	<CardHead title="Taste profile" id="taste-profile">
+		{#snippet actions()}
 			{#if canBuild}
-				<Button
-					variant="primary"
-					busy={action.active}
-					onclick={() => void action.start()}
-					data-testid="setup-seed">Build taste profile</Button
+				<Button busy={action.active} onclick={() => void action.start()} data-testid="setup-seed"
+					>Build taste profile</Button
 				>
 			{/if}
-		</span>
-	</div>
+		{/snippet}
+	</CardHead>
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}" />
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void readPreview()} />
 	{:else}
-		<div class="st-row">
-			<span class="st-label">Profile</span>
-			<span class="st-value" data-testid="setup-profile">{profileWord}</span>
-			<span></span>
-		</div>
+		<Row label="Status"><span data-testid="setup-profile">{profileWord}</span></Row>
 		{#if synced && preview && !built && !active && stage === null && preview.refusal === null}
-			<div class="st-row">
-				<span class="st-label">Posters to read</span>
-				<span class="st-value" data-testid="setup-seed-count">{total}</span>
-				<span></span>
-			</div>
+			<Row label="Posters to read"><span data-testid="setup-seed-count">{total}</span></Row>
 		{/if}
 		{#if showWall && total > 0}
-			<div class="st-row">
-				<span class="st-label">Posters read</span>
-				<span class="st-value" data-testid="setup-posters-read">{read} of {total}</span>
-				<span></span>
-			</div>
+			<Row label="Posters read">
+				<span data-testid="setup-posters-read">{read} of {total}</span>
+			</Row>
 			<div class="progress">
 				<ProgressBar value={total ? read / total : 0} label="Posters read: {read} of {total}" />
 			</div>
@@ -120,24 +110,36 @@
 				</div>
 			{/if}
 		{/if}
-		{#if !synced}
-			<p class="st-note">Starts after the library sync.</p>
-		{:else if stage === 'failed' && !built && job?.error}
-			<Notice tone="bad" message={sentence(job.error)} />
-		{:else if !built && !active && preview?.refusal}
-			<p class="st-note" data-testid="setup-seed-note">{sentence(preview.refusal)}</p>
+		{#if synced && stage === 'failed' && !built && job?.error}
+			<Notice plain tone="bad" message={sentence(job.error)} />
 		{/if}
-		{#if synced && preview && !built && !active}
-			<p class="st-note" data-testid="setup-seed-later">
-				Runs start once the profile is built. It can also be built later, on the Taste page.
-			</p>
+		{#if !synced || (!built && !active && preview)}
+			<div class="notes">
+				{#if !synced}
+					<Note>Requires: Library sync</Note>
+				{:else}
+					{#if preview?.refusal && !(stage === 'failed' && job?.error)}
+						<Note testid="setup-seed-note">{sentence(preview.refusal)}</Note>
+					{/if}
+					<Note testid="setup-seed-later">
+						Runs: Available once the profile is built · Build later: Taste page
+					</Note>
+				{/if}
+			</div>
 		{/if}
 	{/if}
-</section>
+</Card>
 
 <style>
 	.progress {
-		padding: 4px 0 12px;
+		padding: var(--space-4) 0 var(--space-12);
+	}
+	.notes {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		padding: var(--space-12) 0;
+		border-top: 1px solid var(--line);
 	}
 	.wall-frame {
 		container-type: inline-size;
@@ -145,7 +147,7 @@
 	.wall {
 		list-style: none;
 		margin: 0;
-		padding: 0 0 4px;
+		padding: 0 0 var(--space-12);
 		display: grid;
 		grid-template-columns: repeat(16, 1fr);
 		gap: 6px;
@@ -157,7 +159,7 @@
 	}
 	.wall li {
 		aspect-ratio: 2 / 3;
-		border-radius: 3px;
+		border-radius: var(--radius-xs);
 		background: var(--ink2);
 		border: 1px solid var(--line);
 		overflow: hidden;

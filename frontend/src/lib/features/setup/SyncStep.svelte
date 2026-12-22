@@ -10,7 +10,10 @@
 	import ApiKeyCard from '#lib/features/settings/ApiKeyCard.svelte';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import StepFooter from './StepFooter.svelte';
 	import TastePanel from './TastePanel.svelte';
 
@@ -41,6 +44,7 @@
 	);
 
 	async function readSystem() {
+		error = null;
 		const result = await call(api.GET('/api/system'));
 		if (result.ok) system = result.data;
 		else error = result.message;
@@ -76,25 +80,19 @@
 	onDestroy(() => sync.stop());
 </script>
 
-<section class="st-card" aria-labelledby="library-sync">
-	<div class="st-head">
-		<h2 id="library-sync">Library sync</h2>
-		<span class="st-end">
-			<Button
-				variant={queued ? 'secondary' : 'primary'}
-				busy={sync.syncing}
-				disabled={!system}
-				onclick={start}
-				data-testid="setup-sync">Sync now</Button
+<Card labelledby="library-sync">
+	<CardHead title="Library sync" id="library-sync">
+		{#snippet actions()}
+			<Button busy={sync.syncing} disabled={!system} onclick={start} data-testid="setup-sync"
+				>Sync now</Button
 			>
-		</span>
-	</div>
+		{/snippet}
+	</CardHead>
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}" />
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void readSystem()} />
 	{:else}
-		<div class="st-row">
-			<span class="st-label">Sync</span>
-			<span class="st-value" data-testid="setup-sync-state">
+		<Row label="Status">
+			<span data-testid="setup-sync-state">
 				{#if sync.job}
 					{describeJob(sync.job)}
 				{:else if system?.last_sync}
@@ -105,22 +103,15 @@
 					…
 				{/if}
 			</span>
-			<span></span>
-		</div>
+		</Row>
 		{#if synced && system}
-			<div class="st-row">
-				<span class="st-label">Movies</span>
-				<span class="st-value" data-testid="setup-movies">{system.library.movies_with_file}</span>
-				<span></span>
-			</div>
-			<div class="st-row">
-				<span class="st-label">Posters in library</span>
-				<span class="st-value" data-testid="setup-posters">{posters}</span>
-				<span></span>
-			</div>
+			<Row label="Movies with a file">
+				<span data-testid="setup-movies">{system.library.movies_with_file}</span>
+			</Row>
+			<Row label="Posters in library"><span data-testid="setup-posters">{posters}</span></Row>
 		{/if}
 	{/if}
-</section>
+</Card>
 
 <TastePanel {synced} />
 
@@ -136,6 +127,6 @@
 	onNext={() => void finish()}
 	disabled={!queued}
 	busy={finishing}
-	note={queued ? null : 'Missing: library sync.'}
+	note={queued ? null : 'Missing: Library sync'}
 	testid="setup-open"
 />

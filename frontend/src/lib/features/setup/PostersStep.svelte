@@ -16,8 +16,11 @@
 		posterPatternProblem
 	} from '#lib/features/settings/settings.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import StepFooter from './StepFooter.svelte';
 
@@ -105,31 +108,29 @@
 </script>
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}" />
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !form}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<section class="st-card plain" aria-label="Poster file name">
+	<Card aria-label="Poster file name">
 		<PosterNameField
 			bind:pattern={form.poster_file_name}
 			exampleMovieFile={nameInfo?.example_movie_file ?? null}
 		/>
-	</section>
-	<section class="st-card" aria-labelledby="after-run">
-		<div class="st-head"><h2 id="after-run">After a run</h2></div>
+	</Card>
+	<Card labelledby="after-run">
+		<CardHead title="Runs" id="after-run" />
 		<DeployPolicyField bind:value={form.deploy_policy} />
-		<div class="st-row">
-			<span class="st-label">Run new movies</span>
-			<span class="st-note">Queues a run for each movie a sync adds.</span>
-			<span class="st-end">
+		<Row label="Run new movies" note="Applies to: Movies added by a sync">
+			{#snippet end()}
 				<Switch
-					bind:checked={form.run_new_movies}
-					label={form.run_new_movies ? 'On' : 'Off'}
+					bind:checked={form!.run_new_movies}
+					label={form!.run_new_movies ? 'On' : 'Off'}
 					testid="run-new-movies"
 				/>
-			</span>
-		</div>
-	</section>
+			{/snippet}
+		</Row>
+	</Card>
 {/if}
 
 <StepFooter
@@ -142,8 +143,8 @@
 
 <ConfirmDialog
 	open={asking === 'all'}
-	title="Deploy policy: All?"
-	message="Future runs write the top pick to each movie folder, replacing your posters."
+	title="Set deploy policy to All?"
+	message="Every run writes its top pick to the movie folder, replacing your posters."
 	confirmLabel="Save"
 	tone="bad"
 	onConfirm={() => {
@@ -166,13 +167,3 @@
 	}}
 	onCancel={cancel}
 />
-
-<style>
-	/* One row and no heading: the row's own label names it. */
-	.plain {
-		padding-top: 4px;
-	}
-	.plain :global(.st-row:first-child) {
-		border-top: 0;
-	}
-</style>

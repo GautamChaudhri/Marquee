@@ -31,7 +31,7 @@ export const NEEDS: Record<SetupStep, readonly Requirement[]> = {
 	sync: []
 };
 
-/** The same words the API's refusal uses ("Missing: Radarr connection, library folders."). */
+/** The same words the API's refusal uses. */
 export const REQUIREMENT_WORDS: Record<Requirement, string> = {
 	account: 'account',
 	radarr: 'Radarr connection',
@@ -58,11 +58,11 @@ export function unmet(step: SetupStep, missing: readonly Requirement[]): Require
 	return NEEDS[step].filter((need) => missing.includes(need));
 }
 
-/** "Missing: Radarr connection, library folders." or null when nothing is. */
+/** "Missing: Radarr connection, library folders" or null when nothing is. */
 export function missingLine(needs: readonly Requirement[]): string | null {
 	if (needs.length === 0) return null;
 	const words = needs.map((need) => REQUIREMENT_WORDS[need]).join(', ');
-	return `Missing: ${words}.`;
+	return `Missing: ${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 /** Where a visit lands. The step asked for, when every step before it is done; otherwise the

@@ -10,7 +10,6 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import '#lib/features/settings/settings-rows.css';
 	import AccountStep from '#lib/features/setup/AccountStep.svelte';
 	import LibraryStep from '#lib/features/setup/LibraryStep.svelte';
 	import MarqueeSign from '#lib/features/setup/MarqueeSign.svelte';
@@ -136,7 +135,7 @@
 		<MarqueeSign {board} {chase} />
 
 		{#if stateError}
-			<Notice tone="bad" message="Failed to load: {stateError}" />
+			<Notice tone="bad" message="Failed to load: {stateError}" onRetry={() => void readState()} />
 		{:else if step === null || missing === null}
 			<Notice tone="loading" message="Loading…" />
 		{:else if step === 'welcome'}
@@ -184,7 +183,7 @@
 		margin: 0 auto;
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 14px;
 	}
 	@media (max-width: 480px) {
 		.setup {

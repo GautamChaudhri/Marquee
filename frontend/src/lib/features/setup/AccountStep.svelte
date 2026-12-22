@@ -7,7 +7,11 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import { PASSWORD_MAX, USERNAME_MAX } from '#lib/features/settings/account.ts';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Field from '#lib/ui/Field.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
 	import StepFooter from './StepFooter.svelte';
 
@@ -45,14 +49,10 @@
 </script>
 
 {#if accountExists}
-	<section class="st-card" aria-labelledby="account-head">
-		<div class="st-head"><h2 id="account-head">Administrator account</h2></div>
-		<div class="st-row">
-			<span class="st-label">Username</span>
-			<span class="st-value" data-testid="setup-username">{username ?? '…'}</span>
-			<span></span>
-		</div>
-	</section>
+	<Card labelledby="account-head">
+		<CardHead title="Administrator account" id="account-head" />
+		<Row label="Username"><span data-testid="setup-username">{username ?? '…'}</span></Row>
+	</Card>
 	<StepFooter label="Continue" {onBack} {onNext} />
 {:else}
 	<form
@@ -68,14 +68,13 @@
 			};
 		}}
 	>
-		<section class="st-card" aria-labelledby="account-head">
-			<div class="st-head"><h2 id="account-head">Administrator account</h2></div>
+		<Card labelledby="account-head" pad="even">
+			<CardHead title="Administrator account" id="account-head" />
 			<div class="fields">
 				<Field for="username" label="Username" large>
 					<TextField
 						size="lg"
 						name="username"
-						type="text"
 						autocomplete="username"
 						autocapitalize="none"
 						spellcheck="false"
@@ -84,14 +83,13 @@
 						required
 					/>
 				</Field>
-				<Field for="password" label="Password" large>
+				<Field for="password" label="Password" note="Minimum length: 8 characters" large>
 					<TextField
 						size="lg"
 						name="password"
 						type="password"
 						autocomplete="new-password"
 						maxlength={PASSWORD_MAX}
-						aria-describedby="password-note"
 						bind:value={password}
 						required
 					/>
@@ -107,25 +105,16 @@
 						required
 					/>
 				</Field>
-				<p class="st-note" id="password-note">Password: 8 characters minimum.</p>
 				{#if askKey}
-					<Field for="key" label="API key" large>
-						<TextField
-							size="lg"
-							name="key"
-							type="password"
-							autocomplete="off"
-							aria-describedby="key-note"
-							required
-						/>
+					<Field for="key" label="API key" note="Location: README, Security" large>
+						<TextField size="lg" name="key" type="password" autocomplete="off" required />
 					</Field>
-					<p class="st-note" id="key-note">Where to find it: the README, under Security.</p>
 				{/if}
 				{#if refusal?.message}
-					<p class="refused" role="alert">{refusal.message}</p>
+					<Notice plain tone="bad" message={refusal.message} />
 				{/if}
 			</div>
-		</section>
+		</Card>
 		<StepFooter label="Create account" type="submit" {busy} {onBack} testid="setup-create" />
 	</form>
 {/if}
@@ -134,24 +123,12 @@
 	.account {
 		display: flex;
 		flex-direction: column;
-		gap: 16px;
+		gap: 14px;
 	}
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
-		padding: 12px 0 14px;
-		border-top: 1px solid var(--line);
-	}
-	.fields > :global(*) {
+		gap: 14px;
 		max-width: 360px;
-	}
-	.st-note {
-		margin: -4px 0 0;
-	}
-	.refused {
-		margin: 0;
-		color: var(--bad);
-		font-size: 13px;
 	}
 </style>

@@ -34,11 +34,11 @@ test('a fresh instance sends every page to setup, where the first visitor makes 
 	await expect(page.getByLabel('API key')).toHaveCount(0);
 
 	await fillAccount(page, 'projectionist', 'a long password', 'a long passwore');
-	await expect(page.getByRole('alert')).toHaveText('Confirm password: does not match.');
+	await expect(page.getByRole('alert')).toHaveText('Confirm password: Does not match');
 	await expect(page.getByLabel('Username')).toHaveValue('projectionist');
 	await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
 	await fillAccount(page, 'projectionist', 'short');
-	await expect(page.getByRole('alert')).toHaveText('Password: 8 characters minimum.');
+	await expect(page.getByRole('alert')).toHaveText('Password: 8 characters minimum');
 
 	const before = await sessionCount();
 	await fillAccount(page, 'projectionist', 'a long password');
@@ -107,7 +107,7 @@ test('the account card renames the account and changes the password', async ({ p
 	await card.getByTestId('account-rename').click();
 	await card.getByTestId('account-username-input').fill('  ');
 	await card.getByTestId('account-rename-save').click();
-	await expect(card.getByRole('alert')).toHaveText('Username: required.');
+	await expect(card.getByRole('alert')).toHaveText('Username: Required');
 	await card.getByTestId('account-username-input').fill('Projectionist');
 	await card.getByTestId('account-rename-save').click();
 	await expect(card.getByTestId('account-username')).toHaveText('Projectionist');

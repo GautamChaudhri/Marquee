@@ -52,7 +52,7 @@ test('setup walks from Welcome to the library', async ({ page }) => {
 	// Nothing has synced yet, so setup cannot finish.
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Not run');
 	await expect(page.getByTestId('setup-open')).toBeDisabled();
-	await expect(page.getByTestId('setup-note')).toHaveText('Missing: library sync.');
+	await expect(page.getByTestId('setup-note')).toHaveText('Missing: Library sync');
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
 	await expect(page.getByTestId('setup-movies')).toHaveText(/^\d+$/);
@@ -90,7 +90,7 @@ test('a step waits for its own needs, and a reload resumes where setup stands', 
 	await page.goto('/setup?step=sync');
 	await expect(page).toHaveURL(/\/setup\?step=library$/);
 	await expect(page.getByTestId('setup-note')).toHaveText(
-		'Missing: Radarr connection, library folders.'
+		'Missing: Radarr connection, library folders'
 	);
 	await expect(page.getByTestId('setup-next')).toBeDisabled();
 	// The folders card waits for Radarr, since it lists Radarr's folders.
@@ -101,7 +101,7 @@ test('a step waits for its own needs, and a reload resumes where setup stands', 
 	await page.getByTestId('radarr-test').click();
 	await page.getByTestId('radarr-save').click();
 	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
-	await expect(page.getByTestId('setup-note')).toHaveText('Missing: library folders.');
+	await expect(page.getByTestId('setup-note')).toHaveText('Missing: Library folders');
 
 	const card = page.getByTestId('library-folders');
 	await card.getByTestId('folders-detect').click();
@@ -158,11 +158,7 @@ for (const theme of ['dark', 'light'] as const) {
 			await page.waitForFunction(() =>
 				document.getAnimations().every((a) => a.playState !== 'running')
 			);
-			// Light is held to 4.5:1. In dark, contrast is left out: the reused Settings
-			// cards' notes share one faint style (2.88:1 on the dark panel), kept as designed.
-			const axe = new AxeBuilder({ page });
-			if (theme === 'dark') axe.disableRules(['color-contrast']);
-			const result = await axe.analyze();
+			const result = await new AxeBuilder({ page }).analyze();
 			const wide = await page.evaluate(
 				() => document.documentElement.scrollWidth > window.innerWidth
 			);
@@ -215,7 +211,7 @@ test('the first taste profile is built from the library posters once the sync is
 	await signedInAtSync(page);
 	const panel = page.getByTestId('setup-taste');
 	await expect(panel.getByTestId('setup-profile')).toHaveText('Not built');
-	await expect(panel).toContainText('Starts after the library sync.');
+	await expect(panel).toContainText('Requires: Library sync');
 	await expect(panel.getByTestId('setup-seed')).toHaveCount(0);
 
 	await page.getByTestId('setup-sync').click();

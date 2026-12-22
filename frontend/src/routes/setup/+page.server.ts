@@ -61,7 +61,7 @@ export const actions: Actions = {
 		const typedKey = text('key').trim();
 		let credential = locals.sessionToken ?? null;
 		if (credential === null && setup.setupComplete) {
-			if (!typedKey) return refused(401, 'API key: required.', username, { keyNeeded: true });
+			if (!typedKey) return refused(401, 'API key: Required', username, { keyNeeded: true });
 			credential = typedKey;
 		}
 		const made = await createAccount(username, password, credential);
@@ -75,10 +75,10 @@ export const actions: Actions = {
 			case 'exists':
 				// The door has closed: someone made the account first.
 				signInFailures.fail(client, Date.now());
-				return refused(409, 'An account exists already.', username, { exists: true });
+				return refused(409, 'Account: Already exists', username, { exists: true });
 			case 'proof':
 				signInFailures.fail(client, Date.now());
-				return refused(401, typedKey ? 'Invalid API key.' : 'API key: required.', username, {
+				return refused(401, typedKey ? 'Invalid API key.' : 'API key: Required', username, {
 					keyNeeded: true
 				});
 			case 'limited':

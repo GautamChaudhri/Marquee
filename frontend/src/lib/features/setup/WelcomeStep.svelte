@@ -6,7 +6,10 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { SetupChecks } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import StatusDot from '#lib/ui/StatusDot.svelte';
 	import StepFooter from './StepFooter.svelte';
 
@@ -33,48 +36,48 @@
 	});
 </script>
 
-<section class="st-card" aria-labelledby="system-check">
-	<div class="st-head">
-		<h2 id="system-check">System check</h2>
-		<span class="st-end">
+<Card labelledby="health-check">
+	<CardHead title="Health check" id="health-check">
+		{#snippet actions()}
 			<Button busy={checking} onclick={check} data-testid="setup-check-again">Check again</Button>
-		</span>
-	</div>
+		{/snippet}
+	</CardHead>
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}" />
+		<Notice plain tone="bad" message="Failed to load: {error}" />
 	{:else if !answer}
-		<Notice tone="loading" message="Checking…" />
+		<Notice plain tone="loading" message="Checking…" />
 	{:else}
 		{#each answer.checks as row (row.name)}
-			<div class="st-row check" data-testid="setup-check">
-				<span class="st-label name">
-					<StatusDot inline tone={TONE[row.state]} label={WORD[row.state]} />
-					{row.name}
+			<Row label={row.name} testid="setup-check">
+				<span class="line {row.state}">
+					<span class="dot"
+						><StatusDot inline tone={TONE[row.state]} label={WORD[row.state]} /></span
+					>
+					<span>{row.line}</span>
 				</span>
-				<span class="st-value line {row.state}">{row.line}</span>
-				<span></span>
-			</div>
+			</Row>
 		{/each}
 	{/if}
-</section>
+</Card>
 
 <StepFooter label="Begin setup" disabled={!answer?.ready} {onNext} testid="setup-begin" />
 
 <style>
-	.name {
+	/* The dot keeps to the first line of its text, however the text wraps. */
+	.line {
+		display: flex;
+		gap: 9px;
+		line-height: 1.5;
+	}
+	.dot {
 		display: inline-flex;
 		align-items: center;
-		gap: 9px;
-		color: var(--text);
-		font-weight: 550;
+		height: 1lh;
 	}
-	.line {
-		color: var(--muted);
-	}
-	.line.failed {
+	.failed {
 		color: var(--bad);
 	}
-	.line.warning {
+	.warning {
 		color: var(--warn-copy);
 	}
 </style>

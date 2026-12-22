@@ -61,8 +61,8 @@ describe('what a step still needs', () => {
 	it('lists only its own needs, in the API words', () => {
 		expect(unmet('library', ALL)).toEqual(['radarr', 'library_folders']);
 		expect(unmet('posters', ALL)).toEqual([]);
-		expect(missingLine(unmet('library', ALL))).toBe('Missing: Radarr connection, library folders.');
-		expect(missingLine(['tmdb'])).toBe('Missing: TMDB connection.');
+		expect(missingLine(unmet('library', ALL))).toBe('Missing: Radarr connection, library folders');
+		expect(missingLine(['tmdb'])).toBe('Missing: TMDB connection');
 		expect(missingLine([])).toBeNull();
 	});
 });
