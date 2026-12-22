@@ -332,8 +332,8 @@
 		</label>
 	</div>
 	<div class="actions">
-		<Button onclick={toggleSelecting} data-testid="toggle-select">
-			{selecting ? 'Done selecting' : 'Select'}
+		<Button onclick={toggleSelecting} aria-pressed={selecting} data-testid="toggle-select">
+			Select
 		</Button>
 		<Button
 			busy={runsBusy}
@@ -365,7 +365,7 @@
 				Run selected
 			</Button>
 			{#if selectedIds.length > 0}
-				<Button onclick={() => (selectedIds = [])}>Clear</Button>
+				<Button onclick={() => (selectedIds = [])}>Clear selection</Button>
 			{/if}
 			<Button onclick={toggleSelecting}>Cancel</Button>
 		</div>

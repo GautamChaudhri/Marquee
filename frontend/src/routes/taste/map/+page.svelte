@@ -283,9 +283,9 @@
 					disabled={lessMotion}
 					title={lessMotion
 						? 'Disabled by system reduced-motion setting'
-						: 'Gently rotate 3D view while idle'}
+						: 'Rotates the 3D view slowly while idle'}
 					onclick={toggleSway}
-					data-testid="sway-switch">Sway: {sway && !lessMotion ? 'On' : 'Off'}</button
+					data-testid="sway-switch">Rotation: {sway && !lessMotion ? 'On' : 'Off'}</button
 				>
 			{/if}
 			<label class="colour">
@@ -530,7 +530,7 @@
 	}
 	.find {
 		position: relative;
-		/* Narrow enough to leave room for Reset view on one line at 1100 px with Sway shown. */
+		/* Narrow enough to leave room for Reset view on one line at 1100 px with Rotation shown. */
 		flex: 1 1 160px;
 		max-width: 320px;
 	}
