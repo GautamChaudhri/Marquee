@@ -3,7 +3,7 @@
 	 *  use: what a new page is built from. Shown only while developer mode is on. It reads
 	 *  nothing but that, and every control here changes only this page. */
 	import { onMount } from 'svelte';
-	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
+	import { developerMode, readAccess } from '#lib/stores/access.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -17,8 +17,10 @@
 	import FactList from '#lib/ui/FactList.svelte';
 	import Field from '#lib/ui/Field.svelte';
 	import GroupHeading from '#lib/ui/GroupHeading.svelte';
+	import Icon, { ICON_NAMES } from '#lib/ui/Icon.svelte';
 	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -40,10 +42,15 @@
 	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	let asked = $state(false);
-	onMount(async () => {
-		await refreshAccess();
+	let failed = $state<string | null>(null);
+	async function load() {
+		asked = false;
+		failed = null;
+		const result = await readAccess();
+		if (!result.ok) failed = result.message;
 		asked = true;
-	});
+	}
+	onMount(() => void load());
 
 	const VARIANTS = [
 		{ variant: 'secondary', label: 'Secondary' },
@@ -68,7 +75,12 @@
 		{ token: '--fs-body', label: 'Page prose and navigation', px: '14', weight: 400 },
 		{ token: '--fs-control', label: 'Controls, rows, and tables', px: '13', weight: 400 },
 		{ token: '--fs-note', label: 'Notes', px: '12', weight: 400 },
-		{ token: '--fs-label', label: 'Field labels and badges', px: '11.5', weight: 400 },
+		{
+			token: '--fs-label',
+			label: 'Field labels, column headings, and badges',
+			px: '11.5',
+			weight: 400
+		},
 		{ token: '--fs-count', label: 'Counts in a dot', px: '11', weight: 400 },
 		{ token: '--fs-figure', label: 'Figures', px: '28', weight: 600 }
 	];
@@ -89,6 +101,16 @@
 	const VIEWS = [
 		{ value: 'list', label: 'List', icon: 'list', count: 12 },
 		{ value: 'gallery', label: 'Gallery', icon: 'grid', count: 12 }
+	];
+	const PARTLY = [
+		{ value: 'dark', label: 'Dark' },
+		{ value: 'light', label: 'Light', disabled: true },
+		{ value: 'auto', label: 'Auto' }
+	];
+	const LONG = [
+		{ value: 'dark', label: 'Dark at all times' },
+		{ value: 'light', label: 'Light at all times' },
+		{ value: 'auto', label: 'As the computer is set' }
 	];
 	let scheme = $state('dark');
 	let view = $state('list');
@@ -113,21 +135,63 @@
 		{ value: 'added', label: 'Added' }
 	];
 
+	const FIELD_STATES = [
+		{ size: 'sm', label: 'Small, disabled', disabled: true, error: null },
+		{ size: 'sm', label: 'Small, refused', disabled: false, error: 'Title: already in use.' },
+		{ size: 'lg', label: 'Large, disabled', disabled: true, error: null },
+		{ size: 'lg', label: 'Large, refused', disabled: false, error: 'Title: already in use.' }
+	] as const;
+
 	let popup = $state(false);
-	let question = $state<'gold' | 'good' | 'bad' | null>(null);
+	let closeup = $state(false);
 	const QUESTIONS = {
-		gold: { title: 'Rebuild map?', message: 'The current map stays until the new one is ready.' },
-		good: { title: 'Replace your poster?', message: 'The current poster is backed up first.' },
-		bad: { title: 'Remove webhook?', message: 'Its address is deleted.' }
-	};
-	const ACTS = { gold: 'Rebuild map', good: 'Use this poster', bad: 'Remove' };
+		gold: {
+			tone: 'gold',
+			title: 'Rebuild map?',
+			message: 'The current map stays until the new one is ready.',
+			act: 'Rebuild map'
+		},
+		good: {
+			tone: 'good',
+			title: 'Replace your poster?',
+			message: 'The current poster is backed up first.',
+			act: 'Use this poster'
+		},
+		bad: {
+			tone: 'bad',
+			title: 'Remove webhook?',
+			message: 'Its address is deleted.',
+			act: 'Remove'
+		},
+		more: {
+			tone: 'gold',
+			title: 'Rename profile',
+			message: 'Name: required.',
+			act: 'Rename'
+		},
+		busy: {
+			tone: 'gold',
+			title: 'Rebuild map?',
+			message: 'Closes by itself after 3 seconds.',
+			act: 'Rebuild map'
+		}
+	} as const;
+	let question = $state<keyof typeof QUESTIONS | null>(null);
+	let newName = $state('');
+	const asking = $derived(QUESTIONS[question ?? 'gold']);
+	function askBusy() {
+		question = 'busy';
+		setTimeout(() => (question = null), 3000);
+	}
 </script>
 
 <svelte:head>
 	<title>UI reference · Marquee</title>
 </svelte:head>
 
-{#if $developerMode}
+{#if failed}
+	<Notice tone="bad" message="Failed to load: {failed}" onRetry={load} />
+{:else if $developerMode}
 	<div class="page" data-testid="ui-reference">
 		<PageHeader title="UI reference" back={{ href: '/settings?tab=general', label: 'Settings' }}>
 			Every shared component, in the theme in use. Controls here change only this page.
@@ -142,23 +206,19 @@
 						<div class="set">
 							<Button {variant}>{label}</Button>
 							<Button {variant} size="sm">Small</Button>
+							<Button {variant} size="lg">Large</Button>
 							<Button {variant} busy>Busy</Button>
 							<Button {variant} disabled>Disabled</Button>
 						</div>
 					</Row>
 				{/each}
-				<Row label="Large">
-					<div class="set">
-						<Button size="lg" variant="primary">Primary</Button>
-						<Button size="lg">Secondary</Button>
-					</div>
-				</Row>
 				<Row label="Icon only">
 					<div class="set">
 						<Button icon="refresh" aria-label="Refresh" />
 						<Button icon="refresh" aria-label="Refresh, small" size="sm" />
 						<Button icon="refresh" aria-label="Refresh, large" size="lg" />
 						<Button icon="x" look="bare" aria-label="Close" />
+						<Button icon="x" look="bare" aria-label="Close, disabled" disabled />
 						<Button icon="trash" variant="danger" aria-label="Remove" />
 						<Button icon="refresh" aria-label="Refreshing" busy />
 						<Button icon="refresh" aria-label="Refresh, disabled" disabled />
@@ -168,12 +228,14 @@
 					<div class="picture">
 						<Button icon="zoom-in" look="overlay" aria-label="Zoom" />
 						<Button icon="zoom-in" look="overlay" size="sm" aria-label="Zoom, small" />
+						<Button icon="zoom-in" look="overlay" aria-label="Zoom, disabled" disabled />
 					</div>
 				</Row>
 				<Row label="Pressed">
 					<div class="set">
 						<Button {pressed} onclick={() => (pressed = !pressed)}>Select</Button>
 						<Button pressed={!pressed} size="sm" onclick={() => (pressed = !pressed)}>Small</Button>
+						<Button icon="heart" aria-label="Like" {pressed} onclick={() => (pressed = !pressed)} />
 						<Button pressed disabled>Disabled</Button>
 					</div>
 				</Row>
@@ -181,6 +243,7 @@
 					<div class="set">
 						<Button href="/reference">Secondary</Button>
 						<Button href="/reference" variant="primary">Primary</Button>
+						<Button href="/reference" busy>Busy</Button>
 						<Button href="/reference" disabled>Disabled</Button>
 					</div>
 				</Row>
@@ -189,12 +252,19 @@
 			<Card>
 				<CardHead as="h3" title="TextLink" />
 				<Row label="In a line of text">
-					Last sync: 10:55 AM. <TextLink href="/activity">Open activity</TextLink>
+					Last sync: 10:55 AM. <TextLink inline href="/activity">Open activity</TextLink>
 				</Row>
 				<Row label="As a button">
-					Text profile: Standard. <TextLink onclick={() => toast('Pressed.')}>Change</TextLink>
+					Text profile: Standard.
+					<TextLink inline onclick={() => toast('Pressed.')}>Change</TextLink>
 				</Row>
-				<Row label="Disabled"><TextLink disabled>Change</TextLink></Row>
+				<Row label="Alone"><TextLink href="/activity">Open activity</TextLink></Row>
+				<Row label="Disabled">
+					<div class="set wide">
+						<TextLink disabled>Change</TextLink>
+						<TextLink disabled href="/activity">Open activity</TextLink>
+					</div>
+				</Row>
 			</Card>
 		</section>
 
@@ -243,6 +313,29 @@
 				<Row label="Page view, icon and count">
 					<Segmented buttons label="View" options={VIEWS} bind:value={view} />
 				</Row>
+				<Row label="Page view, small">
+					<Segmented buttons small label="View, small" options={VIEWS} bind:value={view} />
+				</Row>
+				<Row label="Page view, disabled">
+					<Segmented buttons disabled label="View, disabled" options={VIEWS} value="list" />
+				</Row>
+				<Row label="Stacked on a phone" labelId="ref-scheme-long">
+					<Segmented
+						name="ref-scheme-long"
+						labelledby="ref-scheme-long"
+						options={LONG}
+						bind:value={scheme}
+						stack
+					/>
+				</Row>
+				<Row label="One option disabled" labelId="ref-scheme-part">
+					<Segmented
+						name="ref-scheme-part"
+						labelledby="ref-scheme-part"
+						options={PARTLY}
+						value="dark"
+					/>
+				</Row>
 				<Row label="Disabled" labelId="ref-scheme-off">
 					<Segmented
 						name="ref-scheme-off"
@@ -260,12 +353,14 @@
 						<Chip on={on.tmdb} count={18} onclick={() => (on.tmdb = !on.tmdb)}>TMDB</Chip>
 						<Chip on={on.fanart} count={6} onclick={() => (on.fanart = !on.fanart)}>fanart.tv</Chip>
 						<Chip count={0} disabled onclick={() => {}}>Mediux</Chip>
+						<Chip on count={4} disabled onclick={() => {}}>On, disabled</Chip>
 					</div>
 				</Row>
 				<Row label="Small">
 					<div class="set">
 						<Chip small on={on.small} onclick={() => (on.small = !on.small)}>Liked</Chip>
 						<Chip small on={!on.small} onclick={() => (on.small = !on.small)}>Disliked</Chip>
+						<Chip small count={12} onclick={() => {}}>Unrated</Chip>
 					</div>
 				</Row>
 			</Card>
@@ -327,6 +422,17 @@
 				</div>
 			</Card>
 			<Card>
+				<CardHead as="h3" title="Small and large fields that cannot be used, or are refused" />
+				{#each FIELD_STATES as { size, label, disabled, error } (label)}
+					<Row {label} {error}>
+						<div class="set">
+							<TextField {size} {disabled} width="160px" value="Alien" />
+							<Select {size} {disabled} options={SORTS} value="title" aria-label="{label}: sort" />
+						</div>
+					</Row>
+				{/each}
+			</Card>
+			<Card>
 				<CardHead as="h3" title="SearchField" />
 				<Row label="Default">
 					<SearchField label="Search titles" bind:value={search} width="min(100%, 320px)" />
@@ -380,6 +486,12 @@
 					{/snippet}
 				</CardFoot>
 			</Card>
+			<div class="figures">
+				<Card>Pad: md</Card>
+				<Card pad="even">Pad: even</Card>
+				<Card pad="lg">Pad: lg</Card>
+				<Card pad="none"><div class="canvas">Pad: none</div></Card>
+			</div>
 			<Card>
 				<CardHead as="h3" title="Toolbar" />
 				<div class="block">
@@ -446,6 +558,9 @@
 						<Badge token="--land-top">Top pick</Badge>
 						<Badge token="--land-lower">Lower</Badge>
 						<Badge token="--land-gated">Gated</Badge>
+						{#each ['top', 'top3', 'top5', 'lower', 'gated', 'none', 'failed'] as key (key)}
+							<Badge token="--land-{key}" filled>{key}</Badge>
+						{/each}
 					</div>
 				</Row>
 			</Card>
@@ -514,9 +629,9 @@
 								></tr
 							>
 							<tr aria-selected="true"
-								><td>Run, selected</td><td><Badge tone="info">Running</Badge></td><td class="num"
-									>38 s</td
-								></tr
+								><td>Run, selected <span class="second">Alien · Attempt: 1 of 3</span></td><td
+									><Badge tone="info">Running</Badge> <Badge>Blind</Badge></td
+								><td class="num">38 s</td></tr
 							>
 							<tr
 								><td>Backup</td><td><Badge tone="bad">Failed</Badge></td><td class="num">1 s</td
@@ -544,6 +659,12 @@
 				</div>
 			</Card>
 			<Card>
+				<CardHead as="h3" title="Icon" />
+				<ul class="icons">
+					{#each ICON_NAMES as name (name)}<li><Icon {name} />{name}</li>{/each}
+				</ul>
+			</Card>
+			<Card>
 				<CardHead as="h3" title="PosterPlaceholder" />
 				<div class="posters block">
 					<div class="frame"><PosterPlaceholder /></div>
@@ -558,20 +679,43 @@
 				<Notice message="Nothing awaiting review." />
 				<Notice tone="loading" message="Loading…" />
 				<Notice tone="bad" message="Failed to load: API unreachable." onRetry={() => {}} />
+				<Notice message="No connection.">
+					{#snippet action()}<Button size="sm">Add connection</Button>{/snippet}
+				</Notice>
 			</div>
 			<Card>
 				<CardHead as="h3" title="Notice, plain, in a card" />
 				<Notice plain message="No backups yet." />
+				<Notice plain tone="loading" message="Loading…" />
 				<Notice plain tone="bad" message="Failed to load: API unreachable." onRetry={() => {}} />
 			</Card>
 			<Card>
+				<CardHead as="h3" title="LoadMore" />
+				<LoadMore paused onMore={() => toast('Pressed.')} />
+				<LoadMore busy label="Loading" onMore={() => {}} />
+			</Card>
+			<div class="stack">
+				<GroupHeading as="h3" title="ModalHead, with a count, and while it cannot be closed" />
+				<Card pad="none">
+					<ModalHead label="Training posters" count="149" onClose={() => {}} />
+					<ModalHead label="Rebuild" term="taste profile" closable={false} onClose={() => {}} />
+				</Card>
+			</div>
+			<Card>
 				<CardHead as="h3" title="Modal, ConfirmDialog, and Toasts" />
-				<Row label="Popup"><Button onclick={() => (popup = true)}>Open popup</Button></Row>
+				<Row label="Popup">
+					<div class="set">
+						<Button onclick={() => (popup = true)}>Open popup</Button>
+						<Button onclick={() => (closeup = true)}>Open picture</Button>
+					</div>
+				</Row>
 				<Row label="Confirmation">
 					<div class="set">
 						<Button onclick={() => (question = 'gold')}>Main action</Button>
 						<Button onclick={() => (question = 'good')}>Poster choice</Button>
 						<Button onclick={() => (question = 'bad')}>Removal</Button>
+						<Button onclick={() => (question = 'more')}>With a field</Button>
+						<Button onclick={askBusy}>Busy</Button>
 					</div>
 				</Row>
 				<Row label="Toast">
@@ -617,15 +761,35 @@
 			{/snippet}
 		</Modal>
 	{/if}
+	{#if closeup}
+		<Modal label="Example picture" bare onClose={() => (closeup = false)}>
+			<div class="closeup">
+				<div class="frame large"><PosterPlaceholder fill label="Poster" /></div>
+				<Button
+					icon="x"
+					look="overlay"
+					size="lg"
+					aria-label="Close"
+					onclick={() => (closeup = false)}
+				/>
+			</div>
+		</Modal>
+	{/if}
 	<ConfirmDialog
 		open={question !== null}
-		title={QUESTIONS[question ?? 'gold'].title}
-		message={QUESTIONS[question ?? 'gold'].message}
-		confirmLabel={ACTS[question ?? 'gold']}
-		tone={question ?? 'gold'}
+		title={asking.title}
+		message={asking.message}
+		confirmLabel={asking.act}
+		tone={asking.tone}
+		busy={question === 'busy'}
+		confirmDisabled={question === 'more' && newName.trim() === ''}
 		onConfirm={() => (question = null)}
 		onCancel={() => (question = null)}
-	/>
+	>
+		{#if question === 'more'}
+			<Field label="Name"><TextField bind:value={newName} /></Field>
+		{/if}
+	</ConfirmDialog>
 {:else if asked}
 	<Notice message="UI reference: available in developer mode only." />
 {:else}
@@ -694,6 +858,38 @@
 		border-radius: var(--radius-sm);
 		background: linear-gradient(120deg, var(--teal), var(--ink) 45%, var(--gold));
 	}
+	.canvas {
+		display: grid;
+		place-items: center;
+		height: 100%;
+		background: var(--panel2);
+	}
+	.second {
+		color: var(--muted);
+		font-size: var(--fs-note);
+	}
+	.icons {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+		gap: var(--space-12);
+		margin: 0;
+		padding: 0 0 var(--space-12);
+		list-style: none;
+		font-size: var(--fs-note);
+	}
+	.icons li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-8);
+	}
+	.closeup {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-16);
+		height: 100%;
+	}
 	.posters {
 		display: flex;
 		gap: var(--space-12);
@@ -702,5 +898,8 @@
 		position: relative;
 		width: 92px;
 		aspect-ratio: 2 / 3;
+	}
+	.frame.large {
+		width: 240px;
 	}
 </style>

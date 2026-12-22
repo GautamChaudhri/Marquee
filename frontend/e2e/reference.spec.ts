@@ -40,6 +40,123 @@ test('A switch that cannot be used looks it', async ({ page }) => {
 	}
 });
 
+test('A page that cannot ask for developer mode says so, and asks again', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.route('**/api/auth/state', (route) => route.fulfill({ status: 503, body: '{}' }));
+	await page.goto('/reference');
+	const alert = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
+	await expect(alert).toBeVisible();
+	await expect(page.getByText('available in developer mode only')).toHaveCount(0);
+	await page.unroute('**/api/auth/state');
+	await alert.getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByRole('heading', { name: 'Button', exact: true })).toBeVisible();
+});
+
+test('A focused control has the one ring, in the color of the theme', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.goto('/reference');
+	const button = page.getByRole('button', { name: 'Open popup' });
+	const radio = page.getByRole('radio', { name: 'Dark', exact: true }).first();
+	for (const [theme, ring] of [
+		['dark', 'rgb(255, 194, 75)'],
+		['light', 'rgb(156, 108, 8)']
+	]) {
+		await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
+		await page.keyboard.press('Tab');
+		await button.focus();
+		await expect(button).toHaveCSS('outline', `${ring} solid 2px`);
+		await expect(button).toHaveCSS('outline-offset', '2px');
+		// A radio is not drawn itself: its option has the ring.
+		await radio.focus();
+		const option = radio.locator('..');
+		await expect(option).toHaveCSS('outline', `${ring} solid 2px`);
+		await expect(option).toHaveCSS('outline-offset', '2px');
+	}
+});
+
+test('A row of the navigation is as tall with a count as without', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		const links = page.getByRole('navigation').getByRole('listitem').getByRole('link');
+		await expect(links.filter({ hasText: 'waiting' })).toHaveCount(1);
+		const heights = await links.evaluateAll((all) =>
+			all.map((link) => Math.round(link.getBoundingClientRect().height))
+		);
+		expect(new Set(heights).size, `${width} px: ${heights.join(', ')}`).toBe(1);
+	}
+});
+
+test('Badges, cards, tables, and links are drawn as the standard says', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.goto('/reference');
+	await expect(page.getByRole('heading', { name: 'Button', exact: true })).toBeVisible();
+	/** What the browser makes of a colour, to compare with a computed one. */
+	const colour = (value: string) =>
+		page.evaluate((given) => {
+			const probe = document.body.appendChild(document.createElement('i'));
+			probe.style.color = given;
+			const computed = getComputedStyle(probe).color;
+			probe.remove();
+			return computed;
+		}, value);
+
+	// A colour token's badge has the tones' strengths, and keeps its fill when filled.
+	const toned = page.locator('.badge.token:not(.filled)').filter({ hasText: 'Gated' });
+	await expect(toned).toHaveCSS(
+		'background-color',
+		await colour('color-mix(in srgb, var(--land-gated) 12%, var(--panel))')
+	);
+	await expect(toned).toHaveCSS(
+		'border-top-color',
+		await colour('color-mix(in srgb, var(--land-gated) 45%, transparent)')
+	);
+	await expect(page.locator('.badge.token.filled').filter({ hasText: 'gated' })).toHaveCSS(
+		'background-color',
+		await colour('var(--land-gated)')
+	);
+
+	const neutral = page.locator('.badge').filter({ hasText: 'neutral' }).first();
+	await expect(neutral).toHaveCSS('border-top', `1px solid ${await colour('var(--line2)')}`);
+
+	const card = page.getByRole('button', { name: /^Opens more/ });
+	await card.hover();
+	await expect(card).toHaveCSS('border-top-color', await colour('var(--faint)'));
+
+	const table = page.getByRole('table', { name: 'Example', exact: true });
+	await expect(table.getByRole('columnheader', { name: 'Job' })).toHaveCSS('font-size', '11.5px');
+	const strong = await colour('var(--muted-strong)');
+	await expect(table.getByText('Alien · Attempt: 1 of 3')).toHaveCSS('color', strong);
+	await expect(table.getByText('Blind')).toHaveCSS('color', strong);
+
+	const links = page.getByRole('link', { name: 'Open activity' });
+	await expect(links.nth(0)).toHaveCSS('text-decoration-line', 'underline');
+	await expect(links.nth(1)).toHaveCSS('text-decoration-line', 'none');
+	await links.nth(1).hover();
+	await expect(links.nth(1)).toHaveCSS('text-decoration-line', 'underline');
+});
+
+async function violations(page: Page): Promise<string[]> {
+	const result = await new AxeBuilder({ page }).analyze();
+	return result.violations.map(
+		(v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`
+	);
+}
+
+/** Ids that more than one element has. */
+const doubledIds = (page: Page) =>
+	page.evaluate(() => {
+		const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+		return ids.filter((id, at) => ids.indexOf(id) !== at);
+	});
+
 for (const theme of ['dark', 'light'] as const) {
 	test(`Every shared component reads well in the ${theme} theme, also on a phone`, async ({
 		page
@@ -54,16 +171,45 @@ for (const theme of ['dark', 'light'] as const) {
 		await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({ width, height: 900 });
-			// The standard underlines a text link under the pointer only; its gold marks it at rest.
-			const result = await new AxeBuilder({ page }).disableRules(['link-in-text-block']).analyze();
-			const found = result.violations.map(
-				(v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`
-			);
-			expect(found, `${width} px`).toEqual([]);
+			expect(await violations(page), `${width} px`).toEqual([]);
+			expect(await doubledIds(page), `${width} px: ids`).toEqual([]);
 			expect(
 				await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
 				`${width} px: scrolls sideways`
 			).toBeLessThanOrEqual(0);
 		}
+	});
+
+	test(`A popup, the confirmations, and a toast read well in the ${theme} theme`, async ({
+		page
+	}) => {
+		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await resetBackend();
+		await signIn(page);
+		await developerMode(page);
+		await page.goto('/reference');
+		await expect(page.getByRole('heading', { name: 'Button', exact: true })).toBeVisible();
+		await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
+		for (const opener of [
+			'Open popup',
+			'Open picture',
+			'Main action',
+			'Poster choice',
+			'Removal',
+			'With a field'
+		]) {
+			await page.getByRole('button', { name: opener, exact: true }).click();
+			await expect(page.getByRole('dialog')).toBeVisible();
+			expect(await violations(page), opener).toEqual([]);
+			expect(await doubledIds(page), `${opener}: ids`).toEqual([]);
+			await page.keyboard.press('Escape');
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+		}
+		for (const tone of ['Good', 'Bad', 'Neutral']) {
+			// The first of that name is a Button's variant, further up.
+			await page.getByRole('button', { name: tone, exact: true }).last().click();
+		}
+		await expect(page.getByRole('button', { name: 'Dismiss' })).toHaveCount(3);
+		expect(await violations(page), 'toasts').toEqual([]);
 	});
 }
