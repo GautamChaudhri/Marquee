@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
-from marquee.db.models import HealthCheck, Movie
+from marquee.db.models import Movie
 from marquee.fs.paths import PathMapper, RootMapping
 from marquee.library import connections, folder_report, library_folders
 from marquee.library.folder_report import browse, count_found, detect_folders, movies_by_root
@@ -217,19 +217,6 @@ async def test_the_report_counts_found_folders_per_root(
             [("/data/movies/4K", str(four_k)), ("/gone/movies", str(elsewhere))]
         ),
     )
-    db_session.add(
-        HealthCheck(
-            gpu_results=[
-                {
-                    "name": "Library folders",
-                    "status": "PASS",
-                    "folders": [{"local": str(four_k), "writable": True, "blocker": None}],
-                }
-            ],
-            gpu_finished_at=NOW,
-        )
-    )
-    await db_session.commit()
     before = _snapshot(tmp_path / "share")
 
     found = await folder_report.report(db_session)
@@ -238,12 +225,68 @@ async def test_the_report_counts_found_folders_per_root(
     by_root = {item.radarr: item for item in found.roots}
     four = by_root["/data/movies/4K"]
     assert (four.local, four.state, four.movies_found, four.movies_total) == (four_k, "found", 2, 3)
-    assert (four.writable, four.writable_checked_at) == (True, NOW)
+    assert four.writable is True
     ten = by_root["/data/movies/1080p"]
     assert (ten.local, ten.state, ten.movies_found, ten.movies_total) == (None, "not_set", None, 1)
     assert found.unreported == [RootMapping(PurePosixPath("/gone/movies"), elsewhere)]
     assert found.example == ("/data/movies/4K/A (2001)", four_k / "A (2001)")
     assert _snapshot(tmp_path / "share") == before
+
+
+@pytest.mark.db
+async def test_a_read_only_root_folder_under_a_mapped_parent_reads_not_writable(
+    db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
+) -> None:
+    """One pair maps the parent of both root folders, as setup's own example does: each root
+    folder is judged itself, not looked up under the folder that was mapped."""
+    library = _library(tmp_path / "library", ["4K", "1080p"])
+    await library_folders.save(
+        db_session, library_folders.check_pairs([("/data/movies", str(library))])
+    )
+    (library / "4K").chmod(0o555)
+    try:
+        found = await folder_report.report(db_session)
+    finally:
+        (library / "4K").chmod(0o755)
+    assert found.roots is not None
+    assert {item.radarr: item.writable for item in found.roots} == {
+        "/data/movies/4K": False,
+        "/data/movies/1080p": True,
+    }
+
+
+@pytest.mark.db
+async def test_a_folder_that_holds_none_of_the_root_folders_is_refused(
+    db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
+) -> None:
+    wrong = _library(tmp_path / "wrong", ["Music"])
+    right = _library(tmp_path / "right", ["4K"])
+    other = _library(tmp_path / "other", [])
+
+    async def refused(*pairs: tuple[str, Path]) -> str | None:
+        checked = library_folders.check_pairs([(radarr, str(local)) for radarr, local in pairs])
+        try:
+            await folder_report.refuse_misplaced(db_session, checked)
+        except library_folders.FolderRefusedError as exc:
+            return str(exc)
+        return None
+
+    assert await refused(("/data/movies", wrong)) == (
+        "Row 1: Folder in Marquee holds none of Radarr's root folders (4K, 1080p)."
+    )
+    # One of the two is there: the library is this one, and the card says what is missing.
+    assert await refused(("/data/movies", right)) is None
+    # A pair Radarr reports nothing under, and a root folder mapped by itself, are fine.
+    assert await refused(("/elsewhere", other), ("/data/movies/4K", other)) is None
+    # The root folders a more specific pair answers for are not looked for in this one.
+    assert (
+        await refused(
+            ("/data/movies/4K", other), ("/data/movies/1080p", other), ("/data/movies", wrong)
+        )
+        is None
+    )
+    radarr_roots.update(roots=None, note="Radarr did not answer.")
+    assert await refused(("/data/movies", wrong)) is None
 
 
 @pytest.mark.db

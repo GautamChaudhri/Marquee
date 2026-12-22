@@ -18,7 +18,6 @@ import time
 from collections import deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -26,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
-from marquee.db.models import HealthCheck, Movie
+from marquee.db.models import Movie
 from marquee.fs.paths import PathMapper, PathMappingError, RootMapping
 from marquee.integrations import http_proxy
 from marquee.integrations.arr import RadarrClient
@@ -47,6 +46,8 @@ DETECT_SHARE = 0.8
 DETECT_MAX_FOLDERS = 20_000
 """At most this many folders are listed by one detection, however fast they answer."""
 BROWSE_MAX = 500
+ROOTS_NAMED = 5
+"""How many root folders a refusal names."""
 
 SKIPPED_TOP = frozenset(
     {
@@ -87,7 +88,7 @@ class RootReport:
     movies_found: int | None = None
     """Movie folders found here; ``None`` when not counted (no folder, or time ran out)."""
     writable: bool | None = None
-    writable_checked_at: datetime | None = None
+    """Whether posters can be written there; ``None`` when there is no folder to judge."""
     origin: Origin | None = None
     """Where its folder here comes from: the environment's pairs or the page."""
     environment_local: Path | None = None
@@ -276,31 +277,9 @@ def _look(
         report = RootReport(root, local, state, len(paths))
         if state == "found" and mapper is not None:
             report.movies_found = count_found(mapper, paths, deadline)
+            report.writable = library_folders.writable_blocker(local) is None
         reports.append(report)
     return reports
-
-
-async def _writability(session: AsyncSession) -> tuple[dict[str, bool], datetime | None]:
-    """Each local folder's writability as the worker's newest health check found it."""
-    rows = await session.scalars(
-        select(HealthCheck)
-        .where(HealthCheck.gpu_results.is_not(None))
-        .order_by(HealthCheck.id.desc())
-        .limit(1)
-    )
-    row = rows.first()
-    if row is None:
-        return {}, None
-    for result in row.gpu_results or []:
-        if isinstance(result, dict) and result.get("name") == HEALTH_ROW:
-            folders = result.get("folders")
-            found = {
-                str(entry["local"]): entry.get("writable") is True
-                for entry in (folders if isinstance(folders, list) else [])
-                if isinstance(entry, dict) and isinstance(entry.get("local"), str)
-            }
-            return found, row.gpu_finished_at
-    return {}, None
 
 
 def _covers_any(pair: RootMapping, roots: Sequence[str]) -> bool:
@@ -310,6 +289,47 @@ def _covers_any(pair: RootMapping, roots: Sequence[str]) -> bool:
     )
 
 
+def _root_states(mapper: PathMapper, roots: Sequence[str]) -> list[tuple[Path, RootState]]:
+    """The folder here and its state for each of ``roots`` a pair covers. Blocking."""
+    found: list[tuple[Path, RootState]] = []
+    for root in roots:
+        try:
+            local = mapper.to_local(root)
+        except PathMappingError:
+            continue
+        found.append((local, state_of(local)))
+    return found
+
+
+async def refuse_misplaced(session: AsyncSession, pairs: Sequence[RootMapping]) -> None:
+    """Refuse a pair whose folder here holds none of the root folders Radarr reports under
+    its Radarr folder: it is the wrong folder. When Radarr does not answer, or reports no
+    root folder under a pair, there is nothing to judge that pair by and it passes. Raises
+    :class:`~marquee.library.library_folders.FolderRefusedError`."""
+    roots, _note = await radarr_root_folders(session)
+    if not roots:
+        return
+    for row, pair in enumerate(pairs, start=1):
+        covered = [root for root in roots if _covers_any(pair, [root])]
+        # A more specific pair beside it answers for its own root folders.
+        others = [other for other in pairs if len(other.remote.parts) > len(pair.remote.parts)]
+        covered = [root for root in covered if not any(_covers_any(o, [root]) for o in others)]
+        if not covered:
+            continue
+        try:
+            states = await asyncio.wait_for(
+                asyncio.to_thread(_root_states, PathMapper([pair]), covered), COUNT_LIMIT_S
+            )
+        except TimeoutError:
+            continue
+        if states and all(state == "not_found" for _local, state in states):
+            names = ", ".join(PurePosixPath(root).name for root in covered[:ROOTS_NAMED])
+            more = ", …" if len(covered) > ROOTS_NAMED else ""
+            raise library_folders.FolderRefusedError(
+                row, "local", f"holds none of Radarr's root folders ({names}{more})."
+            )
+
+
 async def report(session: AsyncSession) -> Report:
     """Everything the card shows. Asks Radarr for its root folders and looks at each one
     here, off the event loop and time-boxed."""
@@ -317,7 +337,6 @@ async def report(session: AsyncSession) -> Report:
     mapper = folders.mapper_or_none()
     roots, note = await radarr_root_folders(session)
     paths = await _present_movie_paths(session)
-    writable, checked_at = await _writability(session)
     await session.commit()
 
     found_roots: list[RootReport] | None = None
@@ -333,9 +352,6 @@ async def report(session: AsyncSession) -> Report:
                 RootReport(root, None, "unreadable", len(movies.get(root, []))) for root in roots
             ]
         for item in found_roots:
-            if item.local is not None and str(item.local) in writable:
-                item.writable = writable[str(item.local)]
-                item.writable_checked_at = checked_at
             item.origin = folders.origin_of(item.radarr) if item.local is not None else None
             item.environment_local = folders.environment_local(item.radarr)
         page = folders.mappings if folders.source == "environment" else folders.pairs

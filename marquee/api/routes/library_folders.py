@@ -51,7 +51,6 @@ def _info(found: folder_report.Report) -> LibraryFoldersInfo:
                 movies_total=item.movies_total,
                 movies_found=item.movies_found,
                 writable=item.writable,
-                writable_checked_at=item.writable_checked_at,
                 origin=item.origin,
                 environment_local=None
                 if item.environment_local is None
@@ -91,6 +90,7 @@ async def put_library_folders(session: Session, body: LibraryFoldersUpdate) -> L
         pairs = await asyncio.to_thread(
             library_folders.check_pairs, [(pair.radarr, pair.local) for pair in body.pairs]
         )
+        await folder_report.refuse_misplaced(session, pairs)
         await library_folders.save(session, pairs)
     except library_folders.FoldersError as exc:
         raise HTTPException(

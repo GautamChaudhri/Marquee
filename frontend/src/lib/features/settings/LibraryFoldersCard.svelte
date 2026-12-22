@@ -8,7 +8,6 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { LibraryFoldersInfo } from '#lib/api/types.ts';
-	import { formatWhen } from '#lib/format.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -18,7 +17,6 @@
 	import FolderPicker from './FolderPicker.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
-		checkedAt,
 		environmentNote,
 		isDirty,
 		ORIGIN_LABEL,
@@ -198,7 +196,6 @@
 				{#each rows as row, index (row.radarr)}
 					{@const line = statusLine(row.root, info.in_container)}
 					{@const changed = row.local.trim() !== row.saved}
-					{@const when = checkedAt(row.root)}
 					{@const origin = fromEnvironment ? originOf(row) : null}
 					{@const envNote = fromEnvironment ? environmentNote(row) : null}
 					<div class="row" data-testid="folder-row">
@@ -240,10 +237,7 @@
 								<span class="dot"
 									><StatusDot tone={line.tone} inline quiet label={line.text} /></span
 								>
-								<span class={line.tone}>
-									{line.text}
-									{#if when}<span class="when">Checked: {formatWhen(when)}</span>{/if}
-								</span>
+								<span class={line.tone}>{line.text}</span>
 							{/if}
 						</p>
 						{#if envNote}
@@ -455,13 +449,8 @@
 	.status .bad {
 		color: var(--bad);
 	}
-	.status .muted,
-	.when {
+	.status .muted {
 		color: var(--faint);
-	}
-	.when {
-		margin-left: 8px;
-		white-space: nowrap;
 	}
 	.unreported {
 		list-style: none;

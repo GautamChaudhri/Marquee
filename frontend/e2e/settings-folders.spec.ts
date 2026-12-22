@@ -16,7 +16,6 @@ test('Library folders: each root folder, what was found there, and an example', 
 	await expect(rows.nth(0).getByTestId('folder-status')).toContainText(
 		'Movie folders: 62 of 62 found. Writable.'
 	);
-	await expect(rows.nth(0).getByTestId('folder-status')).toContainText('Checked:');
 	await expect(card.getByTestId('folders-example')).toContainText('/data/movies/1080p/Heat (1995)');
 	await expect(card.getByTestId('folders-example')).toContainText(
 		'/media/movies/1080p/Heat (1995)'
@@ -35,7 +34,7 @@ test('Library folders: each failure says what is wrong', async ({ page }) => {
 		'Not found in this container. compose.yaml mounts the library at /media/movies.'
 	);
 	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
-		'Movie folders: 92 of 94 found. Missing: 2. Not writable by the worker.'
+		'Movie folders: 92 of 94 found. Missing: 2. Read-only: posters cannot be written here.'
 	);
 });
 

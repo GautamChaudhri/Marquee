@@ -82,7 +82,6 @@ async def test_get_then_save_then_read_back(
             "movies_total": 1,
             "movies_found": None,
             "writable": None,
-            "writable_checked_at": None,
             "origin": None,
             "environment_local": None,
         }
@@ -120,6 +119,23 @@ async def test_a_refused_pair_saves_nothing_and_names_its_row(
     )
     assert response.status_code == 422
     assert response.json()["detail"] == "Row 2: Folder in Marquee does not exist on this machine."
+    assert await _stored(db_engine) is None
+
+
+async def test_a_folder_that_is_not_the_library_is_refused(
+    client: AsyncClient, db_engine: AsyncEngine, tmp_path: Path, data: Path, radarr: dict
+) -> None:
+    wrong = tmp_path / "wrong"
+    wrong.mkdir()
+    for local, reason in [
+        ("/etc", "is a system folder."),
+        (str(wrong), "holds none of Radarr's root folders (4K)."),
+    ]:
+        response = await client.put(
+            "/api/library-folders", json={"pairs": [{"radarr": "/data/movies", "local": local}]}
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == f"Row 1: Folder in Marquee {reason}"
     assert await _stored(db_engine) is None
 
 

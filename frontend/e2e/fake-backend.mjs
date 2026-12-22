@@ -1668,7 +1668,6 @@ const FOLDER_TREE = {
 	'/mnt/share/Movies': [],
 	'/srv': []
 };
-const FOLDER_CHECKED = iso(NOW - 600_000);
 const ENV_ROOTS = ['/media'];
 const ENV_PAIRS = [{ radarr: '/data', local: '/media' }];
 const EXAMPLE_MOVIE = '/data/movies/1080p/Heat (1995)';
@@ -1740,7 +1739,6 @@ function folderAnswer() {
 					movies_total: total,
 					movies_found: found ? total - missing : null,
 					writable: found ? folders.mode !== 'missing' : null,
-					writable_checked_at: found ? FOLDER_CHECKED : null,
 					origin: !pair ? null : environment && !used.includes(pair) ? 'environment' : 'page',
 					environment_local: environment ? translate(ENV_PAIRS, radarr) : null
 				};

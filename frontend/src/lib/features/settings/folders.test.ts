@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LibraryFoldersInfo, LibraryRootFolder } from '#lib/api/types.ts';
 import {
-	checkedAt,
 	environmentNote,
 	isDirty,
 	originOf,
@@ -23,7 +22,6 @@ function root(over: Partial<LibraryRootFolder> = {}): LibraryRootFolder {
 		movies_total: 412,
 		movies_found: 412,
 		writable: true,
-		writable_checked_at: '2026-12-20T12:00:00Z',
 		origin: 'page',
 		environment_local: null,
 		...over
@@ -79,13 +77,11 @@ describe('the line under a row', () => {
 			tone: 'good',
 			text: 'Movie folders: 412 of 412 found. Writable.'
 		});
-		expect(checkedAt(root())).toBe('2026-12-20T12:00:00Z');
 	});
 
-	it('leaves writability out until the worker has judged it', () => {
-		const unchecked = root({ writable: null, writable_checked_at: null });
+	it('leaves writability out when it is not known', () => {
+		const unchecked = root({ writable: null });
 		expect(statusLine(unchecked, false).text).toBe('Movie folders: 412 of 412 found.');
-		expect(checkedAt(unchecked)).toBeNull();
 	});
 
 	it('gives each failure its own words, in the bad tone', () => {
@@ -106,7 +102,7 @@ describe('the line under a row', () => {
 			'Not a folder.',
 			'Cannot be read.',
 			'Movie folders: 410 of 412 found. Missing: 2. Writable.',
-			'Movie folders: 412 of 412 found. Not writable by the worker.'
+			'Movie folders: 412 of 412 found. Read-only: posters cannot be written here.'
 		]);
 		expect(new Set(lines.map((line) => line.text)).size).toBe(lines.length);
 	});

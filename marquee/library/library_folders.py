@@ -66,6 +66,10 @@ SOURCE_NONE = "none"
 Source = Literal["environment", "settings", "none"]
 Origin = Literal["environment", "page"]
 OUTSIDE = "is outside MOVIE_ROOTS."
+SYSTEM_FOLDERS = frozenset(
+    {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "proc", "sbin", "sys", "usr"}
+)
+"""The operating system's own top-level folders, never a movie library."""
 
 MAX_PAIRS = 50
 
@@ -322,6 +326,8 @@ def _check_local(row: int, text: str, data_dir: Path, movie_roots: Sequence[Path
         raise FolderRefusedError(row, "local", "contains '..'.")
     if path == Path(path.anchor):
         raise FolderRefusedError(row, "local", "cannot be the filesystem root.")
+    if path.parts[1] in SYSTEM_FOLDERS:
+        raise FolderRefusedError(row, "local", "is a system folder.")
     if movie_roots and not inside_roots(path, movie_roots):
         raise FolderRefusedError(row, "local", OUTSIDE)
     try:

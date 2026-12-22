@@ -117,17 +117,10 @@ export function statusLine(root: LibraryRootFolder | null, inContainer: boolean)
 	}
 	const line = movieLine(root);
 	if (root.writable === false) {
-		return { tone: 'bad', text: `${line.text} Not writable by the worker.` };
+		return { tone: 'bad', text: `${line.text} Read-only: posters cannot be written here.` };
 	}
 	if (root.writable === true) return { tone: line.tone, text: `${line.text} Writable.` };
 	return line;
-}
-
-/** When the worker last judged a row's folder writable, or null when it has not. */
-export function checkedAt(root: LibraryRootFolder | null): string | null {
-	return root?.writable === null || root?.writable === undefined
-		? null
-		: (root.writable_checked_at ?? null);
 }
 
 /** What a save sends: one pair per row with a folder, then the saved pairs Radarr does not

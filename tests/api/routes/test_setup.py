@@ -12,6 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from marquee.api import setup_checks
 from marquee.api.app import create_app
 from marquee.api.auth import KeyCache
 from marquee.api.rate_limit import WrongKeyLimiter
@@ -19,7 +20,7 @@ from marquee.config import settings
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Account, AppSetting, Connection
 from marquee.fs.secrets import SecretCipher
-from marquee.library import app_settings, library_folders, processor
+from marquee.library import app_settings, folder_report, library_folders, processor
 from marquee.ml.backends import Detection
 
 pytestmark = pytest.mark.db
@@ -100,7 +101,7 @@ async def test_the_check_answers_without_a_credential_until_the_account_exists(
     assert (await client.get("/api/setup/checks", headers=_bearer(token))).status_code == 200
 
 
-async def test_model_files_missing_name_the_command(
+async def test_model_files_missing_ask_for_a_restart(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from marquee.config import pipeline_settings
@@ -111,7 +112,7 @@ async def test_model_files_missing_name_the_command(
     assert models == {
         "name": "Model files",
         "state": "warning",
-        "line": "Missing. Run: docker compose restart marquee",
+        "line": "Missing. Restart the Marquee container.",
         "blocking": False,
     }
     assert str(tmp_path) not in str(checks)
@@ -152,13 +153,61 @@ async def test_the_library_row_looks_at_the_folders_without_naming_them(
     async with create_session_factory(db_engine)() as session:
         await library_folders.save(session, [library_folders.RootMapping("/movies", library)])
     checks = (await client.get("/api/setup/checks")).text
-    assert '"name":"Library mount","state":"passed","line":"Readable"' in checks
+    assert '"name":"Library mount","state":"passed","line":"Readable and writable"' in checks
     assert str(library) not in checks
     library.rmdir()
     checks = (await client.get("/api/setup/checks")).json()["checks"]
     mount = next(check for check in checks if check["name"] == "Library mount")
     assert mount["state"] == "warning"
     assert mount["line"] == "Not readable from this container."
+
+
+async def test_the_library_row_warns_that_posters_cannot_be_written(
+    client: AsyncClient, db_engine: AsyncEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def row() -> tuple[str, str, bool]:
+        checks = (await client.get("/api/setup/checks")).json()["checks"]
+        mount = next(check for check in checks if check["name"] == "Library mount")
+        return mount["state"], mount["line"], mount["blocking"]
+
+    async def roots(session: object) -> tuple[list[str], None]:
+        return ["/movies/4K", "/movies/1080p"], None
+
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    monkeypatch.setattr(folder_report, "radarr_root_folders", roots)
+    library = tmp_path / "movies"
+    library.mkdir()
+    async with create_session_factory(db_engine)() as session:
+        await library_folders.save(session, [library_folders.RootMapping("/movies", library)])
+    # The mapped folder is there and readable, and neither root folder is in it.
+    assert await row() == ("warning", "Radarr's root folders found: 0 of 2.", False)
+    (library / "4K").mkdir()
+    (library / "1080p").mkdir(mode=0o555)
+    try:
+        assert await row() == ("warning", "Read-only. Posters cannot be written.", False)
+    finally:
+        (library / "1080p").chmod(0o755)
+    assert await row() == ("passed", "Readable and writable", False)
+
+
+async def test_before_the_folders_are_set_a_read_only_mount_is_said(
+    client: AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def line() -> str:
+        checks = (await client.get("/api/setup/checks")).json()["checks"]
+        return str(next(c for c in checks if c["name"] == "Library mount")["line"])
+
+    monkeypatch.setattr(settings, "MOVIE_ROOTS", [])
+    monkeypatch.setattr(settings, "MARQUEE_ENVIRONMENT", "production")
+    monkeypatch.setattr(setup_checks, "MOUNTED_LIBRARY", tmp_path)
+    assert await line() == "Not set. Step 2 sets the library folders."
+    tmp_path.chmod(0o555)
+    try:
+        assert await line() == (
+            "Read-only. Posters cannot be written. Not set. Step 2 sets the library folders."
+        )
+    finally:
+        tmp_path.chmod(0o755)
 
 
 # ── The account ───────────────────────────────────────────────────────────

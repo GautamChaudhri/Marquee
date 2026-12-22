@@ -10877,19 +10877,7 @@
               }
             ],
             "title": "Writable",
-            "description": "Whether the worker can write here, from its newest health check; null when not checked"
-          },
-          "writable_checked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Writable Checked At"
+            "description": "Whether posters can be written here, judged now without writing; null when there is no folder to judge"
           },
           "origin": {
             "anyOf": [
@@ -10928,7 +10916,6 @@
           "movies_total",
           "movies_found",
           "writable",
-          "writable_checked_at",
           "origin",
           "environment_local"
         ],

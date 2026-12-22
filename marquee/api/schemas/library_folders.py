@@ -7,7 +7,6 @@ is what the card is for. They never carry a secret.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -35,10 +34,9 @@ class LibraryRootFolder(BaseModel):
         "folder, or the count ran out of time)"
     )
     writable: bool | None = Field(
-        description="Whether the worker can write here, from its newest health check; null "
-        "when not checked"
+        description="Whether posters can be written here, judged now without writing; null "
+        "when there is no folder to judge"
     )
-    writable_checked_at: datetime | None
     origin: Literal["environment", "page"] | None = Field(
         description="Where its folder here comes from: environment: MOVIE_ROOTS with "
         "RADARR_MOVIE_ROOTS; page: saved on this page; null when it has none"

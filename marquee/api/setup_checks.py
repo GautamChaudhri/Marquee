@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -21,17 +22,24 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee import doctor
+from marquee.config import settings
+from marquee.fs.paths import PathMappingError
 from marquee.jobs import queries
 from marquee.library import folder_report, library_folders, processor
 
 logger = logging.getLogger(__name__)
 
 State = Literal["passed", "warning", "failed"]
+LIBRARY = "Library mount"
 
 # A start applies the migrations, copies in the model files that are missing, and starts every
-# service.
-RESTART_COMMAND = "docker compose restart marquee"
+# service. Said in words: no page tells its reader to run a command.
+RESTART = "Restart the Marquee container."
 LOOK_LIMIT_S = 5.0
+MOUNTED_LIBRARY = Path("/media/movies")
+"""Where compose.yaml mounts the library in the container."""
+NOT_SET = "Not set. Step 2 sets the library folders."
+READ_ONLY = "Read-only. Posters cannot be written."
 
 
 @dataclass(frozen=True)
@@ -49,7 +57,7 @@ async def _database(session: AsyncSession, head: str) -> Row:
         return Row(
             "Database",
             "failed",
-            f"Schema behind. Run: {RESTART_COMMAND}",
+            f"Schema behind. {RESTART}",
             blocking=True,
         )
     return Row("Database", "passed", "Connected", blocking=True)
@@ -61,7 +69,7 @@ async def _worker(session: AsyncSession) -> Row:
         return Row(
             "Worker",
             "failed",
-            f"Not running. Run: {RESTART_COMMAND}",
+            f"Not running. {RESTART}",
             blocking=True,
         )
     return Row("Worker", "passed", "Running", blocking=True)
@@ -71,7 +79,7 @@ def _models() -> Row:
     core = doctor.check_core_models()
     style = doctor.check_style_models()
     if core.status != "PASS" or style.status != "PASS":
-        return Row("Model files", "warning", f"Missing. Run: {RESTART_COMMAND}", blocking=False)
+        return Row("Model files", "warning", f"Missing. {RESTART}", blocking=False)
     return Row("Model files", "passed", "Present", blocking=False)
 
 
@@ -84,22 +92,62 @@ async def _processor(session: AsyncSession) -> Row:
     return Row("Processor", "passed", info.effective, blocking=False)
 
 
-def _look(roots: tuple[Path, ...]) -> list[folder_report.RootState]:
-    return [folder_report.state_of(root) for root in roots]
+def _judge(folders: Sequence[Path], root_folders: bool) -> Row:
+    """The row for these folders here: every one found, readable, and writable. Blocking."""
+    states = [folder_report.state_of(folder) for folder in folders]
+    if root_folders and "not_found" in states:
+        here = sum(state != "not_found" for state in states)
+        line = f"Radarr's root folders found: {here} of {len(states)}."
+        return Row(LIBRARY, "warning", line, blocking=False)
+    if any(state != "found" for state in states):
+        return Row(LIBRARY, "warning", "Not readable from this container.", blocking=False)
+    if any(library_folders.writable_blocker(folder) is not None for folder in folders):
+        return Row(LIBRARY, "warning", READ_ONLY, blocking=False)
+    return Row(LIBRARY, "passed", "Readable and writable", blocking=False)
+
+
+def _judge_mount() -> Row:
+    """The row before any folder is chosen: a library mounted read-only is said at once,
+    where the owner can still mend the mount before going on. Blocking."""
+    mounted = settings.production and MOUNTED_LIBRARY.is_dir()
+    if mounted and library_folders.writable_blocker(MOUNTED_LIBRARY) is not None:
+        return Row(LIBRARY, "warning", f"{READ_ONLY} {NOT_SET}", blocking=False)
+    return Row(LIBRARY, "warning", NOT_SET, blocking=False)
+
+
+async def _root_folders(
+    session: AsyncSession, folders: library_folders.Folders
+) -> tuple[Path, ...]:
+    """Where Radarr's root folders are here, by the pairs that apply; empty when Radarr is
+    not set or does not answer in time."""
+    try:
+        roots, _note = await asyncio.wait_for(
+            folder_report.radarr_root_folders(session), LOOK_LIMIT_S
+        )
+    except TimeoutError:
+        return ()
+    mapper = folders.mapper()
+    found: list[Path] = []
+    for root in roots or []:
+        try:
+            found.append(mapper.to_local(root))
+        except PathMappingError:
+            continue
+    return tuple(found)
 
 
 async def _library(session: AsyncSession) -> Row:
     folders = await library_folders.resolve(session)
+    roots = await _root_folders(session, folders) if folders.is_set else ()
     await session.commit()
-    if not folders.is_set:
-        return Row("Library mount", "warning", "Not set. Step 2 sets the library folders.", False)
     try:
-        states = await asyncio.wait_for(asyncio.to_thread(_look, folders.local_roots), LOOK_LIMIT_S)
+        if not folders.is_set:
+            return await asyncio.wait_for(asyncio.to_thread(_judge_mount), LOOK_LIMIT_S)
+        return await asyncio.wait_for(
+            asyncio.to_thread(_judge, roots or folders.local_roots, bool(roots)), LOOK_LIMIT_S
+        )
     except TimeoutError:
-        return Row("Library mount", "warning", "No answer. The share may be offline.", False)
-    if all(state == "found" for state in states):
-        return Row("Library mount", "passed", "Readable", blocking=False)
-    return Row("Library mount", "warning", "Not readable from this container.", blocking=False)
+        return Row(LIBRARY, "warning", "No answer. The share may be offline.", False)
 
 
 async def run(session: AsyncSession, head: str) -> list[Row]:
@@ -113,7 +161,7 @@ async def run(session: AsyncSession, head: str) -> list[Row]:
         rows.append(await _library(session))
     except Exception:  # noqa: BLE001 - a check reports, never raises
         logger.warning("SETUP | the library folders could not be read", exc_info=True)
-        rows.append(Row("Library mount", "warning", "Not readable from this container.", False))
+        rows.append(Row(LIBRARY, "warning", "Not readable from this container.", False))
     return rows
 
 
