@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** What stands where a poster would, in a poster's shape, when there is none. `fill` takes
-	 *  the size of a positioned frame around it instead of making its own. */
+	 *  the size of a positioned frame around it, which has the border, instead of making its
+	 *  own. */
 	let {
 		label = 'No poster',
 		fill = false,
@@ -29,5 +30,7 @@
 		position: absolute;
 		inset: 0;
 		aspect-ratio: auto;
+		border: 0;
+		border-radius: inherit;
 	}
 </style>

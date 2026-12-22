@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Badge from './Badge.svelte';
 import Card from './Card.svelte';
 import CardFoot from './CardFoot.svelte';
@@ -8,6 +8,7 @@ import CardHead from './CardHead.svelte';
 import CountDot from './CountDot.svelte';
 import FactList from './FactList.svelte';
 import GroupHeading from './GroupHeading.svelte';
+import LoadMore from './LoadMore.svelte';
 import Nav from './Nav.svelte';
 import Note from './Note.svelte';
 import Notice from './Notice.svelte';
@@ -116,6 +117,12 @@ describe('Page parts', () => {
 		expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/');
 		expect(screen.getByText('1979')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument();
+	});
+
+	it('is the way back alone while the page has no title', () => {
+		render(PageHeader, { title: null, back: { href: '/', label: 'Library' } });
+		expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/');
+		expect(screen.queryByRole('heading')).toBeNull();
 	});
 
 	it('heads a group of cards', () => {
@@ -245,6 +252,63 @@ describe('Facts and states', () => {
 	it('stands in for a missing poster', () => {
 		render(PosterPlaceholder);
 		expect(screen.getByText('No poster')).toBeInTheDocument();
+	});
+});
+
+describe('LoadMore', () => {
+	/** The observers made so far, newest last, with what each was asked for. */
+	let made: { margin: string | undefined; live: boolean; see: (inView: boolean) => void }[] = [];
+
+	beforeEach(() => {
+		made = [];
+		vi.stubGlobal(
+			'IntersectionObserver',
+			class {
+				#entry: (typeof made)[number];
+				constructor(
+					heard: (entries: { isIntersecting: boolean }[]) => void,
+					options?: { rootMargin?: string }
+				) {
+					this.#entry = {
+						margin: options?.rootMargin,
+						live: true,
+						see: (inView) => heard([{ isIntersecting: inView }])
+					};
+					made.push(this.#entry);
+				}
+				observe() {}
+				disconnect() {
+					this.#entry.live = false;
+				}
+			}
+		);
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('asks for more as it comes into view, once a page', async () => {
+		const onMore = vi.fn();
+		const { rerender } = render(LoadMore, { onMore });
+		made[0].see(false);
+		expect(onMore).not.toHaveBeenCalled();
+		made[0].see(true);
+		expect(onMore).toHaveBeenCalledTimes(1);
+		// While the page loads nothing is watched; once it is in, where it stands is read anew.
+		await rerender({ busy: true });
+		expect(made.filter((observer) => observer.live)).toHaveLength(0);
+		await rerender({ busy: false });
+		expect(onMore).toHaveBeenCalledTimes(1);
+		made[1].see(true);
+		expect(onMore).toHaveBeenCalledTimes(2);
+	});
+
+	it('starts early by `rootMargin`, and waits for a press while paused', async () => {
+		const onMore = vi.fn();
+		render(LoadMore, { onMore, rootMargin: '600px 0px' });
+		expect(made[0].margin).toBe('600px 0px');
+		render(LoadMore, { onMore, paused: true, label: 'Again' });
+		expect(made).toHaveLength(1);
+		await userEvent.click(screen.getByRole('button', { name: 'Again' }));
+		expect(onMore).toHaveBeenCalledTimes(1);
 	});
 });
 

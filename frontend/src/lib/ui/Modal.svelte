@@ -12,7 +12,8 @@
 	 *  With a `head` (a ModalHead) or a `foot`, the children go into a padded body that scrolls
 	 *  between them; without either they fill the panel and lay themselves out. The foot's
 	 *  actions sit at its right end, Cancel before the main one; `footStart` holds what is set
-	 *  apart at the left (a removal, or a note). `above` is for a confirmation, which opens over
+	 *  apart at the left (a removal, or a note). `flush` takes the body's padding and its scrolling
+	 *  away, for content with panes of its own. `above` is for a confirmation, which opens over
 	 *  any other popup. `bare` drops the panel's own surface, for a picture shown on the
 	 *  backdrop itself. */
 	let {
@@ -21,6 +22,7 @@
 		maxWidth = '920px',
 		bare = false,
 		above = false,
+		flush = false,
 		testid,
 		head,
 		foot,
@@ -32,6 +34,7 @@
 		maxWidth?: string;
 		bare?: boolean;
 		above?: boolean;
+		flush?: boolean;
 		testid?: string;
 		head?: Snippet;
 		foot?: Snippet;
@@ -86,7 +89,7 @@
 	>
 		{#if head || foot || footStart}
 			{@render head?.()}
-			<div class="body">{@render children()}</div>
+			<div class="body" class:flush>{@render children()}</div>
 			{#if foot || footStart}
 				<footer class="foot">
 					{#if footStart}<div class="start">{@render footStart()}</div>{/if}
@@ -148,6 +151,12 @@
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		padding: var(--space-16) var(--modal-pad) var(--space-20);
+	}
+	.body.flush {
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		padding: 0;
 	}
 	.foot {
 		flex: none;

@@ -1,22 +1,22 @@
-<script lang="ts">
+<script lang="ts" module>
 	import type { Snippet } from 'svelte';
 
+	export interface Fact {
+		label: string;
+		value: string | number | Snippet;
+		mono?: boolean;
+		testid?: string;
+	}
+</script>
+
+<script lang="ts">
 	/** Labels and their values, in two columns. A value is words, or a snippet that draws it.
 	 *  `ruled` sets a hairline between the lines; `mono` is for a path or an id. */
 	let {
 		facts,
 		ruled = false,
 		testid
-	}: {
-		facts: readonly {
-			label: string;
-			value: string | number | Snippet;
-			mono?: boolean;
-			testid?: string;
-		}[];
-		ruled?: boolean;
-		testid?: string;
-	} = $props();
+	}: { facts: readonly Fact[]; ruled?: boolean; testid?: string } = $props();
 </script>
 
 <dl class:ruled data-testid={testid}>

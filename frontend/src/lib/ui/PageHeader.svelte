@@ -3,14 +3,15 @@
 	import Icon from './Icon.svelte';
 
 	/** The head of a page: a way back, the title, a line of facts (`children`), and the page's
-	 *  actions at the right end. */
+	 *  actions at the right end. `title` is null while the page has none yet, or found nothing:
+	 *  then it is the way back alone. */
 	let {
 		title,
 		back = null,
 		actions,
 		children
 	}: {
-		title: string;
+		title: string | null;
 		back?: { href: string; label: string } | null;
 		actions?: Snippet;
 		children?: Snippet;
@@ -21,13 +22,15 @@
 	{#if back}
 		<a class="back" href={back.href}><Icon name="chevron-left" size={14} />{back.label}</a>
 	{/if}
-	<div class="line">
-		<div class="words">
-			<h1>{title}</h1>
-			{#if children}<div class="facts">{@render children()}</div>{/if}
+	{#if title !== null}
+		<div class="line">
+			<div class="words">
+				<h1>{title}</h1>
+				{#if children}<div class="facts">{@render children()}</div>{/if}
+			</div>
+			{#if actions}<div class="actions">{@render actions()}</div>{/if}
 		</div>
-		{#if actions}<div class="actions">{@render actions()}</div>{/if}
-	</div>
+	{/if}
 </header>
 
 <style>

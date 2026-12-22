@@ -20,6 +20,7 @@
 	import Icon, { ICON_NAMES } from '#lib/ui/Icon.svelte';
 	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import ListButton from '#lib/ui/ListButton.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
@@ -38,6 +39,7 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import Table from '#lib/ui/Table.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
+	import Tag from '#lib/ui/Tag.svelte';
 	import TextField from '#lib/ui/TextField.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
 	import Toolbar from '#lib/ui/Toolbar.svelte';
@@ -144,6 +146,9 @@
 	] as const;
 
 	let popup = $state(false);
+	let panes = $state(false);
+	let picked = $state('Title only');
+	let tags = $state(['A Pixar Film', 'Marvel Studios']);
 	let closeup = $state(false);
 	const QUESTIONS = {
 		gold: {
@@ -528,6 +533,24 @@
 				</div>
 			</Card>
 			<Card>
+				<CardHead as="h3" title="ListButton and Tag" />
+				<div class="narrow">
+					<ListButton on={picked === 'Title only'} onclick={() => (picked = 'Title only')}>
+						Title only
+						{#snippet end()}<Badge tone="gold">Active</Badge>{/snippet}
+					</ListButton>
+					<ListButton on={picked === 'Long'} onclick={() => (picked = 'Long')}
+						>A name too long for the list it stands in</ListButton
+					>
+					<ListButton disabled>Disabled</ListButton>
+				</div>
+				<div class="set">
+					{#each tags as tag (tag)}
+						<Tag label={tag} onRemove={() => (tags = tags.filter((t) => t !== tag))} />
+					{/each}
+				</div>
+			</Card>
+			<Card>
 				<CardHead as="h3" title="PageHeader and GroupHeading" />
 				<div class="block">
 					<PageHeader title="Alien" back={{ href: '/', label: 'Library' }}>
@@ -535,6 +558,7 @@
 						<Badge tone="gold">Top pick</Badge>
 						{#snippet actions()}<Button>Run</Button>{/snippet}
 					</PageHeader>
+					<PageHeader title={null} back={{ href: '/', label: 'Library' }} />
 					<GroupHeading as="h2" title="Media apps" />
 				</div>
 			</Card>
@@ -720,6 +744,7 @@
 				<CardHead as="h3" title="LoadMore" />
 				<LoadMore paused onMore={() => toast('Pressed.')} />
 				<LoadMore busy label="Loading" onMore={() => {}} />
+				<LoadMore paused rootMargin="600px 0px" label="Early" onMore={() => toast('Pressed.')} />
 			</Card>
 			<div class="stack">
 				<GroupHeading as="h3" title="ModalHead, with a count, and while it cannot be closed" />
@@ -733,6 +758,7 @@
 				<Row label="Popup">
 					<div class="set">
 						<Button onclick={() => (popup = true)}>Open popup</Button>
+						<Button onclick={() => (panes = true)}>Open popup with panes</Button>
 						<Button onclick={() => (closeup = true)}>Open picture</Button>
 					</div>
 				</Row>
@@ -788,6 +814,16 @@
 			{/snippet}
 		</Modal>
 	{/if}
+	{#if panes}
+		<Modal label="Popup with panes" maxWidth="560px" flush onClose={() => (panes = false)}>
+			{#snippet head()}<ModalHead
+					label="Popup with panes"
+					onClose={() => (panes = false)}
+				/>{/snippet}
+			<div class="canvas">Flush</div>
+			{#snippet foot()}<Button onclick={() => (panes = false)}>Cancel</Button>{/snippet}
+		</Modal>
+	{/if}
 	{#if closeup}
 		<Modal label="Example picture" bare onClose={() => (closeup = false)}>
 			<div class="closeup">
@@ -824,6 +860,11 @@
 {/if}
 
 <style>
+	.narrow {
+		width: 220px;
+		max-width: 100%;
+		margin-bottom: var(--space-12);
+	}
 	.page {
 		max-width: 1100px;
 	}

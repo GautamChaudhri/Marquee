@@ -4,7 +4,8 @@
 	/** A page's row of controls: what filters the page at the left (`children`), what acts on
 	 *  it at the right (`actions`). On a narrow window the right group moves to a line of its
 	 *  own as one. Everything stands on one base line, so a filter with a label above it lines
-	 *  up with the buttons. */
+	 *  up with the buttons. The left group takes the room the right one leaves, so what is in it
+	 *  may fill the line. */
 	let {
 		label,
 		testid,
@@ -31,6 +32,9 @@
 		align-items: flex-end;
 		gap: var(--space-8);
 		min-width: 0;
+	}
+	.side:not(.end) {
+		flex: 1 1 auto;
 	}
 	.end {
 		justify-content: flex-end;

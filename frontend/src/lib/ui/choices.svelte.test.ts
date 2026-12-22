@@ -3,11 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import Checkbox from './Checkbox.svelte';
 import Chip from './Chip.svelte';
+import ListButton from './ListButton.svelte';
 import Segmented from './Segmented.svelte';
 import Switch from './Switch.svelte';
 import SwitchRows from './SwitchRows.test.svelte';
 import Tabs from './Tabs.svelte';
-import { words } from './testing.ts';
+import Tag from './Tag.svelte';
+import { markup, words } from './testing.ts';
 
 describe('Tabs', () => {
 	const tabs = [
@@ -202,5 +204,45 @@ describe('Checkbox', () => {
 		await userEvent.click(screen.getByText('Unavailable'));
 		expect(screen.getByRole('checkbox')).toBeChecked();
 		expect(onchange).not.toHaveBeenCalled();
+	});
+});
+
+describe('ListButton', () => {
+	it('is a button that says it is chosen as its list asks, with its badges at the end', async () => {
+		const onclick = vi.fn();
+		const { rerender } = render(ListButton, {
+			'aria-pressed': false,
+			onclick,
+			children: words('Title only'),
+			end: markup('<b>Active</b>')
+		});
+		const button = screen.getByRole('button', { name: /^Title only\s*Active$/, pressed: false });
+		expect(button).toHaveAttribute('type', 'button');
+		expect(button).not.toHaveClass('on');
+		expect(screen.getByText('Active').closest('.end')).not.toBeNull();
+		await userEvent.click(button);
+		expect(onclick).toHaveBeenCalledOnce();
+		await rerender({ on: true, 'aria-pressed': true });
+		expect(button).toHaveClass('on');
+		expect(button).toHaveAttribute('aria-pressed', 'true');
+	});
+
+	it('leaves the end out when it has none, and is not pressed while disabled', async () => {
+		const onclick = vi.fn();
+		render(ListButton, { disabled: true, onclick, children: words('Textless') });
+		const button = screen.getByRole('button', { name: 'Textless' });
+		expect(button.querySelector('.end')).toBeNull();
+		await userEvent.click(button);
+		expect(onclick).not.toHaveBeenCalled();
+	});
+});
+
+describe('Tag', () => {
+	it('names what its button removes', async () => {
+		const onRemove = vi.fn();
+		render(Tag, { label: 'A Pixar Film', onRemove });
+		expect(screen.getByText('A Pixar Film')).toBeInTheDocument();
+		await userEvent.click(screen.getByRole('button', { name: 'Remove A Pixar Film' }));
+		expect(onRemove).toHaveBeenCalledOnce();
 	});
 });

@@ -25,6 +25,19 @@ describe('Modal', () => {
 		expect(screen.getByText('Delete').closest('.foot .start')).not.toBeNull();
 	});
 
+	it('leaves the padding and the scrolling to the children when it is flush', async () => {
+		const { rerender } = render(Modal, {
+			label: 'Profile',
+			onClose: vi.fn(),
+			head: words('Head'),
+			children: words('Body')
+		});
+		const body = screen.getByText('Body').closest('.body');
+		expect(body).not.toHaveClass('flush');
+		await rerender({ flush: true });
+		expect(body).toHaveClass('flush');
+	});
+
 	it('leaves the children alone without a head or a foot', () => {
 		render(Modal, { label: 'Profile', onClose: vi.fn(), children: words('Body') });
 		expect(screen.getByText('Body').parentElement).toBe(screen.getByRole('dialog'));
