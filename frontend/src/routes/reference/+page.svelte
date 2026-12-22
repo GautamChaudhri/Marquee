@@ -758,7 +758,7 @@
 				<Row label="Popup">
 					<div class="set">
 						<Button onclick={() => (popup = true)}>Open popup</Button>
-						<Button onclick={() => (panes = true)}>Open popup with panes</Button>
+						<Button onclick={() => (panes = true)}>Open panes</Button>
 						<Button onclick={() => (closeup = true)}>Open picture</Button>
 					</div>
 				</Row>
