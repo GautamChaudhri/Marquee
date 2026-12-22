@@ -606,7 +606,10 @@ PaddlePaddle's device, separately from the ONNX side (`gpu:0`, `cpu`); its CLIP 
 OCR workers and threads; and its own doctor checks (the GPU's: the CUDA kernel cache). A new
 processor is one module there, one extra in `pyproject.toml`, and one image. Backends import
 no `db`. `marquee/ml/hardware.py` is the thin resolver the encoders and the text reader ask
-for the active backend.
+for the active backend. `marquee/ml/native_log.py` keeps what ONNX Runtime and PaddlePaddle
+print about themselves out of the log: both log errors only, and Paddle's two notes on import
+(threads, a compiler cache) are dropped by name. An ONNX Runtime session that did not start on
+the processor asked for is a warning of Marquee's own.
 
 - **The setting.** `processor` in `app_settings` (`auto`, the default; `nvidia`; `cpu`), behind
   `marquee/library/processor.py`. Automatic takes the GPU when it is usable, else the CPU. No
@@ -1660,7 +1663,7 @@ of it. `marquee api` serves it under uvicorn.
 | `GET /api/worker` | yes | whether a worker is running, and how many jobs are queued, running, and failed; its `state` (`running`, `standby`, `offline`); its GPU (`loaded` or `asleep`, null while offline) and since when; the running jobs, batch parents left out; and the open issues (see [Jobs](#jobs)), at most twenty, with the total |
 | `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run, or, with the code `no_taste_profile`, when there is no taste profile |
 | `GET /api/runs/batch/preview` | yes | `scope` (`never-run`, `no-poster`, `needs-poster`, `all`): count of eligible movies without queueing |
-| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...], "rerun": true}` (`rerun` only names the batch "Rerun all"): 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run; 409 `no_taste_profile` with no taste profile |
+| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...], "rerun": true}` (`rerun` only names the batch "Rerun all"): 202 with the batch's parent job and how many runs were queued (a movie whose run is already queued or running is left out; with none left, `queued` is 0 and the batch has already succeeded, and the page says that nothing new was queued); 422 names movies that cannot be run; 409 `no_taste_profile` with no taste profile |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
 | `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate. `extra_allowed` is the additional text the run is sorted with, and `policy_changed` says whether its movie's policy has changed since (never for a masked run or a run from before) |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image` | yes | the 500 px file the run downloaded, confined to the runs directory and checked against its recorded hash (the ETag) |
