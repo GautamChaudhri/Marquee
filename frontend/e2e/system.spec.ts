@@ -73,7 +73,7 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 	await expect(page.getByTestId('worker')).toContainText('Stopped');
 });
 
-test('The System tab says the paths are the containers’ in the Compose stack', async ({ page }) => {
+test('The System tab says the paths are the container’s in the container', async ({ page }) => {
 	await resetBackend({ production: true });
 	await signIn(page);
 	await page.goto('/settings?tab=system');

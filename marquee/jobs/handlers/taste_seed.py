@@ -89,8 +89,8 @@ async def taste_seed(ctx: JobContext) -> dict[str, Any]:
 
         if missing := seed.missing_models():
             raise PermanentJobError(
-                f"missing {', '.join(missing)}; fetch the model files first "
-                "(`docker compose run --rm setup`)"
+                f"missing {', '.join(missing)}; put the model files back first "
+                "(`docker compose restart marquee`)"
             )
 
         # Reading, staging, and building decode images, which only the GPU child does.
@@ -174,8 +174,8 @@ async def preview(session: AsyncSession) -> Preview:
     refusal = await seed.exemplar_refusal(session)
     if refusal is None and (missing := await asyncio.to_thread(seed.missing_models)):
         refusal = (
-            f"missing {', '.join(missing)}; fetch the model files first "
-            "(`docker compose run --rm setup`)"
+            f"missing {', '.join(missing)}; put the model files back first "
+            "(`docker compose restart marquee`)"
         )
     if refusal is None and await asyncio.to_thread(paths.staged_set_exists):
         try:

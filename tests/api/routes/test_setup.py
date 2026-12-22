@@ -111,7 +111,7 @@ async def test_model_files_missing_name_the_command(
     assert models == {
         "name": "Model files",
         "state": "warning",
-        "line": "Missing. Run: docker compose run --rm setup",
+        "line": "Missing. Run: docker compose restart marquee",
         "blocking": False,
     }
     assert str(tmp_path) not in str(checks)

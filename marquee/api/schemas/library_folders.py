@@ -77,7 +77,7 @@ class LibraryFoldersInfo(BaseModel):
         "MOVIE_ROOTS"
     )
     example: LibraryFolderExample | None
-    in_container: bool = Field(description="True in the Compose stack (production)")
+    in_container: bool = Field(description="True in the container (production)")
 
 
 class LibraryFoldersUpdate(BaseModel):

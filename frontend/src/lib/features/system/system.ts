@@ -15,7 +15,10 @@ export function problems(system: SystemInfo, worker: WorkerInfo | null): SystemP
 	const found: SystemProblem[] = [];
 	const inContainer = system.environment === 'production';
 	const cmd = (sub: string) =>
-		inContainer ? `docker compose exec worker marquee ${sub}` : `marquee ${sub}`;
+		inContainer ? `docker compose exec marquee marquee ${sub}` : `marquee ${sub}`;
+
+	// In the container a start copies in every model file that is missing.
+	const models = inContainer ? 'docker compose restart marquee' : 'marquee models fetch';
 
 	if (!system.schema.at_head) {
 		found.push({
@@ -23,17 +26,17 @@ export function problems(system: SystemInfo, worker: WorkerInfo | null): SystemP
 		});
 	}
 	if (system.models.manifest === 'missing') {
-		found.push({ text: `Model manifest missing. Run ${cmd('models fetch')}.` });
+		found.push({ text: `Model manifest missing. Run ${models}.` });
 	} else if (system.models.manifest === 'unreadable') {
 		found.push({ text: 'Model manifest unreadable.' });
 	}
 	for (const file of system.models.files.filter((f) => !f.present)) {
-		found.push({ text: `Model file missing: ${file.path}. Run ${cmd('models fetch')}.` });
+		found.push({ text: `Model file missing: ${file.path}. Run ${models}.` });
 	}
 	if (worker && !worker.running) {
 		found.push({
 			text: inContainer
-				? 'Worker stopped; queued jobs will not run. Start the worker container.'
+				? 'Worker stopped; queued jobs will not run. Run docker compose restart marquee.'
 				: 'Worker stopped; queued jobs will not run. Start marquee worker.',
 			href: '/activity',
 			linkLabel: 'View in Activity'
@@ -72,8 +75,8 @@ export function problems(system: SystemInfo, worker: WorkerInfo | null): SystemP
 export const TMDB_NOTICE =
 	'This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
 
-/** Whose paths the settings table shows. In production (the Compose stack) the API reports
- *  the paths inside its container; the host's folders are the ones the settings file names. */
+/** Whose paths the settings table shows. In production (the container) the API reports
+ *  the paths inside the container; the host's folders are the ones the settings file names. */
 export function pathsNote(environment: string): string | null {
 	if (environment !== 'production') return null;
 	return 'Container paths. Mapped from .env on the host: MOVIE_LIBRARY_HOST_PATH, MARQUEE_DATA_HOST_PATH.';

@@ -286,7 +286,7 @@ async def test_the_seed_refuses_as_the_command_does(
 
     # Missing model files.
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP", "DINOv2"])
-    with pytest.raises(PermanentJobError, match="missing CLIP, DINOv2; fetch the model files"):
+    with pytest.raises(PermanentJobError, match="missing CLIP, DINOv2; put the model files back first"):
         await handler.taste_seed(_context(await _job(sessions), None))
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
 
@@ -359,7 +359,7 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP"])
     async with sessions() as session:
         assert (await handler.preview(session)).refusal == (
-            "missing CLIP; fetch the model files first (`docker compose run --rm setup`)"
+            "missing CLIP; put the model files back first (`docker compose restart marquee`)"
         )
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
 

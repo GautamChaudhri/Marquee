@@ -58,6 +58,8 @@ PREFIXES: dict[str, str] = {
     "pre-restore": "pre-restore",
 }
 PRE_RESTORE_KEEP = 3
+# There the command stops what uses the database first, and starts it again afterwards.
+RESTORE_COMMAND = "`docker compose exec marquee marquee db restore <file> --yes`"
 SUFFIX = ".dump"
 TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 _NAME = re.compile(
@@ -623,12 +625,12 @@ def restore(
     if worker_holds_lock():
         raise RestoreRefusedError(
             "a worker is running (it holds the queue's lock); stop the API, the worker, and "
-            "the web app first: docker compose --profile app stop api worker web"
+            f"the web app first. In the container, {RESTORE_COMMAND} does so itself"
         )
     if state.other_connections:
         raise RestoreRefusedError(
             f"{state.other_connections} other connection(s) are open to the database; stop "
-            "everything that uses it first: docker compose --profile app stop api worker web"
+            f"everything that uses it first. In the container, {RESTORE_COMMAND} does so itself"
         )
     base = folder or settings.db_backups_dir
     pre: DumpResult | None = None

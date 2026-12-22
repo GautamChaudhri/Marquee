@@ -270,10 +270,10 @@ function setupChecksState(mode) {
 			row(
 				'Worker',
 				'failed',
-				'Not running. Start it: docker compose --profile app up -d worker',
+				'Not running. Run: docker compose restart marquee',
 				true
 			),
-			row('Model files', 'warning', 'Missing. Run: docker compose run --rm setup', false),
+			row('Model files', 'warning', 'Missing. Run: docker compose restart marquee', false),
 			row('Processor', 'warning', 'Unknown until the worker starts.', false),
 			row('Library mount', 'warning', 'Not set. Step 2 sets the library folders.', false)
 		];
@@ -3140,7 +3140,7 @@ function systemInfo() {
 			deploy_policy: state.appSettings.deploy_policy,
 			run_new_movies: state.appSettings.run_new_movies,
 			sync_interval_minutes: state.appSettings.sync_interval_minutes,
-			// In the Compose stack the API reports the paths inside its container.
+			// In the container the API reports the paths inside it.
 			movie_roots: state.production
 				? ['/media/movies/1080p', '/media/movies/4K']
 				: ['/srv/media/movies/1080p', '/srv/media/movies/4K'],

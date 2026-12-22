@@ -6,7 +6,7 @@ import { E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
  *  `evaluations` gives two finished blind evaluations, or those and one running, or those and
  *  a newer cancelled and a newer failed one (`stopped`); `residual: 'active'` gives an active
  *  residual, and `'refused'` a last training that changed nothing; `production` makes the
- *  system summary a Compose stack's (container paths); `deployedBy: 'owner'` makes Alien's
+ *  system summary the container's (container paths); `deployedBy: 'owner'` makes Alien's
  *  poster, which the deploy policy wrote, the owner's choice instead; `maintenance` adds a
  *  finished database backup job and a finished retention job; `hold` keeps every job the
  *  fake makes where it starts until `releaseJobs()`, so a test can look at a running job

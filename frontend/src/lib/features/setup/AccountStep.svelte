@@ -126,7 +126,7 @@
 						/>
 					</label>
 					<p class="st-note" id="key-note">
-						Shown by: docker compose exec api marquee api-key show
+						Shown by: docker compose exec marquee marquee api-key show
 					</p>
 				{/if}
 				{#if refusal?.message}

@@ -4,9 +4,9 @@ Database, Worker, Model files, Processor, Library mount. Each row has a state an
 written for the page, never a check's own detail (which names folders, addresses, and
 versions). Database and Worker block setup when they fail; the other three only warn.
 
-The checks only look: nothing is queued, written, or downloaded. The API process has no GPU
-in the Compose stack, so the Processor row resolves the Processor setting against what the
-worker found when it started, as the Settings page does. The CPU passes: it is supported.
+The checks only look: nothing is queued, written, or downloaded. The API process never uses
+the GPU, so the Processor row resolves the Processor setting against what the worker found
+when it started, as the Settings page does. The CPU passes: it is supported.
 """
 
 from __future__ import annotations
@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 State = Literal["passed", "warning", "failed"]
 
-MODELS_COMMAND = "docker compose run --rm setup"
+# A start applies the migrations, copies in the model files that are missing, and starts every
+# service.
+RESTART_COMMAND = "docker compose restart marquee"
 LOOK_LIMIT_S = 5.0
 
 
@@ -47,7 +49,7 @@ async def _database(session: AsyncSession, head: str) -> Row:
         return Row(
             "Database",
             "failed",
-            "Schema behind. Restart the stack to apply migrations.",
+            f"Schema behind. Run: {RESTART_COMMAND}",
             blocking=True,
         )
     return Row("Database", "passed", "Connected", blocking=True)
@@ -59,7 +61,7 @@ async def _worker(session: AsyncSession) -> Row:
         return Row(
             "Worker",
             "failed",
-            "Not running. Start it: docker compose --profile app up -d worker",
+            f"Not running. Run: {RESTART_COMMAND}",
             blocking=True,
         )
     return Row("Worker", "passed", "Running", blocking=True)
@@ -69,7 +71,7 @@ def _models() -> Row:
     core = doctor.check_core_models()
     style = doctor.check_style_models()
     if core.status != "PASS" or style.status != "PASS":
-        return Row("Model files", "warning", f"Missing. Run: {MODELS_COMMAND}", blocking=False)
+        return Row("Model files", "warning", f"Missing. Run: {RESTART_COMMAND}", blocking=False)
     return Row("Model files", "passed", "Present", blocking=False)
 
 

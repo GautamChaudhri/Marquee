@@ -51,10 +51,9 @@ def remember_secret(value: str | None) -> None:
 class Settings(BaseSettings):
     """Application and infrastructure settings."""
 
-    # "production" in the Compose stack: no interactive API documentation, and `marquee
-    # doctor` fails where development only warns (no GPU, a mount a service needs).
+    # "production" in the container: `marquee doctor` fails where development only warns (no GPU, a mount a service needs).
     MARQUEE_ENVIRONMENT: str = "development"
-    # Which service of the Compose stack this process is, so `marquee doctor` checks what that
+    # Which of the container's services this process is, so `marquee doctor` checks what that
     # service needs: `api` runs no GPU work and only reads the library; `worker` runs the
     # engine and writes posters; `all` is one machine running everything (development).
     MARQUEE_ROLE: Literal["all", "api", "worker"] = "all"

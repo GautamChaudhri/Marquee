@@ -10717,7 +10717,7 @@
           "in_container": {
             "type": "boolean",
             "title": "In Container",
-            "description": "True in the Compose stack (production)"
+            "description": "True in the container (production)"
           }
         },
         "type": "object",

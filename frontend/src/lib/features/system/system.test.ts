@@ -122,11 +122,11 @@ describe('problems', () => {
 		);
 		expect(found).toEqual([
 			{
-				text: 'Database schema at 0004 (needs 0005). Run docker compose exec worker marquee db upgrade.'
+				text: 'Database schema at 0004 (needs 0005). Run docker compose exec marquee marquee db upgrade.'
 			},
-			{ text: 'Model manifest missing. Run docker compose exec worker marquee models fetch.' },
+			{ text: 'Model manifest missing. Run docker compose restart marquee.' },
 			{
-				text: 'Worker stopped; queued jobs will not run. Start the worker container.',
+				text: 'Worker stopped; queued jobs will not run. Run docker compose restart marquee.',
 				href: '/activity',
 				linkLabel: 'View in Activity'
 			}

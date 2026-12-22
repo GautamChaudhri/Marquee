@@ -88,8 +88,8 @@ _OPTIONAL_SETTINGS = ("POSTGRES_PASSWORD",)
 
 
 def check_settings(role: Role = "all") -> CheckResult:
-    # An empty MARQUEE_ENV_FILE deliberately selects no file, as in a container, where
-    # Compose passes every setting through the environment. A named file that is
+    # An empty MARQUEE_ENV_FILE deliberately selects no file, as in the container, where
+    # every setting comes through the environment. A named file that is
     # missing is a mistake.
     if ENV_FILE is None:
         source = "settings come from the environment (MARQUEE_ENV_FILE is empty)"
@@ -142,6 +142,13 @@ def _aesthetic_head_present() -> bool:
     return path.is_file() or path.with_suffix(".npz").is_file()
 
 
+def _models_hint(action: str) -> str:
+    """How to get a missing model file: the container's start copies it from the image."""
+    if settings.production:
+        return "restart the container to copy them in (`docker compose restart marquee`)"
+    return f"{action} with `marquee models fetch`"
+
+
 def check_core_models() -> CheckResult:
     present = {
         "CLIP": Path(pipeline_settings.CLIP_MODEL_PATH).is_file(),
@@ -151,7 +158,10 @@ def check_core_models() -> CheckResult:
     missing = [name for name, ok in present.items() if not ok]
     if missing:
         return CheckResult(
-            "Core models", "FAIL", f"missing under {settings.models_dir}: {', '.join(missing)}"
+            "Core models",
+            "FAIL",
+            f"missing under {settings.models_dir}: {', '.join(missing)}; "
+            f"{_models_hint('build them')}",
         )
     return CheckResult("Core models", "PASS", "CLIP, aesthetic head, face detector present")
 
@@ -167,7 +177,7 @@ def check_style_models() -> CheckResult:
         return CheckResult(
             "Style models",
             "WARN",
-            f"missing: {', '.join(missing)}; build them with `marquee models fetch`",
+            f"missing: {', '.join(missing)}; {_models_hint('build them')}",
         )
     return CheckResult("Style models", "PASS", "DINOv2, YOLO person, zero-shot axes present")
 
@@ -181,9 +191,7 @@ def check_model_manifest() -> CheckResult:
     except model_manifest.ManifestError as exc:
         return CheckResult("Model manifest", "FAIL", _error_text(exc))
     if manifest is None:
-        return CheckResult(
-            "Model manifest", "WARN", f"no {path.name}; write it with `marquee models fetch`"
-        )
+        return CheckResult("Model manifest", "WARN", f"no {path.name}; {_models_hint('write it')}")
     problems = model_manifest.verify(manifest, settings.DATA_DIR)
     if problems:
         listed = "; ".join(f"{problem.path}: {problem.reason}" for problem in problems)
