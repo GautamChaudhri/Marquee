@@ -191,13 +191,14 @@ export function isDirty(form: ConnectionForm, connection: Connection): boolean {
 	);
 }
 
-/** A test's outcome in one line: the status word, then the version or the reason. */
+/** A test's outcome in one line: "Connected" with the version, else the reason,
+ *  which says by itself what the status word would. */
 export function resultLine(result: ConnectionTestResult): string {
 	const { label } = statusView(result.status);
 	if (result.status === 'connected') {
 		return result.app_version ? `${label}. Version: ${result.app_version}` : label;
 	}
-	return result.detail ? `${label}: ${result.detail}` : label;
+	return result.detail || label;
 }
 
 /** Whether the side menu marks Settings: a stored connection whose last check failed. */

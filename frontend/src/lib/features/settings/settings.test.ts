@@ -111,7 +111,7 @@ describe('a status in words', () => {
 				app_version: null,
 				folders: null
 			})
-		).toBe('Key refused: Radarr refused the API key (HTTP 401)');
+		).toBe('Radarr refused the API key (HTTP 401)');
 	});
 });
 

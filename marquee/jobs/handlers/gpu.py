@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from marquee.jobs.gpu_child import run_async
-from marquee.jobs.registry import PermanentJobError, ProgressFn
+from marquee.jobs.registry import JobError, PermanentJobError, ProgressFn
 from marquee.taste.rebuild import NO_PROFILE
 
 SELFTEST_BATCH = 8
@@ -382,7 +382,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
 
         output = run_async(run_with_sources())
     except TMDBError as exc:
-        raise RuntimeError(f"TMDB: {exc}") from exc
+        raise JobError(str(exc)) from exc  # its message names TMDB
     finally:
         if blind_path is not None:
             blind_path.unlink(missing_ok=True)

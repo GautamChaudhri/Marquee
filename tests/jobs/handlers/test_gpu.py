@@ -138,6 +138,23 @@ def test_poster_run_hands_the_engine_the_gate_fields_by_its_names(
     assert child_setup["tmdb_token"] == "token-from-the-worker"
 
 
+def test_a_tmdb_failure_is_told_once_in_plain_words(
+    child_setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.integrations.tmdb.exceptions import TMDBConnectionError
+    from marquee.jobs.gpu_child import describe_error
+    from marquee.jobs.registry import JobError, PermanentJobError
+
+    async def no_answer(**_: Any) -> None:
+        raise TMDBConnectionError("Cannot connect to TMDB.")
+
+    monkeypatch.setattr("marquee.pipeline.single_run.run_single_subject", no_answer)
+    with pytest.raises(JobError) as raised:
+        gpu.poster_run(_run_payload(), threading.Event(), lambda *_: None)
+    assert describe_error(raised.value) == "Cannot connect to TMDB."
+    assert not isinstance(raised.value, PermanentJobError)  # it is tried again
+
+
 def test_poster_run_needs_the_token_from_the_worker(child_setup: dict[str, Any]) -> None:
     payload = _run_payload()
     del payload["tmdb_token"]

@@ -166,7 +166,7 @@ test('A save the server refuses says why and keeps the form', async ({ page }) =
 	await connectionOutcome('key_refused');
 	await page.getByTestId('radarr-save').click();
 	await expect(page.getByTestId('radarr-result')).toHaveText(
-		'Not saved. Key refused: Radarr refused the API key (HTTP 401).'
+		'Not saved. Radarr refused the API key (HTTP 401).'
 	);
 	await expect(page.getByTestId('radarr-save')).toBeDisabled();
 	await expect(page.getByTestId('radarr-key')).toBeVisible();
@@ -174,7 +174,7 @@ test('A save the server refuses says why and keeps the form', async ({ page }) =
 	// A failed test leaves Save off.
 	await page.getByTestId('radarr-test').click();
 	await expect(page.getByTestId('radarr-result')).toHaveText(
-		'Key refused: Radarr refused the API key (HTTP 401)'
+		'Radarr refused the API key (HTTP 401)'
 	);
 	await expect(page.getByTestId('radarr-save')).toBeDisabled();
 });

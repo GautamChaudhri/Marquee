@@ -92,9 +92,10 @@ def _result(outcome: connections.Outcome) -> ConnectionTestResult:
 
 
 def _refused(outcome: connections.Outcome) -> JSONResponse:
-    words = _STATUS_WORDS.get(outcome.status, outcome.status)
+    # The reason says by itself what the status word would ("Radarr refused the API key").
+    words = outcome.detail or _STATUS_WORDS.get(outcome.status, outcome.status)
     body = ConnectionRefused(
-        detail=f"Not saved. {words}" + (f": {outcome.detail}" if outcome.detail else ""),
+        detail=f"Not saved. {words}",
         outcome=_result(outcome),
     )
     return JSONResponse(status_code=status.HTTP_409_CONFLICT, content=body.model_dump())
