@@ -26,7 +26,8 @@
 		'/taste/map': 'Taste map',
 		'/taste/evaluations/[id]': 'Blind evaluation',
 		'/activity': 'Activity',
-		'/settings': 'Settings'
+		'/settings': 'Settings',
+		'/reference': 'UI reference'
 	};
 
 	const bare = $derived(
@@ -60,7 +61,18 @@
 			icon: 'settings',
 			active: route === '/settings',
 			alert: $connectionsAttention ? 'Connection issue' : null
-		}
+		},
+		// The shared components, for whoever builds a page.
+		...($developerMode
+			? [
+					{
+						href: '/reference',
+						label: 'UI reference',
+						icon: 'layers',
+						active: route === '/reference'
+					}
+				]
+			: [])
 	]);
 
 	// The Review entry's number and the Settings entry's mark: read when the shell first shows
