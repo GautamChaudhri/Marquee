@@ -512,6 +512,16 @@ def _id_list(value: str) -> list[int]:
     return ids
 
 
+def _show_trainer_lines() -> None:
+    """The trainer logs what it finds; the command run by hand prints those lines plainly.
+    Its line for each poster stays out: the progress bar says that."""
+    shown = logging.StreamHandler(sys.stdout)
+    shown.addFilter(lambda record: str(record.msg).startswith("TASTE | "))
+    trainer = logging.getLogger("marquee.taste.trainer")
+    trainer.handlers = [shown]
+    trainer.setLevel(logging.INFO)
+
+
 def _quiet_logging(level: str = "ERROR") -> None:
     """Keep the console to the command's own output; only real problems reach stderr."""
     from marquee.logging import setup_logging
@@ -2199,6 +2209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         from marquee.taste import seed
 
         _quiet_logging()
+        _show_trainer_lines()
         mode: seed.Mode = "rescan" if args.rescan else "reuse" if args.reuse else "first"
         if mode == "rescan" and (refusal := _rescan_refusal()) is not None:
             print(f"marquee taste seed: {refusal}", file=sys.stderr)

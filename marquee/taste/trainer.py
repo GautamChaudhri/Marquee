@@ -156,14 +156,15 @@ def extract_embeddings(
         processed=0,
         total=len(paths),
     )
-    for path in tqdm(paths, desc=f"Embedding {label}", unit="poster"):
+    # The bar is for a terminal: without one it would fill the log with its redraws.
+    for path in tqdm(paths, desc=f"Embedding {label}", unit="poster", disable=None):
         raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
         try:
             with Image.open(path) as image:
                 batch.append(image.convert("RGB"))
             batch_paths.append(path)
         except Exception as exc:
-            tqdm.write(f"[SKIP] {path.name}: {exc}")
+            logger.warning("TASTE | skipped %s: %s", path.name, exc)
             continue
         if len(batch) >= 32:
             flush()
@@ -218,7 +219,9 @@ def measure_exemplar_features(
         message=f"Starting calibration for {total} exemplars.",
     )
     ocr_logged = False
-    for index, path in enumerate(tqdm(paths, desc="Measuring features", unit="poster")):
+    for index, path in enumerate(
+        tqdm(paths, desc="Measuring features", unit="poster", disable=None)
+    ):
         raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
         display_index = index + 1
         features: dict[str, float] = {"aesthetic": float(aesthetic_scores[index])}
@@ -279,7 +282,7 @@ def measure_exemplar_features(
                 )
                 features.update(person_detector.person_features(standardized))
         except Exception as exc:
-            tqdm.write(f"[WARN] CV features failed for {path.name}: {exc}")
+            logger.warning("TASTE | features failed for %s: %s", path.name, exc)
 
         if ocr_filter_module is not None:
             try:
@@ -302,7 +305,7 @@ def measure_exemplar_features(
                     width, height = image.size
                 features.update(title_geometry(result.title_bbox, width, height))
             except Exception as exc:
-                tqdm.write(f"[WARN] OCR title geometry failed for {path.name}: {exc}")
+                logger.warning("TASTE | title geometry failed for %s: %s", path.name, exc)
 
         rows.append(features)
         logger.info(
@@ -383,7 +386,7 @@ def _frozen_weights(paths: list[Path], weights: Mapping[str, float] | None) -> n
 # ---------------------------------------------------------------------------
 
 
-def print_diagnostics(
+def log_diagnostics(
     embeddings: np.ndarray,
     names: list[str],
     *,
@@ -393,6 +396,7 @@ def print_diagnostics(
     calib_values: np.ndarray | None,
     dino_self_knn: np.ndarray | None,
 ) -> None:
+    """What the new profile looks like, one log line each; only its warning asks for action."""
     centroid = compute_centroid(embeddings)
     centroid_sims = embeddings @ centroid
     similarity_matrix = embeddings @ embeddings.T
@@ -401,13 +405,15 @@ def print_diagnostics(
     nearest = np.partition(similarity_matrix, -neighbor_count, axis=1)[:, -neighbor_count:]
     knn_means = nearest.mean(axis=1)
 
-    print("\n" + "=" * 64)
-    print("TASTE PROFILE DIAGNOSTICS")
-    print(f"Model: {pipeline_settings.AI_MODEL}")
-    print(f"Posters: {len(names)}")
-    print(f"Centroid cosine: mean={centroid_sims.mean():.4f} std={centroid_sims.std():.4f}")
-    print(
-        f"Top-{neighbor_count} neighbor cosine: mean={knn_means.mean():.4f} std={knn_means.std():.4f}"
+    logger.info("TASTE | profile of %d posters, model %s", len(names), pipeline_settings.AI_MODEL)
+    logger.info(
+        "TASTE | centroid cosine: mean=%.4f std=%.4f", centroid_sims.mean(), centroid_sims.std()
+    )
+    logger.info(
+        "TASTE | top-%d neighbor cosine: mean=%.4f std=%.4f",
+        neighbor_count,
+        knn_means.mean(),
+        knn_means.std(),
     )
 
     if neg_embeddings is not None and len(neg_embeddings):
@@ -422,30 +428,34 @@ def print_diagnostics(
             )
             margins.append(neg_score - pos_score)
         margins_arr = np.asarray(margins)
-        print(f"Negative exemplars: {len(neg_embeddings)}")
-        print(
-            "Negative separation (neg-knn minus pos-knn, higher = cleaner signal): "
-            f"mean={margins_arr.mean():.4f} min={margins_arr.min():.4f}"
+        logger.info(
+            "TASTE | %d negative exemplars; separation (neg-knn minus pos-knn, higher = "
+            "cleaner signal): mean=%.4f min=%.4f",
+            len(neg_embeddings),
+            margins_arr.mean(),
+            margins_arr.min(),
         )
         if margins_arr.mean() <= 0:
-            print(
-                "[WARN] Negatives sit closer to your liked posters than to each "
+            logger.warning(
+                "TASTE | Negatives sit closer to your liked posters than to each "
                 "other — the penalty will rarely fire. Add more/clearer negatives."
             )
 
     if dino_self_knn is not None and dino_self_knn.size:
         p5, p50, p95 = np.percentile(dino_self_knn, [5, 50, 95])
-        print(
-            f"DINOv2 self k-NN: p5={p5:.4f} median={p50:.4f} p95={p95:.4f} "
-            "(runtime dino_knn normalization range = p5..p95)"
+        logger.info(
+            "TASTE | DINOv2 self k-NN: p5=%.4f median=%.4f p95=%.4f "
+            "(runtime dino_knn normalization range = p5..p95)",
+            p5,
+            p50,
+            p95,
         )
 
     if calib_names and calib_values is not None:
         calibration = TasteCalibration(calib_names, calib_values)
-        print(f"Calibration bands ({len(calibration.calibrated_features)} active):")
+        logger.info("TASTE | calibration bands: %d active", len(calibration.calibrated_features))
         for line in calibration.describe():
-            print(f"  {line}")
-    print("=" * 64)
+            logger.info("TASTE | %s", line)
 
 
 # ---------------------------------------------------------------------------
@@ -573,10 +583,10 @@ def _run_build(args) -> Path:
     dino_encoder = DinoImageEncoder()
     raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
     if args.skip_dino:
-        print("[INFO] DINOv2 skipped (--skip-dino)")
+        logger.info("TASTE | DINOv2 skipped (--skip-dino)")
     elif not dino_encoder.available:
-        print(
-            "[WARN] DINOv2 model not found — profile will have no dino_knn "
+        logger.warning(
+            "TASTE | DINOv2 model not found — profile will have no dino_knn "
             "support. Build it with: marquee models fetch"
         )
     else:
@@ -616,11 +626,11 @@ def _run_build(args) -> Path:
     axes = ZeroShotAxes.load()
     face_detector = FaceDetector()
     if not face_detector.model_path.exists():
-        print("[WARN] Face model missing — face geometry not calibrated")
+        logger.warning("TASTE | Face model missing — face geometry not calibrated")
         face_detector = None
     person_detector: PersonDetector | None = PersonDetector()
     if not person_detector.available:
-        print("[WARN] Person model missing — person features not calibrated")
+        logger.warning("TASTE | Person model missing — person features not calibrated")
         person_detector = None
 
     calib_names, calib_values = measure_exemplar_features(
@@ -686,13 +696,16 @@ def _run_build(args) -> Path:
     save_npz_atomic(args.output, payload)
     raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
     negatives = 0 if neg_embeddings is None else len(neg_embeddings)
-    print(
-        f"[INFO] Saved {len(kept_paths)} exemplars (+{negatives} negatives, "
-        f"dino={'yes' if dino_embeddings is not None else 'no'}, "
-        f"{len(calib_names)} calibration features) to {args.output}"
+    logger.info(
+        "TASTE | saved %d exemplars (+%d negatives, dino=%s, %d calibration features) to %s",
+        len(kept_paths),
+        negatives,
+        "yes" if dino_embeddings is not None else "no",
+        len(calib_names),
+        args.output,
     )
 
-    print_diagnostics(
+    log_diagnostics(
         embeddings,
         [p.name for p in kept_paths],
         k=pipeline_settings.K_NEIGHBORS,
@@ -701,7 +714,6 @@ def _run_build(args) -> Path:
         calib_values=calib_values,
         dino_self_knn=dino_self_knn,
     )
-    print(f"[INFO] Completed in {time.perf_counter() - started:.1f}s")
     elapsed = time.perf_counter() - started
     logger.info("Taste profile rebuild completed in %.1fs", elapsed)
     _emit_progress(
