@@ -8,10 +8,10 @@ test('The System tab shows the installation in plain tables', async ({ page }) =
 	// The header counts one issue (a job waiting to be tried again), so the tab does too.
 	await expect(page.getByTestId('worker-badge')).toContainText('Issues: 1');
 	await expect(page.getByTestId('problems').getByRole('listitem')).toHaveText([
-		/^Issues: 1\.\s*View in Activity$/
+		'Open in Activity: 1'
 	]);
 	await expect(page.getByTestId('no-problems')).toHaveCount(0);
-	await expect(page.getByTestId('schema')).toContainText('0005 (latest)');
+	await expect(page.getByTestId('schema')).toContainText('0005 · Latest');
 	await expect(page.getByTestId('worker')).toContainText('Running · Since:');
 	const settings = page.getByTestId('settings');
 	await expect(settings).toContainText('/srv/media/movies/4K');
@@ -47,30 +47,30 @@ test('The System tab marks a schema behind, a missing model, a stopped worker, a
 	await page.goto('/settings?tab=system');
 	const problems = page.getByTestId('problems').locator('li');
 	await expect(problems).toHaveCount(7);
-	await expect(problems.nth(0)).toHaveText('Database schema at 0004 (needs 0005). See the README.');
+	await expect(problems.nth(0)).toHaveText('Database schema: Behind. Guide: README');
 	await expect(problems.nth(1)).toContainText('Model file missing: models/dinov2-vits14.onnx.');
-	await expect(problems.nth(2)).toContainText('Worker stopped; queued jobs will not run.');
+	await expect(problems.nth(2)).toContainText('Worker: Stopped. Queued jobs do not run.');
 	await expect(problems.nth(2).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity'
 	);
-	await expect(problems.nth(3)).toContainText('Issues: ');
-	await expect(problems.nth(4)).toContainText('Database dump overdue');
+	await expect(problems.nth(3)).toContainText('Open in Activity: ');
+	await expect(problems.nth(4)).toContainText('Database backup: Overdue');
 	await expect(problems.nth(4).getByRole('link', { name: 'Backups and storage' })).toHaveAttribute(
 		'href',
 		'/settings?tab=backups'
 	);
-	await expect(problems.nth(5)).toContainText('Last database backup failed (job 42).');
+	await expect(problems.nth(5)).toContainText('Last database backup: Failed (job 42)');
 	await expect(problems.nth(5).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity?job=42'
 	);
-	await expect(problems.nth(6)).toContainText('Last retention pass failed (job 43).');
+	await expect(problems.nth(6)).toContainText('Last retention: Failed (job 43)');
 	await expect(problems.nth(6).getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity?job=43'
 	);
-	await expect(page.getByTestId('schema')).toContainText('behind; needs 0005');
+	await expect(page.getByTestId('schema')).toContainText('0004 · Behind, required: 0005');
 	await expect(page.getByTestId('models')).toContainText('Missing');
 	await expect(page.getByTestId('worker')).toContainText('Stopped');
 });
@@ -81,10 +81,10 @@ test('The System tab says the paths are the container’s in the container', asy
 	await page.goto('/settings?tab=system');
 	const settings = page.getByTestId('settings');
 	await expect(settings).toContainText('Library folders (container)');
-	await expect(settings).toContainText('Data directory (container)');
+	await expect(settings).toContainText('Data folder (container)');
 	await expect(settings).toContainText('/media/movies/4K');
 	await expect(page.getByTestId('paths-note')).toHaveText(
-		'Container paths. Mapped from .env on the host: MOVIE_LIBRARY_HOST_PATH, MARQUEE_DATA_HOST_PATH.'
+		'Host paths: Set in .env (MOVIE_LIBRARY_HOST_PATH, MARQUEE_DATA_HOST_PATH)'
 	);
 });
 
@@ -111,7 +111,7 @@ test('The System tab credits TMDB with its logo and the notice its terms ask for
 		.first()
 		.boundingBox())!.height;
 	expect(logoHeight).toBeLessThan(brandHeight);
-	await expect(credits).toContainText('personal, non-commercial use');
+	await expect(credits).toContainText('Default models: Personal, non-commercial use only');
 });
 
 test('every page names its icon, and the icon is served', async ({ page }) => {

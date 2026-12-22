@@ -76,13 +76,15 @@ export function engineChanges(stored: EngineValues, form: EngineValues): EngineS
 	return update;
 }
 
+/** Why the weights cannot be saved: with every one at 0 there is no score. */
+export function weightsProblem(weights: EngineWeights): string | null {
+	return WEIGHT_KEYS.some((key) => weights[key] > 0) ? null : 'Weights: At least one above 0';
+}
+
 /** Whether the form can be saved: the minimum with a strong taste match is not above the
  *  plain one, and at least one weight is above 0. */
 export function engineValid(form: EngineValues): boolean {
-	return (
-		form.min_aesthetic_rescued <= form.min_aesthetic &&
-		WEIGHT_KEYS.some((key) => form.weights[key] > 0)
-	);
+	return form.min_aesthetic_rescued <= form.min_aesthetic && weightsProblem(form.weights) === null;
 }
 
 /** Taste match below its default: the estimate undervalues it, because a blind run leaves
@@ -126,11 +128,11 @@ export function verdict(
 	}
 	const difference = weights.top_pick - defaults.top_pick;
 	if (Math.abs(difference) <= NO_CLEAR_CHANGE) {
-		return { text: 'Estimate: no clear change', tone: 'muted' };
+		return { text: 'Estimate: No clear change', tone: 'muted' };
 	}
 	return difference > 0
-		? { text: 'Estimate: better', tone: 'good' }
-		: { text: 'Estimate: worse', tone: 'bad' };
+		? { text: 'Estimate: Better', tone: 'good' }
+		: { text: 'Estimate: Worse', tone: 'bad' };
 }
 
 export interface Option {

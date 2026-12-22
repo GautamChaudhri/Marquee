@@ -19,7 +19,7 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 	await page.getByTestId('proxy-enabled').click();
 	await expect(page.getByTestId('proxy-kind-http')).toBeChecked();
 	await expect(page.getByTestId('proxy-port')).toHaveValue('8080');
-	await expect(page.getByTestId('proxy-host-line')).toHaveText('Required while the proxy is on.');
+	await expect(page.getByTestId('proxy-host-line')).toHaveText('Address: Required');
 	await expect(page.getByTestId('proxy-password')).toHaveAttribute('placeholder', 'None');
 	await expect(page.getByTestId('proxy-remove-password')).toHaveCount(0);
 	await expect(page.getByTestId('proxy-bypass-local')).toHaveText('On');
@@ -29,12 +29,10 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 	// A host with a scheme or a port in it says why.
 	await page.getByTestId('proxy-host').fill('http://proxy.example.com');
 	await expect(page.getByTestId('proxy-host-line')).toHaveText(
-		'The host alone, without http:// or https://.'
+		'Host only, without http:// or https://'
 	);
 	await page.getByTestId('proxy-host').fill('proxy.example.com:3128');
-	await expect(page.getByTestId('proxy-host-line')).toHaveText(
-		'The host alone: the port has its own box.'
-	);
+	await expect(page.getByTestId('proxy-host-line')).toHaveText('Host only · Port: Separate field');
 	await page.getByTestId('proxy-host').fill('proxy-auth.example.com');
 	await expect(page.getByTestId('proxy-host-line')).toHaveCount(0);
 	await page.getByTestId('proxy-port').fill('3128');
@@ -47,19 +45,21 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 	);
 	await page.getByTestId('proxy-password').fill(PASSWORD);
 	await expect(page.getByTestId('proxy-test-result')).toHaveText(
-		'Asks TMDB through the proxy in the form. Saves nothing.'
+		'Target: TMDB · Uses the values above without saving'
 	);
 	await page.getByTestId('proxy-test').click();
 	await expect(page.getByTestId('proxy-test-result')).toHaveText(
-		'Connected: TMDB answered through the proxy.'
+		'Connected: TMDB reached through the proxy'
 	);
 
 	await page.getByTestId('proxy-kind-https').click();
 	await expect(page.getByTestId('proxy-kind-line')).toHaveText(
-		'The connection to the proxy is encrypted, and its certificate is checked.'
+		'Connection to proxy: Encrypted, certificate checked'
 	);
 	await page.getByTestId('proxy-ignored').fill('a.example, *.');
-	await expect(page.getByTestId('proxy-ignored-line')).toHaveText('*.: A host after *.');
+	await expect(page.getByTestId('proxy-ignored-line')).toHaveText(
+		'*.: Host name required after *.'
+	);
 	await expect(save).toBeDisabled();
 	await page.getByTestId('proxy-ignored').fill('radarr.example.com, *.example.org');
 	await page.getByTestId('proxy-bypass-local').click();
@@ -85,7 +85,7 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 	await expect(page.getByTestId('proxy-password')).toHaveValue('');
 	await expect(page.getByTestId('proxy-password')).toHaveAttribute(
 		'placeholder',
-		'Stored, ending in b7e1'
+		'Stored, ends in b7e1'
 	);
 	// Only the tests and the save carried it.
 	const tests = await receivedBodies('/api/settings/proxy/test');
@@ -97,7 +97,7 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 	// The kept password is used for a test at its own address.
 	await page.getByTestId('proxy-test').click();
 	await expect(page.getByTestId('proxy-test-result')).toHaveText(
-		'Connected: TMDB answered through the proxy.'
+		'Connected: TMDB reached through the proxy'
 	);
 });
 
@@ -113,7 +113,7 @@ test('Network: a moved proxy needs its password again, or its removal', async ({
 
 	await page.getByTestId('proxy-port').fill('3129');
 	await expect(page.getByTestId('proxy-password-line')).toHaveText(
-		'Proxy address changed: enter the password again, or remove it.'
+		'Address changed: Enter the password again or remove it.'
 	);
 	await expect(page.getByTestId('save')).toBeDisabled();
 	await expect(page.getByTestId('proxy-test')).toBeDisabled();
@@ -167,12 +167,7 @@ test('Network: the card passes the axe check, and at 390 px nothing scrolls side
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
-	// Contrast is left out: every Settings card's notes share one faint style (2.88:1 on the
-	// dark panel), older than this card and kept as designed.
-	const result = await new AxeBuilder({ page })
-		.include('[data-testid="network-card"]')
-		.disableRules(['color-contrast'])
-		.analyze();
+	const result = await new AxeBuilder({ page }).include('[data-testid="network-card"]').analyze();
 	expect(result.violations.map((v) => v.id)).toEqual([]);
 });
 
@@ -191,7 +186,7 @@ test('Radarr: certificate validation is a switch for an https address only, save
 	await expect(page.getByTestId('radarr-verify-tls')).toHaveAttribute('aria-checked', 'true');
 	await page.getByTestId('radarr-verify-tls').click();
 	await expect(page.getByTestId('radarr-verify-warning')).toHaveText(
-		'Any certificate from this Radarr is accepted: the connection is not protected from interception.'
+		'Any certificate is accepted. The connection is not protected from interception.'
 	);
 	await page.getByTestId('radarr-key').fill(KEY);
 	await page.getByTestId('radarr-test').click();
@@ -204,7 +199,7 @@ test('Radarr: certificate validation is a switch for an https address only, save
 	await page.getByTestId('radarr-save').click();
 
 	await expect(radarr.getByTestId('radarr-certificate')).toHaveText(
-		'Off: any certificate from Radarr is accepted'
+		'Off: Any certificate accepted'
 	);
 	expect((await receivedBodies('/api/connections/test')).map((body) => body.verify_tls)).toEqual([
 		false,

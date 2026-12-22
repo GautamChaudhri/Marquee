@@ -12,8 +12,15 @@
 	} from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardFoot from '#lib/ui/CardFoot.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import StatusDot from '#lib/ui/StatusDot.svelte';
+	import Note from '#lib/ui/Note.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import Status from '#lib/ui/Status.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import {
 		addressPlaceholder,
 		canSaveAddress,
@@ -22,6 +29,7 @@
 		lastLine,
 		targetState
 	} from './notify.ts';
+	import { ENTRY_WIDTH } from './settings.ts';
 
 	let {
 		target,
@@ -132,7 +140,7 @@
 			api.DELETE('/api/notifications/targets/{kind}', { params: { path: { kind } } })
 		);
 		if (!outcome.ok) {
-			toast(`${label}: Not removed: ${outcome.message}`, 'bad');
+			toast(`${label} not removed: ${outcome.message}`, 'bad');
 			return;
 		}
 		close();
@@ -141,72 +149,61 @@
 	}
 </script>
 
-<section class="st-card" aria-labelledby="{prefix}-name" data-testid={prefix}>
-	<div class="st-head">
-		<h2 id="{prefix}-name">{label}</h2>
-		<span class="state" data-testid="{prefix}-state">
-			<StatusDot label={status.label} tone={status.tone} inline quiet />{status.label}
-		</span>
-		<span class="end">
+<Card labelledby="{prefix}-name" testid={prefix}>
+	<CardHead title={label} id="{prefix}-name">
+		<Status tone={status.tone} label={status.label} testid="{prefix}-state" />
+		{#snippet actions()}
 			{#if !editing}
 				{#if target.set && target.readable}
 					<Button busy={testing} onclick={test} data-testid="{prefix}-send-test">Send test</Button>
 				{/if}
 				<Button onclick={open} data-testid="{prefix}-edit">{target.set ? 'Edit' : 'Set up'}</Button>
 			{/if}
-		</span>
-	</div>
+		{/snippet}
+	</CardHead>
 
 	{#if target.set}
-		<div class="st-row">
-			<span class="st-note" data-testid="{prefix}-last">{lastLine(target)}</span>
-		</div>
+		<Row label="Last message"><span data-testid="{prefix}-last">{lastLine(target)}</span></Row>
 	{:else if !editing}
-		<p class="st-note note">{KIND_NOTES[kind]}</p>
+		<CardFoot>{KIND_NOTES[kind]}</CardFoot>
 	{/if}
 	{#if !editing && result}
-		<p
-			class="st-note line"
-			class:good={result.delivered}
-			class:bad={!result.delivered}
-			data-testid="{prefix}-result"
-		>
-			Test: {result.outcome}
-		</p>
+		<CardFoot>
+			<Note live tone={result.delivered ? 'good' : 'bad'} testid="{prefix}-result"
+				>Test: {result.outcome}</Note
+			>
+		</CardFoot>
 	{/if}
 
 	{#if editing}
-		<div class="form">
-			{#if target.set && !target.readable}
-				<p class="st-note bad" data-testid="{prefix}-unreadable">Enter the address again.</p>
-			{/if}
-			<label for="{prefix}-address">Address</label>
-			<input
-				id="{prefix}-address"
-				class="control"
+		{#if target.set && !target.readable}
+			<Notice
+				plain
+				tone="bad"
+				message="Stored address unreadable: Enter it again."
+				testid="{prefix}-unreadable"
+			/>
+		{/if}
+		<Row label="Address" for="{prefix}-address" note={target.set ? null : KIND_NOTES[kind]}>
+			<TextField
 				type="password"
 				autocomplete="off"
 				spellcheck="false"
 				placeholder={addressPlaceholder(target)}
 				bind:value={address}
+				width={ENTRY_WIDTH}
 				data-testid="{prefix}-address"
 			/>
-			{#if !target.set}<p class="st-note note">{KIND_NOTES[kind]}</p>{/if}
-			<div class="actions">
-				<span
-					class="st-note line"
-					class:good={result?.delivered}
-					class:bad={failure !== null || (result !== null && !result.delivered)}
-					data-testid="{prefix}-form-line"
-				>
-					{#if failure}
-						{failure}
-					{:else if result}
-						Test: {result.outcome}
-					{:else}
-						Send a test to enable Save.
-					{/if}
-				</span>
+		</Row>
+		<CardFoot>
+			<Note
+				live
+				tone={failure || (result && !result.delivered) ? 'bad' : result ? 'good' : 'muted'}
+				testid="{prefix}-form-line"
+			>
+				{failure ?? (result ? `Test: ${result.outcome}` : 'Save requires a delivered test')}
+			</Note>
+			{#snippet actions()}
 				{#if target.set}
 					<Button onclick={() => (confirmRemove = true)} data-testid="{prefix}-remove"
 						>Remove</Button
@@ -226,65 +223,17 @@
 					onclick={save}
 					data-testid="{prefix}-save">Save</Button
 				>
-			</div>
-		</div>
+			{/snippet}
+		</CardFoot>
 	{/if}
-</section>
+</Card>
 
 <ConfirmDialog
 	open={confirmRemove}
 	title="Remove {label}?"
-	message="Removes the saved address and drops unsent messages."
+	message="Deletes the stored address and any unsent messages."
 	confirmLabel="Remove"
 	tone="bad"
 	onConfirm={remove}
 	onCancel={() => (confirmRemove = false)}
 />
-
-<style>
-	.state {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.end {
-		display: inline-flex;
-		gap: 8px;
-		margin-left: auto;
-	}
-	.note {
-		margin: 2px 0 0;
-	}
-	.line {
-		margin: 0;
-	}
-	.good {
-		color: var(--good);
-	}
-	.bad {
-		color: var(--bad);
-	}
-	.form {
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		padding-top: 10px;
-		border-top: 1px solid var(--line);
-	}
-	.form label {
-		font-size: 13px;
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: flex-end;
-		gap: 8px;
-		margin-top: 4px;
-	}
-	.actions .line {
-		flex: 1 1 200px;
-	}
-</style>

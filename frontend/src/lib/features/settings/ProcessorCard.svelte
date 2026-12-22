@@ -6,9 +6,12 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { ProcessorInfo, ProcessorValue } from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
 	import { processorNotes, processorOptions } from './processor.ts';
-	import './settings-rows.css';
 
 	let info = $state<ProcessorInfo | null>(null);
 	let value = $state<ProcessorValue>('auto');
@@ -23,6 +26,7 @@
 	}
 
 	async function load() {
+		failed = null;
 		const result = await call(api.GET('/api/settings/processor'));
 		if (result.ok) apply(result.data);
 		else failed = result.message;
@@ -42,40 +46,43 @@
 	onMount(() => void load());
 </script>
 
-<section class="st-card" aria-labelledby="hardware" data-testid="processor-card">
-	<div class="st-head"><h2 id="hardware">Hardware</h2></div>
-	<div class="st-row">
-		<span class="st-label" id="processor-label">Processor</span>
-		<span class="notes" data-testid="processor-notes">
-			{#if failed}
-				<span class="st-note bad">Failed to load: {failed}</span>
-			{/if}
-			{#each notes as note (note.text)}
-				<span class="st-note" class:bad={note.bad}>{note.text}</span>
-			{/each}
-		</span>
-		<span class="st-end choice">
-			{#if info}
-				<Segmented
-					name="processor"
-					labelledby="processor-label"
-					{options}
-					bind:value
-					onchange={choose}
-					testid="processor"
-					stack
-				/>
-			{/if}
-		</span>
-	</div>
-</section>
+{#snippet lines()}
+	{#each notes as note (note.text)}
+		<span class="line" class:bad={note.bad}>{note.text}</span>
+	{/each}
+{/snippet}
+
+<Card labelledby="hardware" testid="processor-card">
+	<CardHead title="Hardware" id="hardware" />
+	{#if failed}
+		<Notice plain tone="bad" message="Failed to load: {failed}" onRetry={load} />
+	{:else if !info}
+		<Notice plain tone="loading" message="Loading…" />
+	{:else}
+		<Row
+			label="Processor"
+			labelId="processor-label"
+			note={notes.length > 0 ? lines : null}
+			noteTestid="processor-notes"
+		>
+			<Segmented
+				name="processor"
+				labelledby="processor-label"
+				{options}
+				bind:value
+				onchange={choose}
+				testid="processor"
+				stack
+			/>
+		</Row>
+	{/if}
+</Card>
 
 <style>
-	.notes {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		min-width: 0;
-		overflow-wrap: anywhere;
+	.line {
+		display: block;
+	}
+	.bad {
+		color: var(--bad);
 	}
 </style>

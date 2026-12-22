@@ -1,7 +1,7 @@
 <script lang="ts">
 	/** The Settings page's Backups and storage tab: the database dumps, retention, and what
-	 *  the data folder holds. The two numbers wait for Save; "Back up now", "Preview next
-	 *  pass", and "Clear" act at once. Restoring a dump stays a command. */
+	 *  the data folder holds. The two numbers wait for Save; "Back up now",
+	 *  "Preview retention", and "Clear" act at once. Restoring a dump stays a command. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { AppSettings, BackupDump, RetentionPreview, SystemInfo } from '#lib/api/types.ts';
@@ -9,19 +9,24 @@
 	import { formatBytes, formatWhen } from '#lib/format.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import SaveFooter from './SaveFooter.svelte';
 	import {
 		BACKUP_KEYS,
+		boundsLine,
 		changes,
 		clearedLine,
 		DUMP_KINDS,
 		DUMPS_SHOWN,
 		NUMBER_BOUNDS,
+		NUMBER_WIDTH,
 		previewSummary,
 		validNumber
 	} from './settings.ts';
-	import './settings-rows.css';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -38,11 +43,9 @@
 	let clearing = $state(false);
 
 	const update = $derived(stored && form ? changes(stored, form, BACKUP_KEYS) : {});
-	const valid = $derived(
-		form !== null &&
-			validNumber('db_backup_keep', form.db_backup_keep) &&
-			validNumber('retention_days', form.retention_days)
-	);
+	const keepValid = $derived(form ? validNumber('db_backup_keep', form.db_backup_keep) : true);
+	const daysValid = $derived(form ? validNumber('retention_days', form.retention_days) : true);
+	const valid = $derived(form !== null && keepValid && daysValid);
 	$effect(() => {
 		dirty = Object.keys(update).length > 0;
 	});
@@ -50,11 +53,12 @@
 
 	const backup = new JobAction(
 		() => call(api.POST('/api/schedules/{name}/run', { params: { path: { name: 'db_backup' } } })),
-		'Back up',
+		'Database backup',
 		() => {
 			void readDumps();
 			void readStorage();
-		}
+		},
+		'Succeeded'
 	);
 
 	async function readDumps() {
@@ -135,214 +139,178 @@
 					{ key: 'models', label: 'Models', bytes: storage.models },
 					{ key: 'taste', label: 'Taste data', bytes: storage.ml },
 					{ key: 'poster-backups', label: 'Poster backups', bytes: storage.poster_backups },
-					{ key: 'deployed-backups', label: 'Deployed backups', bytes: storage.deployed_backups },
-					{ key: 'dumps', label: 'Database dumps', bytes: storage.db_dumps }
+					{
+						key: 'deployed-backups',
+						label: 'Deployed poster backups',
+						bytes: storage.deployed_backups
+					},
+					{ key: 'dumps', label: 'Database backups', bytes: storage.db_dumps }
 				]
 			: []
 	);
 </script>
 
 {#if error && !form}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !form || !stored}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<div class="st-cards">
-		<section class="st-card" aria-labelledby="backups-head">
-			<div class="st-head">
-				<h2 id="backups-head">Database backups</h2>
-				<span class="st-end">
-					<Button busy={backup.active} onclick={() => backup.start()} data-testid="back-up-now"
-						>Back up now</Button
-					>
-				</span>
-			</div>
-			<div class="st-row">
-				<label class="st-label" for="dumps-kept">Scheduled dumps kept</label>
-				<span class="st-value">
-					<input
-						id="dumps-kept"
-						class="control st-number"
-						type="number"
-						min={NUMBER_BOUNDS.db_backup_keep.min}
-						max={NUMBER_BOUNDS.db_backup_keep.max}
-						step="1"
-						bind:value={form.db_backup_keep}
-						aria-invalid={!validNumber('db_backup_keep', form.db_backup_keep)}
-						data-testid="dumps-kept"
-					/>
-				</span>
-				<span class="st-note">Manual dumps: never deleted</span>
-			</div>
-			<div class="st-row dumps-row">
-				<span class="st-label">Dumps</span>
-				<div class="st-value">
-					{#if dumps === null}
-						<span class="st-note">Loading…</span>
-					{:else if dumps.length === 0}
-						<span data-testid="dumps-none">None</span>
-					{:else}
-						<ul class="dumps" data-testid="dumps">
-							{#each shown as dump (dump.name)}
-								<li>
-									<span class="st-mono name">{dump.name}</span>
-									<span class="st-note">
-										{DUMP_KINDS[dump.kind]} · {formatBytes(dump.size_bytes)} · {formatWhen(
-											dump.made_at
-										)}
-									</span>
-								</li>
-							{/each}
-						</ul>
-					{/if}
-				</div>
-				<span class="st-end">
-					{#if dumps && dumps.length > DUMPS_SHOWN}
-						<Button onclick={() => (showAll = !showAll)} data-testid="dumps-show-all"
+	<Card labelledby="backups-head">
+		<CardHead title="Database backups" id="backups-head">
+			{#snippet actions()}
+				<Button busy={backup.active} onclick={() => backup.start()} data-testid="back-up-now"
+					>Back up now</Button
+				>
+			{/snippet}
+		</CardHead>
+		<Row
+			label="Scheduled backups kept"
+			for="dumps-kept"
+			note="Manual backups: Never deleted"
+			error={keepValid ? null : boundsLine('db_backup_keep')}
+			errorTestid="dumps-kept-error"
+		>
+			<TextField
+				type="number"
+				min={NUMBER_BOUNDS.db_backup_keep.min}
+				max={NUMBER_BOUNDS.db_backup_keep.max}
+				step="1"
+				bind:value={form.db_backup_keep}
+				width={NUMBER_WIDTH}
+				data-testid="dumps-kept"
+			/>
+		</Row>
+		<Row label="Files" top={shown.length > 1}>
+			{#if dumps === null}
+				<span class="faint">Loading…</span>
+			{:else if dumps.length === 0}
+				<span data-testid="dumps-none">None</span>
+			{:else}
+				<ul class="dumps" data-testid="dumps">
+					{#each shown as dump (dump.name)}
+						<li>
+							<code>{dump.name}</code>
+							<span class="faint">
+								{DUMP_KINDS[dump.kind]} · {formatBytes(dump.size_bytes)} · {formatWhen(
+									dump.made_at
+								)}
+							</span>
+						</li>
+					{/each}
+				</ul>
+				{#if dumps.length > DUMPS_SHOWN}
+					<div class="more">
+						<Button size="sm" onclick={() => (showAll = !showAll)} data-testid="dumps-show-all"
 							>{showAll ? 'Show fewer' : `Show all (${dumps.length})`}</Button
 						>
-					{/if}
-				</span>
-			</div>
-			<div class="st-row">
-				<span class="st-label">Restore</span>
-				<span class="st-value"> Command line only. See the README. </span>
-				<span></span>
-			</div>
-		</section>
-
-		<section class="st-card" aria-labelledby="retention-head">
-			<div class="st-head">
-				<h2 id="retention-head">Retention</h2>
-				<span class="st-end">
-					<Button busy={previewing} onclick={runPreview} data-testid="retention-preview"
-						>Preview next pass</Button
-					>
-				</span>
-			</div>
-			<div class="st-row">
-				<label class="st-label" for="retention-days">Keep jobs, blind runs, and caches</label>
-				<span class="st-value days">
-					<input
-						id="retention-days"
-						class="control st-number"
-						type="number"
-						min={NUMBER_BOUNDS.retention_days.min}
-						max={NUMBER_BOUNDS.retention_days.max}
-						step="1"
-						bind:value={form.retention_days}
-						aria-invalid={!validNumber('retention_days', form.retention_days)}
-						data-testid="retention-days"
-					/>
-					days
-				</span>
-				<span></span>
-			</div>
-			<div class="st-row">
-				<span class="st-label">Never deleted</span>
-				<span class="st-value st-note"
-					>Poster backups, answers, exemplars, deployments, evaluations</span
-				>
-				<span></span>
-			</div>
-			{#if previewError}
-				<div class="st-row">
-					<span class="st-label">Next pass</span>
-					<span class="st-value bad" data-testid="preview-error"
-						>Preview failed: {previewError}</span
-					>
-					<span></span>
-				</div>
-			{:else if summary}
-				<div class="st-row" data-testid="preview">
-					<span class="st-label">Next pass</span>
-					<span class="st-value">
-						<span data-testid="preview-total">{summary.total}</span>
-						{#if summary.rules.length > 0}
-							<span class="st-note rules">{summary.rules.join(', ')}</span>
-						{/if}
-						{#if dirty}
-							<span class="st-note">Based on saved value.</span>
-						{/if}
-					</span>
-					<span></span>
-				</div>
-			{/if}
-		</section>
-
-		<section class="st-card" aria-labelledby="storage-head">
-			<div class="st-head"><h2 id="storage-head">Storage</h2></div>
-			{#if !storage}
-				<div class="st-row"><span class="st-note">Loading…</span></div>
-			{:else}
-				{#each storageRows as row (row.key)}
-					<div class="st-row st-compact">
-						<span class="st-label">{row.label}</span>
-						<span class="st-value" data-testid="storage-{row.key}">{formatBytes(row.bytes)}</span>
-						<span></span>
 					</div>
-				{/each}
-				<div class="st-row st-compact">
-					<span class="st-label">Thumbnails</span>
-					<span class="st-value" data-testid="storage-thumbnails"
-						>{formatBytes(storage.thumbnails)}</span
-					>
-					<span class="st-end">
-						<Button busy={clearing} onclick={clearThumbnails} data-testid="clear-thumbnails"
-							>Clear</Button
-						>
-					</span>
-				</div>
-				<div class="st-row st-compact">
-					<span class="st-label">Other caches</span>
-					<span class="st-value" data-testid="storage-other-caches"
-						>{formatBytes(Math.max(0, storage.cache - storage.thumbnails))}</span
-					>
-					<span></span>
-				</div>
-				<div class="st-row st-compact">
-					<span class="st-label">Measured</span>
-					<span class="st-value st-note">{formatWhen(storage.measured_at)}</span>
-					<span></span>
-				</div>
+				{/if}
 			{/if}
-		</section>
-	</div>
+		</Row>
+		<Row label="Restore">Command line only · Guide: README, Backups and restore</Row>
+	</Card>
+
+	<Card labelledby="retention-head">
+		<CardHead title="Retention" id="retention-head">
+			{#snippet actions()}
+				<Button busy={previewing} onclick={runPreview} data-testid="retention-preview"
+					>Preview retention</Button
+				>
+			{/snippet}
+		</CardHead>
+		<Row
+			label="Jobs, blind runs, and caches kept"
+			for="retention-days"
+			error={daysValid ? null : boundsLine('retention_days')}
+			errorTestid="retention-days-error"
+		>
+			<span class="days">
+				<TextField
+					type="number"
+					min={NUMBER_BOUNDS.retention_days.min}
+					max={NUMBER_BOUNDS.retention_days.max}
+					step="1"
+					bind:value={form.retention_days}
+					width={NUMBER_WIDTH}
+					data-testid="retention-days"
+				/>
+				days
+			</span>
+		</Row>
+		<Row label="Never deleted">Poster backups, answers, exemplars, deployments, evaluations</Row>
+		{#if previewError}
+			<Row label="Next retention">
+				<span class="bad" data-testid="preview-error">Failed to load preview: {previewError}</span>
+			</Row>
+		{:else if summary}
+			<Row
+				label="Next retention"
+				note={summary.rules.length > 0 ? summary.rules.join(', ') : null}
+				testid="preview"
+			>
+				<span data-testid="preview-total">{summary.total}</span>
+				{#if dirty}<span class="faint"> · Basis: Saved value</span>{/if}
+			</Row>
+		{/if}
+	</Card>
+
+	<Card labelledby="storage-head">
+		<CardHead title="Storage" id="storage-head" />
+		{#if !storage}
+			<Notice plain tone="loading" message="Loading…" />
+		{:else}
+			{#each storageRows as row (row.key)}
+				<Row label={row.label} compact>
+					<span data-testid="storage-{row.key}">{formatBytes(row.bytes)}</span>
+				</Row>
+			{/each}
+			<Row label="Thumbnails" compact>
+				<span data-testid="storage-thumbnails">{formatBytes(storage.thumbnails)}</span>
+				{#snippet end()}
+					<Button busy={clearing} onclick={clearThumbnails} data-testid="clear-thumbnails"
+						>Clear</Button
+					>
+				{/snippet}
+			</Row>
+			<Row label="Other caches" compact>
+				<span data-testid="storage-other-caches"
+					>{formatBytes(Math.max(0, storage.cache - storage.thumbnails))}</span
+				>
+			</Row>
+			<Row label="Measured" compact>{formatWhen(storage.measured_at)}</Row>
+		{/if}
+	</Card>
 	<SaveFooter {dirty} {valid} {saving} onSave={save} onRevert={revert} />
 {/if}
 
 <style>
 	.dumps {
-		list-style: none;
-		margin: 0;
-		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-6);
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
 	.dumps li {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: baseline;
 		justify-content: space-between;
-		gap: 2px 12px;
+		gap: 2px var(--space-12);
 	}
-	.name {
-		overflow-wrap: anywhere;
+	.more {
+		margin-top: var(--space-8);
 	}
-	.dumps-row {
-		align-items: start;
+	.faint {
+		color: var(--faint);
+		font-size: var(--fs-note);
 	}
 	.days {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
-	}
-	.rules {
-		display: block;
-		margin-top: 2px;
+		gap: var(--space-8);
+		color: var(--muted);
 	}
 	.bad {
 		color: var(--bad);

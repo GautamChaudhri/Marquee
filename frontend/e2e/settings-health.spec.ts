@@ -19,7 +19,7 @@ test('Health: opening starts nothing; a check runs, ends, and lists problems fir
 	await expect(rows.first()).toContainText('Warning');
 	await page.getByTestId('health-all').click();
 	await expect(rows).toHaveCount(20);
-	await expect(page.getByTestId('health-all')).toHaveText('Show problems only');
+	await expect(page.getByTestId('health-all')).toHaveText('Show issues only');
 	// The result is kept: it shows on opening again, with nothing started.
 	await page.reload();
 	await expect(page.getByTestId('health-count')).toHaveText('Passed: 19 of 20');
@@ -39,9 +39,9 @@ test('Health: without a worker the GPU rows are not checked and the live fact sh
 	// It is finished, not stuck "Checking", and can be run again.
 	await expect(page.getByTestId('health-when')).not.toHaveText(/Checking|None/);
 	await expect(page.getByTestId('health-run')).toBeEnabled();
-	// "Worker stopped" is in Needs attention; the check does not repeat it.
+	// "Worker stopped" is among the issues; the check does not repeat it.
 	await expect(page.getByTestId('problems')).toContainText(
-		'Worker stopped; queued jobs will not run.'
+		'Worker: Stopped. Queued jobs do not run.'
 	);
 	await expect(
 		page.getByTestId('health-row').filter({ has: page.getByText('Worker', { exact: true }) })

@@ -11,9 +11,14 @@
 	import { duration } from '#lib/features/taste/evaluation.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
 	import Segmented from '#lib/ui/Segmented.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
 	import ProcessorCard from './ProcessorCard.svelte';
@@ -29,9 +34,9 @@
 		WEIGHT_MAX,
 		WEIGHT_STEP,
 		weightGroups,
+		weightsProblem,
 		type FilterKey
 	} from './engine.ts';
-	import './settings-rows.css';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -95,7 +100,7 @@
 		// Nothing to estimate from: said here, not asked for only to be refused.
 		if (!info.evaluation) {
 			estimate = null;
-			estimateError = 'No blind evaluation has finished yet.';
+			estimateError = 'Completed blind evaluations: None';
 			return;
 		}
 		const weights = { ...form.weights };
@@ -193,11 +198,11 @@
 	const FILTERS: { key: FilterKey; label: string; note?: string }[] = [
 		{ key: 'min_width', label: 'Minimum width' },
 		{ key: 'min_aesthetic', label: 'Minimum aesthetic score' },
-		{ key: 'min_aesthetic_rescued', label: 'Minimum with a strong taste match' },
+		{ key: 'min_aesthetic_rescued', label: 'Minimum aesthetic score, strong taste match' },
 		{
 			key: 'group_similarity',
 			label: 'Design grouping',
-			note: 'Similarity needed to share a design'
+			note: 'Minimum similarity within one design'
 		}
 	];
 
@@ -209,17 +214,17 @@
 		{
 			key: 'small_copy_retry',
 			label: 'Smaller-copy retry',
-			note: 'Reads a reduced copy when no title is found.'
+			note: 'When no title is found: Reads a reduced copy'
 		},
 		{
 			key: 'second_read_rule',
 			label: 'Second-read rule',
-			note: 'Ignores a repeated reading of the title.'
+			note: 'Repeated title readings: Ignored'
 		},
 		{
 			key: 'title_piece_rule',
 			label: 'Title-piece rule',
-			note: 'Counts partial matches as the title.'
+			note: 'Partial title matches: Counted as the title'
 		}
 	];
 
@@ -227,201 +232,199 @@
 		info
 			? info.learned_correction.in_use
 				? 'In use'
-				: `Movies answered: ${info.learned_correction.answered} of ${info.learned_correction.needed} needed`
+				: `Movies answered: ${info.learned_correction.answered} of ${info.learned_correction.needed}`
 			: ''
 	);
 	const evaluationMovies = $derived(positiveExemplars || (info?.evaluation?.figures.total ?? 0));
+	const weightsError = $derived(form ? weightsProblem(form.weights) : null);
+	const measureLine = $derived(
+		[
+			'Last change: Not measured',
+			run.current
+				? `Blind evaluation ${run.current.id}: Running`
+				: (run.note ??
+					(evaluationMovies > 0 ? `Estimated time: ${duration(evaluationMovies)}` : null))
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
+
+	const FIGURES = [
+		{ key: 'top_pick', label: 'Top pick' },
+		{ key: 'first_three', label: 'First 3 designs' },
+		{ key: 'first_five', label: 'First 5 designs' }
+	] as const;
 </script>
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !form || !info || !stored || !defaults}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<div class="st-cards">
-		<ProcessorCard />
-		<section class="st-card" aria-labelledby="posters">
-			<div class="st-head"><h2 id="posters">Posters</h2></div>
-			<div class="st-row" data-testid="text-profile-row">
-				<span class="st-label">Text profile</span>
-				<span class="st-value"><TextProfileButton /></span>
-				<span></span>
-			</div>
-			<div class="st-row">
-				<span class="st-label" id="correction-label">Learned correction</span>
-				<span class="st-note" data-testid="correction-progress">{correctionNote}</span>
-				<span class="st-end">
-					<Segmented
-						name="learned-correction"
-						labelledby="correction-label"
-						options={CORRECTION_OPTIONS}
-						bind:value={form.learned_correction}
-						testid="correction"
-					/>
-				</span>
-			</div>
-		</section>
+	<ProcessorCard />
+	<Card labelledby="posters">
+		<CardHead title="Posters" id="posters" />
+		<Row label="Text profile" testid="text-profile-row"><TextProfileButton /></Row>
+		<Row
+			label="Learned correction"
+			labelId="correction-label"
+			note={correctionNote}
+			noteTestid="correction-progress"
+		>
+			<Segmented
+				name="learned-correction"
+				labelledby="correction-label"
+				options={CORRECTION_OPTIONS}
+				bind:value={form.learned_correction}
+				testid="correction"
+			/>
+		</Row>
+	</Card>
 
-		<div class="advanced-head">
-			<Switch bind:checked={advanced} label="Advanced" testid="advanced" />
-		</div>
+	<div class="advanced">
+		<Switch bind:checked={advanced} label="Advanced" testid="advanced" />
+	</div>
 
-		{#if advanced}
-			<div id="engine-advanced" class="st-cards">
-				<section class="st-card" aria-labelledby="weights">
-					<div class="st-head weights-head">
-						<h2 id="weights">Ranking weights</h2>
-						<Button disabled={atDefaults} onclick={resetWeights} data-testid="reset-weights"
-							>Reset to defaults</Button
-						>
-					</div>
-					{#if estimateError}
-						<p class="st-note estimate-off" data-testid="estimate-error">
-							Estimate: unavailable. {estimateError}
-						</p>
-					{:else}
-						<div class="figures" aria-live="polite" data-testid="estimate">
-							{#each [{ key: 'top_pick', label: 'Top pick' }, { key: 'first_three', label: 'First 3 designs' }, { key: 'first_five', label: 'First 5 designs' }] as const as figure (figure.key)}
-								<div class="figure">
-									<span class="st-note">{figure.label}</span>
-									<b data-testid="figure-{figure.key}">{shown ? shown[figure.key] : '–'}</b>
-									<span class="st-note">
-										{#if estimate && !atDefaults}
-											Default: {estimate.defaults[figure.key]} of {estimate.defaults.total}
-										{:else if estimate}
-											of {shown?.total ?? estimate.weights.total}
-										{:else}
-											&nbsp;
-										{/if}
-									</span>
-								</div>
-							{/each}
-						</div>
-						{#if said}
-							<p class="st-note verdict {said.tone}" data-testid="verdict">{said.text}</p>
-						{/if}
-					{/if}
-					{#each groups as group (group.family)}
-						<div class="family" role="group" aria-label={group.family}>
-							<span class="st-note family-name">{group.family}</span>
-							{#each group.rows as row (row.key)}
-								{@const changed = !sameWeight(form.weights[row.key], defaults.weights[row.key])}
-								<div class="weight">
-									<label for="weight-{row.key}">{row.label}</label>
-									<span class="track">
-										<span
-											class="tick"
-											style:left="calc(8px + (100% - 16px) * {defaults.weights[row.key] /
-												WEIGHT_MAX})"
-											aria-hidden="true"
-										></span>
-										<input
-											id="weight-{row.key}"
-											type="range"
-											min="0"
-											max={WEIGHT_MAX}
-											step={WEIGHT_STEP}
-											bind:value={form.weights[row.key]}
-											aria-valuetext="{form.weights[row.key].toFixed(2)}, default {defaults.weights[
-												row.key
-											].toFixed(2)}"
-											data-testid="weight-{row.key}"
-										/>
-									</span>
-									<span class="number" class:changed data-testid="weight-{row.key}-value"
-										>{form.weights[row.key].toFixed(2)}</span
-									>
-								</div>
-							{/each}
+	{#if advanced}
+		<Card labelledby="weights">
+			<CardHead title="Ranking weights" id="weights">
+				{#snippet actions()}
+					<Button disabled={atDefaults} onclick={resetWeights} data-testid="reset-weights"
+						>Reset to defaults</Button
+					>
+				{/snippet}
+			</CardHead>
+			{#if estimateError}
+				<div class="estimate-off">
+					<Note testid="estimate-error">Estimate: Unavailable · {estimateError}</Note>
+				</div>
+			{:else}
+				<div class="figures" aria-live="polite" data-testid="estimate">
+					{#each FIGURES as figure (figure.key)}
+						<div class="figure">
+							<Note>{figure.label}</Note>
+							<b data-testid="figure-{figure.key}">{shown ? shown[figure.key] : '–'}</b>
+							<Note>
+								{#if estimate && !atDefaults}
+									Default: {estimate.defaults[figure.key]} of {estimate.defaults.total}
+								{:else if estimate}
+									of {shown?.total ?? estimate.weights.total}
+								{:else}
+									&nbsp;
+								{/if}
+							</Note>
 						</div>
 					{/each}
-					{#if tasteBelowDefault(form.weights, defaults.weights)}
-						<p class="st-note taste-line" data-testid="taste-line">
-							Estimate undervalues Taste match because blind runs exclude each movie's own poster.
-						</p>
-					{/if}
-				</section>
-
-				<section class="st-card" aria-labelledby="filters">
-					<div class="st-head"><h2 id="filters">Filters</h2></div>
-					{#each FILTERS as filter (filter.key)}
-						<div class="st-row">
-							<span class="st-label" id="filter-{filter.key}-label">{filter.label}</span>
-							<span class="st-note">{filter.note ?? ''}</span>
-							<span class="st-end">
-								<select
-									class="control"
-									aria-labelledby="filter-{filter.key}-label"
-									bind:value={form[filter.key]}
-									data-testid="filter-{filter.key}"
-								>
-									{#each filterOptions(filter.key, stored[filter.key], defaults[filter.key]) as option (option.value)}
-										<option value={option.value}>{option.label}</option>
-									{/each}
-								</select>
-							</span>
-						</div>
-					{/each}
-					{#if form.min_aesthetic_rescued > form.min_aesthetic}
-						<p class="st-note bad" data-testid="filter-error">
-							Strong-match minimum cannot exceed minimum aesthetic score.
-						</p>
-					{/if}
-				</section>
-
-				<section class="st-card" aria-labelledby="reader">
-					<div class="st-head"><h2 id="reader">Text reader</h2></div>
-					{#each RULES as rule (rule.key)}
-						<div class="st-row">
-							<span class="st-label">{rule.label}</span>
-							<span class="st-note">{rule.note}</span>
-							<span class="st-end">
-								<Switch
-									bind:checked={form[rule.key]}
-									label={form[rule.key] ? 'On' : 'Off'}
-									testid="rule-{rule.key}"
+				</div>
+				{#if said}
+					<div class="verdict"><Note tone={said.tone} testid="verdict">{said.text}</Note></div>
+				{/if}
+			{/if}
+			{#each groups as group (group.family)}
+				<div class="family" role="group" aria-label={group.family}>
+					<span class="family-name">{group.family}</span>
+					{#each group.rows as row (row.key)}
+						{@const changed = !sameWeight(form.weights[row.key], defaults.weights[row.key])}
+						<div class="weight">
+							<label for="weight-{row.key}">{row.label}</label>
+							<span class="track">
+								<span
+									class="tick"
+									style:left="calc(8px + (100% - 16px) * {defaults.weights[row.key] / WEIGHT_MAX})"
+									aria-hidden="true"
+								></span>
+								<input
+									id="weight-{row.key}"
+									type="range"
+									min="0"
+									max={WEIGHT_MAX}
+									step={WEIGHT_STEP}
+									bind:value={form.weights[row.key]}
+									aria-valuetext="{form.weights[row.key].toFixed(2)}, default {defaults.weights[
+										row.key
+									].toFixed(2)}"
+									data-testid="weight-{row.key}"
 								/>
 							</span>
+							<span class="number" class:changed data-testid="weight-{row.key}-value"
+								>{form.weights[row.key].toFixed(2)}</span
+							>
 						</div>
 					{/each}
-				</section>
-			</div>
-		{/if}
-
-		{#if !dirty && !info.measured}
-			<section class="st-card measure" data-testid="not-measured">
-				<div class="st-row">
-					<span class="st-label">Not measured since last change</span>
-					<span class="st-note">
-						{#if run.current}
-							Blind evaluation {run.current.id}: running
-						{:else if run.note}
-							{run.note}
-						{:else if evaluationMovies > 0}
-							Estimated time: {duration(evaluationMovies)}
-						{/if}
-					</span>
-					<span class="st-end">
-						<Button
-							busy={run.busy || run.current !== null}
-							disabled={run.current !== null}
-							onclick={() => (run.confirming = true)}
-							data-testid="run-evaluation">Run blind evaluation</Button
-						>
-					</span>
 				</div>
-			</section>
-		{/if}
-	</div>
+			{/each}
+			{#if tasteBelowDefault(form.weights, defaults.weights)}
+				<div class="under">
+					<Note testid="taste-line"
+						>Estimate for Taste match: Too low (blind runs exclude each movie's own poster)</Note
+					>
+				</div>
+			{/if}
+			{#if weightsError}
+				<Notice plain tone="bad" message={weightsError} testid="weights-error" />
+			{/if}
+		</Card>
+
+		<Card labelledby="filters">
+			<CardHead title="Filters" id="filters" />
+			{#each FILTERS as filter (filter.key)}
+				<Row label={filter.label} for="filter-{filter.key}" note={filter.note}>
+					<Select
+						options={filterOptions(filter.key, stored[filter.key], defaults[filter.key])}
+						bind:value={form[filter.key]}
+						invalid={filter.key === 'min_aesthetic_rescued' &&
+							form.min_aesthetic_rescued > form.min_aesthetic}
+						width="160px"
+						data-testid="filter-{filter.key}"
+					/>
+				</Row>
+			{/each}
+			{#if form.min_aesthetic_rescued > form.min_aesthetic}
+				<Notice
+					plain
+					tone="bad"
+					message="The minimum for a strong taste match must not exceed the minimum aesthetic score."
+					testid="filter-error"
+				/>
+			{/if}
+		</Card>
+
+		<Card labelledby="reader">
+			<CardHead title="Text reader" id="reader" />
+			{#each RULES as rule (rule.key)}
+				<Row label={rule.label} note={rule.note}>
+					{#snippet end()}
+						<Switch
+							bind:checked={form![rule.key]}
+							label={form![rule.key] ? 'On' : 'Off'}
+							testid="rule-{rule.key}"
+						/>
+					{/snippet}
+				</Row>
+			{/each}
+		</Card>
+	{/if}
+
+	{#if !dirty && !info.measured}
+		<Notice message={measureLine} testid="not-measured">
+			{#snippet action()}
+				<Button
+					size="sm"
+					busy={run.busy || run.current !== null}
+					disabled={run.current !== null}
+					onclick={() => (run.confirming = true)}
+					data-testid="run-evaluation">Run blind evaluation</Button
+				>
+			{/snippet}
+		</Notice>
+	{/if}
 	<SaveFooter
 		{dirty}
 		{valid}
 		{saving}
 		onSave={save}
 		onRevert={revert}
-		note="Applies to: New runs after saving"
+		note="Applies to: New runs"
 	/>
 {/if}
 
@@ -429,59 +432,50 @@
 	open={run.confirming}
 	title="Run blind evaluation?"
 	message={evaluationMovies > 0
-		? `Movies: ${evaluationMovies} · Estimated time: ${duration(evaluationMovies)} · Re-downloads candidates from TMDB. Posters, answers, and profile are unchanged.`
-		: 'Re-downloads candidates from TMDB. Posters, answers, and profile are unchanged.'}
-	confirmLabel="Run evaluation"
+		? `Movies: ${evaluationMovies} · Estimated time: ${duration(evaluationMovies)} · Candidates are downloaded again. Posters, answers, and the taste profile are not changed.`
+		: 'Candidates are downloaded again. Posters, answers, and the taste profile are not changed.'}
+	confirmLabel="Run blind evaluation"
 	busy={run.busy}
 	onConfirm={() => run.start()}
 	onCancel={() => (run.confirming = false)}
 />
 
 <style>
-	.advanced-head {
-		margin: 6px 2px 0;
+	/* What the switch opens: its own line between the cards, ruled to the right edge. */
+	.advanced {
+		display: flex;
+		align-items: center;
+		gap: var(--space-12);
 		font-weight: 600;
 	}
-	.weights-head :global(button) {
-		margin-left: auto;
-	}
-	.measure .st-row {
-		border-top: 0;
-		padding-top: 0;
-		padding-bottom: 0;
+	.advanced::after {
+		content: '';
+		flex: 1;
+		height: 1px;
+		background: var(--line);
 	}
 	.figures {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 12px;
-		padding: 12px 0 6px;
+		gap: var(--space-12);
+		padding: var(--space-12) 0 var(--space-6);
 		border-top: 1px solid var(--line);
 	}
-	.figure {
-		display: flex;
-		flex-direction: column;
-		min-width: 0;
-	}
 	.figure b {
-		font-size: 26px;
+		font-size: var(--fs-figure);
 		font-weight: 600;
 		line-height: 1.25;
 		font-variant-numeric: tabular-nums;
 	}
 	.verdict {
-		margin: 0 0 6px;
-	}
-	.verdict.good {
-		color: var(--good);
-	}
-	.verdict.bad,
-	.bad {
-		color: var(--bad);
+		margin-bottom: var(--space-6);
 	}
 	.estimate-off {
-		padding: 12px 0;
-		margin: 0;
+		padding: var(--space-12) 0;
 		border-top: 1px solid var(--line);
+	}
+	.under {
+		padding: var(--space-8) 0;
 	}
 
 	.family {
@@ -491,14 +485,16 @@
 	.family-name {
 		display: block;
 		margin-bottom: 2px;
+		color: var(--faint);
+		font-size: var(--fs-note);
 	}
 	.weight {
 		display: grid;
-		grid-template-columns: 150px minmax(0, 1fr) 44px;
+		grid-template-columns: minmax(120px, 170px) minmax(0, 1fr) 44px;
 		align-items: center;
 		gap: 12px;
-		min-height: 34px;
-		font-size: 13px;
+		min-height: var(--control-h);
+		font-size: var(--fs-control);
 	}
 	.weight .track {
 		position: relative;
@@ -510,7 +506,6 @@
 		accent-color: var(--gold);
 	}
 	.weight input:focus-visible {
-		outline: 2px solid var(--gold);
 		outline-offset: 3px;
 	}
 	.tick {
@@ -530,16 +525,10 @@
 		color: var(--gold-copy);
 		font-weight: 600;
 	}
-	.taste-line {
-		margin: 8px 0 0;
-	}
-	@media (max-width: 640px) {
+	@media (max-width: 720px) {
 		.weight {
 			grid-template-columns: 110px minmax(0, 1fr) 40px;
 			gap: 8px;
-		}
-		.figure b {
-			font-size: 22px;
 		}
 	}
 </style>

@@ -53,7 +53,7 @@ test('Notifications: set up the webhook, test, save only after a delivered test'
 	await expect(page.getByTestId('notify-webhook-address')).toHaveValue('');
 	await expect(page.getByTestId('notify-webhook-address')).toHaveAttribute(
 		'placeholder',
-		'Unchanged, ends in 9z9z'
+		'Stored, ends in 9z9z'
 	);
 });
 

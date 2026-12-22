@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { dateOptions, THEME_OPTIONS, timeExample } from './interface';
+import { dateOptions, THEME_OPTIONS, themeLine, timeExample } from './interface';
 
 describe('the Interface card', () => {
 	it('offers dark, light, and auto', () => {
 		expect(THEME_OPTIONS.map((option) => option.label)).toEqual(['Dark', 'Light', 'Auto']);
+	});
+
+	it('says where Auto gets its theme, and nothing of the other two', () => {
+		expect(themeLine('auto')).toBe('Source: Device setting');
+		expect(themeLine('dark')).toBeNull();
+		expect(themeLine('light')).toBeNull();
 	});
 
 	it("labels each date format with today's date written in it", () => {

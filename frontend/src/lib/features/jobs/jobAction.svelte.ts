@@ -18,12 +18,21 @@ export class JobAction {
 
 	readonly active = $derived(this.#busy || (this.job !== null && !isFinal(this.job.state)));
 
+	/** What the toast says of a job that did its work, in place of "Done". */
+	readonly #done: string | null;
+
 	/** `request` queues the job (202) or answers the one already active (200); `label`
 	 *  starts the toast ("Sync: Done"); `ended` runs for every job that reaches a final state. */
-	constructor(request: () => Promise<Queued>, label: string, ended: (job: Job) => void = () => {}) {
+	constructor(
+		request: () => Promise<Queued>,
+		label: string,
+		ended: (job: Job) => void = () => {},
+		done: string | null = null
+	) {
 		this.#request = request;
 		this.#label = label;
 		this.#ended = ended;
+		this.#done = done;
 	}
 
 	/** Queue the job; `onEnd` sees it once it reaches a final state. */
@@ -43,7 +52,9 @@ export class JobAction {
 		this.#stop = followJob(result.data.id, (job) => {
 			this.job = job;
 			if (isFinal(job.state)) {
-				toast(`${this.#label}: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
+				const line = describeJob(job);
+				const said = line === 'Done' && this.#done ? this.#done : line;
+				toast(`${this.#label}: ${said}`, job.state === 'succeeded' ? 'good' : 'bad');
 				this.#ended(job);
 				onEnd(job);
 			}

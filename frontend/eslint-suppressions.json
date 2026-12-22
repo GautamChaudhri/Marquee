@@ -54,39 +54,9 @@
       "count": 1
     }
   },
-  "src/lib/features/settings/AccountCard.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 4
-    }
-  },
-  "src/lib/features/settings/ApiKeyCard.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/lib/features/settings/AutomationTab.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/lib/features/settings/BackupsTab.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 2
-    }
-  },
-  "src/lib/features/settings/DeployPolicyField.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/lib/features/settings/DestinationCard.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
   "src/lib/features/settings/EngineTab.svelte": {
     "svelte/no-restricted-html-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "src/lib/features/settings/FolderPicker.svelte": {
@@ -94,24 +64,9 @@
       "count": 1
     }
   },
-  "src/lib/features/settings/GeneralTab.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 2
-    }
-  },
-  "src/lib/features/settings/NetworkCard.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 6
-    }
-  },
   "src/lib/features/settings/NotificationsTab.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
-    }
-  },
-  "src/lib/features/settings/PosterNameField.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 2
     }
   },
   "src/lib/features/taste/PosterTile.svelte": {

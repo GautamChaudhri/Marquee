@@ -13,8 +13,13 @@
 	import { api, call } from '#lib/api/client.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import { copyText, maskedKey } from './apiKey.ts';
+	import { ENTRY_WIDTH } from './settings.ts';
 
 	let { hint: storedHint, hidden = false }: { hint: string; hidden?: boolean } = $props();
 
@@ -35,7 +40,7 @@
 		const result = await call(api.GET('/api/auth/api-key'));
 		loading = false;
 		if (!result.ok) {
-			toast(`API key not read: ${result.message}`, 'bad');
+			toast(`Failed to load API key: ${result.message}`, 'bad');
 			return null;
 		}
 		key = result.data.key;
@@ -63,7 +68,7 @@
 			field?.focus();
 			field?.select();
 		});
-		toast('Copy unavailable: the key is shown and selected.', 'bad');
+		toast('Copy unavailable: Key shown and selected', 'bad');
 	}
 
 	async function regenerate() {
@@ -82,34 +87,30 @@
 	}
 </script>
 
-<section class="st-card" aria-labelledby="api-key" data-testid="api-key-card">
-	<div class="st-head"><h2 id="api-key">API key</h2></div>
+{#snippet headers()}
+	Accepted headers: <code>Authorization: Bearer &lt;key&gt;</code> ·
+	<code>X-Api-Key: &lt;key&gt;</code>
+{/snippet}
+
+<Card labelledby="api-key" testid="api-key-card">
+	<CardHead title="API key" id="api-key" />
 	{#if hidden}
-		<div class="st-row">
-			<span class="st-label">Key</span>
-			<span class="st-value" data-testid="api-key-hidden">Hidden while developer mode is on.</span>
-		</div>
+		<Row label="Key">
+			<span data-testid="api-key-hidden">Hidden: Developer mode is on</span>
+		</Row>
 	{:else}
-		<div class="st-row">
-			<label class="st-label" for="api-key-value">Key</label>
-			<div class="st-value">
-				<input
-					id="api-key-value"
-					class="control st-mono key"
-					type="text"
-					readonly
-					spellcheck="false"
-					autocomplete="off"
-					value={shown}
-					bind:this={field}
-					aria-describedby="api-key-line"
-					data-testid="api-key-value"
-				/>
-				<p class="st-note line" id="api-key-line">
-					Scripts send it as Authorization: Bearer or X-Api-Key.
-				</p>
-			</div>
-			<span class="st-end">
+		<Row label="Key" for="api-key-value" note={headers} noteTestid="api-key-headers">
+			<TextField
+				mono
+				readonly
+				spellcheck="false"
+				autocomplete="off"
+				value={shown}
+				bind:element={field}
+				width={ENTRY_WIDTH}
+				data-testid="api-key-value"
+			/>
+			{#snippet end()}
 				<Button busy={loading && !revealed} onclick={toggle} data-testid="api-key-show">
 					{revealed ? 'Hide' : 'Show'}
 				</Button>
@@ -117,33 +118,20 @@
 				<Button
 					variant="danger"
 					onclick={() => (confirming = true)}
-					data-testid="api-key-regenerate"
+					data-testid="api-key-regenerate">Regenerate</Button
 				>
-					Regenerate
-				</Button>
-			</span>
-		</div>
+			{/snippet}
+		</Row>
 	{/if}
-</section>
+</Card>
 
 <ConfirmDialog
 	open={confirming}
 	title="Regenerate the API key?"
-	message="Scripts using the old key stop working. Other browsers are signed out."
+	message="Scripts using the old key stop working, and other browsers are signed out."
 	confirmLabel="Regenerate"
 	tone="bad"
 	busy={regenerating}
 	onConfirm={regenerate}
 	onCancel={() => (confirming = false)}
 />
-
-<style>
-	.key {
-		width: 100%;
-		max-width: 460px;
-		letter-spacing: 0.02em;
-	}
-	.line {
-		margin: 8px 0 0;
-	}
-</style>

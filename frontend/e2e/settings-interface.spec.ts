@@ -38,7 +38,7 @@ test('Interface: the theme and formats save with Save, and every page is sent wi
 	await page.goto('/settings');
 	const card = page.getByTestId('interface-card');
 	await expect(card.getByTestId('theme-dark')).toBeChecked();
-	await expect(card.getByTestId('theme-line')).toHaveText('Light text on dark surfaces.');
+	await expect(card.getByTestId('theme-line')).toHaveCount(0);
 	await expect(card.getByTestId('time-format-12')).toBeChecked();
 	await expect(card.getByTestId('time-format-line')).toHaveText(/^Example: \d{1,2}:\d{2} [AP]M$/);
 	await expect(card.getByTestId('date-format-mdy')).toBeChecked();
@@ -51,7 +51,7 @@ test('Interface: the theme and formats save with Save, and every page is sent wi
 	await card.getByTestId('theme-light').check();
 	await card.getByTestId('time-format-24').check();
 	await card.getByTestId('date-format-ymd').check();
-	await expect(card.getByTestId('theme-line')).toHaveText('Dark text on light surfaces.');
+	await expect(card.getByTestId('theme-line')).toHaveCount(0);
 	await expect(card.getByTestId('time-format-line')).toHaveText(/^Example: \d{2}:\d{2}$/);
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 	await page.getByTestId('save').click();
@@ -87,9 +87,7 @@ test("Interface: Auto follows the system's colours from the first paint", async 
 	await signIn(page);
 	await page.goto('/settings');
 	await page.getByTestId('interface-card').getByTestId('theme-auto').check();
-	await expect(page.getByTestId('theme-line')).toHaveText(
-		"Follows this device's light or dark setting."
-	);
+	await expect(page.getByTestId('theme-line')).toHaveText('Source: Device setting');
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('save')).toBeDisabled();
 

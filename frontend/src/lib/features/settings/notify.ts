@@ -42,7 +42,7 @@ export const KIND_LABELS: Record<NotificationTargetKind, string> = {
 };
 
 export const KIND_NOTES: Record<NotificationTargetKind, string> = {
-	webhook: 'Posts JSON payloads to a webhook URL (e.g., Home Assistant).'
+	webhook: 'Format: JSON POST · Example receiver: Home Assistant'
 };
 
 export const KIND_PLACEHOLDERS: Record<NotificationTargetKind, string> = {
@@ -73,14 +73,14 @@ export function targetState(target: NotificationTarget): TargetState {
 	return { label: 'On', tone: 'good' };
 }
 
-/** "Last message: <time> · <outcome>", or "Last message: None". */
+/** The last message: "<time> · <outcome>", or "None". */
 export function lastLine(target: NotificationTarget): string {
-	if (!target.last_at) return 'Last message: None';
-	return `Last message: ${formatWhen(target.last_at)} · ${target.last_outcome ?? 'Unknown'}`;
+	if (!target.last_at) return 'None';
+	return `${formatWhen(target.last_at)} · ${target.last_outcome ?? 'Unknown'}`;
 }
 
 /** The key-field placeholder: which address is stored, by its last four characters. */
 export function addressPlaceholder(target: NotificationTarget): string {
-	if (target.set && target.hint) return `Unchanged, ends in ${target.hint}`;
+	if (target.set && target.hint) return `Stored, ends in ${target.hint}`;
 	return KIND_PLACEHOLDERS[target.kind];
 }

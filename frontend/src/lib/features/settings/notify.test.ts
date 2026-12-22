@@ -69,14 +69,14 @@ describe('a destination', () => {
 	});
 
 	it('says its last message, or none', () => {
-		expect(lastLine(target())).toBe('Last message: None');
+		expect(lastLine(target())).toBe('None');
 		expect(
 			lastLine(target({ last_at: '2026-12-17T10:00:00Z', last_outcome: 'Delivered' }))
-		).toMatch(/^Last message: .+ · Delivered$/);
+		).toMatch(/^.+ · Delivered$/);
 	});
 
 	it('names the stored address by its last characters only', () => {
-		expect(addressPlaceholder(target())).toBe('Unchanged, ends in 4f2a');
+		expect(addressPlaceholder(target())).toBe('Stored, ends in 4f2a');
 		expect(addressPlaceholder(target({ set: false, hint: null, kind: 'webhook' }))).toBe(
 			'https://…'
 		);

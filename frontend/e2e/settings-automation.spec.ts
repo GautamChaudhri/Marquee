@@ -12,7 +12,7 @@ test('Automation: an edit enables Save, Save sends only what changed, Revert put
 	await expect(page.getByTestId('save')).toBeDisabled();
 	await expect(page.getByTestId('revert')).toBeDisabled();
 	await expect(page.getByTestId('policy-line')).toHaveText(
-		'Writes nothing until you answer in Review.'
+		'Posters written: Only after an answer in Review'
 	);
 	await expect(page.getByTestId('schedule-library_sync-next')).toContainText('Next: ');
 	await expect(page.getByTestId('schedule-library_sync-interval')).toHaveValue('360');
@@ -30,7 +30,7 @@ test('Automation: an edit enables Save, Save sends only what changed, Revert put
 	await page.getByTestId('save').click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 	await expect(state).toHaveText('No changes');
-	await expect(page.getByTestId('schedule-retention-next')).toHaveText('Next: Off');
+	await expect(page.getByTestId('schedule-retention-next')).toHaveText('Next: None');
 	expect(await receivedBodies('/api/settings')).toEqual([
 		{ deploy_policy: 'missing', run_new_movies: true, retention_interval_hours: 0 }
 	]);
@@ -45,9 +45,11 @@ test('Automation: saving the policy "All" asks first', async ({ page }) => {
 	await signIn(page);
 	await page.goto('/settings?tab=automation');
 	await page.getByText('All', { exact: true }).click();
-	await expect(page.getByTestId('policy-line')).toHaveClass(/bad/);
+	await expect(page.getByTestId('policy-line').locator('.bad')).toHaveText(
+		'Posters written: Top pick after every run, replacing your posters'
+	);
 	await page.getByTestId('save').click();
-	const dialog = page.getByRole('dialog', { name: 'Deploy policy: All?' });
+	const dialog = page.getByRole('dialog', { name: 'Set deploy policy to All?' });
 	await expect(dialog).toContainText('replacing your posters');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(await receivedBodies('/api/settings')).toEqual([]);
@@ -55,7 +57,7 @@ test('Automation: saving the policy "All" asks first', async ({ page }) => {
 
 	await page.getByTestId('save').click();
 	await page
-		.getByRole('dialog', { name: 'Deploy policy: All?' })
+		.getByRole('dialog', { name: 'Set deploy policy to All?' })
 		.getByRole('button', { name: 'Save' })
 		.click();
 	await expect(page.getByTestId('save-state')).toHaveText('No changes');
@@ -137,14 +139,26 @@ test('Backups and storage: dumps, the kept number, the retention preview, and Cl
 	await page.getByTestId('dumps-show-all').click();
 	await expect(dumps).toHaveCount(7);
 	await expect(dumps.last()).toContainText('Manual');
-	await expect(page.locator('main')).toContainText('Command line only. See the README.');
-	await expect(page.locator('main')).toContainText('Manual dumps: never deleted');
+	await expect(page.locator('main')).toContainText(
+		'Command line only · Guide: README, Backups and restore'
+	);
+	await expect(page.locator('main')).toContainText('Manual backups: Never deleted');
 	await expect(page.locator('main').getByRole('button', { name: /restore/i })).toHaveCount(0);
 
-	// An out-of-bounds number keeps Save off; a good one sends only that key.
-	await page.getByTestId('dumps-kept').fill('0');
-	await expect(page.getByTestId('save')).toBeDisabled();
-	await page.getByTestId('dumps-kept').fill('7');
+	// An out-of-bounds number says so and keeps Save off; a good one sends only that key.
+	for (const [field, wrong, right, bounds] of [
+		['dumps-kept', '0', '7', '1 to 365'],
+		['retention-days', '3651', '90', '1 to 3650']
+	]) {
+		await page.getByTestId(field).fill(wrong);
+		await expect(page.getByTestId(`${field}-error`)).toHaveText(
+			`Allowed: Whole numbers, ${bounds}`
+		);
+		await expect(page.getByTestId(field)).toHaveAttribute('aria-invalid', 'true');
+		await expect(page.getByTestId('save')).toBeDisabled();
+		await page.getByTestId(field).fill(right);
+		await expect(page.getByTestId(`${field}-error`)).toHaveCount(0);
+	}
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('save-state')).toHaveText('No changes');
 	expect(await receivedBodies('/api/settings')).toEqual([{ db_backup_keep: 7 }]);
@@ -169,9 +183,9 @@ test('Backups: "Back up now" runs the backup job and a refused preview says why'
 	await signIn(page);
 	await page.goto('/settings?tab=backups');
 	await page.getByTestId('back-up-now').click();
-	await expect(page.getByText('Back up: Done')).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByText('Database backup: Succeeded')).toBeVisible({ timeout: 10_000 });
 	await page.getByTestId('retention-preview').click();
 	await expect(page.getByTestId('preview-error')).toHaveText(
-		/Preview failed: The data folder is inside a movie root/
+		/Failed to load preview: The data folder is inside a movie root/
 	);
 });

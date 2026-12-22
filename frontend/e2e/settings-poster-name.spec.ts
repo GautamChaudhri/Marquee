@@ -38,10 +38,10 @@ test('Poster file name: a refused pattern says why and disables Save', async ({ 
 	await page.getByTestId('poster-name-row').getByText('Custom').click();
 	const field = page.getByTestId('poster-name-pattern');
 	for (const [pattern, why] of [
-		['poster.jpg', 'Leave out the extension; .jpg is added.'],
+		['poster.jpg', 'Extension: Added automatically (.jpg)'],
 		['a:b', 'Not allowed in a file name: :'],
-		['{filename}{filename}', '{filename} may appear once.'],
-		['', 'Enter a name.']
+		['{filename}{filename}', '{filename}: Once only'],
+		['', 'Name: Required']
 	]) {
 		await field.fill(pattern);
 		await expect(page.getByTestId('poster-name-why')).toHaveText(why);
@@ -63,9 +63,8 @@ test('Poster file name: a changed name asks first, and the unchanged one asks no
 	await page.getByTestId('poster-name-row').getByText('Movie file name').click();
 	await page.getByTestId('save').click();
 	const dialog = page.getByRole('dialog', { name: 'Change the poster file name?' });
-	await expect(dialog).toContainText('Posters recorded: 59.');
-	await expect(dialog).toContainText('Files in the library are not renamed');
-	await expect(dialog).toContainText(`New example: ${EXAMPLE}.jpg`);
+	await expect(dialog).toContainText('Existing files are not renamed.');
+	await expect(dialog).toContainText(`Posters recorded: 59 · Example: ${EXAMPLE}.jpg`);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	expect(await receivedBodies('/api/settings')).toEqual([]);
 

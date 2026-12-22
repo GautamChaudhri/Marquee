@@ -22,7 +22,7 @@ test('Settings opens on General; Connections shows Radarr and TMDB at a glance',
 	await expect(page.getByTestId('radarr-status')).toHaveText('Connected');
 	await expect(radarr).toContainText('http://radarr.example:7878');
 	await expect(radarr).toContainText('7.0.3');
-	await expect(page.getByTestId('radarr-movies')).toContainText('with a file');
+	await expect(page.getByTestId('radarr-movies')).toHaveText(/^\d+ · With a file: \d+$/);
 	// Last sync: the date and time only, no job link or state.
 	const lastSync = page.getByTestId('radarr-last-sync');
 	await expect(lastSync).toHaveText(/\d{4}/);
@@ -35,9 +35,12 @@ test('Settings opens on General; Connections shows Radarr and TMDB at a glance',
 	await expect(radarr).not.toContainText('Folders');
 	await expect(radarr).not.toContainText('/data/movies');
 	await expect(page.getByTestId('library-folders').getByTestId('folder-row')).toHaveCount(2);
-	await expect(page.getByTestId('radarr-env-note')).toHaveText(
-		'RADARR_URL and RADARR_API_KEY in .env are no longer read.'
-	);
+	// Each source is a line of one card, under its own group.
+	for (const name of ['Media apps', 'Poster and metadata sources', 'Library setup'])
+		await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
+	for (const kind of ['tmdb', 'fanart', 'mediux'])
+		await expect(page.getByTestId('sources').getByTestId(`connection-${kind}`)).toBeVisible();
+	await expect(page.locator('main')).not.toContainText('.env');
 	await expect(page.getByTestId('connection-tmdb')).not.toContainText('Read access token');
 	await expect(page.getByTestId('connection-tmdb')).not.toContainText('9c1e');
 	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
@@ -75,18 +78,18 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	const save = page.getByTestId('radarr-save');
 	await expect(key).toHaveValue('');
 	await expect(key).toHaveAttribute('type', 'password');
-	await expect(key).toHaveAttribute('placeholder', 'Unchanged, ends in 4f2a');
+	await expect(key).toHaveAttribute('placeholder', 'Stored, ends in 4f2a');
 	await expect(save).toBeDisabled();
 
 	await key.fill(KEY);
 	await page.getByTestId('radarr-test').click();
-	await expect(page.getByTestId('radarr-result')).toHaveText('Connected. Version: 7.0.3');
+	await expect(page.getByTestId('radarr-result')).toHaveText('Connected · Version: 7.0.3');
 	await expect(save).toBeEnabled();
 
 	// Any edit clears the pass.
 	await page.getByTestId('radarr-address').fill('http://radarr.example:7879');
 	await expect(save).toBeDisabled();
-	await expect(page.getByTestId('radarr-result')).toHaveText('Run Test to enable Save.');
+	await expect(page.getByTestId('radarr-result')).toHaveText('Save requires a passed test');
 	await page.getByTestId('radarr-test').click();
 	await expect(save).toBeEnabled();
 	await save.click();
@@ -97,7 +100,7 @@ test('Save waits for a passed test of the values in the form, and a key goes out
 	await page.getByTestId('radarr-edit').click();
 	await expect(page.getByTestId('radarr-key')).toHaveAttribute(
 		'placeholder',
-		'Unchanged, ends in 7c3d'
+		'Stored, ends in 7c3d'
 	);
 	await page.getByTestId('radarr-cancel').click();
 
@@ -136,7 +139,7 @@ test('A new address needs the key again before anything is sent', async ({ page 
 
 	// Only the path changes: the stored key may be used.
 	await page.getByTestId('radarr-address').fill('http://radarr.example:7878/radarr');
-	await expect(key).toHaveAttribute('placeholder', 'Unchanged, ends in 4f2a');
+	await expect(key).toHaveAttribute('placeholder', 'Stored, ends in 4f2a');
 	await expect(why).toHaveCount(0);
 	await expect(testButton).toBeEnabled();
 
@@ -144,12 +147,12 @@ test('A new address needs the key again before anything is sent', async ({ page 
 	await page.getByTestId('radarr-address').fill('http://elsewhere.example:7878');
 	await expect(key).toHaveAttribute('placeholder', '');
 	await expect(key).toHaveAttribute('required', '');
-	await expect(why).toHaveText('Address changed. Enter the API key again.');
+	await expect(why).toHaveText('Address changed: Enter the API key again.');
 	await expect(testButton).toBeDisabled();
 	await key.fill(KEY);
 	await expect(testButton).toBeEnabled();
 	await testButton.click();
-	await expect(page.getByTestId('radarr-result')).toHaveText('Connected. Version: 7.0.3');
+	await expect(page.getByTestId('radarr-result')).toHaveText('Connected · Version: 7.0.3');
 	const sent = await receivedBodies('/api/connections/test');
 	expect(sent.at(-1)).toMatchObject({ address: 'http://elsewhere.example:7878', api_key: KEY });
 });
@@ -196,7 +199,7 @@ test('With no Radarr the card opens in its form, and a save connects it', async 
 	await page.getByTestId('radarr-edit').click();
 	await expect(page.getByTestId('radarr-key')).toHaveAttribute(
 		'placeholder',
-		'Unchanged, ends in 7c3d'
+		'Stored, ends in 7c3d'
 	);
 });
 

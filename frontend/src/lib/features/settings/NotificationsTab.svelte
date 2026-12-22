@@ -6,7 +6,9 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { NotificationEvent, NotificationEvents, NotificationsInfo } from '#lib/api/types.ts';
 	import { toast } from '#lib/stores/toast.ts';
-	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardFoot from '#lib/ui/CardFoot.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import DestinationCard from './DestinationCard.svelte';
@@ -18,7 +20,6 @@
 		type EventRow
 	} from './notify.ts';
 	import SaveFooter from './SaveFooter.svelte';
-	import './settings-rows.css';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -71,110 +72,121 @@
 </script>
 
 {#snippet eventRows(rows: readonly EventRow[])}
-	{#each rows as row (row.key)}
-		{#if form}
-			<div class="st-row st-compact event-row" onfocusin={() => (previewed = row.key)}>
-				<button
-					type="button"
-					class="event"
+	<div class="events">
+		{#each rows as row (row.key)}
+			{#if form}
+				<div
+					class="event-row"
 					class:on={previewed === row.key}
-					aria-pressed={previewed === row.key}
-					onclick={() => (previewed = row.key)}
-					data-testid="event-{row.key}-preview"
+					onfocusin={() => (previewed = row.key)}
 				>
-					<span class="event-name">{row.label}</span>
-					{#if row.note}<span class="st-note">{row.note}</span>{/if}
-				</button>
-				<span class="st-end" onclick={() => (previewed = row.key)} role="presentation">
-					<Switch
-						bind:checked={form[row.key]}
-						label={form[row.key] ? 'On' : 'Off'}
-						testid="event-{row.key}"
-					/>
-				</span>
-			</div>
-		{/if}
-	{/each}
+					<button
+						type="button"
+						class="event"
+						aria-pressed={previewed === row.key}
+						onclick={() => (previewed = row.key)}
+						data-testid="event-{row.key}-preview"
+					>
+						<span>{row.label}</span>
+						{#if row.note}<span class="note">{row.note}</span>{/if}
+					</button>
+					<span onclick={() => (previewed = row.key)} role="presentation">
+						<Switch
+							bind:checked={form[row.key]}
+							label={form[row.key] ? 'On' : 'Off'}
+							testid="event-{row.key}"
+						/>
+					</span>
+				</div>
+			{/if}
+		{/each}
+	</div>
 {/snippet}
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !info || !form}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<div class="st-cards">
-		{#each info.targets as target (target.kind)}
-			<DestinationCard
-				{target}
-				bind:dirty={cardsDirty[target.kind]}
-				onChanged={(next) => apply(next, true)}
-			/>
-		{/each}
+	{#each info.targets as target (target.kind)}
+		<DestinationCard
+			{target}
+			bind:dirty={cardsDirty[target.kind]}
+			onChanged={(next) => apply(next, true)}
+		/>
+	{/each}
 
-		<section class="st-card" aria-labelledby="problems">
-			<div class="st-head"><h2 id="problems">Problems</h2></div>
-			{@render eventRows(PROBLEM_ROWS)}
-			<p class="st-note foot-note">Recovery messages are sent for connections and the worker.</p>
-		</section>
+	<Card labelledby="problems">
+		<CardHead title="Problems" id="problems" />
+		{@render eventRows(PROBLEM_ROWS)}
+		<CardFoot>Recovery messages: Connections, worker</CardFoot>
+	</Card>
 
-		<section class="st-card" aria-labelledby="activity">
-			<div class="st-head"><h2 id="activity">Activity</h2></div>
-			{@render eventRows(ACTIVITY_ROWS)}
-		</section>
+	<Card labelledby="activity">
+		<CardHead title="Activity" id="activity" />
+		{@render eventRows(ACTIVITY_ROWS)}
+	</Card>
 
-		<section class="st-card" aria-labelledby="preview">
-			<div class="st-head">
-				<h2 id="preview">Preview</h2>
-				<span class="st-note preview-name" data-testid="preview-event">{eventLabel(previewed)}</span
-				>
+	<Card labelledby="preview" pad="even">
+		<CardHead title="Preview" id="preview">
+			<span data-testid="preview-event">{eventLabel(previewed)}</span>
+		</CardHead>
+		{#if sample}
+			<div class="message {sample.tone}" data-testid="preview">
+				<p class="message-title" data-testid="preview-title">{sample.title}</p>
+				<p class="message-body" data-testid="preview-body">{sample.body}</p>
 			</div>
-			{#if sample}
-				<div class="message {sample.tone}" data-testid="preview">
-					<p class="message-title" data-testid="preview-title">{sample.title}</p>
-					<p class="message-body" data-testid="preview-body">{sample.body}</p>
-				</div>
-			{/if}
-		</section>
-	</div>
+		{/if}
+	</Card>
 	<SaveFooter dirty={switchesDirty} {saving} onSave={save} onRevert={revert} />
 {/if}
 
 <style>
 	.event-row {
+		display: flex;
 		align-items: center;
+		gap: var(--space-16);
+		position: relative;
+		isolation: isolate;
+		min-height: var(--row-h);
+		border-top: 1px solid var(--line);
+	}
+	/* The fill of the event being previewed reaches past the words on both sides, so they
+	   and the rules stay on the card's own edges. */
+	.event-row.on::before {
+		content: '';
+		position: absolute;
+		inset: 0 calc(-1 * var(--space-12));
+		z-index: -1;
+		border-radius: var(--radius-sm);
+		background: var(--switched-bg);
 	}
 	.event {
+		flex: 1;
+		align-self: stretch;
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
+		justify-content: center;
 		gap: 1px;
-		grid-column: 1 / 3;
-		padding: 2px 4px;
-		margin: -2px -4px;
+		min-width: 0;
+		padding: var(--space-6) 0;
 		border: 0;
 		border-radius: var(--radius-sm);
 		background: none;
 		color: var(--text);
 		font: inherit;
-		font-size: 13px;
+		font-size: var(--fs-control);
 		text-align: left;
 		cursor: pointer;
 	}
-	.event:hover .event-name,
-	.event.on .event-name {
-		color: var(--gold-copy);
+	.note {
+		color: var(--faint);
+		font-size: var(--fs-note);
 	}
-	.event:focus-visible {
-		outline: 2px solid var(--gold);
-		outline-offset: 2px;
-	}
-	.foot-note {
-		margin: 10px 0 0;
-	}
-	.preview-name {
-		margin-left: auto;
+	/* The quiet tone falls short of 4.5:1 on the soft gold. */
+	.on .note {
+		color: var(--muted-strong);
 	}
 	.message {
 		padding: 10px 14px;

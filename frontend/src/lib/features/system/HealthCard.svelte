@@ -7,9 +7,33 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { HealthCheck, SystemInfo, WorkerInfo } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardFoot from '#lib/ui/CardFoot.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import Status from '#lib/ui/Status.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { countLine, coveredByLive, headLine, rowLink, shownRows, STATE_WORDS } from './health.ts';
 
-	let { system, worker }: { system: SystemInfo; worker: WorkerInfo | null } = $props();
+	let {
+		system,
+		worker,
+		clear = false
+	}: {
+		system: SystemInfo;
+		worker: WorkerInfo | null;
+		/** Nothing on the tab needs attention. */
+		clear?: boolean;
+	} = $props();
+
+	const TONES = {
+		passed: 'good',
+		warning: 'warn',
+		failed: 'bad',
+		not_checked: 'muted',
+		waiting: 'muted'
+	} as const;
 
 	let check = $state<HealthCheck | null>(null);
 	let loaded = $state(false);
@@ -19,6 +43,10 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const covered = $derived(coveredByLive(system, worker));
+	/** Said only when the last check found nothing either: its rows are right below. */
+	const noIssues = $derived(
+		clear && !(check?.rows ?? []).some((row) => row.state === 'failed' || row.state === 'warning')
+	);
 	const rows = $derived(check ? shownRows(check.rows, covered, all) : []);
 
 	async function read() {
@@ -56,130 +84,78 @@
 	onDestroy(() => clearTimeout(timer));
 </script>
 
-<section class="health" aria-labelledby="health-title" data-testid="health">
-	<div class="head">
-		<h2 id="health-title">Health</h2>
-		<span class="when" data-testid="health-when">{loaded ? headLine(check) : ''}</span>
-		<Button
-			busy={starting || check?.running}
-			disabled={check?.running}
-			onclick={run}
-			data-testid="health-run">Run health check</Button
-		>
-	</div>
+<Card labelledby="health-title" testid="health">
+	<CardHead title="Health" id="health-title">
+		{#if loaded && noIssues}
+			<Status tone="good" label="Issues: None" testid="no-problems" />
+		{/if}
+		{#if loaded}<Note testid="health-when">{headLine(check)}</Note>{/if}
+		{#snippet actions()}
+			<Button
+				busy={starting || check?.running}
+				disabled={check?.running}
+				onclick={run}
+				data-testid="health-run">Run health check</Button
+			>
+		{/snippet}
+	</CardHead>
 	{#if error}
-		<p class="line bad" data-testid="health-error">{error}</p>
+		<Notice plain tone="bad" message={error} testid="health-error" />
 	{/if}
 	{#if check}
 		{#if rows.length > 0}
-			<ul class="rows" data-testid="health-rows">
+			<ul data-testid="health-rows">
 				{#each rows as row (row.check)}
 					{@const link = rowLink(row)}
-					<li class="row" data-testid="health-row">
+					<li data-testid="health-row">
 						<div class="what">
-							<span class="name">{row.name}</span>
+							<span>{row.name}</span>
 							{#if row.line || link}
-								<span class="line">
+								<Note>
 									{row.line && link ? `${row.line} ` : (row.line ?? '')}{#if link}
-										<a href={link.href}>{link.label}</a>
+										<TextLink inline href={link.href}>{link.label}</TextLink>
 									{/if}
-								</span>
+								</Note>
 							{/if}
 						</div>
-						<span class="state {row.state}">{STATE_WORDS[row.state]}</span>
+						<Status tone={TONES[row.state]} label={STATE_WORDS[row.state]} />
 					</li>
 				{/each}
 			</ul>
 		{/if}
-		<div class="foot">
-			<span class="line" data-testid="health-count">{countLine(check)}</span>
-			<Button onclick={() => (all = !all)} data-testid="health-all"
-				>{all ? 'Show problems only' : 'Show all'}</Button
-			>
-		</div>
+		<CardFoot>
+			<span data-testid="health-count">{countLine(check)}</span>
+			{#snippet actions()}
+				<Button size="sm" onclick={() => (all = !all)} data-testid="health-all"
+					>{all ? 'Show issues only' : 'Show all'}</Button
+				>
+			{/snippet}
+		</CardFoot>
 	{:else if loaded && !error}
-		<p class="line" data-testid="health-none">Runs every check of the installation (~20 s).</p>
+		<CardFoot><span data-testid="health-none">Estimated time: 20 s</span></CardFoot>
 	{/if}
-</section>
+</Card>
 
 <style>
-	.health {
-		margin-bottom: 18px;
-		padding: 14px 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		background: var(--panel);
-	}
-	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 12px;
-	}
-	.head h2 {
+	ul {
 		margin: 0;
-		font-size: 15px;
-		font-weight: 650;
-	}
-	.when {
-		flex: 1;
-		font-size: 12.5px;
-		color: var(--faint);
-	}
-	.rows {
-		margin: 10px 0 0;
 		padding: 0;
 		list-style: none;
 	}
-	.row {
+	li {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		padding: 9px 0;
+		gap: var(--space-12);
+		min-height: var(--row-h);
+		padding: var(--space-8) 0;
 		border-top: 1px solid var(--line);
+		font-size: var(--fs-control);
 	}
 	.what {
 		display: flex;
 		flex-direction: column;
+		gap: 1px;
 		min-width: 0;
-	}
-	.name {
-		font-size: 13.5px;
-	}
-	.line {
-		font-size: 12.5px;
-		color: var(--faint);
-	}
-	.line a {
-		color: var(--gold-copy);
-	}
-	.state {
-		flex: none;
-		font-size: 12.5px;
-		font-weight: 600;
-	}
-	.state.passed {
-		color: var(--good);
-	}
-	.state.warning {
-		color: var(--gold-copy);
-	}
-	.state.failed,
-	.bad {
-		color: var(--bad);
-	}
-	.state.not_checked,
-	.state.waiting {
-		color: var(--muted);
-	}
-	.foot {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding-top: 10px;
-		border-top: 1px solid var(--line);
-		margin-top: 2px;
 	}
 </style>

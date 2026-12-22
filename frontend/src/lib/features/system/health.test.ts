@@ -60,7 +60,7 @@ describe('the health check', () => {
 		} as HealthCheck;
 		expect(countLine(check)).toBe('Passed: 18 of 20');
 		expect(headLine(check)).toMatch(/^Last check: /);
-		expect(headLine({ ...check, running: true })).toBe('Checking');
+		expect(headLine({ ...check, running: true })).toBe('Checking…');
 		expect(headLine(null)).toBe('Last check: None');
 	});
 

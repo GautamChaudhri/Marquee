@@ -19,9 +19,11 @@ test('Developer mode: turning it on asks first and needs a session; then no page
 	await page.goto('/settings?tab=general');
 	const card = page.getByTestId('developer-card');
 	// Third on the tab, after the account and the key.
-	await expect(page.locator('.st-card').nth(2)).toHaveAttribute('data-testid', 'developer-card');
+	await expect(
+		page.getByTestId('settings-general').locator('> [data-testid]').nth(2)
+	).toHaveAttribute('data-testid', 'developer-card');
 	await expect(card.getByTestId('developer-key')).toHaveText('Required');
-	await expect(card.getByTestId('developer-docs')).toHaveText('Not served');
+	await expect(card.getByTestId('developer-docs')).toHaveText('Off');
 	const toggle = card.getByTestId('developer-switch');
 	await expect(toggle).toHaveAttribute('aria-checked', 'false');
 
@@ -29,7 +31,7 @@ test('Developer mode: turning it on asks first and needs a session; then no page
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Turn on developer mode?');
 	await expect(dialog).toContainText(
-		'Anyone who can reach this address can use Marquee, including writing posters into the library.'
+		'Anyone who can reach this address can use Marquee and write posters to the library.'
 	);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(toggle).toHaveAttribute('aria-checked', 'false');
@@ -44,15 +46,13 @@ test('Developer mode: turning it on asks first and needs a session; then no page
 	await expect(card.getByTestId('developer-key')).toHaveText('Not required');
 	await expect(card.getByTestId('developer-docs')).toHaveText('/docs on the API port');
 	// The card says it once here; the banner is for the other pages.
-	await expect(card.getByTestId('developer-warning')).toHaveText(
-		'Developer mode: authentication is off.'
-	);
+	await expect(card.getByTestId('developer-warning')).toHaveText('Authentication: Off');
 	await expect(page.getByTestId('developer-banner')).toHaveCount(0);
-	await expect(page.getByTestId('api-key-hidden')).toHaveText('Hidden while developer mode is on.');
+	await expect(page.getByTestId('api-key-hidden')).toHaveText('Hidden: Developer mode is on');
 	await expect(page.getByTestId('api-key-show')).toHaveCount(0);
 	await page.goto('/activity');
 	await expect(page.getByTestId('developer-banner')).toContainText(
-		'Developer mode: authentication is off.'
+		'Developer mode: On · Authentication: Off'
 	);
 	await expect(page.locator('[data-kind="developer_mode"]')).toContainText('Developer mode: On');
 

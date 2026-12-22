@@ -8,7 +8,8 @@ import {
 	tasteBelowDefault,
 	verdict,
 	WEIGHT_KEYS,
-	weightGroups
+	weightGroups,
+	weightsProblem
 } from './engine.ts';
 
 const DEFAULTS: EngineValues = {
@@ -108,17 +109,17 @@ describe('the verdict', () => {
 		});
 		// Not measured, or no evaluation: the estimate's words.
 		expect(verdict(other, FIGURES, false, { id: 6, figures: other }, false).text).toBe(
-			'Estimate: better'
+			'Estimate: Better'
 		);
-		expect(verdict(other, FIGURES, false, null, true).text).toBe('Estimate: better');
+		expect(verdict(other, FIGURES, false, null, true).text).toBe('Estimate: Better');
 	});
 
 	it('calls four top picks or fewer no clear change, beyond that better or worse', () => {
 		const at = (top: number) => verdict({ ...FIGURES, top_pick: top }, FIGURES, false, null);
-		expect(at(81).text).toBe('Estimate: no clear change');
-		expect(at(73).text).toBe('Estimate: no clear change');
-		expect(at(82)).toEqual({ text: 'Estimate: better', tone: 'good' });
-		expect(at(72)).toEqual({ text: 'Estimate: worse', tone: 'bad' });
+		expect(at(81).text).toBe('Estimate: No clear change');
+		expect(at(73).text).toBe('Estimate: No clear change');
+		expect(at(82)).toEqual({ text: 'Estimate: Better', tone: 'good' });
+		expect(at(72)).toEqual({ text: 'Estimate: Worse', tone: 'bad' });
 	});
 });
 
@@ -138,5 +139,14 @@ describe('the filters', () => {
 	it('adds a stored value that is not a preset, in order, once', () => {
 		const options = filterOptions('min_width', 640, 500);
 		expect(options.map((o) => o.value)).toEqual([500, 640, 750, 1000, 1500, 2000]);
+	});
+});
+
+describe('the ranking weights', () => {
+	it('say why a save is refused only when every one is 0', () => {
+		const none = Object.fromEntries(WEIGHT_KEYS.map((key) => [key, 0])) as typeof DEFAULTS.weights;
+		expect(weightsProblem(none)).toBe('Weights: At least one above 0');
+		expect(weightsProblem({ ...none, sharpness: 0.01 })).toBeNull();
+		expect(weightsProblem(DEFAULTS.weights)).toBeNull();
 	});
 });

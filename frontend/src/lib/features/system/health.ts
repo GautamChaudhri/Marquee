@@ -57,7 +57,7 @@ export function countLine(check: HealthCheck): string {
 /** The card's line beside its title: running, when it ran, or never yet. */
 export function headLine(check: HealthCheck | null): string {
 	if (!check) return 'Last check: None';
-	if (check.running) return 'Checking';
+	if (check.running) return 'Checking…';
 	return `Last check: ${formatWhen(check.finished_at ?? check.started_at)}`;
 }
 

@@ -101,10 +101,10 @@ describe('problems', () => {
 			{ ...running, running: false }
 		);
 		expect(found).toEqual([
-			{ text: 'Database schema at 0004 (needs 0005). See the README.' },
-			{ text: 'Model file missing: models/clip.onnx. See the README.' },
+			{ text: 'Database schema: Behind. Guide: README' },
+			{ text: 'Model file missing: models/clip.onnx. Guide: README' },
 			{
-				text: 'Worker stopped; queued jobs will not run. See the README.',
+				text: 'Worker: Stopped. Queued jobs do not run. Guide: README',
 				href: '/activity',
 				linkLabel: 'View in Activity'
 			}
@@ -122,11 +122,11 @@ describe('problems', () => {
 		);
 		expect(found).toEqual([
 			{
-				text: 'Database schema at 0004 (needs 0005). Restart the Marquee container.'
+				text: 'Database schema: Behind. Restart the Marquee container.'
 			},
-			{ text: 'Model manifest missing. Restart the Marquee container.' },
+			{ text: 'Model manifest: Missing. Restart the Marquee container.' },
 			{
-				text: 'Worker stopped; queued jobs will not run. Restart the Marquee container.',
+				text: 'Worker: Stopped. Queued jobs do not run. Restart the Marquee container.',
 				href: '/activity',
 				linkLabel: 'View in Activity'
 			}
@@ -135,16 +135,16 @@ describe('problems', () => {
 
 	it('counts the open issues the header counts', () => {
 		expect(problems(system(), { ...running, issues_total: 1 })).toEqual([
-			{ text: 'Issues: 1.', href: '/activity', linkLabel: 'View in Activity' }
+			{ text: '', href: '/activity', linkLabel: 'Open in Activity: 1' }
 		]);
 	});
 
 	it('names a missing or unreadable manifest', () => {
 		expect(problems(system({ models: { manifest: 'missing', files: [] } }), running)).toEqual([
-			{ text: 'Model manifest missing. See the README.' }
+			{ text: 'Model manifest: Missing. Guide: README' }
 		]);
 		expect(problems(system({ models: { manifest: 'unreadable', files: [] } }), running)).toEqual([
-			{ text: 'Model manifest unreadable.' }
+			{ text: 'Model manifest: Unreadable' }
 		]);
 	});
 
@@ -158,15 +158,15 @@ describe('problems', () => {
 			running
 		);
 		expect(found).toHaveLength(3);
-		expect(found[0].text).toMatch(/^Database dump overdue \(last: .*, > 48 h\)\.$/);
+		expect(found[0].text).toMatch(/^Database backup: Overdue · Last: .* · Limit: 48 h$/);
 		expect(found[0].href).toBe('/settings?tab=backups');
 		expect(found[1]).toEqual({
-			text: 'Last database backup failed (job 42).',
+			text: 'Last database backup: Failed (job 42)',
 			href: '/activity?job=42',
 			linkLabel: 'View in Activity'
 		});
 		expect(found[2]).toEqual({
-			text: 'Last retention pass failed (job 43).',
+			text: 'Last retention: Failed (job 43)',
 			href: '/activity?job=43',
 			linkLabel: 'View in Activity'
 		});
@@ -176,7 +176,7 @@ describe('problems', () => {
 		);
 		expect(none).toEqual([
 			{
-				text: 'No database dump yet.',
+				text: 'Database backup: None',
 				href: '/settings?tab=backups',
 				linkLabel: 'Backups and storage'
 			}
@@ -202,7 +202,7 @@ describe('counts and paths', () => {
 	});
 
 	it('names the host folders in production, where the paths are the containers’', () => {
-		expect(pathsNote('production')).toContain('Container paths.');
+		expect(pathsNote('production')).toContain('Host paths: Set in .env');
 		expect(pathsNote('production')).toContain('MOVIE_LIBRARY_HOST_PATH');
 		expect(pathsNote('production')).toContain('MARQUEE_DATA_HOST_PATH');
 		expect(pathsNote('development')).toBeNull();

@@ -9,11 +9,10 @@ export const THEME_OPTIONS: readonly { value: AppSettings['theme']; label: strin
 	{ value: 'auto', label: 'Auto' }
 ];
 
-export const THEME_LINES: Record<AppSettings['theme'], string> = {
-	dark: 'Light text on dark surfaces.',
-	light: 'Dark text on light surfaces.',
-	auto: "Follows this device's light or dark setting."
-};
+/** The line under the theme choice: only Auto needs one, for where its answer comes from. */
+export function themeLine(theme: AppSettings['theme']): string | null {
+	return theme === 'auto' ? 'Source: Device setting' : null;
+}
 
 export const TIME_OPTIONS: readonly { value: TimeFormat; label: string }[] = [
 	{ value: '12', label: '12-hour' },

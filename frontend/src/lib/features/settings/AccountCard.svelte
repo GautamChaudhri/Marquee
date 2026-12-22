@@ -11,7 +11,15 @@
 	import { formatWhen } from '#lib/format.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardFoot from '#lib/ui/CardFoot.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Field from '#lib/ui/Field.svelte';
+	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import TextField from '#lib/ui/TextField.svelte';
 	import { PASSWORD_MAX, passwordProblem, USERNAME_MAX, usernameProblem } from './account.ts';
+	import { ENTRY_WIDTH } from './settings.ts';
 
 	let info = $state<AccountInfo | null>(null);
 	let loadError = $state<string | null>(null);
@@ -69,7 +77,7 @@
 		event.preventDefault();
 		passwordError = current
 			? passwordProblem(next, confirm, info?.username)
-			: 'Current password: required.';
+			: 'Current password: Required';
 		if (passwordError) return;
 		passwordBusy = true;
 		const result = await call(
@@ -93,158 +101,121 @@
 	});
 </script>
 
-<section class="st-card" aria-labelledby="account" data-testid="account-card">
-	<div class="st-head"><h2 id="account">Account</h2></div>
+<Card labelledby="account" testid="account-card">
+	<CardHead title="Account" id="account" />
 	{#if loadError}
-		<div class="st-row">
-			<span class="st-label">Account</span>
-			<span class="st-value st-note bad" role="alert">Failed to load: {loadError}</span>
-			<span class="st-end"><Button onclick={load}>Try again</Button></span>
-		</div>
+		<Notice plain tone="bad" message="Failed to load: {loadError}" onRetry={load} />
 	{:else if info}
 		{#if renaming}
-			<form class="st-row" onsubmit={rename} data-testid="account-rename-form">
-				<label class="st-label" for="account-username">Username</label>
-				<div class="st-value">
-					<input
-						id="account-username"
-						class="control entry"
-						type="text"
+			<form class="ruled" onsubmit={rename} data-testid="account-rename-form">
+				<Row label="Username" for="account-username" error={renameError}>
+					<TextField
 						autocomplete="username"
 						autocapitalize="none"
 						spellcheck="false"
 						maxlength={USERNAME_MAX}
 						bind:value={name}
-						aria-invalid={renameError !== null}
-						aria-describedby={renameError ? 'account-username-error' : undefined}
+						width={ENTRY_WIDTH}
 						data-testid="account-username-input"
 					/>
-					{#if renameError}
-						<p class="st-note bad line" id="account-username-error" role="alert">
-							{renameError}
-						</p>
-					{/if}
-				</div>
-				<span class="st-end">
-					<Button
-						type="submit"
-						variant="primary"
-						busy={renameBusy}
-						data-testid="account-rename-save"
-					>
-						Save
-					</Button>
-					<Button onclick={() => (renaming = false)}>Cancel</Button>
-				</span>
+					{#snippet end()}
+						<Button onclick={() => (renaming = false)}>Cancel</Button>
+						<Button
+							type="submit"
+							variant="primary"
+							busy={renameBusy}
+							data-testid="account-rename-save">Save</Button
+						>
+					{/snippet}
+				</Row>
 			</form>
 		{:else}
-			<div class="st-row">
-				<span class="st-label">Username</span>
-				<span class="st-value" data-testid="account-username">{info.username}</span>
-				<span class="st-end">
+			<Row label="Username">
+				<span data-testid="account-username">{info.username}</span>
+				{#snippet end()}
 					<Button onclick={startRename} data-testid="account-rename">Rename</Button>
-				</span>
-			</div>
+				{/snippet}
+			</Row>
 		{/if}
 		{#if changing}
-			<form class="st-row password" onsubmit={changePassword} data-testid="account-password-form">
-				<span class="st-label">Password</span>
-				<div class="st-value fields">
-					<label for="account-current">Current password</label>
-					<input
-						id="account-current"
-						class="control entry"
-						type="password"
-						autocomplete="current-password"
-						maxlength={PASSWORD_MAX}
-						bind:value={current}
-						data-testid="account-current"
-					/>
-					<label for="account-new">New password</label>
-					<input
-						id="account-new"
-						class="control entry"
-						type="password"
-						autocomplete="new-password"
-						maxlength={PASSWORD_MAX}
-						bind:value={next}
-						aria-describedby="account-new-note"
-						data-testid="account-new"
-					/>
-					<label for="account-confirm">Confirm new password</label>
-					<input
-						id="account-confirm"
-						class="control entry"
-						type="password"
-						autocomplete="new-password"
-						maxlength={PASSWORD_MAX}
-						bind:value={confirm}
-						data-testid="account-confirm"
-					/>
-					{#if passwordError}
-						<p class="st-note bad line" role="alert" data-testid="account-password-error">
-							{passwordError}
-						</p>
-					{:else}
-						<p class="st-note line" id="account-new-note">
-							Password: 8 characters minimum. Other browsers are signed out.
-						</p>
-					{/if}
-				</div>
-				<span class="st-end">
-					<Button
-						type="submit"
-						variant="primary"
-						busy={passwordBusy}
-						data-testid="account-password-save"
-					>
-						Change password
-					</Button>
-					<Button onclick={closePassword}>Cancel</Button>
-				</span>
+			<form class="ruled" onsubmit={changePassword} data-testid="account-password-form">
+				<Row
+					label="Password"
+					top
+					note={passwordError
+						? null
+						: 'Minimum length: 8 characters · On save: Other browsers are signed out'}
+					error={passwordError}
+					errorTestid="account-password-error"
+				>
+					<div class="fields">
+						<Field label="Current password" for="account-current">
+							<TextField
+								type="password"
+								autocomplete="current-password"
+								maxlength={PASSWORD_MAX}
+								bind:value={current}
+								data-testid="account-current"
+							/>
+						</Field>
+						<Field label="New password" for="account-new">
+							<TextField
+								type="password"
+								autocomplete="new-password"
+								maxlength={PASSWORD_MAX}
+								bind:value={next}
+								data-testid="account-new"
+							/>
+						</Field>
+						<Field label="Confirm new password" for="account-confirm">
+							<TextField
+								type="password"
+								autocomplete="new-password"
+								maxlength={PASSWORD_MAX}
+								bind:value={confirm}
+								data-testid="account-confirm"
+							/>
+						</Field>
+					</div>
+				</Row>
+				<CardFoot>
+					{#snippet actions()}
+						<Button onclick={closePassword}>Cancel</Button>
+						<Button
+							type="submit"
+							variant="primary"
+							busy={passwordBusy}
+							data-testid="account-password-save">Change password</Button
+						>
+					{/snippet}
+				</CardFoot>
 			</form>
 		{:else}
-			<div class="st-row">
-				<span class="st-label">Password</span>
-				<span class="st-value" data-testid="account-password-changed">
+			<Row label="Password">
+				<span data-testid="account-password-changed">
 					Changed: {formatWhen(info.password_changed_at)}
 				</span>
-				<span class="st-end">
-					<Button onclick={() => (changing = true)} data-testid="account-password">
-						Change password
-					</Button>
-				</span>
-			</div>
+				{#snippet end()}
+					<Button onclick={() => (changing = true)} data-testid="account-password"
+						>Change password</Button
+					>
+				{/snippet}
+			</Row>
 		{/if}
 	{:else}
-		<div class="st-row">
-			<span class="st-label">Account</span>
-			<span class="st-value st-note">Loading…</span>
-		</div>
+		<Notice plain tone="loading" message="Loading…" />
 	{/if}
-</section>
+</Card>
 
 <style>
-	.entry {
-		width: 100%;
-		max-width: 320px;
-	}
-	.line {
-		margin: 8px 0 0;
-	}
 	.fields {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-12);
+		max-width: 420px;
 	}
-	.fields label {
-		color: var(--muted);
-		font-size: 12.5px;
-	}
-	.fields label:not(:first-child) {
-		margin-top: 4px;
-	}
-	.password {
-		align-items: start;
+	/* A row in a form is the first in it, so the rule above it is the form's. */
+	.ruled {
+		border-top: 1px solid var(--line);
 	}
 </style>

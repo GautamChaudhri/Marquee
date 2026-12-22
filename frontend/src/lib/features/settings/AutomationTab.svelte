@@ -12,12 +12,17 @@
 		ScheduleState
 	} from '#lib/api/types.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
+	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import StateBadge from '#lib/features/jobs/StateBadge.svelte';
 	import { formatWhen } from '#lib/format.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import DeployPolicyField from './DeployPolicyField.svelte';
 	import PosterNameField from './PosterNameField.svelte';
@@ -33,7 +38,6 @@
 		posterPatternProblem,
 		SCHEDULE_LABELS
 	} from './settings.ts';
-	import './settings-rows.css';
 
 	let { dirty = $bindable(false) }: { dirty?: boolean } = $props();
 
@@ -152,113 +156,107 @@
 		posterRecovery.stop();
 	});
 
-	function intervalKey(name: ScheduleName) {
-		return name === 'library_sync'
-			? 'sync_interval_minutes'
-			: name === 'poster_recovery'
-				? 'poster_recovery_interval_hours'
-				: name === 'db_backup'
-					? 'db_backup_interval_hours'
-					: 'retention_interval_hours';
+	const INTERVAL_KEYS = {
+		library_sync: 'sync_interval_minutes',
+		poster_recovery: 'poster_recovery_interval_hours',
+		db_backup: 'db_backup_interval_hours',
+		retention: 'retention_interval_hours'
+	} as const satisfies Record<ScheduleName, keyof AppSettings>;
+
+	/** The job a schedule's own "Run now" follows, while it is under way. */
+	function underWay(name: ScheduleName) {
+		const job =
+			name === 'retention' ? retention.job : name === 'poster_recovery' ? posterRecovery.job : null;
+		return job && !isFinal(job.state) ? job : null;
+	}
+
+	function nextLine(schedule: ScheduleState): string {
+		if (schedule.interval <= 0) return 'Next: None';
+		return `Next: ${schedule.next_due_at ? formatWhen(schedule.next_due_at) : 'Not scheduled'}`;
 	}
 </script>
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !form || !stored}
 	<Notice tone="loading" message="Loading…" />
 {:else}
-	<div class="st-cards">
-		<section class="st-card" aria-labelledby="after-run">
-			<div class="st-head"><h2 id="after-run">After a run</h2></div>
-			<DeployPolicyField bind:value={form.deploy_policy} />
-			{#if hasName}
-				<PosterNameField
-					bind:this={nameField}
-					bind:pattern={form.poster_file_name}
-					exampleMovieFile={nameInfo?.example_movie_file ?? null}
+	<Card labelledby="after-run">
+		<CardHead title="Runs and posters" id="after-run" />
+		<DeployPolicyField bind:value={form.deploy_policy} />
+		{#if hasName}
+			<PosterNameField
+				bind:this={nameField}
+				bind:pattern={form.poster_file_name}
+				exampleMovieFile={nameInfo?.example_movie_file ?? null}
+			/>
+		{/if}
+		<Row label="Run new movies" note="Applies to: Movies added by a sync">
+			{#snippet end()}
+				<Switch
+					bind:checked={form!.run_new_movies}
+					label={form!.run_new_movies ? 'On' : 'Off'}
+					testid="run-new-movies"
 				/>
-			{/if}
-			<div class="st-row">
-				<span class="st-label">Run new movies</span>
-				<span class="st-note">Queues a run for each movie a sync adds.</span>
-				<span class="st-end">
-					<Switch
-						bind:checked={form.run_new_movies}
-						label={form.run_new_movies ? 'On' : 'Off'}
-						testid="run-new-movies"
-					/>
-				</span>
-			</div>
-		</section>
+			{/snippet}
+		</Row>
+	</Card>
 
-		<section class="st-card" aria-labelledby="schedules">
-			<div class="st-head"><h2 id="schedules">Schedules</h2></div>
-			{#each schedules as schedule (schedule.name)}
-				{@const key = intervalKey(schedule.name)}
-				<div class="st-row" data-testid="schedule-{schedule.name}">
-					<span class="st-label" id="schedule-{schedule.name}-label"
-						>{SCHEDULE_LABELS[schedule.name]}</span
-					>
-					<span class="st-value lines">
-						<span data-testid="schedule-{schedule.name}-next">
-							Next: {schedule.interval > 0
-								? schedule.next_due_at
-									? formatWhen(schedule.next_due_at)
-									: 'Not yet set'
-								: 'Off'}
-						</span>
-						<span class="st-note last" data-testid="schedule-{schedule.name}-last">
-							{#if schedule.name === 'retention' && retention.job && !['succeeded', 'failed', 'cancelled'].includes(retention.job.state)}
-								Last: <StateBadge state={retention.job.state} />
-							{:else if schedule.name === 'poster_recovery' && posterRecovery.job && !['succeeded', 'failed', 'cancelled'].includes(posterRecovery.job.state)}
-								Last: <StateBadge state={posterRecovery.job.state} />
-							{:else if schedule.last_job}
-								Last: <StateBadge state={schedule.last_job.state} />
-								{formatWhen(schedule.last_job.finished_at ?? schedule.last_job.created_at)}
-							{:else}
-								Last: None
-							{/if}
-						</span>
-					</span>
-					<span class="st-end">
-						<select
-							class="control"
-							aria-labelledby="schedule-{schedule.name}-label"
-							bind:value={form[key]}
-							data-testid="schedule-{schedule.name}-interval"
-						>
-							{#each intervalOptions(schedule.name, stored[key]) as option (option.value)}
-								<option value={option.value}>{option.label}</option>
-							{/each}
-						</select>
-						{#if schedule.name === 'poster_recovery'}
-							<Button
-								busy={posterRecovery.active}
-								onclick={() => void posterRecovery.start()}
-								data-testid="schedule-{schedule.name}-run">Run now</Button
-							>
-						{:else if schedule.name === 'retention'}
-							<Button
-								busy={retention.active}
-								onclick={() => (confirmRetention = true)}
-								data-testid="schedule-{schedule.name}-run">Run now</Button
-							>
+	<Card labelledby="schedules">
+		<CardHead title="Schedules" id="schedules" />
+		{#each schedules as schedule (schedule.name)}
+			{@const key = INTERVAL_KEYS[schedule.name]}
+			{@const active = underWay(schedule.name)}
+			{#snippet times()}
+				<span class="times">
+					<span data-testid="schedule-{schedule.name}-next">{nextLine(schedule)}</span>
+					<span class="last" data-testid="schedule-{schedule.name}-last">
+						{#if active}
+							Last: <StateBadge state={active.state} />
+						{:else if schedule.last_job}
+							Last: <StateBadge state={schedule.last_job.state} />
+							{formatWhen(schedule.last_job.finished_at ?? schedule.last_job.created_at)}
+						{:else}
+							Last: None
 						{/if}
 					</span>
-				</div>
-			{/each}
-		</section>
-	</div>
+				</span>
+			{/snippet}
+			{#snippet runNow()}
+				<Button
+					busy={schedule.name === 'retention' ? retention.active : posterRecovery.active}
+					onclick={() => {
+						if (schedule.name === 'retention') confirmRetention = true;
+						else void posterRecovery.start();
+					}}
+					data-testid="schedule-{schedule.name}-run">Run now</Button
+				>
+			{/snippet}
+			<Row
+				label={SCHEDULE_LABELS[schedule.name]}
+				for="schedule-{schedule.name}"
+				note={times}
+				end={schedule.name === 'retention' || schedule.name === 'poster_recovery'
+					? runNow
+					: undefined}
+				testid="schedule-{schedule.name}"
+			>
+				<Select
+					options={intervalOptions(schedule.name, stored[key])}
+					bind:value={form[key]}
+					width="160px"
+					data-testid="schedule-{schedule.name}-interval"
+				/>
+			</Row>
+		{/each}
+	</Card>
 	<SaveFooter {dirty} valid={nameProblem === null} {saving} onSave={save} onRevert={revert} />
 {/if}
 
 <ConfirmDialog
 	open={confirmAll}
-	title="Deploy policy: All?"
-	message="Future runs write the top pick to each movie folder, replacing your posters."
+	title="Set deploy policy to All?"
+	message="Every run writes its top pick to the movie folder, replacing your posters."
 	confirmLabel="Save"
 	tone="bad"
 	onConfirm={() => {
@@ -285,7 +283,7 @@
 <ConfirmDialog
 	open={confirmRetention}
 	title="Run retention now?"
-	message="Deletes old jobs, runs, copies, and cache files now."
+	message="Permanently deletes old jobs, runs, copies, and cache files."
 	confirmLabel="Run now"
 	tone="bad"
 	onConfirm={() => {
@@ -296,15 +294,16 @@
 />
 
 <style>
-	.lines {
+	.times {
 		display: flex;
-		flex-direction: column;
-		gap: 2px;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-4) var(--space-16);
 	}
 	.last {
 		display: inline-flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: var(--space-6);
 	}
 </style>

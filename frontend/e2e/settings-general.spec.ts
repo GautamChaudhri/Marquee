@@ -11,22 +11,22 @@ test('General: the log level, run diagnostics, and the GPU process limits save t
 	const logging = page.getByTestId('logging-card');
 	await expect(logging.getByTestId('log-level-info')).toBeChecked();
 	await expect(page.getByTestId('log-level-line')).toHaveText(
-		'Writes what each job and request did.'
+		'Logged: Failures, warnings, jobs, and requests'
 	);
 	await expect(page.getByTestId('gpu-idle')).toHaveValue('300');
 	await expect(page.getByTestId('gpu-idle-line')).toHaveText(
-		'Stops after 5 min without a GPU job, freeing its GPU memory.'
+		'Stops: After 5 min idle, freeing GPU memory'
 	);
 	await expect(page.getByTestId('gpu-memory')).toHaveValue('4096');
 	const state = page.getByTestId('save-state');
 	await expect(state).toHaveText('No changes');
 
 	await logging.getByText('Debug', { exact: true }).click();
-	await expect(page.getByTestId('log-level-line')).toContainText('The log grows quickly.');
+	await expect(page.getByTestId('log-level-line')).toContainText('Log growth: Fast');
 	await page.getByTestId('run-diagnostics').click();
 	await page.getByTestId('gpu-idle').fill('0');
 	await expect(page.getByTestId('gpu-idle-line')).toHaveText(
-		'Stops after each GPU job, within a few seconds.'
+		'Stops: A few seconds after each GPU job'
 	);
 	await page.getByTestId('gpu-memory').fill('0');
 	await expect(page.getByTestId('gpu-memory-line')).toContainText('No limit');
@@ -34,7 +34,7 @@ test('General: the log level, run diagnostics, and the GPU process limits save t
 
 	// A number out of bounds says so and keeps Save disabled.
 	await page.getByTestId('gpu-idle').fill('90000');
-	await expect(page.getByTestId('gpu-idle-line')).toHaveText('A whole number from 0 to 86400.');
+	await expect(page.getByTestId('gpu-idle-line')).toHaveText('Allowed: Whole numbers, 0 to 86400');
 	await expect(page.getByTestId('save')).toBeDisabled();
 	await page.getByTestId('gpu-idle').fill('0');
 
@@ -70,8 +70,9 @@ test('General: the API key card masks the key, shows and copies it on request', 
 	await page.goto('/settings');
 	const card = page.getByTestId('api-key-card');
 	// Second on the tab, after the account.
-	await expect(page.locator('.st-card').first()).toHaveAttribute('data-testid', 'account-card');
-	await expect(page.locator('.st-card').nth(1)).toHaveAttribute('data-testid', 'api-key-card');
+	const cards = page.getByTestId('settings-general').locator('> [data-testid]');
+	await expect(cards.first()).toHaveAttribute('data-testid', 'account-card');
+	await expect(cards.nth(1)).toHaveAttribute('data-testid', 'api-key-card');
 	const field = card.getByTestId('api-key-value');
 	await expect(field).toHaveValue(`••••••••••••${E2E_API_KEY.slice(-4)}`);
 	// Nothing on the page holds the key until it is asked for.
@@ -111,7 +112,7 @@ test('General: regenerating asks first, shows the new key, and keeps this browse
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Regenerate the API key?');
 	await expect(dialog).toContainText(
-		'Scripts using the old key stop working. Other browsers are signed out.'
+		'Scripts using the old key stop working, and other browsers are signed out.'
 	);
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toBeHidden();

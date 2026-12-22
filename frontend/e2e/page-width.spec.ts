@@ -61,17 +61,42 @@ test.describe('pages fill a wide window', () => {
 		}
 	});
 
-	test('the Connections cards sit side by side and reach the right edge', async ({ page }) => {
+	test('the Settings forms keep one width at the left, every card as wide as the next', async ({
+		page
+	}) => {
 		await page.goto('/settings?tab=connections');
-		const radarr = page.getByTestId('connection-radarr');
-		const tmdb = page.getByTestId('connection-tmdb');
-		await expect(radarr).toBeVisible();
-		await expect(tmdb).toBeVisible();
-		const left = await radarr.boundingBox();
-		const right = await tmdb.boundingBox();
-		if (!left || !right) throw new Error('a card is not shown');
-		expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1);
-		expect(right.x).toBeGreaterThan(left.x + left.width);
-		expect(Math.abs(await shortOfEdge(page, tmdb))).toBeLessThanOrEqual(1);
+		const cards = ['connection-radarr', 'sources', 'library-folders'];
+		const boxes = [];
+		for (const id of cards) {
+			await expect(page.getByTestId(id)).toBeVisible();
+			boxes.push((await page.getByTestId(id).boundingBox())!);
+		}
+		const tabs = (await page.getByRole('tablist').boundingBox())!;
+		for (const box of boxes) {
+			expect(box.width).toBe(1100);
+			expect(Math.abs(box.x - tabs.x)).toBeLessThanOrEqual(1);
+		}
+		// One column, in the order of the groups.
+		expect(boxes[1]!.y).toBeGreaterThan(boxes[0]!.y + boxes[0]!.height);
+		expect(boxes[2]!.y).toBeGreaterThan(boxes[1]!.y + boxes[1]!.height);
+	});
+
+	test('the sources line up in columns, whatever each one offers', async ({ page }) => {
+		await page.goto('/settings?tab=connections');
+		const left = async (kind: string, id: string) =>
+			(await page.getByTestId(`connection-${kind}`).getByTestId(id).boundingBox())!;
+		await expect(page.getByTestId('mediux-check')).toBeVisible();
+		const status = await Promise.all(
+			['tmdb', 'fanart', 'mediux'].map((kind) => left(kind, `${kind}-status`))
+		);
+		expect(new Set(status.map((box) => Math.round(box.x))).size).toBe(1);
+		const fanart = await left('fanart', 'fanart-switch');
+		const mediux = await left('mediux', 'mediux-switch');
+		expect(Math.round(fanart.x)).toBe(Math.round(mediux.x));
+		// Their actions are the small size, and end at one edge.
+		const edit = await left('tmdb', 'tmdb-edit');
+		const check = await left('mediux', 'mediux-check');
+		expect(edit.height).toBe(28);
+		expect(Math.round(edit.x + edit.width)).toBe(Math.round(check.x + check.width));
 	});
 });

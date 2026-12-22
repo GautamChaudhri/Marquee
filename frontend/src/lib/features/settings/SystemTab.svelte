@@ -6,8 +6,14 @@
 	import HealthCard from '#lib/features/system/HealthCard.svelte';
 	import { exemplarCounts } from '#lib/features/taste/taste.ts';
 	import { formatBytes, formatWhen } from '#lib/format.ts';
-	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardFoot from '#lib/ui/CardFoot.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Row from '#lib/ui/Row.svelte';
+	import Table from '#lib/ui/Table.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 
 	/** The Settings page's System tab: what this installation is. Read-only. Each fact is on
 	 *  one tab only: Radarr's (the last sync, the movie counts) on Connections; the deploy
@@ -39,256 +45,178 @@
 	const inContainers = $derived(system ? pathsNote(system.environment) !== null : false);
 </script>
 
+{#snippet folders()}
+	{#each system!.settings.movie_roots as root (root)}<code class="path">{root}</code>{:else}Not set{/each}
+{/snippet}
+
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !system}
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	{#if found.length > 0}
-		<section class="problems" data-testid="problems" aria-label="Problems">
-			<h2>Needs attention</h2>
+		<section class="issues" data-testid="problems" aria-label="Issues">
+			<h2>Issues</h2>
 			<ul>
-				{#each found as problem (problem.text)}
+				{#each found as problem (problem.text + problem.href)}
 					<li>
-						{problem.text}{#if problem.href}
-							<a href={problem.href}>{problem.linkLabel}</a>
+						{problem.text}
+						{#if problem.href}
+							<TextLink inline href={problem.href}>{problem.linkLabel}</TextLink>
 						{/if}
 					</li>
 				{/each}
 			</ul>
 		</section>
-	{:else}
-		<p class="ok" data-testid="no-problems">No issues.</p>
 	{/if}
 
-	<HealthCard {system} {worker} />
+	<HealthCard {system} {worker} clear={found.length === 0} />
 
-	<div class="tables">
-		<section>
-			<h2>Installation</h2>
-			<table>
-				<tbody>
-					<tr><th>Version</th><td>{system.version}</td></tr>
-					<tr><th>Environment</th><td>{system.environment}</td></tr>
-					<tr>
-						<th>Database schema</th>
-						<td data-testid="schema" class:bad={!system.schema.at_head}>
-							{system.schema.current ?? 'None'}
-							{system.schema.at_head ? '(latest)' : `(behind; needs ${system.schema.head})`}
-						</td>
-					</tr>
-					<tr>
-						<th>Worker</th>
-						<td data-testid="worker" class:bad={worker !== null && !worker.running}>
-							{#if workerError}
-								Unknown: {workerError}
-							{:else if !worker}
-								…
-							{:else if worker.running}
-								Running{worker.since ? ` · Since: ${formatWhen(worker.since)}` : ''} · Active: {worker.running_jobs}
-								· Queued: {worker.queued} · Failed: {worker.failed}
+	<Card labelledby="installation">
+		<CardHead title="Installation" id="installation" />
+		<Row label="Version" compact>{system.version}</Row>
+		<Row label="Environment" compact>{system.environment}</Row>
+		<Row label="Database schema" compact>
+			<span class:bad={!system.schema.at_head} data-testid="schema">
+				{system.schema.current ?? 'None'} · {system.schema.at_head
+					? 'Latest'
+					: `Behind, required: ${system.schema.head}`}
+			</span>
+		</Row>
+		<Row label="Worker">
+			<span class:bad={worker !== null && !worker.running} data-testid="worker">
+				{#if workerError}
+					Unknown: {workerError}
+				{:else if !worker}
+					…
+				{:else if worker.running}
+					Running{worker.since ? ` · Since: ${formatWhen(worker.since)}` : ''} · Active: {worker.running_jobs}
+					· Queued: {worker.queued} · Failed: {worker.failed}
+				{:else}
+					Stopped · Queued: {worker.queued}
+				{/if}
+			</span>
+		</Row>
+	</Card>
+
+	<Card labelledby="folders" testid="settings">
+		<CardHead title="Folders" id="folders" />
+		<Row label="Library folders{inContainers ? ' (container)' : ''}">{@render folders()}</Row>
+		<Row label="Data folder{inContainers ? ' (container)' : ''}">
+			<code>{system.settings.data_dir}</code>
+		</Row>
+		{#if inContainers}
+			<CardFoot><Note testid="paths-note">{pathsNote(system.environment)}</Note></CardFoot>
+		{/if}
+	</Card>
+
+	<Card labelledby="library" testid="library">
+		<CardHead title="Library" id="library" />
+		<Row label="Posters" compact>{countsLine(system.library.posters)}</Row>
+		<Row label="Runs" compact>{countsLine(system.library.runs)}</Row>
+		<Row label="Blind runs" compact>
+			<span data-testid="masked-runs">{countsLine(system.library.masked_runs)}</span>
+		</Row>
+		<Row label="Deployments" compact>{system.library.deployments}</Row>
+		<Row label="Exemplars" compact>{exemplarCounts(system.library.exemplars)}</Row>
+		<Row label="Answers" compact>{system.library.preference_events}</Row>
+	</Card>
+
+	<Card labelledby="models">
+		<CardHead title="Model files" id="models" />
+		{#if system.models.manifest !== 'found'}
+			<Notice plain tone="bad" message="Unavailable" testid="models-unavailable" />
+		{:else}
+			<Table label="Model files" testid="models">
+				{#snippet head()}<th>File</th><th>For</th><th>Size</th>{/snippet}
+				{#each system!.models.files as file (file.path)}
+					<tr class:bad={!file.present}>
+						<td><code>{file.path}</code></td>
+						<td>{file.item}</td>
+						<td>
+							{#if !file.present}
+								Missing ({formatBytes(file.expected_size_bytes)} expected)
+							{:else if file.size_bytes !== file.expected_size_bytes}
+								{formatBytes(file.size_bytes)} ({formatBytes(file.expected_size_bytes)} expected)
 							{:else}
-								Stopped · Queued: {worker.queued}
+								{formatBytes(file.size_bytes)}
 							{/if}
 						</td>
 					</tr>
-				</tbody>
-			</table>
-		</section>
-
-		<section>
-			<h2>Folders</h2>
-			<table data-testid="settings">
-				<tbody>
-					<tr>
-						<th>Library folders{inContainers ? ' (container)' : ''}</th>
-						<td>
-							{#each system.settings.movie_roots as root (root)}<code>{root}</code><br />{:else}Not
-								set{/each}
-						</td>
-					</tr>
-					<tr>
-						<th>Data directory{inContainers ? ' (container)' : ''}</th>
-						<td><code>{system.settings.data_dir}</code></td>
-					</tr>
-					{#if pathsNote(system.environment)}
-						<tr>
-							<td colspan="2" class="note" data-testid="paths-note">
-								{pathsNote(system.environment)}
-							</td>
-						</tr>
-					{/if}
-				</tbody>
-			</table>
-		</section>
-
-		<section>
-			<h2>Library</h2>
-			<table data-testid="library">
-				<tbody>
-					<tr><th>Posters</th><td>{countsLine(system.library.posters)}</td></tr>
-					<tr><th>Runs</th><td>{countsLine(system.library.runs)}</td></tr>
-					<tr>
-						<th>Blind runs</th>
-						<td data-testid="masked-runs">{countsLine(system.library.masked_runs)}</td>
-					</tr>
-					<tr><th>Deployments</th><td>{system.library.deployments}</td></tr>
-					<tr><th>Exemplars</th><td>{exemplarCounts(system.library.exemplars)}</td></tr>
-					<tr><th>Answers</th><td>{system.library.preference_events}</td></tr>
-				</tbody>
-			</table>
-		</section>
-	</div>
-
-	<section class="models">
-		<h2>Model files</h2>
-		{#if system.models.manifest !== 'found'}
-			<Notice
-				tone="bad"
-				message={system.models.manifest === 'missing'
-					? 'Model manifest missing.'
-					: 'Model manifest unreadable.'}
-			/>
-		{:else}
-			<table data-testid="models" class="wide">
-				<thead>
-					<tr><th>File</th><th>For</th><th>Size</th></tr>
-				</thead>
-				<tbody>
-					{#each system.models.files as file (file.path)}
-						<tr class:bad={!file.present}>
-							<td><code>{file.path}</code></td>
-							<td>{file.item}</td>
-							<td>
-								{#if !file.present}
-									Missing ({formatBytes(file.expected_size_bytes)} expected)
-								{:else if file.size_bytes !== file.expected_size_bytes}
-									{formatBytes(file.size_bytes)} ({formatBytes(file.expected_size_bytes)} expected)
-								{:else}
-									{formatBytes(file.size_bytes)}
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+				{/each}
+			</Table>
 		{/if}
-	</section>
+	</Card>
 {/if}
 
-<section class="credits" data-testid="credits">
-	<h2>Credits</h2>
-	<p class="tmdb">
-		<img src="/tmdb-logo.svg" alt="TMDB" width="91" height="12" />
-		<span>{TMDB_NOTICE} Movie details and posters come from TMDB.</span>
-	</p>
-	<p data-testid="credits-sources">
-		Posters also come from <a href="https://fanart.tv" rel="noreferrer">fanart.tv</a> and
-		<a href="https://mediux.io" rel="noreferrer">Mediux</a>, when they are switched on under
-		Connections. Their posters are made by their communities; a Mediux poster is shown with its
-		creator's name.
-	</p>
-	<p>
-		Marquee is free software under the GNU GPL v3. The models it downloads come under their own
-		licenses; with the default models an installation is for personal, non-commercial use (see
-		docs/third-party.md in the source).
-	</p>
-</section>
+<Card labelledby="credits" testid="credits" pad="even">
+	<CardHead title="Credits" id="credits" />
+	<div class="credits">
+		<p class="tmdb">
+			<img src="/tmdb-logo.svg" alt="TMDB" width="91" height="12" />
+			<span>{TMDB_NOTICE} Used for: Movie details and posters</span>
+		</p>
+		<p data-testid="credits-sources">
+			Optional poster sources: <TextLink inline href="https://fanart.tv" rel="noreferrer"
+				>fanart.tv</TextLink
+			>, <TextLink inline href="https://mediux.io" rel="noreferrer">Mediux</TextLink> · Poster creators:
+			Their communities · Mediux posters: Shown with the creator's name
+		</p>
+		<p data-testid="credits-license">
+			License: GNU GPL v3<br />
+			Model licenses: Separate, per model<br />
+			Default models: Personal, non-commercial use only (docs/third-party.md)
+		</p>
+	</div>
+</Card>
 
 <style>
-	.problems {
-		margin-bottom: 18px;
-		padding: 12px 16px;
+	/* Tinted, so it stands out from the cards that only state facts. */
+	.issues {
+		padding: 14px var(--space-20);
+		border: 1px solid color-mix(in srgb, var(--bad) var(--tone-border), transparent);
 		border-radius: var(--radius);
-		border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent);
-		background: color-mix(in srgb, var(--bad) 8%, var(--panel));
-	}
-	.problems h2 {
-		color: var(--bad);
-	}
-	.problems ul {
-		margin: 0;
-		padding-left: 18px;
-		font-size: 13px;
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-	}
-	.problems a {
-		color: var(--gold-copy);
-		margin-left: 6px;
-	}
-	.ok {
-		margin: 0 0 18px;
-		font-size: 13px;
-		color: var(--good);
-	}
-	.tables {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 18px 24px;
+		background: color-mix(in srgb, var(--bad) var(--tone-fill), var(--panel));
 	}
 	h2 {
-		margin: 0 0 8px;
-		font-size: 15px;
+		margin: 0 0 var(--space-8);
+		color: var(--bad);
+		font-size: var(--fs-card);
+		font-weight: 600;
 	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
+	ul {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-6);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		font-size: var(--fs-control);
 	}
-	th,
-	td {
-		padding: 6px 8px;
-		border-bottom: 1px solid var(--line);
-		text-align: left;
-		vertical-align: top;
-		overflow-wrap: anywhere;
+	.path {
+		display: block;
 	}
-	tbody th {
-		width: 38%;
-		font-weight: 500;
-		color: var(--muted);
+	.path + .path {
+		margin-top: var(--space-4);
 	}
-	thead th {
-		font-weight: 550;
-		font-size: 12px;
-		color: var(--muted);
-	}
-	td.bad,
-	tr.bad td {
+	.bad {
 		color: var(--bad);
 	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12px;
-	}
-	td.note {
-		color: var(--muted);
-		font-size: 12px;
-	}
-	.models {
-		margin-top: 22px;
-	}
 	.credits {
-		margin-top: 22px;
-		font-size: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
 		color: var(--muted);
+		font-size: var(--fs-note);
+		line-height: 1.6;
 	}
 	.credits p {
-		margin: 0 0 6px;
+		margin: 0;
 	}
 	.tmdb {
 		display: flex;
 		align-items: center;
-		gap: 10px;
 		flex-wrap: wrap;
-	}
-	@media (max-width: 900px) {
-		.tables {
-			grid-template-columns: minmax(0, 1fr);
-		}
+		gap: 10px;
 	}
 </style>
