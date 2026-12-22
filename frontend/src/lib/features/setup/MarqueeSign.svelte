@@ -9,11 +9,14 @@
 	let {
 		board,
 		size = 'large',
+		headed = false,
 		chase = 0
 	}: {
 		/** The reader board's line ("Setup", "Step 2 of 5: Library", "Sign in"). */
 		board: string;
 		size?: 'large' | 'small';
+		/** The board is the page's heading, in place of the name: an error's message. */
+		headed?: boolean;
 		/** Raise it to play the chase again. */
 		chase?: number;
 	} = $props();
@@ -30,13 +33,17 @@
 			{#each top as order (order)}<span class="bulb" style:--order={order}></span>{/each}
 		</div>
 	{/key}
-	<h1 class="name">Marquee</h1>
+	<svelte:element this={headed ? 'p' : 'h1'} class="name">Marquee</svelte:element>
 	{#key chase}
 		<div class="bulbs" aria-hidden="true">
 			{#each bottom as order (order)}<span class="bulb" style:--order={order}></span>{/each}
 		</div>
 	{/key}
-	<p class="board" aria-live="polite" data-testid="reader-board">{board}</p>
+	{#if headed}
+		<h1 class="board" data-testid="reader-board">{board}</h1>
+	{:else}
+		<p class="board" aria-live="polite" data-testid="reader-board">{board}</p>
+	{/if}
 </header>
 
 <style>

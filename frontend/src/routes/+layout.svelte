@@ -7,6 +7,7 @@
 	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
 	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
+	import { standsAlone } from '#lib/shell.ts';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
 	import { pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
@@ -30,9 +31,7 @@
 		'/reference': 'UI reference'
 	};
 
-	const bare = $derived(
-		page.route.id === '/signin' || page.route.id === '/setup' || page.route.id === null
-	);
+	const bare = $derived(standsAlone(page.route.id));
 	// The General tab's developer mode card says what the banner says; once is enough.
 	const onGeneral = $derived(
 		page.route.id === '/settings' && tabFromParam(page.url.searchParams.get('tab')) === 'general'

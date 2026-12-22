@@ -1,15 +1,16 @@
 <script lang="ts">
-	/** An address with no page, or a page that failed. An unknown address has no route, so the
-	 *  layout draws it without the app's shell; the sign then stands over the card, as at
-	 *  sign-in, and names the problem. */
+	/** An address with no page, or a page that failed. Where the layout
+	 *  draws no shell (an unknown address, sign-in, setup) the sign stands over the card, as at
+	 *  sign-in, and its board is the heading. */
 	import { page } from '$app/state';
 	import { messageFor } from '#lib/api/errors.ts';
 	import MarqueeSign from '#lib/features/setup/MarqueeSign.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
+	import { standsAlone } from '#lib/shell.ts';
 
 	const missing = $derived(page.status === 404);
-	const bare = $derived(page.route.id === null);
+	const bare = $derived(standsAlone(page.route.id));
 	const heading = $derived(missing ? 'Page not found' : `Error ${page.status}`);
 </script>
 
@@ -19,7 +20,7 @@
 
 <svelte:element this={bare ? 'main' : 'section'} class="error" class:bare>
 	<div class="stack">
-		{#if bare}<MarqueeSign board={heading} size="small" />{/if}
+		{#if bare}<MarqueeSign board={heading} headed size="small" />{/if}
 		<Card pad="lg" as="div">
 			<div class="words">
 				{#if !bare}<h1>{heading}</h1>{/if}
