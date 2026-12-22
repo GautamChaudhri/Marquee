@@ -642,9 +642,7 @@ for the active backend.
 ## Notifications
 
 One destination: a general webhook (`notification_targets`, migration `0012`; `0014` narrows
-its `kind` to `webhook`). **It is untested with a real receiver and deferred:** it has been
-proven only against a receiver on the development machine, never against a real service,
-and finishing it is deferred. The whole address is a secret: it is encrypted with the key
+its `kind` to `webhook`). The whole address is a secret: it is encrypted with the key
 file the connections use (`marquee/fs/secrets.py`), registered with `remember_secret`, and
 never returned or logged; the API gives its last four characters. The sending client is
 `marquee/integrations/notify/client.py`: the address is `http://` or `https://`, printable
@@ -819,7 +817,7 @@ kind's timeout.
 | `poster_deploy` | media_write | 3 | 5 min | Writes a candidate's original into the movie folder (`{"candidate_id", "initiated_by", "movie_id"}`, and `event_id` when feedback asked for it); see [Writing a poster](#writing-a-poster). No dedupe key: the newest write request for a movie wins |
 | `poster_restore` | media_write | 3 | 5 min | Puts back what was in the folder before a deployment, any deployment of the movie (`{"deployment_id", "movie_id"}`); the newest write request wins here too |
 | `poster_recovery` | media_write | 3 | 30 min | Scans movie folders for active Marquee deployments, backfills missing deployed backups from intact posters on disk, and restores any missing posters from `backups/deployed/` (`action='recover'`). Never overwrites an existing file. One active job (`poster_recovery`) |
-| `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. Its result: the file's name, size, SHA-256, schema revision, seconds, and what was deleted. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
+| `db_backup` | maintenance | 3 | 2 h | Dumps the database (`maintenance.dumps.make_dump`) to `backups/db/marquee-<UTC time>-<revision>.dump`, checked with `pg_restore --list` before it is renamed into place, then keeps the newest `DB_BACKUP_KEEP` scheduled dumps. With `{"kind": "manual"}` ("Back up now") it writes `manual-<UTC time>-<revision>.dump` and deletes nothing. Its result: the file's name, kind, size, SHA-256, schema revision, seconds, and, for a scheduled dump, what was deleted, the limit, and how many are kept. Missing or old client tools are a permanent error; anything else is retried. One active job (`db_backup`) |
 | `retention` | maintenance | 2 | 30 min | Deletes what the retention rules name (see [Retention](#retention)); its result holds counts and bytes per rule, never a path. A data folder that overlaps a movie root is a permanent refusal. One active job (`retention`) |
 | `taste_rebuild` | gpu | 2 | 15 min | Builds the taste profile from the active exemplars and publishes it (`{"revision", "force"}`), then trains the residual for it and queues the profile's `taste_map`; see [Review and learning](#review-and-learning). One active rebuild per exemplar revision (`taste_rebuild:{revision}`) |
 | `taste_seed` | gpu | 2 | 60 min | The first taste profile, queued from the setup pages (`POST /api/taste/seed`): what `marquee taste seed` and `marquee taste import-seed` do, with the same refusals (`marquee/jobs/handlers/taste_seed.py`). The worker reads the library from the database and refuses as the command does; the GPU child, the one process that decodes images, reads each recorded library poster (its progress: "Reading library posters", one step a poster), stages them, and builds the profile with the trainer as the command does ("Building the profile"); the worker then imports the staged set as exemplar records. A staged set already on disk is built from as it is (`--reuse`), and a second run after its own import finishes as "already imported". One active at a time (`taste_seed`) |
@@ -885,15 +883,16 @@ changed while the evaluation ran", as during a first pass).
 **Schedules** are declared in code (`schedules.py`), with their intervals in the settings
 store (see [Settings the page edits](#settings-the-page-edits)), read on every check; the
 table holds only when each is next due. A schedule seen for the first time is due at once,
-unless it is declared to wait one whole interval first. When one is due, its job is queued
+unless it is declared to wait one whole interval first; the sync and the poster recovery also
+wait until setup is finished, as neither can do anything before. When one is due, its job is queued
 under a dedupe key and its due time moves on by the interval, in one transaction, so a
 schedule never has two jobs active and a long stop does not queue a burst. Three schedules:
 the library sync, every `SYNC_INTERVAL_MINUTES` (default 360); the database dump,
 `db_backup`, every `DB_BACKUP_INTERVAL_HOURS` (default 24); and `retention`, every
 `RETENTION_INTERVAL_HOURS` (default 24), which waits one interval after it is first seen, so
 an updated installation deletes nothing before its owner has looked. 0 turns any of them
-off. With `RUN_NEW_MOVIES` true, a sync job
-that succeeds then queues a batch of runs of every eligible movie that has no run yet.
+off. Asked for by hand (`POST /api/schedules/{name}/run`), `db_backup` makes a manual dump. With
+`RUN_NEW_MOVIES` true, and an active taste profile, a sync job that succeeds then queues a batch of runs of every eligible movie that has no run yet.
 
 Handlers must be safe to run twice: a job interrupted by a restart runs again.
 
@@ -920,6 +919,13 @@ At most twenty issues are sent, with the total. Every page asks every 15 seconds
 handful of queries and never walks a folder.
 
 ## Runs
+
+**A run needs a taste profile.** Without an active one whose file is kept, nothing queues a run
+(`jobs/handlers/poster_run.py::require_profile`): the API answers 409 with the code
+`no_taste_profile`, for a run, a batch, and the retry of a run; `marquee run` and `marquee runs
+batch` print the same reason; a sync skips its runs of new movies. The pages ask
+`GET /api/taste/status` (`profile_ready`) first and show a dialog that leads to the Taste page
+instead of queuing.
 
 A run is a `poster_run` job. Its handler (`jobs/handlers/poster_run.py`) runs in the worker
 and keeps the database work around the GPU child's:
@@ -1351,8 +1357,10 @@ when its revision is no longer the current one, or when the active profile alrea
 `force` is false. Otherwise it stages the active exemplars' kept images (each checked by its
 hash) into `data/cache/taste-build/<job id>/positive/<staged_name>` and
 `negative/<sha256>.<ext>`, and the GPU child runs `taste/trainer.py::rebuild_profile` on them
-as it is, with both weight maps. It refuses for good below `TASTE_SEEDING_MIN_POSTERS` active
-positives, or when two active positives share a staged name. The new file must load and hold
+as it is, with both weight maps. Below `TASTE_SEEDING_MIN_POSTERS` active
+positives it succeeds as skipped and the current profile stays; with no profile file at all it
+builds from any number of them, or puts back the kept copy of the active one. It refuses for good
+when two active positives share a staged name. The new file must load and hold
 exactly what was staged. Publishing: a copy in `data/ml/profiles/<sha256>.npz`, a marker in the
 build folder, then a copy beside `TASTE_PROFILE_PATH`, synced and renamed over it, then one
 transaction that makes the new `taste_profiles` row the active one. The file goes first: a
@@ -1548,7 +1556,8 @@ time, at most 400 kept); disliked posters are diamonds. It draws only when somet
 
 `marquee/maintenance/dumps.py`. A dump is `pg_dump`'s custom format of the whole database,
 in `backups/db/` under the data folder: `marquee-<UTC time>-<revision>.dump` from the
-`db_backup` job, `manual-<UTC time>-<revision>.dump` from `marquee db backup`, and
+`db_backup` schedule, `manual-<UTC time>-<revision>.dump` from "Back up now" and `marquee db
+backup`, and
 `pre-restore-<UTC time>.dump` from a restore. The tools come from PostgreSQL's own apt
 repository in the image (see [Container image](#container-image)); before every dump and
 restore the code checks that each is the server's major version or newer and says which is
@@ -1649,9 +1658,9 @@ of it. `marquee api` serves it under uvicorn.
 | `POST /api/jobs/{id}/dismiss` | yes | sets a failed job aside, so it no longer counts as an issue, and writes a `dismissed` event; a job already dismissed answers 200 unchanged; 404 for no such job, 409 for a job that is not failed |
 | `POST /api/sync` | yes | queues a library sync: 202 with the new job, or 200 with the one already queued or running |
 | `GET /api/worker` | yes | whether a worker is running, and how many jobs are queued, running, and failed; its `state` (`running`, `standby`, `offline`); its GPU (`loaded` or `asleep`, null while offline) and since when; the running jobs, batch parents left out; and the open issues (see [Jobs](#jobs)), at most twenty, with the total |
-| `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run |
+| `POST /api/movies/{id}/run` | yes | queues a run of the movie: 202 with the job, 200 with the run already queued or running; 409 when the movie cannot be run, or, with the code `no_taste_profile`, when there is no taste profile |
 | `GET /api/runs/batch/preview` | yes | `scope` (`never-run`, `no-poster`, `needs-poster`, `all`): count of eligible movies without queueing |
-| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...]}`: 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run |
+| `POST /api/runs/batch` | yes | `{"scope": "never-run"\|"no-poster"\|"needs-poster"\|"all", "limit": N}` or `{"movie_ids": [...], "rerun": true}` (`rerun` only names the batch "Rerun all"): 202 with the batch's parent job and how many runs were queued; 422 names movies that cannot be run; 409 `no_taste_profile` with no taste profile |
 | `GET /api/runs` | yes | one page of runs, newest first, with `movie_id`, `state`, and `masked` (`false` by default, `true`, `any`) filters |
 | `GET /api/runs/{id}` | yes | one run and its candidates, ranked ones first, whether it was blind, whether it is reviewed, whether it is masked, and the residual training that ranked it. A ranked candidate carries `score_parts`, what its score is made of: each feature's `contribution` (they sum to the score) and its `value` from 0 to 1, read from the run archive on each request and null when the archive is gone. In a run the residual ranked, the parts are the weighted scorer's and one more, `residual`, holds what the residual changed. `large_image_url` is set when the run's folder holds a large copy of the candidate. `extra_allowed` is the additional text the run is sorted with, and `policy_changed` says whether its movie's policy has changed since (never for a masked run or a run from before) |
 | `GET /api/runs/{id}/candidates/{candidate_id}/image` | yes | the 500 px file the run downloaded, confined to the runs directory and checked against its recorded hash (the ETag) |
@@ -1835,7 +1844,8 @@ setup"), Account, Library (Radarr's connection and the library folders), Poster 
 new movies), and First sync (the library sync followed to its end, the first taste profile,
 the API key for scripts, and "Open Marquee", which finishes setup). It reuses the Settings
 page's cards. The step is in the address (`?step=`), so Back and a reload work, and a step
-whose requirement is not met yet sends the page to the first such step; leaving a card with
+whose requirement is not met yet sends the page to the first such step (with none unmet and no
+step named, to Posters, whose choices matter before the first sync); leaving a card with
 unsaved changes asks first. The taste profile panel asks `GET /api/taste/seed/preview` once
 the sync is done, queues the `taste_seed` job, and follows it ("Posters read: N of M"), with
 up to 32 of the library's own posters (the existing thumbnail route) filling a small wall as
@@ -1907,7 +1917,7 @@ it sends one.
 | `/taste/map` | the taste map (see [The taste map](#the-taste-map)): a status line and Details, toolbar (2D or 3D, Color by, Find poster, Reset view), canvas beside a detail panel (poster, source, landing, group, measured values, eight nearest neighbors, Stop learning, Open movie), and legend (shape legend shown only when 2+ shapes are present) | Build map, Try again, Rebuild map in Details |
 | `/taste/evaluations/[id]` | one evaluation's summary, then a row per movie (linked to `/movies/[id]`): your poster, the blind pick, the outcome badge, how the poster was matched, filtered by outcome and source, paged | opens a movie page or a result's masked run on its review page, read-only |
 | `/activity` | the worker's state; jobs newest first with kind (a masked run is a "Blind run"), the movie they are about (linked), state, progress, and times, filtered by state and kind and paged; a job's events, error, linked parent batch, and child jobs list for batch jobs | Cancel, Stop, and Retry where the API allows |
-| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`). **Connections**: Radarr and TMDB cards with live checks on open, Edit/Test/Save, and Sync now on Radarr. **Automation**: After a run (Deploy policy: Off, Missing, All; Run new movies) and Schedules (Library sync, Database backup, Retention intervals + Next/Last, with Run now on Retention). **Engine**: Text profile (the active profile's name; opens the text profile popup, which applies a change at once, outside Save), Learned correction (Auto/Off), and behind Advanced: Ranking weights with live estimate, Filters, Text reader rules, plus Run blind evaluation when unmeasured. **Notifications**: Webhook destination (untested with a real receiver, deferred), Problems and Activity event switches with keyboard-accessible live Preview. **Backups and storage**: Database backups with Back up now, Retention days and Preview next pass, and Storage breakdown (including Thumbnails with Clear and Other caches). **System**: live Needs attention with direct links to Activity/Backups, Health check (`marquee doctor`) with links to Connections/Activity, Installation/Folders/Library tables, Model files, and Credits. `/system` redirects to `/settings?tab=system` | edit and save connections, automation, engine, notification, and backup/retention settings; Sync now, Back up now, Run retention now, Preview next pass, Clear thumbnails, Run health check, Run blind evaluation |
+| `/settings` | tabs, the tab in the address (`?tab=connections`, the default, `automation`, `engine`, `notifications`, `backups`, or `system`). **Connections**: Radarr and TMDB cards with live checks on open, Edit/Test/Save, and Sync now on Radarr. **Automation**: After a run (Deploy policy: Off, Missing, All; Run new movies) and Schedules (Library sync, Database backup, Retention intervals + Next/Last, with Run now on Retention). **Engine**: Text profile (the active profile's name; opens the text profile popup, which applies a change at once, outside Save), Learned correction (Auto/Off), and behind Advanced: Ranking weights with live estimate, Filters, Text reader rules, plus Run blind evaluation when unmeasured. **Notifications**: Webhook destination, Problems and Activity event switches with keyboard-accessible live Preview. **Backups and storage**: Database backups with Back up now, Retention days and Preview next pass, and Storage breakdown (including Thumbnails with Clear and Other caches). **System**: live Needs attention with direct links to Activity/Backups, Health check with links to Connections/Activity, Installation/Folders/Library tables, Model files, and Credits. `/system` redirects to `/settings?tab=system` | edit and save connections, automation, engine, notification, and backup/retention settings; Sync now, Back up now, Run retention now, Preview next pass, Clear thumbnails, Run health check, Run blind evaluation |
 
 The navigation is Library, Review (with the number waiting, read from `GET /api/taste` when
 the shell loads and after each answer), Taste, Activity, and Settings; on a narrow screen it
@@ -2220,9 +2230,7 @@ database down with it, which PostgreSQL recovers from at the next start.
 
 Items intentionally deferred outside the current scope:
 
-- **Webhook live testing and additional notification destinations.** Webhook delivery has been
-  verified only against a local development receiver, not against a real service (such as Home
-  Assistant). Live verification and any additional destinations remain deferred.
+- **Additional notification destinations.** The webhook is the only one.
 - **Renaming existing posters, and following a renamed movie file.** Changing the poster file
   name renames nothing: the posters already in the library keep their names, the sync counts
   them as "under another name", and a deployment under the old name cannot be restored.

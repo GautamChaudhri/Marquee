@@ -112,8 +112,8 @@ docker compose ps                    # wait until it says (healthy)
 
 # 5. On setup's last page, once the sync is done, press "Build taste profile": a worker job
 #    reads the posters already in your library and builds the first taste profile from them.
-#    A library with no posters starts from your reviews instead. The page also shows the API
-#    key for scripts. "Open Marquee" finishes setup.
+#    Runs need that profile and are refused until it is built; the Taste page builds it too.
+#    The page also shows the API key for scripts. "Open Marquee" finishes setup.
 
 # 6. Check it.
 docker compose exec marquee marquee doctor
@@ -143,7 +143,8 @@ open in the browser until it is finished there.
 
 **A small library.** `marquee taste seed` builds the first taste profile from however many
 posters you picked by hand, but rebuilding the profile from your feedback needs at least 50
-active positive exemplars (`TASTE_SEEDING_MIN_POSTERS`). With fewer, Marquee ranks with the
+active positive exemplars (`TASTE_SEEDING_MIN_POSTERS`). With fewer, a rebuild is skipped, which
+is not a failure: Marquee ranks with the
 seeded profile and records every answer you give; each poster you choose in a review adds a
 positive, and the first rebuild happens once there are 50.
 
@@ -442,9 +443,6 @@ backup; Radarr or TMDB unreachable twice in a row; the worker stopped for 5 minu
 if you switch them on, when runs are ready for review or the deploy policy wrote a poster.
 On the Settings page's Notifications tab:
 
-**Untested and deferred:** the webhook has been proven only against a receiver on the
-development machine, never against a real service, and finishing it is deferred.
-
 1. **Webhook:** any address that takes a JSON `POST` (Home Assistant, a script of your
    own); `http://` is allowed for a tool on your home network.
 2. Paste the address, press **Send test**, and **Save** once the test was delivered. The
@@ -475,14 +473,15 @@ records, evaluations, jobs) with PostgreSQL's `pg_dump` into the data folder, un
 `backups/db/`, as `marquee-<UTC time>-<schema revision>.dump`. It makes the first dump
 when it starts, then one every `DB_BACKUP_INTERVAL_HOURS` (default 24; 0 turns it off), and
 keeps the newest `DB_BACKUP_KEEP` (default 14) of these; the Settings page changes both
-(Automation, and Backups and storage), and "Back up now" there runs the same job at once.
+(Automation, and Backups and storage), and "Back up now" there makes a manual dump at once.
 A dump counts only once it has been read back; each is readable by its owner only.
 Restoring stays a command. The Settings page lists the dumps, and its System tab lists
 the newest under "Needs attention" when it is older than two intervals, or when the last
 backup job failed; `marquee doctor` reports its age too.
 
 - `marquee db backup` makes a dump now, in the command's own process: no worker or job is
-  needed. Its name starts with `manual-`; Marquee never deletes one.
+  needed. This dump, like one made with "Back up now", is a manual one: its name starts with
+  `manual-`, and Marquee never deletes it.
 - `marquee db backups` lists every dump, newest first.
 
 **What to copy off the machine.** The dumps hold the database; the files the database
