@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
 import { expect, test } from './fixtures';
-import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
+import { failNext, queueRuns, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 // The fake's review list holds four runs: Film 06 (13), Film 05 (12), Film 08 (17), and one of
 // Heat. Run 10 is Film 05's older run, and 20 a masked run of Heat. Every job the fake makes
@@ -215,4 +215,22 @@ test('Rerun this movie at 390 px', async ({ page }) => {
 	await expect(page.getByTestId('review-row')).toHaveCount(3);
 	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 1/);
 	await noSidewaysScroll(page);
+});
+
+test('Rerun all with every run queued already says nothing new was queued', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await signIn(page);
+	await page.goto('/review');
+	await expect(page.getByTestId('review-row')).toHaveCount(4);
+	// Their runs are queued from somewhere else while the page is open.
+	await queueRuns(await listedMovies());
+
+	await page.getByTestId('rerun-all').click();
+	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
+	await dialog.getByRole('button', { name: 'Rerun all' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(
+		page.getByText('No new runs queued: every movie already has a run queued or in progress.')
+	).toBeVisible();
+	await expect(page.getByTestId('being-run')).toContainText('Reruns in progress: 4');
 });

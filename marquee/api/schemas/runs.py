@@ -369,7 +369,10 @@ class BatchPreview(BaseModel):
 class BatchQueued(BaseModel):
     batch: JobItem = Field(description="The batch's parent job")
     movies: int = Field(description="Movies the request covered")
-    queued: int = Field(description="Runs queued; a movie with a run already active is left out")
+    queued: int = Field(
+        description="Runs queued; a movie with a run already active is left out. "
+        "0: nothing new was queued, and the batch has already succeeded"
+    )
 
 
 class DeployRequest(BaseModel):

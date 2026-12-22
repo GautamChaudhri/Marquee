@@ -7,8 +7,14 @@ export const RUN_MISSING_SCOPE = 'needs-poster' as const;
 
 export const RUN_MISSING_TIP = 'Movies with no poster and no run awaiting review';
 
-/** The toast once the runs are queued. */
-export function runsQueuedMessage(queued: number): string {
+/** The answer to a batch request that queued nothing. */
+export const NO_RUNS_QUEUED =
+	'No new runs queued: every movie already has a run queued or in progress.';
+
+/** The toast once the batch is answered: how many runs it queued, for how many movies. */
+export function runsQueuedMessage(queued: number, movies: number): string {
+	if (queued === 0)
+		return movies === 0 ? 'No new runs queued: no movie needs one.' : NO_RUNS_QUEUED;
 	return `Runs queued: ${queued}`;
 }
 

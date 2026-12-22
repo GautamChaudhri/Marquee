@@ -164,6 +164,20 @@ async def test_batches_by_scope_or_by_movie(
     )
     assert rerun.json()["batch"]["payload"] == {"movies": 1, "rerun": True}
 
+    # Every movie named has a run queued already: an ordinary answer with nothing queued.
+    again = await client.post(
+        "/api/runs/batch", headers=headers, json={"movie_ids": [alpha.id, bravo.id]}
+    )
+    assert again.status_code == 202, again.text
+    body = again.json()
+    assert (body["movies"], body["queued"], body["batch"]["state"]) == (2, 0, "succeeded")
+    assert body["batch"]["finished_at"] is not None
+    # A scope that covers no movie answers the same way.
+    nothing = await client.post(
+        "/api/runs/batch", headers=headers, json={"scope": "needs-poster", "limit": 5}
+    )
+    assert nothing.status_code == 202, nothing.text
+
     refused = await client.post(
         "/api/runs/batch", headers=headers, json={"movie_ids": [bravo.id, unready.id, 999]}
     )

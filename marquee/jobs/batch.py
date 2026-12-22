@@ -51,7 +51,7 @@ async def enqueue_batch(
     """Queue a parent and its children in one transaction.
 
     Returns the parent and the children actually queued: one whose dedupe key is taken is
-    left out. With ``commit`` false the caller commits, so rows of its own can join the
+    left out, and with none left the parent has already succeeded. With ``commit`` false the caller commits, so rows of its own can join the
     same transaction.
     """
     payload = payload or {}
@@ -115,7 +115,10 @@ async def enqueue_batch(
                 for job in jobs
             ],
         )
-    await finish_parent_if_done(session, parent.id)  # an empty batch is done at once
+    # A batch with nothing to do is done at once. Its row then changed in the database, so it
+    # is read again: the caller's copy would otherwise be loaded outside a query, and fail.
+    if await finish_parent_if_done(session, parent.id) is not None:
+        await session.refresh(parent)
     await notify(session, f"new {parent.id}")
     if commit:
         await session.commit()

@@ -6354,7 +6354,7 @@
           "queued": {
             "type": "integer",
             "title": "Queued",
-            "description": "Runs queued; a movie with a run already active is left out"
+            "description": "Runs queued; a movie with a run already active is left out. 0: nothing new was queued, and the batch has already succeeded"
           }
         },
         "type": "object",

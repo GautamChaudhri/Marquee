@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
+import { failNext, queueRuns, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 test.beforeEach(async ({ page }) => {
 	await resetBackend();
@@ -328,5 +328,29 @@ test('Library filters by review status, reverses sort, and runs selected movies'
 	await expect(page.getByTestId('runs-note')).toContainText(/Runs: job \d+ · /);
 	const sent = await receivedBodies('/api/runs/batch');
 	expect((sent.at(-1) as { movie_ids?: number[] }).movie_ids).toEqual([2, 7]);
+	await expect(page.getByTestId('select-bar')).toHaveCount(0);
+});
+
+test('running movies that all have a run queued says nothing new was queued', async ({ page }) => {
+	await resetBackend({ hold: true });
+	await page.goto('/');
+	const tiles = page.getByTestId('movie-tile');
+	await expect(tiles).toHaveCount(48);
+	// Their runs are queued from somewhere else.
+	await queueRuns([2, 7]);
+
+	await page.getByTestId('toggle-select').click();
+	await tiles.filter({ hasText: 'Alien' }).click();
+	await tiles.filter({ hasText: 'Film 07' }).click();
+	await page.getByTestId('run-selected').click();
+	await page
+		.getByRole('dialog', { name: 'Run 2 selected movies?' })
+		.getByRole('button', { name: 'Run', exact: true })
+		.click();
+	const note = page.getByTestId('runs-note');
+	await expect(note).toHaveText(
+		'No new runs queued: every movie already has a run queued or in progress.'
+	);
+	await expect(note.getByRole('link')).toHaveCount(0);
 	await expect(page.getByTestId('select-bar')).toHaveCount(0);
 });

@@ -149,7 +149,7 @@
 	let missing = $state<number | null>(null);
 	let confirmMissing = $state(false);
 	let runsJob = $state<Job | null>(null);
-	let runsFailure = $state<string | null>(null);
+	let runsMessage = $state<string | null>(null);
 	let runsBusy = $state(false);
 	let stopFollowingRuns: () => void = () => {};
 
@@ -162,19 +162,29 @@
 
 	async function startBatch(body: { scope: typeof RUN_MISSING_SCOPE } | { movie_ids: number[] }) {
 		runsBusy = true;
-		runsFailure = null;
+		runsMessage = null;
 		const result = await call(api.POST('/api/runs/batch', { body }));
 		runsBusy = false;
 		if (!result.ok) {
-			runsFailure = result.message;
+			runsMessage = result.message;
 			toast(result.message, 'bad');
 			return false;
 		}
-		toast(runsQueuedMessage(result.data.queued), 'good');
-		runsJob = result.data.batch;
+		const { batch, movies: covered, queued } = result.data;
+		const message = runsQueuedMessage(queued, covered);
+		toast(message, queued === 0 ? 'info' : 'good');
 		void readMissing();
+		if (queued === 0) {
+			// Nothing to follow; a batch followed already stays on the page.
+			if (!runsJob || isFinal(runsJob.state)) {
+				runsJob = null;
+				runsMessage = message;
+			}
+			return true;
+		}
+		runsJob = batch;
 		stopFollowingRuns();
-		stopFollowingRuns = followJob(result.data.batch.id, (job) => {
+		stopFollowingRuns = followJob(batch.id, (job) => {
 			runsJob = job;
 			if (isFinal(job.state)) {
 				void readMissing();
@@ -383,13 +393,13 @@
 	</p>
 {/if}
 
-{#if runsJob || runsFailure}
+{#if runsJob || runsMessage}
 	<p class="sync-note" role="status" data-testid="runs-note">
 		{#if runsJob}
 			{runsNote(runsJob)}
 			<a href="/activity?job={runsJob.id}">View in Activity</a>
 		{:else}
-			{runsFailure}
+			{runsMessage}
 		{/if}
 	</p>
 {/if}

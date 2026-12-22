@@ -3737,6 +3737,8 @@ function route(req, res, url) {
 				child.parent_id = parent.id;
 				return child;
 			});
+		// As the app does: a batch with nothing to do has succeeded at once.
+		if (children.length === 0) parent.state = 'succeeded';
 		return send(res, 202, {
 			batch: publicJob(parent),
 			movies: wanted.length,

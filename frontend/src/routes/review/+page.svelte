@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { PendingReview } from '#lib/api/types.ts';
+	import { NO_RUNS_QUEUED } from '#lib/features/library/runMissing.ts';
 	import QueueCard from '#lib/features/review/QueueCard.svelte';
 	import QueueTile from '#lib/features/review/QueueTile.svelte';
 	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
@@ -9,6 +10,7 @@
 	import { beingRunLine, rerunAllConfirmation } from '#lib/features/review/review.ts';
 	import { pendingReviews } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
+	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -94,6 +96,7 @@
 			return;
 		}
 		asking = false;
+		if (result.data.queued === 0) toast(NO_RUNS_QUEUED);
 		await load();
 	}
 </script>

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
+import { E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright.config';
 
 /** Start the fake backend afresh. `review: 'none'` leaves no run waiting for a review;
  *  `problems` makes the system summary report a schema behind and a missing model;
@@ -144,6 +144,16 @@ export async function connectionOutcome(
 /** Every answer the fake's connection routes sent for `path`, as text, oldest first. */
 export async function answeredBodies(path: string): Promise<string[]> {
 	return (await fetch(`${FAKE_URL}/__fake/answered?path=${encodeURIComponent(path)}`)).json();
+}
+
+/** Queue runs of these movies past the page, as another tab or a sync would. */
+export async function queueRuns(movieIds: number[]): Promise<void> {
+	const answer = await fetch(`${FAKE_URL}/api/runs/batch`, {
+		method: 'POST',
+		headers: { 'x-api-key': E2E_API_KEY, 'content-type': 'application/json' },
+		body: JSON.stringify({ movie_ids: movieIds })
+	});
+	if (answer.status !== 202) throw new Error(`queueing runs answered ${answer.status}`);
 }
 
 /** Let the jobs `resetBackend({ hold: true })` kept move on by themselves. */

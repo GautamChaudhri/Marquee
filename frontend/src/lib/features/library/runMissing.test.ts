@@ -16,8 +16,14 @@ describe('Run missing', () => {
 	});
 
 	it('says how many runs were queued', () => {
-		expect(runsQueuedMessage(3)).toBe('Runs queued: 3');
-		expect(runsQueuedMessage(0)).toBe('Runs queued: 0');
+		expect(runsQueuedMessage(3, 5)).toBe('Runs queued: 3');
+	});
+
+	it('says plainly when nothing new was queued', () => {
+		expect(runsQueuedMessage(0, 2)).toBe(
+			'No new runs queued: every movie already has a run queued or in progress.'
+		);
+		expect(runsQueuedMessage(0, 0)).toBe('No new runs queued: no movie needs one.');
 	});
 
 	it('names the batch job and its state', () => {
