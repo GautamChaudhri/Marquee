@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -95,7 +96,8 @@ def test_a_session_that_fell_back_from_the_gpu_says_so(monkeypatch, tmp_path: Pa
     monkeypatch.setattr(
         type(nvidia), "onnx_providers", lambda self: [("CUDAExecutionProvider", {}), "CPU"]
     )
-    hardware.create_onnx_session(model)
+    with caplog.at_level(logging.WARNING, logger="marquee.ml.hardware"):
+        hardware.create_onnx_session(model)
     assert [record.getMessage() for record in caplog.records if record.levelname == "WARNING"] == [
         "ONNX | m.onnx runs on CPUExecutionProvider: CUDAExecutionProvider did not start"
     ]
