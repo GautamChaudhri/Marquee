@@ -141,6 +141,13 @@ test('the search of the map: the matches by keyboard, and where the focus goes',
 	await expect(list).toHaveCount(0);
 	await expect(page.getByTestId('map-canvas')).toHaveAttribute('data-selected', '');
 
+	// From a row of the list, which goes with it.
+	await field.fill('Poster 001');
+	await list.nth(1).focus();
+	await page.keyboard.press('Escape');
+	await expect(list).toHaveCount(0);
+	await expect(field).toBeFocused();
+
 	await field.fill('Poster 0012');
 	await expect(list).toHaveCount(1);
 	await list.focus();
@@ -209,4 +216,51 @@ test('Tab follows what is seen, left to right and down', async ({ page }) => {
 		'Reset view',
 		'CANVAS'
 	]);
+});
+
+test('Run blind evaluation has the focus again after its popup, and so has a failed Undo', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/review/12');
+	await page.getByTestId('use-poster').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Use this poster' }).click();
+	await expect(page.getByTestId('answer-result')).toBeVisible();
+	await page.goto('/taste');
+	const run = page.getByRole('button', { name: 'Run blind evaluation' });
+	// Slow enough that the browser takes the focus from the button while it is disabled.
+	let ready = true;
+	const status = await page.request.get('/api/taste').then((r) => r.json());
+	await expect(page.getByTestId('taste-status')).toContainText('Taste profile 2');
+	await page.route('**/api/taste', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await route.fulfill({ json: { ...status, profile_ready: ready } });
+	});
+	const ask = page.getByRole('dialog', { name: 'Run blind evaluation?' });
+	await run.focus();
+	await page.keyboard.press('Enter');
+	await expect(ask).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(ask).toHaveCount(0);
+	await expect(run).toBeFocused();
+
+	ready = false;
+	await page.keyboard.press('Enter');
+	const none = page.getByTestId('no-profile-dialog');
+	await expect(none).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(none).toHaveCount(0);
+	await expect(run).toBeFocused();
+
+	await failNext('/api/feedback/1/revoke', 409);
+	await page.route('**/api/feedback/1/revoke', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		await route.continue();
+	});
+	const undo = page.getByTestId('recent-feedback').getByRole('button', { name: 'Undo' });
+	await undo.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByTestId('answers-section').getByText('Not undone: ')).toBeVisible();
+	await expect(undo).toBeFocused();
 });

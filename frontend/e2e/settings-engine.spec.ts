@@ -182,7 +182,9 @@ test('Engine: not measured offers a blind evaluation, asks first, and follows it
 	const dialog = page.getByRole('dialog', { name: 'Run blind evaluation?' });
 	await expect(dialog).toBeVisible();
 	// Live positive exemplar count (59) from /api/taste, not a hardcoded number.
-	await expect(dialog).toContainText('Movies: 59 · Estimated time: ~20 min');
+	await expect(dialog).toContainText(
+		'Movies: 59 · Estimated time: ~20 min. Candidates are downloaded again. Posters, answers,'
+	);
 	await page.getByRole('dialog').getByRole('button', { name: 'Run blind evaluation' }).click();
 	await expect(card).toContainText('Running');
 	await expect(page.getByTestId('run-evaluation')).toBeDisabled();

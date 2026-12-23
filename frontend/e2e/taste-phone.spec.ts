@@ -90,7 +90,6 @@ test('Taste at 390 px: every popup', async ({ page }) => {
 	await whole(page, ask, ask.getByRole('button', { name: 'Remove from training' }));
 	await ask.getByRole('button', { name: 'Remove from training' }).click();
 	const failed = posters.getByText('Not removed: ');
-	await failed.scrollIntoViewIfNeeded();
 	await expect(failed).toBeInViewport({ ratio: 1 });
 	await fits(page, posters);
 });
@@ -132,3 +131,30 @@ test('a blind evaluation at 390 px', async ({ page }) => {
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('evaluation-result')).toHaveCount(2);
 });
+
+for (const [width, height] of [
+	[390, 844],
+	[1440, 900]
+])
+	test(`a removal that fails on the map says so in sight at ${width} px`, async ({ page }) => {
+		await page.setViewportSize({ width, height });
+		await resetBackend();
+		await signIn(page);
+		await page.goto('/taste/map');
+		await page.getByTestId('find-poster').fill('Poster 0012');
+		await page.keyboard.press('Enter');
+		await expect(page.getByTestId('detail-title')).toHaveText('Poster 0012');
+		const id = await page.getByTestId('map-canvas').getAttribute('data-selected');
+		await failNext(`/api/taste/exemplars/${id}/remove`, 409);
+		const panel = page.getByTestId('map-detail');
+		const remove = panel.getByTestId('stop-learning');
+		await remove.focus();
+		await page.keyboard.press('Enter');
+		await page
+			.getByRole('dialog', { name: 'Remove Poster 0012 from training posters?' })
+			.getByRole('button', { name: 'Remove from training' })
+			.click();
+		await expect(panel.getByText('Not removed: ')).toBeInViewport({ ratio: 1 });
+		await expect(remove).toBeInViewport({ ratio: 1 });
+		await expect(remove).toBeFocused();
+	});

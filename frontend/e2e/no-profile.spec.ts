@@ -1,3 +1,4 @@
+import { answers } from './checks';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
 import { resetBackend, signIn } from './helpers';
@@ -70,7 +71,7 @@ test('the dialog leads to the Taste page, which builds the profile from the libr
 	await page.getByTestId('build-profile-start').click();
 	await expect(page.getByTestId('build-profile-job')).toContainText(/^Build: .+ · Job \d+/);
 	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
-	await expect(page.getByTestId('taste-status')).toContainText('Taste profile');
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/);
 
 	await page.goto('/movies/2');
 	const before = await runs();
@@ -110,5 +111,23 @@ test('a rebuild with too few posters keeps its reason on the page', async ({ pag
 			'Not rebuilt: Liked posters: 12 of the 50 a rebuild needs; the current profile stays'
 		)
 	).toBeVisible({ timeout: 10_000 });
-	await expect(page.getByTestId('taste-status')).toContainText('Taste profile');
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/);
+});
+
+test('the map’s card is read again once the first profile is built', async ({ page }) => {
+	await resetBackend({ profile: 'none', map: 'none' });
+	let built = false;
+	await answers(page, '**/api/taste/map', (body) => {
+		if (!built) body.state = 'no_profile';
+	});
+	await signIn(page);
+	await page.goto('/taste');
+	const line = page.getByTestId('taste-map-line');
+	await expect(line).toHaveText('Taste profile: Not built');
+	built = true;
+	await page.getByTestId('build-profile-start').click();
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/, {
+		timeout: 15_000
+	});
+	await expect(line).toHaveText('Map: Not built');
 });

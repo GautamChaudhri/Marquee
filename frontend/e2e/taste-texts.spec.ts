@@ -47,7 +47,14 @@ test('the placement popup: what it measures, every outcome, and each reason', as
 			gated: 1,
 			not_offered: 1,
 			failed: 1,
-			gated_by: { 'ocr: missing_required': 3, 'ocr: ocr_rejected': 2, 'ocr: ?': 1 }
+			gated_by: {
+				// Two codes with one label are one row.
+				'dedup: dedup_sha256': 3,
+				'dedup: dedup_phash': 1,
+				'ocr: missing_required': 3,
+				'ocr: ocr_rejected': 2,
+				'ocr: ?': 1
+			}
 		});
 	});
 	await page.goto('/taste');
@@ -64,6 +71,7 @@ test('the placement popup: what it measures, every outcome, and each reason', as
 	const popup = page.getByTestId('evaluation-dialog');
 	await expect(popup.getByText('Rejection reasons', { exact: true })).toBeVisible();
 	await expect(popup.getByTestId('evaluation-gates').locator('li')).toHaveText([
+		/^Duplicate\s*4$/,
 		/^Required text missing\s*3$/,
 		/^Text check\s*2$/,
 		/^Reason not recorded\s*1$/

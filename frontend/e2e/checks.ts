@@ -52,7 +52,7 @@ export async function whole(page: Page, popup: Locator, action: Locator) {
 	await popup.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 	const box = (await popup.boundingBox())!;
 	expect(box.y).toBeGreaterThanOrEqual(0);
-	expect(box.y + box.height).toBeLessThanOrEqual(844);
+	expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
 	await expect(action).toBeInViewport({ ratio: 1 });
 	await fits(page, popup);
 }
