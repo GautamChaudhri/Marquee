@@ -12,6 +12,8 @@ export class JobAction {
 	note = $state<string | null>(null);
 	#busy = $state(false);
 	#stop: () => void = () => {};
+	// Moves on with every start and stop: an answer to an earlier one is left out.
+	#turn = 0;
 	readonly #request: () => Promise<Queued>;
 	readonly #label: string;
 	readonly #ended: (job: Job) => void;
@@ -37,9 +39,11 @@ export class JobAction {
 
 	/** Queue the job; `onEnd` sees it once it reaches a final state. */
 	async start(onEnd: (job: Job) => void = () => {}): Promise<void> {
+		const mine = ++this.#turn;
 		this.#busy = true;
 		this.note = null;
 		const result = await this.#request();
+		if (mine !== this.#turn) return;
 		this.#busy = false;
 		if (!result.ok) {
 			this.job = null;
@@ -61,8 +65,11 @@ export class JobAction {
 		});
 	}
 
-	/** Stop following the job (the page is going away). */
+	/** Stop following the job, and leave out the answer to a request still on its way (the
+	 *  page is going away). */
 	stop(): void {
+		this.#turn += 1;
+		this.#busy = false;
 		this.#stop();
 	}
 }
