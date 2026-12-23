@@ -100,7 +100,10 @@ def test_bad_input_is_refused() -> None:
     rows[2, 5] = np.inf
     with pytest.raises(taste_map.LayoutError, match="NaN or an infinity"):
         taste_map.lay_out(rows, _keys(10))
-    with pytest.raises(taste_map.LayoutError, match="all zeros"):
+    with pytest.raises(
+        taste_map.LayoutError,
+        match=r"^Poster measurements not valid. Rebuild the taste profile.\n.*all zeros",
+    ):
         taste_map.lay_out(np.zeros((6, 8)), _keys(6))
     with pytest.raises(taste_map.LayoutError, match="share a key"):
         taste_map.lay_out(_clumps(6), ["a"] * 6)

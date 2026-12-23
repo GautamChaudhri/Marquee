@@ -107,7 +107,10 @@ def test_a_fit_that_raises_is_drawn_by_pca_and_the_file_says_why(tmp_path: Path)
 def test_a_profile_that_is_not_the_one_named_is_refused(tmp_path: Path) -> None:
     profile = tmp_path / "profile.npz"
     _profile(profile)
-    with pytest.raises(map_file.MapFileError, match="does not hold the profile"):
+    with pytest.raises(
+        map_file.MapFileError,
+        match=r"^The taste profile changed. Rebuild the map.\n.*does not hold the profile",
+    ):
         map_file.build(_request(profile, "f" * 64), fit=_stub)
     assert not map_file.map_path("f" * 64).exists()
 

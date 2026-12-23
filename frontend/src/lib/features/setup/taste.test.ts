@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDING, READING, postersRead, seedStage, sentence, wallTiles } from './taste';
+import { BUILDING, READING, postersRead, seedStage, wallTiles } from './taste';
 
 const job = (state: string, message: string | null = null, current: number | null = null) =>
 	({
@@ -42,9 +42,4 @@ describe('the wall', () => {
 		expect(tiles.map((t) => t.place)).toEqual([0, 25, 50, 75]);
 		expect(tiles.map((t) => t.id)).toEqual([1, 26, 51, 76]);
 	});
-});
-
-it('writes a refusal as a sentence', () => {
-	expect(sentence('the database holds no movies')).toBe('The database holds no movies.');
-	expect(sentence('Built.')).toBe('Built.');
 });

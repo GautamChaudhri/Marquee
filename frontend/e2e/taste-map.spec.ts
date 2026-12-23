@@ -530,7 +530,7 @@ test.describe('the taste map’s states', () => {
 		await signIn(page);
 		await page.goto('/taste/map');
 		await expect(
-			page.getByText('Not built: The taste map’s process died (signal 9, SIGKILL)')
+			page.getByText('Not built: The taste map process died (signal 9, SIGKILL)')
 		).toBeVisible();
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60', { timeout: 10_000 });
@@ -571,7 +571,7 @@ test.describe('the taste map’s states', () => {
 		await page.goto('/taste/map');
 		const note = page.getByTestId('map-stale');
 		await expect(note).toContainText(
-			'Map: Out of date · Not rebuilt: The taste map’s process died (signal 9, SIGKILL)'
+			'Map: Out of date · Not rebuilt: The taste map process died (signal 9, SIGKILL)'
 		);
 		await expect(note).not.toContainText('Rebuild:');
 		await expect(canvasOf(page)).toHaveAttribute('data-points', '60');

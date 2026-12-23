@@ -28,7 +28,7 @@ from marquee.config.pipeline import OCR_DOCUMENT_PREPROCESSOR, pipeline_settings
 
 if TYPE_CHECKING:
     from marquee.pipeline.text_profiles import TextProfile
-from marquee.logging import setup_logging
+from marquee.logging import PlainMessageError, setup_logging, with_detail
 from marquee.ml.hardware import active_backend, effective_ocr_omp_threads, effective_ocr_workers
 from marquee.ml.native_log import importing_paddle
 from marquee.pipeline.types import BoundingBox, OCRCandidateResult, OCRTextBox
@@ -52,7 +52,16 @@ class OcrPool:
         return len(self.workers)
 
 
-class OcrPoolTeardownError(RuntimeError):
+class TextReaderError(PlainMessageError, RuntimeError):
+    """The text reader could not start, or stopped; the message says which."""
+
+
+NOT_STARTED = "The text reader could not start"
+STOPPED = "The text reader stopped unexpectedly"
+NOT_STOPPED = "The text reader did not stop correctly"
+
+
+class OcrPoolTeardownError(PlainMessageError, RuntimeError):
     """OCR workers or queues could not be certified as fully released."""
 
 
@@ -897,7 +906,9 @@ def _load_ocr(device: str | None = None) -> object:
     if device != "cpu":
         cuda_available, cuda_diagnostic = _paddle_cuda_probe(allow_import=True)
         if not cuda_available:
-            raise RuntimeError(f"the text reader cannot use {device}: {cuda_diagnostic}")
+            raise TextReaderError(
+                "The text reader cannot use the GPU", f"{device}: {cuda_diagnostic}"
+            )
     logger.info("Loading PaddleOCR on device=%s", device)
     # The detection model is named below, so the library says it ignores the language. Known.
     warnings.filterwarnings("ignore", message="`lang` and `ocr_version` will be ignored")
@@ -2096,7 +2107,7 @@ def _worker_main(
             (
                 _WORKER_INIT_ERROR,
                 os.getpid(),
-                f"{type(exc).__name__}: {exc}",
+                f"{type(exc).__name__}: {with_detail(exc)}",
             )
         )
         task_queue.cancel_join_thread()
@@ -3362,9 +3373,10 @@ class PosterTextFilter:
                 PosterTextFilter.stop_ocr_pool(pool)
             except BaseException as cleanup_error:
                 raise OcrPoolTeardownError(
+                    NOT_STOPPED,
                     "OCR pool startup failed and cleanup could not be certified "
                     f"({type(startup_error).__name__}: {startup_error}; "
-                    f"{type(cleanup_error).__name__}: {cleanup_error})"
+                    f"{type(cleanup_error).__name__}: {cleanup_error})",
                 ) from cleanup_error
             raise
         logger.info("OCR pool started: %d worker(s)", worker_count)
@@ -3422,7 +3434,9 @@ class PosterTextFilter:
                 if progress is not None:
                     progress(len(items) - remaining, len(items))
             elif message_type == _WORKER_INIT_ERROR:
-                raise RuntimeError(f"OCR worker {key} failed to initialize: {payload}")
+                raise TextReaderError(
+                    NOT_STARTED, f"OCR worker {key} failed to initialize: {payload}"
+                )
 
         PosterTextFilter._join_workers(pool.workers)
         results = [result for result in ordered_results if result is not None]
@@ -3450,7 +3464,9 @@ class PosterTextFilter:
                 failures.append((label, exc))
         if failures:
             details = "; ".join(f"{label}: {type(exc).__name__}: {exc}" for label, exc in failures)
-            raise OcrPoolTeardownError(f"OCR pool teardown failed ({details})") from failures[0][1]
+            raise OcrPoolTeardownError(
+                NOT_STOPPED, f"OCR pool teardown failed ({details})"
+            ) from failures[0][1]
         logger.info("OCR pool stopped: %d worker(s)", pool.worker_count)
 
     @staticmethod
@@ -3506,7 +3522,9 @@ class PosterTextFilter:
             if message_type == _WORKER_READY:
                 ready_workers += 1
             elif message_type == _WORKER_INIT_ERROR:
-                raise RuntimeError(f"OCR worker {key} failed to initialize: {payload}")
+                raise TextReaderError(
+                    NOT_STARTED, f"OCR worker {key} failed to initialize: {payload}"
+                )
 
     @staticmethod
     def _get_worker_message(result_queue: Any, workers: list[Any]) -> tuple[Any, ...]:
@@ -3517,9 +3535,13 @@ class PosterTextFilter:
                 failed = [worker for worker in workers if worker.exitcode not in (None, 0)]
                 if failed:
                     details = ", ".join(f"{worker.name}={worker.exitcode}" for worker in failed)
-                    raise RuntimeError(f"OCR worker exited unexpectedly: {details}") from None
+                    raise TextReaderError(
+                        STOPPED, f"OCR worker exited unexpectedly: {details}"
+                    ) from None
                 if all(worker.exitcode is not None for worker in workers):
-                    raise RuntimeError("OCR workers exited before returning all results") from None
+                    raise TextReaderError(
+                        STOPPED, "OCR workers exited before returning all results"
+                    ) from None
 
     @staticmethod
     def _join_workers(workers: list[Any]) -> None:
@@ -3540,15 +3562,17 @@ class PosterTextFilter:
             details = ", ".join(
                 f"{worker.name}=pid:{worker.pid} exit:{worker.exitcode}" for worker in hung
             )
-            raise RuntimeError(f"OCR worker forced shutdown: {details}")
+            raise TextReaderError(NOT_STOPPED, f"OCR worker forced shutdown: {details}")
 
         failed = [worker for worker in workers if worker not in hung and worker.exitcode != 0]
         if failed:
             details = ", ".join(f"{worker.name}={worker.exitcode}" for worker in failed)
-            raise RuntimeError(f"OCR worker shutdown failed: {details}")
+            raise TextReaderError(NOT_STOPPED, f"OCR worker shutdown failed: {details}")
         for worker in workers:
             if worker.pid is not None and _pid_alive(worker.pid):
-                raise RuntimeError(f"OCR worker survived shutdown: {worker.name}=pid:{worker.pid}")
+                raise TextReaderError(
+                    NOT_STOPPED, f"OCR worker survived shutdown: {worker.name}=pid:{worker.pid}"
+                )
             _unregister_worker(worker)
 
     @staticmethod
@@ -3619,7 +3643,7 @@ class PosterTextFilter:
             _unregister_worker(worker)
 
         if failures:
-            raise RuntimeError("OCR worker cleanup failed: " + "; ".join(failures))
+            raise TextReaderError(NOT_STOPPED, "OCR worker cleanup failed: " + "; ".join(failures))
 
     @staticmethod
     def _close_queue(worker_queue: Any) -> None:

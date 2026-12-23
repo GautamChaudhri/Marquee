@@ -175,7 +175,9 @@ def test_taste_store_queries_top_k_and_checks_model(tmp_path: Path):
         profile,
         expected_model_name="clip-vit-b-16",
     )
-    with pytest.raises(RuntimeError, match="model mismatch"):
+    with pytest.raises(
+        RuntimeError, match=r"^The taste profile was made with another model.*\nmodel mismatch"
+    ):
         _ = mismatched.size
 
 
@@ -783,7 +785,10 @@ def test_load_ocr_refuses_a_gpu_paddle_cannot_use(
     monkeypatch.setitem(sys.modules, "paddle", fake_paddle)
     monkeypatch.setitem(sys.modules, "paddleocr", fake_paddleocr)
 
-    with pytest.raises(RuntimeError, match="cannot use gpu:0: Paddle is not compiled with CUDA"):
+    with pytest.raises(
+        RuntimeError,
+        match=r"^The text reader cannot use the GPU\ngpu:0: Paddle is not compiled with CUDA$",
+    ):
         ocr_filter._load_ocr("gpu:0")
 
 
@@ -826,7 +831,9 @@ class _FakeWorker:
 def test_join_workers_surfaces_forced_shutdown():
     worker = _FakeWorker("poster-ocr-1", 999999, alive=True, exitcode=None)
 
-    with pytest.raises(RuntimeError, match="forced shutdown"):
+    with pytest.raises(
+        RuntimeError, match=r"^The text reader did not stop correctly\n.*forced shutdown"
+    ):
         ocr_filter.PosterTextFilter._join_workers([worker])
 
     assert worker.terminated

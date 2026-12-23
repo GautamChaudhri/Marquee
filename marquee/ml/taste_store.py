@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from marquee.config.pipeline import pipeline_settings
+from marquee.logging import PlainMessageError
 from marquee.ml.artifact_codec import (
     GENRES_JSON_KEY,
     decode_json_string_array,
@@ -75,13 +76,17 @@ def weighted_topk_mean(
         return 0.0
     if evidence_weights is not None:
         if evidence_weights.shape != similarities.shape:
-            raise ValueError("taste evidence weights do not match similarities")
+            raise TasteProfileError(
+                PROFILE_UNREADABLE, "taste evidence weights do not match similarities"
+            )
         if (
             not np.all(np.isfinite(evidence_weights))
             or np.any(evidence_weights <= 0)
             or np.any(evidence_weights > 1)
         ):
-            raise ValueError("taste evidence weights must be finite and in (0, 1]")
+            raise TasteProfileError(
+                PROFILE_UNREADABLE, "taste evidence weights must be finite and in (0, 1]"
+            )
     count = min(max(k, 1), int(similarities.size))
     indices = np.argpartition(similarities, -count)[-count:]
     top = similarities[indices]
@@ -98,6 +103,17 @@ def weighted_topk_mean(
     if top_evidence is not None:
         return float(np.average(top, weights=top_evidence))
     return float(top.mean())
+
+
+PROFILE_UNREADABLE = "Taste profile unreadable. Rebuild it on the Taste page."
+
+
+class TasteProfileMissingError(PlainMessageError, FileNotFoundError):
+    """There is no taste profile file."""
+
+
+class TasteProfileError(PlainMessageError, RuntimeError, ValueError):
+    """The taste profile file cannot be used; the message says what to do."""
 
 
 class TasteStore(ABC):
@@ -147,8 +163,9 @@ class NumpyTasteStore(TasteStore):
         if self._embeddings is not None:
             return
         if not self.profile_path.exists():
-            raise FileNotFoundError(
-                f"Taste profile not found: {self.profile_path}. Build it on the Taste page."
+            raise TasteProfileMissingError(
+                "Taste profile missing. Build it on the Taste page.",
+                f"no file at {self.profile_path}",
             )
         _kind = (
             "taste_profile_tv" if "taste_profile_tv" in self.profile_path.name else "taste_profile"
@@ -157,9 +174,10 @@ class NumpyTasteStore(TasteStore):
         with load_npz_safe(self.profile_path) as data:
             stored_model = decode_unicode_scalar(data["model_name"])
             if stored_model != self.expected_model_name:
-                raise RuntimeError(
-                    f"Taste profile model mismatch: artifact={stored_model!r}, "
-                    f"configured={self.expected_model_name!r}. Rebuild the profile."
+                raise TasteProfileError(
+                    "The taste profile was made with another model. Rebuild it on the Taste page.",
+                    f"model mismatch: artifact={stored_model!r}, "
+                    f"configured={self.expected_model_name!r}",
                 )
             self._embeddings = np.asarray(data["embeddings"], dtype=np.float32)
             self._embedding_weights = _profile_weights(
@@ -175,11 +193,18 @@ class NumpyTasteStore(TasteStore):
                 else ["movie"] * len(names)
             )
             if self._embeddings.ndim != 2 or self._embeddings.shape[1] != 512:
-                raise RuntimeError(f"Invalid taste embedding shape: {self._embeddings.shape}")
+                raise TasteProfileError(
+                    PROFILE_UNREADABLE, f"Invalid taste embedding shape: {self._embeddings.shape}"
+                )
             if self._centroid.shape != (512,):
-                raise RuntimeError(f"Invalid taste centroid shape: {self._centroid.shape}")
+                raise TasteProfileError(
+                    PROFILE_UNREADABLE, f"Invalid taste centroid shape: {self._centroid.shape}"
+                )
             if len(names) != self._embeddings.shape[0]:
-                raise RuntimeError("Taste profile poster_names length does not match embeddings")
+                raise TasteProfileError(
+                    PROFILE_UNREADABLE,
+                    "Taste profile poster_names length does not match embeddings",
+                )
             # TV profiles built from the library carry the subject each poster came
             # from; movie profiles do not, so those two keys stay absent rather than
             # being filled with placeholders.
@@ -208,7 +233,9 @@ class NumpyTasteStore(TasteStore):
             if "neg_embeddings" in data:
                 negatives = np.asarray(data["neg_embeddings"], dtype=np.float32)
                 if negatives.ndim != 2 or negatives.shape[1] != 512:
-                    raise RuntimeError(f"Invalid negative embedding shape: {negatives.shape}")
+                    raise TasteProfileError(
+                        PROFILE_UNREADABLE, f"Invalid negative embedding shape: {negatives.shape}"
+                    )
                 self._neg_embeddings = negatives
                 self._neg_embedding_weights = _profile_weights(
                     data.get("neg_embedding_weights", None),
@@ -221,7 +248,10 @@ class NumpyTasteStore(TasteStore):
                 self._dino_embeddings = np.asarray(data["dino_embeddings"], dtype=np.float32)
                 self._dino_model_name = decode_unicode_scalar(data["dino_model_name"])
                 if self._dino_embeddings.shape[0] != self._embeddings.shape[0]:
-                    raise RuntimeError("dino_embeddings count does not match CLIP exemplar count")
+                    raise TasteProfileError(
+                        PROFILE_UNREADABLE,
+                        "dino_embeddings count does not match CLIP exemplar count",
+                    )
                 if "neg_dino_embeddings" in data:
                     self._neg_dino_embeddings = np.asarray(
                         data["neg_dino_embeddings"], dtype=np.float32
@@ -341,8 +371,9 @@ class NumpyTasteStore(TasteStore):
         """Second-opinion style score in the DINOv2 space (same contrastive k-NN)."""
         self._ensure_loaded()
         if self._dino_embeddings is None:
-            raise RuntimeError(
-                "Taste profile has no DINOv2 embeddings — rebuild it on the Taste page."
+            raise TasteProfileError(
+                "Taste profile incomplete. Rebuild it on the Taste page.",
+                "it has no DINOv2 embeddings",
             )
         dim = self._dino_embeddings.shape[1]
         return self._contrastive_knn(
@@ -385,9 +416,13 @@ def _profile_weights(values: np.ndarray | None, count: int, *, label: str) -> np
         np.ones(count, dtype=np.float32) if values is None else np.asarray(values, dtype=np.float32)
     )
     if weights.shape != (count,):
-        raise RuntimeError(f"{label} taste evidence weights do not match embeddings")
+        raise TasteProfileError(
+            PROFILE_UNREADABLE, f"{label} taste evidence weights do not match embeddings"
+        )
     if not np.all(np.isfinite(weights)) or np.any(weights <= 0) or np.any(weights > 1):
-        raise RuntimeError(f"{label} taste evidence weights must be finite and in (0, 1]")
+        raise TasteProfileError(
+            PROFILE_UNREADABLE, f"{label} taste evidence weights must be finite and in (0, 1]"
+        )
     return weights
 
 

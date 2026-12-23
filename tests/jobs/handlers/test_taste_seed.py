@@ -277,7 +277,10 @@ async def test_the_seed_refuses_as_the_command_does(
             )
         )
         await session.commit()
-    with pytest.raises(PermanentJobError, match="the library is not scanned: Marquee has written"):
+    with pytest.raises(
+        PermanentJobError,
+        match="^Marquee has deployed 1 posters, so the library no longer holds only your own$",
+    ):
         await handler.taste_seed(_context(await _job(sessions), None))
     async with sessions() as session:
         for row in (await session.scalars(select(Deployment))).all():
@@ -288,7 +291,7 @@ async def test_the_seed_refuses_as_the_command_does(
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP", "DINOv2"])
     with pytest.raises(
         PermanentJobError,
-        match="^Model files missing: CLIP, DINOv2. A restart of the Marquee container",
+        match="^Model files missing: CLIP, DINOv2. Restart the Marquee container.$",
     ):
         await handler.taste_seed(_context(await _job(sessions), None))
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
@@ -319,7 +322,10 @@ async def test_the_seed_refuses_as_the_command_does(
             )
         )
         await session.commit()
-    with pytest.raises(PermanentJobError, match="built from exemplar records now"):
+    with pytest.raises(
+        PermanentJobError,
+        match="^The taste profile is already built from 1 training posters. Rebuild it instead.$",
+    ):
         await handler.taste_seed(_context(await _job(sessions), None))
 
 
@@ -327,7 +333,7 @@ async def test_a_library_with_no_poster_that_decodes_seeds_nothing(
     sessions: async_sessionmaker[AsyncSession], library: Path
 ) -> None:
     await _movie(sessions, library, 1, "Heat (1995)", poster=False)
-    with pytest.raises(PermanentJobError, match="nothing to seed"):
+    with pytest.raises(PermanentJobError, match="^No library poster could be read$"):
         await handler.taste_seed(_context(await _job(sessions), _child()))
     assert not seed.SeedPaths.from_settings().staged_set_exists()
 
@@ -362,7 +368,7 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP"])
     async with sessions() as session:
         assert (await handler.preview(session)).refusal == (
-            "Model files missing: CLIP. A restart of the Marquee container puts them back."
+            "Model files missing: CLIP. Restart the Marquee container."
         )
     monkeypatch.setattr(seed, "missing_models", lambda models=None: [])
 
@@ -372,14 +378,14 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
         found = await handler.preview(session)
         await session.rollback()
     assert found.refusal is not None
-    assert "found none named poster" in found.refusal
-    assert "Settings, Automation" in found.refusal
+    assert found.refusal == (
+        "No posters named poster found in the movie folders. Set the poster file name in "
+        "Settings, Automation, then sync the library."
+    )
 
     await handler.taste_seed(_context(await _job(sessions), _child()))
     async with sessions() as session:
         found = await handler.preview(session)
     assert found.exemplars == 2 and found.staged is None
-    assert (
-        found.refusal is not None and "built from exemplar records now (2 of them)" in found.refusal
-    )
+    assert found.refusal is not None and "already built from 2 training posters" in found.refusal
     assert found.job is not None and found.job.kind == "taste_seed"

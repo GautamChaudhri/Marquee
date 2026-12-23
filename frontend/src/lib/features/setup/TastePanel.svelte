@@ -17,7 +17,7 @@
 	import Notice from '#lib/ui/Notice.svelte';
 	import ProgressBar from '#lib/ui/ProgressBar.svelte';
 	import Row from '#lib/ui/Row.svelte';
-	import { postersRead, seedStage, sentence, wallTiles } from './taste';
+	import { postersRead, seedStage, wallTiles } from './taste';
 
 	let { synced }: { synced: boolean } = $props();
 
@@ -129,7 +129,7 @@
 					<Note>Requires: Library sync</Note>
 				{:else}
 					{#if preview?.refusal && !(stage === 'failed' && job?.error)}
-						<Note testid="setup-seed-note">{sentence(preview.refusal)}</Note>
+						<Note testid="setup-seed-note">{preview.refusal}</Note>
 					{/if}
 					<Note testid="setup-seed-later">
 						Runs: Available once the profile is built · Build later: Taste page

@@ -30,6 +30,7 @@ import numpy as np
 
 from marquee.config import settings
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
+from marquee.logging import PlainMessageError, detail_of
 from marquee.ml.artifact_codec import (
     ArtifactMigrationError,
     decode_unicode_list,
@@ -51,7 +52,11 @@ TEMPORARY_SUFFIX = ".tmp.npz"
 _NAME = re.compile(r"([0-9a-f]{64})\.npz")
 
 
-class MapFileError(ValueError):
+CHANGED = "The taste profile changed. Rebuild the map."
+NOT_VALID = "Taste profile not valid. Rebuild it."
+
+
+class MapFileError(PlainMessageError, ValueError):
     """The profile cannot be turned into a map file; the message says why."""
 
 
@@ -93,7 +98,7 @@ def row_keys(shas: list[str], names: list[str], liked: np.ndarray) -> list[str]:
 
 def map_path(profile_sha256: str) -> Path:
     if not re.fullmatch(r"[0-9a-f]{64}", profile_sha256):
-        raise MapFileError(f"{profile_sha256!r} is not a profile's SHA-256")
+        raise MapFileError(CHANGED, f"{profile_sha256!r} is not a profile's SHA-256")
     return settings.taste_map_dir / f"{profile_sha256}{SUFFIX}"
 
 
@@ -281,23 +286,26 @@ def build(
     started = time.perf_counter()
     profile_path = Path(request.profile_path)
     if _file_sha256(profile_path) != request.profile_sha256:
-        raise MapFileError("the profile file does not hold the profile asked for")
+        raise MapFileError(CHANGED, "the profile file does not hold the profile asked for")
     with np.load(profile_path, allow_pickle=False) as data:
         profile = {key: data[key] for key in data.files}
     model = decode_unicode_scalar(profile["model_name"]) if "model_name" in profile else ""
     if model != request.model_name:
-        raise MapFileError(f"the profile is of model {model!r}, not {request.model_name!r}")
+        raise MapFileError(
+            "The taste profile was made with another model. Rebuild it.",
+            f"the profile is of model {model!r}, not {request.model_name!r}",
+        )
     liked_rows = np.asarray(profile["embeddings"])
     shas = decode_unicode_list(profile["poster_sha256s"])
     names = decode_unicode_list(profile["poster_names"])
     if not (len(shas) == len(names) == len(liked_rows)):
-        raise MapFileError("the profile's liked rows do not line up")
+        raise MapFileError(NOT_VALID, "the profile's liked rows do not line up")
     disliked_rows = np.asarray(profile.get("neg_embeddings", np.zeros((0, liked_rows.shape[1]))))
     disliked_names = (
         decode_unicode_list(profile["neg_poster_names"]) if "neg_poster_names" in profile else []
     )
     if len(disliked_names) != len(disliked_rows):
-        raise MapFileError("the profile's disliked rows do not line up")
+        raise MapFileError(NOT_VALID, "the profile's disliked rows do not line up")
     embeddings = np.vstack([liked_rows, disliked_rows]) if len(disliked_rows) else liked_rows
     all_shas = shas + [""] * len(disliked_names)
     all_names = names + disliked_names
@@ -343,17 +351,17 @@ def build(
 
 def build_in_child(conn: Connection, request: BuildRequest) -> None:
     """The map job's own process: point numba's cache at the data folder, build, and send
-    ``("ok", facts)`` or ``("error", message, permanent)``."""
+    ``("ok", facts)`` or ``("error", message, permanent, detail)``; the detail is the log's."""
     if request.numba_cache_dir:
         # Read by numba when it is first imported, which happens inside the fit.
         os.environ["NUMBA_CACHE_DIR"] = request.numba_cache_dir
     try:
         conn.send(("ok", build(request)))
     except (MapFileError, layout_module.LayoutError) as exc:
-        conn.send(("error", str(exc)[:500], True))
+        conn.send(("error", str(exc)[:500], True, detail_of(exc)[:500]))
     except Exception as exc:  # the process's boundary: say what failed, then exit
         lines = str(exc).strip().splitlines()
-        message = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__
-        conn.send(("error", message[:500], False))
+        message = f"Unexpected error ({lines[0]})" if lines else "Unexpected error"
+        conn.send(("error", message[:500], False, type(exc).__name__))
     finally:
         conn.close()

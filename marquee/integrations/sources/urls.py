@@ -26,6 +26,7 @@ from marquee.integrations.sources.candidate import (
     PROVIDER_MEDIUX,
     PROVIDER_TMDB,
 )
+from marquee.logging import PlainMessageError
 
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p"
 FANART_ASSET_HOST = "assets.fanart.tv"
@@ -41,8 +42,11 @@ _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 _FANART_PATH = re.compile(r"^/fanart/[A-Za-z0-9._~%/-]+\.(?:jpg|jpeg|png)$", re.IGNORECASE)
 
 
-class SourceAddressError(ValueError):
-    """A candidate's reference or metadata cannot name a file; the message says why."""
+class SourceAddressError(PlainMessageError, ValueError):
+    """A candidate's reference or metadata cannot name a file; the detail says why."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Poster address not valid", detail)
 
 
 def tmdb_file_name(file_path: str) -> str:

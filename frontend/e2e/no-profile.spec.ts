@@ -96,7 +96,7 @@ test('a profile that cannot be built says why on the page', async ({ page }) => 
 	await signIn(page);
 	await page.goto('/taste');
 	await expect(page.getByTestId('build-profile-reason')).toContainText(
-		'the last sync found none named poster'
+		'No posters named poster found in the movie folders'
 	);
 	await expect(page.getByTestId('build-profile-start')).toHaveCount(0);
 });

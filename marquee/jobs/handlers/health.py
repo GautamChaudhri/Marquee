@@ -47,7 +47,7 @@ async def health_check(ctx: JobContext) -> dict[str, Any]:
     rows = await ctx.gpu(CHILD_FUNCTION, {"processor": choice})
     results = rows.get("results") if isinstance(rows, dict) else None
     if not isinstance(results, list):
-        raise PermanentJobError("the GPU child answered no results")
+        raise PermanentJobError("The GPU checks returned no results")
     engine = create_engine()
     try:
         async with create_session_factory(engine)() as session:

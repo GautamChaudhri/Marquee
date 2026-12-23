@@ -35,16 +35,22 @@ from marquee.config.pipeline import (
     pipeline_settings,
 )
 from marquee.integrations.sources.candidate import PosterCandidate
+from marquee.logging import PlainMessageError
 from marquee.ml.aesthetic import AestheticPredictor
 from marquee.ml.colorfulness import title_colorfulness
 from marquee.ml.dino import DinoImageEncoder, dino_active, preprocess_dino
 from marquee.ml.embedding import CLIPImageEncoder
 from marquee.ml.face import FaceDetector
-from marquee.ml.hardware import active_backend, effective_clip_batch_size
+from marquee.ml.hardware import MeasurementError, active_backend, effective_clip_batch_size
 from marquee.ml.namespaces import TasteNamespace
 from marquee.ml.person import PersonDetector
 from marquee.ml.preprocessing import preprocess_image
-from marquee.ml.taste_store import NumpyTasteStore, TasteStore
+from marquee.ml.taste_store import (
+    PROFILE_UNREADABLE,
+    NumpyTasteStore,
+    TasteProfileError,
+    TasteStore,
+)
 from marquee.ml.visual_features import (
     composition_features,
     face_geometry,
@@ -131,6 +137,13 @@ def load_cached_embedding(
     return None
 
 
+class ModelMismatchError(PlainMessageError, RuntimeError):
+    """A loaded model is not the one the settings name."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Models do not match the settings", detail)
+
+
 class FeatureExtractor:
     """Compute and normalize the complete feature vector."""
 
@@ -183,7 +196,9 @@ class FeatureExtractor:
     def set_taste_namespace(self, ns: TasteNamespace) -> None:
         """Swap the taste store and calibration arrays without reloading ONNX sessions."""
         if self.personalization_mode == "collecting":
-            raise RuntimeError("Collecting mode cannot load a taste namespace")
+            raise TasteProfileError(
+                PROFILE_UNREADABLE, "Collecting mode cannot load a taste namespace"
+            )
         self.taste_store = NumpyTasteStore(
             ns.profile_path, expected_model_name=self.config.AI_MODEL
         )
@@ -210,19 +225,19 @@ class FeatureExtractor:
     def preflight(self) -> None:
         """Load required artifacts, resolve optional features, log decisions."""
         if self.encoder.model_name != self.config.AI_MODEL:
-            raise RuntimeError(
+            raise ModelMismatchError(
                 f"Encoder model mismatch: encoder={self.encoder.model_name!r}, "
                 f"configured={self.config.AI_MODEL!r}"
             )
         # The LAION head works on the B/32 embedding family, including the
         # int8-quantized variant of the same backbone.
         if not self.config.AI_MODEL.startswith(self.aesthetic.model_name):
-            raise RuntimeError(
+            raise ModelMismatchError(
                 f"Aesthetic model mismatch: head={self.aesthetic.model_name!r}, "
                 f"configured={self.config.AI_MODEL!r}"
             )
         if self.taste_store is not None and self.taste_store.size <= 0:
-            raise RuntimeError("Taste store contains no exemplars")
+            raise TasteProfileError(PROFILE_UNREADABLE, "Taste store contains no exemplars")
         _ = self.encoder.session
         self.aesthetic.load()
         _ = self.face_detector.session
@@ -535,7 +550,7 @@ class FeatureExtractor:
         dino_knn: float | None,
     ) -> FeatureVector:
         if not ocr_result.accepted:
-            raise ValueError("Features may only be completed for OCR survivors")
+            raise MeasurementError("Features may only be completed for OCR survivors")
 
         image_bgr = cv2.imread(str(ocr_result.image_path), cv2.IMREAD_COLOR)
         if image_bgr is None:

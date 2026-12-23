@@ -55,6 +55,8 @@ from marquee.db.models.taste import (
 from marquee.fs.paths import PathMapper, PathMappingError
 from marquee.library import app_settings, library_folders, poster_name
 from marquee.library.folders import MovieFolder, folder_label, read_movie_folder
+from marquee.logging import PlainMessageError, with_detail
+from marquee.ml.model_manifest import AESTHETIC_MODEL, AXES_FILE, FACE_MODEL, PERSON_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +78,9 @@ Mode = Literal["first", "rescan", "reuse"]
 ProfileBuilder = Callable[[Path, Mapping[str, float]], Path]
 
 
-class SeedError(Exception):
-    """The seed cannot run as asked; the message says why and what to do."""
+class SeedError(PlainMessageError):
+    """The seed cannot run as asked; the message says why and what to do. The detail is what
+    the command line says in its place, with the file's name and the option to use."""
 
 
 @dataclass(frozen=True)
@@ -174,11 +177,11 @@ def required_models() -> dict[str, Path]:
     pth = Path(pipeline_settings.AESTHETIC_MODEL_PATH)
     return {
         "CLIP": Path(pipeline_settings.CLIP_MODEL_PATH),
-        "aesthetic head": pth if pth.suffix == ".npz" else pth.with_suffix(".npz"),
-        "face detector": Path(pipeline_settings.FACE_MODEL_PATH),
+        AESTHETIC_MODEL: pth if pth.suffix == ".npz" else pth.with_suffix(".npz"),
+        FACE_MODEL: Path(pipeline_settings.FACE_MODEL_PATH),
         "DINOv2": Path(pipeline_settings.DINO_MODEL_PATH),
-        "YOLO person": Path(pipeline_settings.PERSON_MODEL_PATH),
-        "zero-shot axes": Path(pipeline_settings.ZEROSHOT_AXES_PATH),
+        PERSON_MODEL: Path(pipeline_settings.PERSON_MODEL_PATH),
+        AXES_FILE: Path(pipeline_settings.ZEROSHOT_AXES_PATH),
     }
 
 
@@ -303,8 +306,8 @@ async def exemplar_refusal(session: AsyncSession) -> str | None:
     records = int(await session.scalar(select(func.count()).select_from(ExemplarRow)) or 0)
     if records:
         return (
-            f"the taste profile is built from exemplar records now ({records} of them), not "
-            "from the library's posters; rebuild it instead"
+            f"The taste profile is already built from {records} training posters. "
+            "Rebuild it instead."
         )
     return None
 
@@ -319,8 +322,7 @@ async def library_written(session: AsyncSession) -> str | None:
     deployed = int(await session.scalar(select(func.count()).select_from(Deployment)) or 0)
     if deployed:
         return (
-            f"Marquee has written to the library ({deployed} deployment row(s)), so it now "
-            "holds the AI's picks beside yours"
+            f"Marquee has deployed {deployed} posters, so the library no longer holds only your own"
         )
     return None
 
@@ -403,13 +405,19 @@ def _stage_one(exemplar: Exemplar, target_dir: Path) -> None:
     assert poster is not None
     image = cv2.imread(str(poster), cv2.IMREAD_COLOR)
     if image is None:
-        raise SeedError(f"{poster} no longer decodes; run the seed again")
+        raise SeedError(
+            "A library poster became unreadable during the build. Build the profile again.",
+            f"{poster} no longer decodes; run the seed again",
+        )
     if _sha256(poster) != exemplar.source_sha256:
-        raise SeedError(f"{poster} changed while the seed was running; run it again")
+        raise SeedError(
+            "A library poster changed during the build. Build the profile again.",
+            f"{poster} changed while the seed was running; run it again",
+        )
     standardized = standardize_width(image)
     target = target_dir / exemplar.staged_name
     if not cv2.imwrite(str(target), standardized):
-        raise SeedError(f"could not write {target}")
+        raise SeedError("Data folder not writable", f"could not write {target}")
 
 
 def _record(plan: SeedPlan) -> dict[str, object]:
@@ -498,7 +506,8 @@ def load_staged_weights(paths: SeedPaths) -> dict[str, float]:
     """The staged set's weights, from its record, checked against the files on disk."""
     if not paths.record.is_file() or not paths.staged_dir.is_dir():
         raise SeedError(
-            f"no staged set in {paths.seed_dir}; run `marquee taste seed` first (without --reuse)"
+            "No prepared posters. Build the profile again.",
+            f"no staged set in {paths.seed_dir}; run `marquee taste seed` first (without --reuse)",
         )
     record = json.loads(paths.record.read_text(encoding="utf-8"))
     weights = {e["staged_name"]: float(e["weight"]) for e in record["exemplars"]}
@@ -507,8 +516,9 @@ def load_staged_weights(paths: SeedPaths) -> dict[str, float]:
         missing = sorted(set(weights) - on_disk)
         extra = sorted(on_disk - set(weights))
         raise SeedError(
+            "Prepared posters do not match their record. Build the profile again.",
             f"{paths.staged_dir} does not match {paths.record.name}: "
-            f"missing {missing[:5]}, unexpected {extra[:5]}; rerun with --rescan"
+            f"missing {missing[:5]}, unexpected {extra[:5]}; rerun with --rescan",
         )
     return weights
 
@@ -781,7 +791,7 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
     try:
         facts = await asyncio.to_thread(rebuild.read_profile, paths.profile)
     except (rebuild.ProfileError, FileNotFoundError) as exc:
-        report.problems.append(f"the profile cannot be read: {exc}")
+        report.problems.append(f"the profile cannot be read: {with_detail(exc)}")
         return report
     if facts.positives != len(entries):
         report.problems.append(

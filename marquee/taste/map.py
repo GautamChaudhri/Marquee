@@ -41,6 +41,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from marquee.logging import PlainMessageError, detail_of
+
 logger = logging.getLogger(__name__)
 
 MIN_ROWS = 5
@@ -64,12 +66,20 @@ Fit = Callable[[np.ndarray, int, "np.ndarray | None"], np.ndarray]
 is the starting positions, or ``None`` for the method's own start."""
 
 
-class LayoutError(ValueError):
+NOT_VALID = "Poster measurements not valid. Rebuild the taste profile."
+
+
+class LayoutError(PlainMessageError, ValueError):
     """The layout cannot be made from this input; the message says why."""
 
 
 class TooFewRowsError(LayoutError):
     """Fewer rows than a map needs."""
+
+
+def too_few(rows: int) -> str:
+    """Why a taste profile of this many posters has no map."""
+    return f"Posters in the taste profile: {rows} · Minimum for a map: {MIN_ROWS}"
 
 
 @dataclass(frozen=True)
@@ -103,12 +113,12 @@ def normalise(embeddings: np.ndarray) -> np.ndarray:
     """Rows scaled to length 1, as float64. A zero or non-finite row is an error."""
     x = np.asarray(embeddings, dtype=np.float64)
     if x.ndim != 2:
-        raise LayoutError(f"embeddings must be a 2-D array, not {x.shape}")
+        raise LayoutError(NOT_VALID, f"embeddings must be a 2-D array, not {x.shape}")
     if not np.isfinite(x).all():
-        raise LayoutError("an embedding holds a NaN or an infinity")
+        raise LayoutError(NOT_VALID, "an embedding holds a NaN or an infinity")
     norms = np.linalg.norm(x, axis=1, keepdims=True)
     if (norms == 0).any():
-        raise LayoutError("an embedding is all zeros")
+        raise LayoutError(NOT_VALID, "an embedding is all zeros")
     return x / norms
 
 
@@ -152,7 +162,7 @@ def umap_fit(x: np.ndarray, n_components: int, start: np.ndarray | None = None) 
         ).fit_transform(x)
     y = np.asarray(y, dtype=np.float64)
     if not np.isfinite(y).all():
-        raise LayoutError("the UMAP layout holds a NaN or an infinity")
+        raise LayoutError(NOT_VALID, "the UMAP layout holds a NaN or an infinity")
     return y
 
 
@@ -241,11 +251,11 @@ def lay_out(
     x = normalise(embeddings)
     n = len(x)
     if len(keys) != n:
-        raise LayoutError(f"{len(keys)} keys for {n} rows")
+        raise LayoutError(NOT_VALID, f"{len(keys)} keys for {n} rows")
     if len(set(keys)) != n:
-        raise LayoutError("two rows share a key")
+        raise LayoutError(NOT_VALID, "two rows share a key")
     if n < MIN_ROWS:
-        raise TooFewRowsError(f"a map needs at least {MIN_ROWS} posters; the profile has {n}")
+        raise TooFewRowsError(too_few(n))
 
     method, fallback, started = METHOD_PCA, None, False
     start = _start_2d(x, keys, previous) if previous is not None else None
@@ -254,10 +264,10 @@ def lay_out(
             raw2 = fit(x, 2, None if start is None else start[0])
             raw3 = fit(x, 3, None)
             if not (np.isfinite(raw2).all() and np.isfinite(raw3).all()):
-                raise LayoutError("the fit gave a NaN or an infinity")
+                raise LayoutError(NOT_VALID, "the fit gave a NaN or an infinity")
             method, started = METHOD_UMAP, start is not None
         except Exception as exc:  # any failure inside the fit falls back to PCA
-            lines = str(exc).strip().splitlines()
+            lines = (detail_of(exc) or str(exc)).strip().splitlines()
             fallback = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__
             fallback = fallback[:300]
             logger.warning("MAP | the UMAP fit failed (%s); laying out with PCA", fallback)
@@ -292,5 +302,5 @@ def lay_out(
     )
     for name in ("pos2", "pos3", "nearest_similarity"):
         if not np.isfinite(getattr(layout, name)).all():
-            raise LayoutError(f"the layout's {name} holds a NaN or an infinity")
+            raise LayoutError(NOT_VALID, f"the layout's {name} holds a NaN or an infinity")
     return layout

@@ -770,7 +770,7 @@ def test_rescan_is_refused_once_marquee_has_written_a_poster(
             [movie_id, "a" * 64],
         )
     assert cli.main(["taste", "seed", "--rescan"]) == 1
-    assert "--rescan is refused: Marquee has written to the library" in capsys.readouterr().err
+    assert "--rescan is refused: Marquee has deployed 1 posters" in capsys.readouterr().err
     assert ran == ["rescan"]
     assert cli.main(["taste", "seed", "--reuse"]) == 0
     assert ran == ["rescan", "reuse"]
@@ -811,8 +811,8 @@ def test_the_seed_is_refused_in_every_form_once_exemplar_records_exist(
     for argv in ([], ["--reuse"], ["--rescan"], ["--dry-run"]):
         assert cli.main(["taste", "seed", *argv]) == 1
         err = capsys.readouterr().err
-        assert "built from exemplar records now (1 of them)" in err, argv
-        assert "rebuild it instead" in err
+        assert "already built from 1 training posters" in err, argv
+        assert "Rebuild it instead." in err
     assert ran == [("reuse", False)]
 
 

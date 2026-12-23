@@ -351,7 +351,7 @@ test('with no poster in the library the reason is shown, and setup still finishe
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await expect(page.getByTestId('setup-seed-note')).toContainText(
-		'the last sync found none named poster.'
+		'No posters named poster found in the movie folders.'
 	);
 	await expect(page.getByTestId('setup-seed-later')).toBeVisible();
 	await expect(page.getByTestId('setup-seed')).toHaveCount(0);

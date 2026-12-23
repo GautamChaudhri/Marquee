@@ -110,7 +110,7 @@ def paths(tmp_path: Path) -> SeedPaths:
 def models(tmp_path: Path) -> dict[str, Path]:
     model = tmp_path / "model.onnx"
     model.write_bytes(b"m")
-    return {"DINOv2": model, "YOLO person": model, "zero-shot axes": model}
+    return {"DINOv2": model, "Person detection model": model, "Style measurement file": model}
 
 
 class StubTrainer:
@@ -309,16 +309,20 @@ def test_reuse_rebuilds_without_reading_the_library(
 
 
 def test_reuse_without_a_staged_set_fails(paths: SeedPaths, models: dict[str, Path]) -> None:
-    with pytest.raises(SeedError, match="no staged set"):
+    with pytest.raises(
+        SeedError, match=r"^No prepared posters. Build the profile again.\nno staged set"
+    ):
         _seed(None, paths, models, mode="reuse")
 
 
 def test_refuses_without_the_style_models(
     library: Library, paths: SeedPaths, models: dict[str, Path], tmp_path: Path
 ) -> None:
-    models["YOLO person"] = tmp_path / "absent.onnx"
+    models["Person detection model"] = tmp_path / "absent.onnx"
 
-    with pytest.raises(SeedError, match="missing YOLO person; run `marquee models fetch`"):
+    with pytest.raises(
+        SeedError, match="missing Person detection model; run `marquee models fetch`"
+    ):
         _seed(library, paths, models)
     assert not paths.seed_dir.exists()
 

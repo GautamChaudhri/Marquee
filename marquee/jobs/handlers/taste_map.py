@@ -81,7 +81,7 @@ def profile_source(active: TasteProfile) -> Path:
     in_place = Path(pipeline_settings.TASTE_PROFILE_PATH)
     if in_place.is_file():
         return in_place
-    raise PermanentJobError("the active taste profile's file is missing")
+    raise PermanentJobError("Taste profile file missing. Rebuild the taste profile.")
 
 
 async def run_build(ctx: JobContext, request: map_file.BuildRequest) -> dict[str, Any]:
@@ -122,13 +122,13 @@ async def run_build(ctx: JobContext, request: map_file.BuildRequest) -> dict[str
         if message is None:
             await asyncio.to_thread(process.join, JOIN_S)
             raise MapProcessDiedError(
-                f"the taste map's process died ({_how_it_died(process.exitcode)})"
+                f"The taste map process died ({_how_it_died(process.exitcode)})"
             )
         if message[0] == "ok":
             finished = True
             return dict(message[1])
-        _, text, permanent = message
-        raise (PermanentJobError if permanent else JobError)(text)
+        _, text, permanent, detail = message
+        raise (PermanentJobError if permanent else JobError)(text, detail)
     finally:
         if process.is_alive():
             process.kill()
@@ -151,7 +151,7 @@ async def taste_map(ctx: JobContext) -> dict[str, Any]:
         await engine.dispose()
     base: dict[str, Any] = {"profile_sha256": sha, "fresh": fresh}
     if active is None:
-        raise PermanentJobError("there is no active taste profile to map")
+        raise PermanentJobError("No taste profile exists")
     if active.sha256 != sha:
         return {
             **base,
@@ -182,7 +182,7 @@ async def taste_map(ctx: JobContext) -> dict[str, Any]:
         ),
     )
     if await asyncio.to_thread(map_file.read, target, model_name=model) is None:
-        raise JobError("the taste map's process finished but its file does not read")
+        raise JobError("The taste map file could not be read")
     pruned = await asyncio.to_thread(map_file.prune, sha)
     logger.info(
         "MAP | profile %s mapped: %d rows by %s in %.1f s",

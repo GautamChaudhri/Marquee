@@ -28,12 +28,17 @@ import onnxruntime as ort
 from PIL import Image
 
 from marquee.config.pipeline import pipeline_settings
-from marquee.ml.hardware import active_backend, create_onnx_session, effective_clip_batch_size
+from marquee.ml.hardware import (
+    MeasurementError,
+    active_backend,
+    create_onnx_session,
+    effective_clip_batch_size,
+)
 
 if TYPE_CHECKING:
     import torch
 
-from marquee.ml.model_manifest import PUT_BACK
+from marquee.ml.model_manifest import ModelFileMissingError
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +101,7 @@ class DinoImageEncoder:
     def session(self) -> ort.InferenceSession:
         if self._session is None:
             if not self._model_path.exists():
-                raise FileNotFoundError(
-                    f"DINOv2 ONNX model not found: {self._model_path}. " + PUT_BACK
-                )
+                raise ModelFileMissingError("DINOv2", self._model_path)
             self._session = create_onnx_session(self._model_path)
         return self._session
 
@@ -135,7 +138,7 @@ class DinoImageEncoder:
         vectors = self.session.run(None, {input_name: pixel_values})[0]
         norms = np.linalg.norm(vectors, axis=1, keepdims=True)
         if np.any(norms <= 1e-10):
-            raise RuntimeError("DINOv2 produced a zero-length embedding")
+            raise MeasurementError("DINOv2 produced a zero-length embedding")
         return (vectors / norms).astype(np.float32)
 
 
@@ -196,6 +199,6 @@ def export_dino_onnx(
         {"pixel_values": np.zeros((2, 3, DINO_INPUT_SIZE, DINO_INPUT_SIZE), np.float32)},
     )[0]
     if out.shape != (2, DINO_EMBED_DIM):
-        raise RuntimeError(f"Unexpected DINOv2 output shape: {out.shape}")
+        raise MeasurementError(f"Unexpected DINOv2 output shape: {out.shape}")
     logger.info("ONNX verification passed: (2, 3, 224, 224) -> %s", out.shape)
     return wrapper

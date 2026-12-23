@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from marquee.cancellation import CancellationSignal
+from marquee.logging import PlainMessageError
 
 JobClass = Literal["gpu", "network", "media_read", "media_write", "maintenance"]
 
@@ -31,8 +32,9 @@ BATCH = "batch"
 """The kind and class of a batch's parent row, which the worker never runs."""
 
 
-class JobError(Exception):
-    """A failure whose message already says what happened; it is stored as it is."""
+class JobError(PlainMessageError):
+    """A failure whose message already says what happened; it is stored as it is, and its
+    detail goes to the log."""
 
 
 class PermanentJobError(JobError):

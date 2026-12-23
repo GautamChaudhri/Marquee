@@ -77,7 +77,7 @@ from marquee.jobs.registry import (
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
 from marquee.library import app_settings, notifications, processor
-from marquee.logging import set_level
+from marquee.logging import detail_of, set_level
 from marquee.ml import backends
 from marquee.ml.backends import Detection
 
@@ -107,6 +107,12 @@ def scrub(text: str) -> str:
     for secret in settings.secret_values():
         text = text.replace(secret, "***")
     return text
+
+
+def _log_detail(job: Job, exc: JobError) -> None:
+    """What a job's error leaves out of its message, in the log."""
+    if detail := detail_of(exc):
+        logger.error("JOB | %d %s: %s (%s)", job.id, job.kind, exc, scrub(detail))
 
 
 class _Progress:
@@ -490,9 +496,12 @@ class Worker:
             requeue = entry.stopping and not entry.asked_to_cancel
             outcome = ("requeue",) if requeue else ("cancelled", str(exc) or "Canceled")
         except PermanentJobError as exc:
+            _log_detail(job, exc)
             outcome = ("fail", describe_error(exc), True)
         except Exception as exc:  # noqa: BLE001 - the boundary: any failure fails the attempt
-            if not isinstance(exc, JobError):  # a JobError's message already says it all
+            if isinstance(exc, JobError):  # its message says what happened
+                _log_detail(job, exc)
+            else:
                 logger.exception("JOB | %d %s raised", job.id, job.kind)
             outcome = ("fail", describe_error(exc), False)
         await progress.close()

@@ -2208,6 +2208,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _quiet_logging()
         return model_fetch.fetch(force=args.force)
     if args.command == "taste" and args.taste_command == "seed":
+        from marquee.logging import detail_of
         from marquee.taste import seed
 
         _quiet_logging()
@@ -2225,7 +2226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             return seed.run_seed(mode=mode, dry_run=args.dry_run)
         except seed.SeedError as exc:
-            print(f"marquee taste seed: {exc}", file=sys.stderr)
+            print(f"marquee taste seed: {detail_of(exc) or exc}", file=sys.stderr)
             return 1
     if args.command == "taste" and args.taste_command == "import-seed":
         return _import_seed()

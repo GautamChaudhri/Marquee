@@ -23,7 +23,7 @@ from marquee.api.schemas.taste_map import (
 from marquee.api.sessions import Session
 from marquee.jobs.handlers.taste_map import add_map
 from marquee.taste import map_view, rebuild
-from marquee.taste.map import MIN_ROWS
+from marquee.taste.map import MIN_ROWS, too_few
 
 router = APIRouter(tags=["taste map"])
 
@@ -118,14 +118,9 @@ async def queue_taste_map(
     scratch."""
     active = await rebuild.active_profile(session)
     if active is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="there is no active taste profile"
-        )
-    if active.positives + active.negatives < MIN_ROWS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"a map needs at least {MIN_ROWS} posters in the taste profile",
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No taste profile exists")
+    if (rows := active.positives + active.negatives) < MIN_ROWS:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=too_few(rows))
     job, created = await add_map(
         session, active.sha256, fresh=request.fresh if request is not None else False
     )

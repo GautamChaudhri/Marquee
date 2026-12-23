@@ -22,10 +22,26 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from marquee.logging import PlainMessageError
+
 MANIFEST_FORMAT = 1
 
-PUT_BACK = "A restart of the Marquee container puts it back."
+PUT_BACK = "Restart the Marquee container."
 """What the error for a missing model file adds: the start copies in what is missing."""
+
+AESTHETIC_MODEL = "Aesthetic model"
+FACE_MODEL = "Face detection model"
+PERSON_MODEL = "Person detection model"
+AXES_FILE = "Style measurement file"
+"""What the pages call the model files that have no name of their own there."""
+
+
+class ModelFileMissingError(PlainMessageError, FileNotFoundError):
+    """A model file is not on disk; the message names the model."""
+
+    def __init__(self, model: str, path: object) -> None:
+        super().__init__(f"Model file missing ({model}). {PUT_BACK}", f"no file at {path}")
+
 
 _CHUNK = 1024 * 1024
 

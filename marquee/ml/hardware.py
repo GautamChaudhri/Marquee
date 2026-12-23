@@ -16,8 +16,10 @@ from pathlib import Path
 import onnxruntime as ort
 
 from marquee.config import pipeline_settings, settings
+from marquee.logging import PlainMessageError
 from marquee.ml import backends
 from marquee.ml.backends import Backend
+from marquee.ml.model_manifest import ModelFileMissingError
 from marquee.ml.native_log import quiet_onnx_runtime
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,13 @@ OCR_MAX_WORKERS = 16
 """An explicit ``OCR_WORKERS`` above this is taken as this (a guard against typos)."""
 
 
+class MeasurementError(PlainMessageError, RuntimeError):
+    """A model gave no usable measurement of a poster."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Poster measurement failed", detail)
+
+
 def active_backend() -> Backend:
     """The backend this process runs on (:func:`marquee.ml.backends.active`)."""
     return backends.active()
@@ -44,7 +53,7 @@ def create_onnx_session(model_path: str | Path) -> ort.InferenceSession:
     """An ONNX Runtime session for ``model_path`` on the active backend."""
     path = Path(model_path)
     if not path.exists():
-        raise FileNotFoundError(f"ONNX model not found: {path}")
+        raise ModelFileMissingError(path.stem, path)
     backend = active_backend()
     providers = backend.onnx_providers()
     quiet_onnx_runtime()

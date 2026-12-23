@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from marquee.config import pipeline_settings, settings
+from marquee.logging import with_detail
 from marquee.ml import backends
 from marquee.ml.backends import Selection
 
@@ -43,7 +44,8 @@ def _scrub(text: str) -> str:
 
 
 def _error_text(exc: BaseException) -> str:
-    message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    text = with_detail(exc).strip()
+    message = text.splitlines()[0] if text else ""
     return _scrub(f"{type(exc).__name__}: {message}" if message else type(exc).__name__)
 
 

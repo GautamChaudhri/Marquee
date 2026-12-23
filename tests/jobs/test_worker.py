@@ -72,7 +72,7 @@ async def leaks_secret(ctx: JobContext) -> None:
 
 
 async def permanent(ctx: JobContext) -> None:
-    raise PermanentJobError("no point retrying")
+    raise PermanentJobError("no point retrying", "the file is at /data/x")
 
 
 async def not_json(ctx: JobContext) -> dict:
@@ -309,7 +309,9 @@ async def test_a_job_that_runs_too_long_times_out(
 
 
 async def test_a_permanent_error_fails_at_once(
-    database_url: str, sessions: async_sessionmaker[AsyncSession]
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     job_id = await _enqueue(sessions, PERMANENT)
 
@@ -317,6 +319,8 @@ async def test_a_permanent_error_fails_at_once(
 
     job = await _job(sessions, job_id)
     assert (job.state, job.attempt, job.error) == ("failed", 1, "no point retrying")
+    # What the message leaves out is in the log only.
+    assert "no point retrying (the file is at /data/x)" in caplog.text
 
 
 async def test_the_stored_error_is_one_line_without_secrets(

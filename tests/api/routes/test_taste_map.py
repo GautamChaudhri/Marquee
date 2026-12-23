@@ -194,14 +194,16 @@ async def test_no_profile_and_too_few_posters(
     answer = (await client.get("/api/taste/map", headers=headers)).json()
     assert answer["state"] == "no_profile" and answer["points"] == []
     refused = await client.post("/api/taste/map", headers=headers, json={"fresh": False})
-    assert refused.status_code == 409 and "no active taste profile" in refused.json()["detail"]
+    assert refused.status_code == 409 and refused.json()["detail"] == "No taste profile exists"
 
     await _profile(db_session, "b" * 64, rows=4)
     await db_session.commit()
     answer = (await client.get("/api/taste/map", headers=headers)).json()
     assert answer["state"] == "too_few"
     refused = await client.post("/api/taste/map", headers=headers)
-    assert refused.status_code == 409 and "at least 5 posters" in refused.json()["detail"]
+    assert refused.status_code == 409 and refused.json()["detail"] == (
+        "Posters in the taste profile: 4 · Minimum for a map: 5"
+    )
 
 
 async def test_none_then_queued_then_the_same_job_again(
@@ -382,7 +384,7 @@ async def test_an_older_map_is_shown_while_the_active_profiles_is_built(
         kind="taste_map",
         job_class="maintenance",
         state="failed",
-        error="the taste map's process died (signal 9, SIGKILL)",
+        error="The taste map process died (signal 9, SIGKILL)",
         finished_at=NOW + timedelta(minutes=5),
         payload={"profile_sha256": "e" * 64, "fresh": False},
     )

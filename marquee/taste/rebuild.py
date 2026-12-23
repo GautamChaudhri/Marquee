@@ -28,6 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
 from marquee.db.models import ResidualTraining, TasteProfile
+from marquee.logging import PlainMessageError
+from marquee.ml.taste_store import PROFILE_UNREADABLE
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,12 @@ KEEP_NEWEST = 5
 _PROFILE_NAME = re.compile(r"[0-9a-f]{64}\.npz")
 
 
-class ProfileError(Exception):
+BUILT_DIFFERS = (
+    "The built profile does not match the training posters. The current profile is kept."
+)
+
+
+class ProfileError(PlainMessageError):
     """A profile file cannot be read, kept, or published; the message says why."""
 
 
@@ -84,13 +91,15 @@ def read_profile(path: Path) -> ProfileFacts:
                 else []
             )
     except (OSError, KeyError, ValueError) as exc:
-        raise ProfileError(f"{path.name} cannot be read as a taste profile: {exc}") from exc
+        raise ProfileError(
+            PROFILE_UNREADABLE, f"{path.name} cannot be read as a taste profile: {exc}"
+        ) from exc
     return ProfileFacts(sha, positives, negatives, names, hashes, negative_names)
 
 
 def profile_copy(file_name: str) -> Path:
     if not _PROFILE_NAME.fullmatch(file_name):
-        raise ProfileError(f"{file_name!r} is not a kept profile's name")
+        raise ProfileError(PROFILE_UNREADABLE, f"{file_name!r} is not a kept profile's name")
     return settings.profiles_dir / file_name
 
 
@@ -113,7 +122,7 @@ def keep_copy(path: Path, sha256: str) -> str:
             handle.flush()
             os.fsync(handle.fileno())
         if file_sha256(temporary) != sha256:
-            raise ProfileError(f"{path.name} changed while it was copied")
+            raise ProfileError(PROFILE_UNREADABLE, f"{path.name} changed while it was copied")
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
@@ -129,7 +138,9 @@ def install(file_name: str, sha256: str, destination: Path) -> None:
     """
     source = profile_copy(file_name)
     if file_sha256(source) != sha256:
-        raise ProfileError(f"the kept profile {file_name} does not hold its own bytes")
+        raise ProfileError(
+            PROFILE_UNREADABLE, f"the kept profile {file_name} does not hold its own bytes"
+        )
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.parent / f".{destination.name}.{sha256[:12]}.part"
     try:
@@ -139,7 +150,10 @@ def install(file_name: str, sha256: str, destination: Path) -> None:
             out.flush()
             os.fsync(out.fileno())
         if file_sha256(temporary) != sha256:
-            raise ProfileError("the profile copy beside TASTE_PROFILE_PATH did not read back")
+            raise ProfileError(
+                "The taste profile was not saved correctly. The previous profile is kept.",
+                "the profile copy beside TASTE_PROFILE_PATH did not read back",
+            )
         os.replace(temporary, destination)
     except BaseException:
         temporary.unlink(missing_ok=True)
@@ -297,9 +311,10 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
                     ).all()
                 )
                 raise RebuildRefusedError(
-                    f"two active positives are staged as {row.staged_name!r}: "
-                    f"{titles.get(other.movie_id)} (movie {other.movie_id}) and "
-                    f"{titles.get(row.movie_id)} (movie {row.movie_id})"
+                    "Two training posters share one file name "
+                    f"({titles.get(other.movie_id)} and {titles.get(row.movie_id)})",
+                    f"movies {other.movie_id} and {row.movie_id} are both staged as "
+                    f"{row.staged_name!r}",
                 )
             positives[row.staged_name] = Staged(
                 row.staged_name, row.file_name, row.sha256, row.weight, row.movie_id
@@ -349,11 +364,12 @@ def verify_built(path: Path, plan: BuildPlan) -> ProfileFacts:
     facts = read_profile(path)
     if (facts.positives, facts.negatives) != (len(plan.positives), len(plan.negatives)):
         raise ProfileError(
+            BUILT_DIFFERS,
             f"the built profile holds {facts.positives} positives and {facts.negatives} "
-            f"negatives; {len(plan.positives)} and {len(plan.negatives)} were staged"
+            f"negatives; {len(plan.positives)} and {len(plan.negatives)} were staged",
         )
     if sorted(facts.poster_names) != [row.name for row in plan.positives]:
-        raise ProfileError("the built profile's exemplars are not the ones staged")
+        raise ProfileError(BUILT_DIFFERS, "the built profile's exemplars are not the ones staged")
     return facts
 
 

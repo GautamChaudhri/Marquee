@@ -3426,12 +3426,11 @@ function seedPreview() {
 	const exemplars = state.seeded ?? 0;
 	let refusal = null;
 	if (exemplars)
-		refusal = `the taste profile is built from exemplar records now (${exemplars} of them), not from the library's posters; rebuild it instead`;
+		refusal = `The taste profile is already built from ${exemplars} training posters. Rebuild it instead.`;
 	else if (ids.length === 0)
 		refusal =
-			'The first profile is built from the posters in the movie folders, and the last sync ' +
-			'found none named poster. If they have another name, set it under Settings, Automation, ' +
-			'then sync the library.';
+			'No posters named poster found in the movie folders. Set the poster file name in ' +
+			'Settings, Automation, then sync the library.';
 	return {
 		posters: ids.length,
 		movie_ids: ids,
@@ -3921,9 +3920,9 @@ function route(req, res, url) {
 	}
 	if (path === '/api/taste/map' && method === 'POST') {
 		if (state.map.mode === 'no_profile')
-			return send(res, 409, { detail: 'there is no active taste profile' });
+			return send(res, 409, { detail: 'No taste profile exists' });
 		if (state.map.mode === 'too_few')
-			return send(res, 409, { detail: 'a map needs at least 5 posters in the taste profile' });
+			return send(res, 409, { detail: 'Posters in the taste profile: 3 · Minimum for a map: 5' });
 		const active = state.jobs.find(
 			(j) => j.kind === 'taste_map' && ['queued', 'running'].includes(j.state)
 		);
@@ -4195,7 +4194,7 @@ createServer((req, res) => {
 			addJob(state, 'taste_map', mapPayload, {
 				state: 'failed',
 				auto: false,
-				error: 'the taste map’s process died (signal 9, SIGKILL)'
+				error: 'The taste map process died (signal 9, SIGKILL)'
 			});
 		state.residual = url.searchParams.get('residual') ?? 'none';
 		state.connections = connectionsState(url.searchParams.get('connections') ?? 'connected');

@@ -16,6 +16,8 @@ from typing import Literal
 
 import numpy as np
 
+from marquee.logging import PlainMessageError
+
 ArtifactKind = Literal[
     "taste_profile", "taste_profile_tv", "ranking_residual", "zeroshot_axes", "taste_map"
 ]
@@ -26,6 +28,11 @@ GENRES_JSON_KEY = "genres_json"
 
 class ArtifactMigrationError(RuntimeError):
     """Legacy artifact could not be migrated safely."""
+
+
+class ArtifactUnreadableError(PlainMessageError, ArtifactMigrationError):
+    """A file from an earlier version could not be brought up to date; the message says what
+    to do about it."""
 
 
 @dataclass(frozen=True)
@@ -116,11 +123,19 @@ _REQUIRED_KEYS: dict[ArtifactKind, set[str]] = {
     },
 }
 
+_ARTIFACT_NAMES: dict[ArtifactKind, str] = {
+    "taste_profile": "Taste profile",
+    "taste_profile_tv": "TV taste profile",
+    "ranking_residual": "Learned correction",
+    "zeroshot_axes": "Style measurement file",
+    "taste_map": "Taste map",
+}
+
 _REBUILD_HINTS: dict[ArtifactKind, str] = {
     "taste_profile": "Rebuild it on the Taste page.",
     "taste_profile_tv": "Rebuild the TV taste profile.",
-    "ranking_residual": "Retrain it with the canonical ranking_residual_train job.",
-    "zeroshot_axes": "A restart of the Marquee container puts it back.",
+    "ranking_residual": "Rebuild the taste profile to train it again.",
+    "zeroshot_axes": "Restart the Marquee container.",
     "taste_map": "Build it again from the taste map page (Details, Rebuild map).",
 }
 
@@ -370,8 +385,9 @@ def ensure_safe_artifact(path: str | Path, kind: ArtifactKind) -> ArtifactMigrat
     except Exception as exc:
         if tmp.exists():
             tmp.unlink()
-        hint = _REBUILD_HINTS[kind]
-        raise ArtifactMigrationError(
-            f"Failed to migrate legacy {kind} artifact {artifact}: {exc}. {hint}"
+        raise ArtifactUnreadableError(
+            f"{_ARTIFACT_NAMES[kind]} from an earlier version is unreadable. "
+            f"{_REBUILD_HINTS[kind]}",
+            f"the {kind} artifact {artifact} was not migrated: {exc}",
         ) from exc
     return ArtifactMigrationResult(path=artifact, kind=kind, migrated=True)

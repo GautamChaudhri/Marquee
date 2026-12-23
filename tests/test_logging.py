@@ -7,7 +7,16 @@ from collections.abc import Iterator
 
 import pytest
 
-from marquee.logging import JsonFormatter, UtcFormatter, level_number, set_level, setup_logging
+from marquee.logging import (
+    JsonFormatter,
+    PlainMessageError,
+    UtcFormatter,
+    detail_of,
+    level_number,
+    set_level,
+    setup_logging,
+    with_detail,
+)
 
 # 2026-11-26 01:02:03.456 UTC
 WHEN = 1795654923.456
@@ -121,3 +130,14 @@ def test_set_level_changes_the_level_in_place() -> None:
     assert logging.getLogger("httpx").level == logging.WARNING
     set_level("error")
     assert logging.getLogger().level == handler.level == logging.ERROR
+
+
+def test_an_errors_detail_goes_to_the_log_and_not_into_its_message() -> None:
+    behind = PlainMessageError("Backup damaged", "backups/901/a.jpg holds other bytes")
+    try:
+        raise PlainMessageError("Not restored") from behind
+    except PlainMessageError as exc:
+        assert str(exc) == "Not restored"
+        assert detail_of(exc) == "backups/901/a.jpg holds other bytes"
+        assert with_detail(exc) == "Not restored (backups/901/a.jpg holds other bytes)"
+    assert with_detail(ValueError("plain")) == "plain"

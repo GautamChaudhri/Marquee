@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 
 from marquee.config.pipeline import pipeline_settings
+from marquee.logging import PlainMessageError
+from marquee.ml.model_manifest import AESTHETIC_MODEL, ModelFileMissingError
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,10 @@ def convert_pth_to_npz(pth_path: Path, npz_path: Path) -> None:
     bias = float(state["bias"].detach().cpu().numpy().reshape(-1)[0])
     np.savez(npz_path, weight=weight, bias=np.float32(bias))
     logger.info("Converted aesthetic head %s -> %s", pth_path.name, npz_path.name)
+
+
+class UnsupportedModelError(PlainMessageError, RuntimeError):
+    """A model file is there in a form this installation cannot load."""
 
 
 class AestheticPredictor:
@@ -52,17 +58,17 @@ class AestheticPredictor:
         npz_path = self._npz_path()
         if not npz_path.exists():
             if not self.model_path.exists():
-                raise FileNotFoundError(
-                    f"LAION aesthetic head not found: {self.model_path} "
-                    f"(nor numpy sidecar {npz_path.name})"
+                raise ModelFileMissingError(
+                    AESTHETIC_MODEL, f"{self.model_path}, and none at {npz_path.name}"
                 )
             try:
                 convert_pth_to_npz(self.model_path, npz_path)
             except ImportError as exc:
-                raise RuntimeError(
-                    f"Aesthetic head {self.model_path.name} is a torch checkpoint and "
-                    f"PyTorch is not installed. Convert it once on a machine with "
-                    f"torch: python -m marquee.ml.aesthetic"
+                raise UnsupportedModelError(
+                    "Aesthetic model in an unsupported format",
+                    f"{self.model_path.name} is a torch checkpoint and PyTorch is not "
+                    "installed; convert it once on a machine with torch: "
+                    "python -m marquee.ml.aesthetic",
                 ) from exc
 
         with np.load(npz_path) as data:

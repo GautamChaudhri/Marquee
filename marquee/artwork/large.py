@@ -37,6 +37,7 @@ from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.integrations.sources.http import get_image
 from marquee.integrations.sources.urls import SourceAddressError, large_from_working, source_url
+from marquee.logging import with_detail
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +167,7 @@ async def _one(
             try:
                 url = source_url(source.provider, source.ref, source.provider_meta, "large")
             except SourceAddressError as exc:
-                raise LargeCopyError(str(exc)) from exc
+                raise LargeCopyError(with_detail(exc)) from exc
             response = await get_image(client, url)
             ensure_image_response(response)
             data = response.content

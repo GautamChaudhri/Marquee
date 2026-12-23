@@ -43,6 +43,7 @@ from tqdm import tqdm
 
 from marquee.cancellation import raise_if_cancelled
 from marquee.config.pipeline import pipeline_settings
+from marquee.logging import PlainMessageError
 from marquee.ml.aesthetic import AestheticPredictor
 from marquee.ml.artifact_codec import (
     save_npz_atomic,
@@ -78,7 +79,23 @@ _YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
 _HASH_ARRAY_KEY = "poster_sha256s"
 READING_POSTERS = "Reading training posters"
 MEASURING_POSTERS = "Measuring posters"
+UNREADABLE_POSTERS = "Some training posters are unreadable. Replace or remove them, then rebuild."
 ProgressCallback = Callable[[dict], None]
+
+
+class TrainingFolderMissingError(PlainMessageError, FileNotFoundError):
+    """The folder of training posters is not there."""
+
+
+class TrainingPostersError(PlainMessageError, RuntimeError):
+    """The training posters cannot make a profile; the message says why."""
+
+
+class TrainingWeightsError(PlainMessageError, ValueError):
+    """The build was given weights or a folder it cannot use."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Training poster weights not valid", detail)
 
 
 def _emit_progress(callback: ProgressCallback | None, **payload) -> None:
@@ -88,7 +105,9 @@ def _emit_progress(callback: ProgressCallback | None, **payload) -> None:
 
 def scan_images(directory: Path) -> list[Path]:
     if not directory.exists():
-        raise FileNotFoundError(f"Training directory not found: {directory}")
+        raise TrainingFolderMissingError(
+            "Training posters folder missing", f"no folder at {directory}"
+        )
     return sorted(
         path
         for path in directory.iterdir()
@@ -174,7 +193,9 @@ def extract_embeddings(
     flush()
 
     if not embeddings:
-        raise RuntimeError(f"No images could be embedded from {paths[:1]}...")
+        raise TrainingPostersError(
+            "No training poster could be read", f"none embedded from {paths[:1]}..."
+        )
     return np.stack(embeddings).astype(np.float32), kept
 
 
@@ -362,9 +383,9 @@ def compute_centroid(embeddings: np.ndarray, weights: np.ndarray | None = None) 
         centroid = embeddings.mean(axis=0)
     else:
         if weights.shape != (embeddings.shape[0],):
-            raise ValueError("taste exemplar weights do not match embeddings")
+            raise TrainingWeightsError("taste exemplar weights do not match embeddings")
         if not np.all(np.isfinite(weights)) or np.any(weights <= 0) or np.any(weights > 1):
-            raise ValueError("taste exemplar weights must be finite and in (0, 1]")
+            raise TrainingWeightsError("taste exemplar weights must be finite and in (0, 1]")
         centroid = np.average(embeddings, axis=0, weights=weights)
     norm = float(np.linalg.norm(centroid))
     return (centroid / norm if norm > 1e-10 else centroid).astype(np.float32)
@@ -376,10 +397,10 @@ def _frozen_weights(paths: list[Path], weights: Mapping[str, float] | None) -> n
     for path in paths:
         value = 1.0 if weights is None else weights.get(path.name, 1.0)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError("taste exemplar weight must be numeric")
+            raise TrainingWeightsError("taste exemplar weight must be numeric")
         weight = float(value)
         if not np.isfinite(weight) or not 0 < weight <= 1:
-            raise ValueError("taste exemplar weight must be finite and in (0, 1]")
+            raise TrainingWeightsError("taste exemplar weight must be finite and in (0, 1]")
         values.append(weight)
     return np.asarray(values, dtype=np.float32)
 
@@ -514,7 +535,9 @@ def _run_build(args) -> Path:
     ns = getattr(args, "namespace", None) or get_namespace("movies")
     negative_dir = args.negative_dir
     if args.training_dir is None:
-        raise ValueError("canonical profile builds require an explicit frozen training directory")
+        raise TrainingWeightsError(
+            "canonical profile builds require an explicit frozen training directory"
+        )
     kind_subdirs = ("movie",) if ns.library == "movies" else ("show", "season")
     # Staged-in identity, keyed by filename: what subject each poster came from.
     # The TV library scan supplies it; the flat CLI/fixture path leaves it empty
@@ -602,9 +625,8 @@ def _run_build(args) -> Path:
             cancel_event=cancel_event,
         )
         if dino_kept != kept_paths:
-            raise RuntimeError(
-                "DINOv2 embedded a different exemplar set than CLIP — "
-                "fix or remove the unreadable files and rerun."
+            raise TrainingPostersError(
+                UNREADABLE_POSTERS, "DINOv2 embedded a different exemplar set than CLIP"
             )
         dino_model_name = dino_encoder.model_name
         dino_self_knn = compute_dino_self_knn(dino_embeddings, pipeline_settings.K_NEIGHBORS)
@@ -619,9 +641,8 @@ def _run_build(args) -> Path:
                 cancel_event=cancel_event,
             )
             if neg_dino_kept != neg_paths:
-                raise RuntimeError(
-                    "DINOv2 embedded a different negative set than CLIP — "
-                    "fix or remove the unreadable files and rerun."
+                raise TrainingPostersError(
+                    UNREADABLE_POSTERS, "DINOv2 embedded a different negative set than CLIP"
                 )
 
     # ── Extended feature distributions over positives ────────────────

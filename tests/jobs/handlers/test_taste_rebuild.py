@@ -19,6 +19,7 @@ from marquee.db.engine import create_session_factory
 from marquee.db.models import Exemplar, Job, Movie, ResidualTraining, TasteProfile
 from marquee.jobs.handlers import taste_rebuild as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
+from marquee.logging import detail_of
 from marquee.ml.artifact_codec import unicode_array
 from marquee.taste import exemplars, rebuild
 
@@ -358,9 +359,11 @@ async def test_two_positives_with_one_staged_name_fail_with_both_movies_named(
         await session.commit()
     with pytest.raises(PermanentJobError) as refused:
         await handler.taste_rebuild(_context(await _job(sessions), {"revision": revision}, None))
-    assert "two active positives are staged as 'Movie 1 (2001).png'" in str(refused.value)
-    assert f"Movie 1 (movie {ids['movies'][1]})" in str(refused.value)
-    assert f"Movie 2 (movie {ids['movies'][2]})" in str(refused.value)
+    assert str(refused.value) == ("Two training posters share one file name (Movie 1 and Movie 2)")
+    # Which rows, and the name they share, are for the log.
+    detail = detail_of(refused.value)
+    assert "staged as 'Movie 1 (2001).png'" in detail
+    assert f"movies {ids['movies'][1]} and {ids['movies'][2]}" in detail
 
 
 async def test_a_build_that_does_not_hold_what_was_staged_is_refused(
@@ -368,7 +371,7 @@ async def test_a_build_that_does_not_hold_what_was_staged_is_refused(
 ) -> None:
     ids = await _records(sessions)
     seed = await _seed_profile(sessions, _scratch)
-    with pytest.raises(PermanentJobError, match="4 positives and 1 negatives; 3 and 1"):
+    with pytest.raises(PermanentJobError) as refused:
         await handler.taste_rebuild(
             _context(
                 await _job(sessions),
@@ -376,6 +379,8 @@ async def test_a_build_that_does_not_hold_what_was_staged_is_refused(
                 _fake_child([], extra_positive=True),
             )
         )
+    assert str(refused.value) == rebuild.BUILT_DIFFERS
+    assert "4 positives and 1 negatives; 3 and 1" in detail_of(refused.value)
     assert rebuild.file_sha256(_scratch) == seed.sha256
 
 

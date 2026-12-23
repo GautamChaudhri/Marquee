@@ -37,8 +37,10 @@ from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Exemplar, Job, Movie
 from marquee.fs.paths import PathMappingError
 from marquee.jobs import queue
+from marquee.jobs.gpu_child import describe_error
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.library import app_settings, engine_settings, library_folders
+from marquee.ml.model_manifest import PUT_BACK
 from marquee.taste import seed
 
 logger = logging.getLogger(__name__)
@@ -48,10 +50,7 @@ CHILD_FUNCTION = "marquee.jobs.handlers.gpu:taste_seed"
 
 
 def missing_models(missing: list[str]) -> str:
-    return (
-        f"Model files missing: {', '.join(missing)}. A restart of the Marquee container puts "
-        "them back."
-    )
+    return f"Model files missing: {', '.join(missing)}. {PUT_BACK}"
 
 
 async def _already_imported(session: AsyncSession, paths: seed.SeedPaths) -> dict[str, Any] | None:
@@ -85,7 +84,7 @@ async def taste_seed(ctx: JobContext) -> dict[str, Any]:
             movies: list[seed.LibraryMovie] = []
             if not reuse:
                 if (written := await seed.library_written(session)) is not None:
-                    raise PermanentJobError(f"the library is not scanned: {written}")
+                    raise PermanentJobError(written)
                 try:
                     mapper = await library_folders.mapper(session)
                     movies = await seed.load_library(session, mapper)
@@ -107,8 +106,11 @@ async def taste_seed(ctx: JobContext) -> dict[str, Any]:
             report = await seed.import_seed(session, paths=paths)
             if report.problems:
                 await session.rollback()
+                for problem in report.problems:
+                    logger.error("TASTE | job %d: seed not imported: %s", ctx.job_id, problem)
                 raise PermanentJobError(
-                    "the built profile was not imported: " + "; ".join(report.problems[:5])
+                    "The taste profile could not be saved. "
+                    f"Problems: {len(report.problems)} (listed in the log)"
                 )
             await session.commit()
         logger.info(
@@ -182,18 +184,17 @@ async def preview(session: AsyncSession) -> Preview:
         try:
             staged = len(await asyncio.to_thread(seed.load_staged_weights, paths))
         except (seed.SeedError, OSError, ValueError, KeyError) as exc:
-            refusal = str(exc)
+            refusal = describe_error(exc)
     elif refusal is None:
         if not await session.scalar(select(Movie.id).limit(1)):
             refusal = "The library has not been synced yet."
         elif (written := await seed.library_written(session)) is not None:
-            refusal = f"the library is not scanned: {written}"
+            refusal = written
         elif not movie_ids:
             name = str(await app_settings.read(session, "poster_file_name"))
             refusal = (
-                "The first profile is built from the posters in the movie folders, and the last "
-                f"sync found none named {name}. If they have another name, set it under "
-                "Settings, Automation, then sync the library."
+                f"No posters named {name} found in the movie folders. Set the poster file name "
+                "in Settings, Automation, then sync the library."
             )
         else:
             try:

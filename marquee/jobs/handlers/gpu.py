@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from marquee.jobs.gpu_child import run_async
+from marquee.jobs.gpu_child import describe_error, run_async
 from marquee.jobs.registry import JobError, PermanentJobError, ProgressFn
 from marquee.taste.rebuild import NO_PROFILE
 
@@ -49,7 +49,7 @@ def gpu_selftest(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
     vectors = encoder.encode_batch(images)
     done = time.perf_counter()
     if vectors.shape != (SELFTEST_BATCH, 512) or not np.all(np.isfinite(vectors)):
-        raise RuntimeError(f"CLIP returned shape {vectors.shape}")
+        raise JobError("GPU self-test failed", f"CLIP returned shape {vectors.shape}")
     return {
         "provider": session.get_providers()[0],
         "already_loaded": already_loaded,
@@ -445,7 +445,7 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
             progress(0, total, seed.PROGRESS_READING)
             plan = seed.plan_seed(movies, on_read)
             if not plan.exemplars:
-                raise seed.SeedError("no recorded library poster decoded; nothing to seed")
+                raise seed.SeedError("No library poster could be read")
             seed.stage(plan, paths)
             weights = {e.staged_name: seed.SEED_WEIGHT for e in plan.exemplars}
             library = {
@@ -455,7 +455,7 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
                 "same_name": len(plan.same_name),
             }
     except (seed.SeedError, OSError, ValueError, KeyError) as exc:
-        raise PermanentJobError(str(exc)) from exc
+        raise PermanentJobError(describe_error(exc)) from exc
 
     def on_progress(update: dict[str, Any]) -> None:
         progress(update.get("processed"), update.get("total"), seed.PROGRESS_BUILDING)

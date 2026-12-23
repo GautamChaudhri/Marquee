@@ -183,7 +183,7 @@ async def test_too_few_posters_build_nothing(sessions: async_sessionmaker[AsyncS
 
 
 async def test_no_active_profile_fails_for_good(sessions: async_sessionmaker[AsyncSession]) -> None:
-    with pytest.raises(PermanentJobError, match="no active taste profile"):
+    with pytest.raises(PermanentJobError, match="^No taste profile exists$"):
         await handler.taste_map(_context({"profile_sha256": "a" * 64}))
 
 
@@ -259,7 +259,7 @@ async def test_a_process_that_dies_fails_the_attempt_and_says_how(
     task = asyncio.create_task(handler.taste_map(_context({"profile_sha256": sha})))
     child = await _child_started(before)
     os.kill(child.pid, signal.SIGKILL)
-    with pytest.raises(JobError, match=r"process died \(signal 9, SIGKILL\)"):
+    with pytest.raises(JobError, match=r"^The taste map process died \(signal 9, SIGKILL\)"):
         await asyncio.wait_for(task, 15)
     _no_file_left(sha)
 

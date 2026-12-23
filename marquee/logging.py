@@ -38,6 +38,22 @@ class PlainMessageError(Exception):
             self.add_note(detail)
 
 
+def detail_of(exc: BaseException) -> str:
+    """What an error's message leaves out: its notes, and those of the errors behind it."""
+    notes: list[str] = []
+    current: BaseException | None = exc
+    while current is not None:
+        notes.extend(getattr(current, "__notes__", ()))
+        current = current.__cause__
+    return "; ".join(notes)
+
+
+def with_detail(exc: BaseException) -> str:
+    """An error's message and its detail, for a log or the command line."""
+    detail = detail_of(exc)
+    return f"{exc} ({detail})" if detail else str(exc)
+
+
 # ---------------------------------------------------------------------------
 # JSON Formatter
 # ---------------------------------------------------------------------------
