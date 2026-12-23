@@ -352,8 +352,8 @@ async def test_candidates_carry_their_group_and_the_run_its_sections(
         "pick.jpg": ("ranked", None),
         "other.png": ("ranked", None),
         "never.jpg": ("other", "resolution"),
-        "t1.jpg": ("other_text", "Other text"),
-        "t2.jpg": ("other_text", "Other text"),
+        "t1.jpg": ("other_text", "Excess text"),
+        "t2.jpg": ("other_text", "Excess text"),
         "d1.jpg": ("duplicate", "Same file"),
         "e1.jpg": ("not_processed", "Download failed"),
     }
@@ -363,7 +363,7 @@ async def test_candidates_carry_their_group_and_the_run_its_sections(
         ("not_processed", "Processing failed", 1),
         ("other", "Other", 1),
     ]
-    assert all(g["hint"] for g in detail["groups"])
+    assert all(g["hint"] == "" for g in detail["groups"])
 
 
 def _png(width: int, height: int) -> bytes:
@@ -446,7 +446,7 @@ async def test_a_candidates_evidence_comes_from_its_runs_record(
         removed.id,
         "other_text",
         "Excess text",
-        "Other text",
+        "Excess text",
     )
     assert body["sentence"] == "More text than the profile allows."
     assert body["frame"] == {"width": 40, "height": 60}

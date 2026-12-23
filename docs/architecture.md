@@ -1102,7 +1102,7 @@ phrase or a piece of it, never a box with a word outside it; a covered box never
 format word. Nothing else changes: it is not title evidence and stays among the leftover
 boxes the ranking's `text_residual` counts. With no phrases nothing runs and no trace
 changes; with phrases each region carries `is_allowed_extra`, the decision `extra_allowed`
-and `allowed_extra_count`, and the run page labels a covered region "Allowed for this movie".
+and `allowed_extra_count`, and the run page labels a covered region "Additional allowed text".
 
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line

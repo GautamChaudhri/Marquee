@@ -122,21 +122,21 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
         "too_small",
         {"rejection_reason": "resolution_floor"},
         "Too narrow",
-        "minimum width (640 px); not downloaded",
+        "minimum width (640 px). Not downloaded",
     ),
     ("too_small", {"rejection_reason": "dedup_min_width"}, "Too narrow", "minimum width (480 px)"),
     (
         "off_style",
         {"rejection_reason": "off_style_floor", "raw_features": {"knn_sim": 0.3125}},
-        "Far from your taste",
-        "Taste match below the floor",
+        "Low taste match",
+        "Taste match below the minimum",
     ),
-    ("no_text", {"rejection_reason": "no_text"}, "No text read", "No confident text detected"),
-    ("no_title", {"rejection_reason": "no_title"}, "Title not read", "none matched"),
+    ("no_text", {"rejection_reason": "no_text"}, "No text found", "No confident text detected"),
+    ("no_title", {"rejection_reason": "no_title"}, "No title found", "none matched"),
     (
         "other_text",
         {"rejection_reason": "text_heavy"},
-        "Other text",
+        "Excess text",
         "More text than the profile allows",
     ),
     (
@@ -160,8 +160,8 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
     (
         "quality_floor",
         {"rejection_reason": "aesthetic_floor", "raw_features": {"aesthetic": 3.875}},
-        "Low quality score",
-        "Quality score below the floor",
+        "Low aesthetic score",
+        "Aesthetic score below the minimum",
     ),
     (
         "quality_floor",
@@ -169,8 +169,8 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
             "rejection_reason": "fan_junk_combo",
             "raw_features": {"aesthetic": 4.5, "provenance": 0.25, "resolution": 0.5},
         },
-        "Low on three counts",
-        "All three below their limits",
+        "Low score, rating, and size",
+        "Aesthetic score, TMDB rating, and size are all below their limits",
     ),
     (
         "not_processed",
@@ -181,13 +181,13 @@ SECTION_ROWS: list[tuple[str, dict[str, Any], str, str]] = [
     (
         "not_processed",
         {"rejection_reason": "feature_error: bad tensor"},
-        "Could not be measured",
+        "Measurement failed",
         "Measurement failed",
     ),
     (
         "not_processed",
         {"rejection_reason": "ocr_error"},
-        "Could not be read",
+        "Text detection failed",
         "Text detection failed",
     ),
 ]
@@ -224,7 +224,7 @@ def test_an_unknown_code_goes_to_other_with_the_code_itself_and_never_raises() -
 
     assert (found.group, found.tag) == ("other", "brand_new_gate")
     assert found.heading == "Other"
-    assert ("Engine's code", "brand_new_gate") in [(x.label, x.value) for x in found.lines]
+    assert ("Reason code", "brand_new_gate") in [(x.label, x.value) for x in found.lines]
     assert ("Detail", "3 sparkles") in [(x.label, x.value) for x in found.lines]
     assert evidence.classify("", None) == ("other", evidence.NO_REASON)
     assert evidence.classify(None, None) == ("other", evidence.NO_REASON)
@@ -251,7 +251,10 @@ def test_a_row_with_no_ocr_fields_lists_no_text_and_says_what_is_missing() -> No
 
     assert found.regions == [] and found.title_area is None
     assert "Read" not in [line.label for line in found.lines]
-    assert found.sentence == "Quality score below the floor; taste match too low to pass it."
+    assert found.sentence == (
+        "Aesthetic score below the minimum, and the taste match is not strong enough for "
+        "the lower minimum."
+    )
     assert "Measured values" in found.missing
 
 
@@ -260,7 +263,7 @@ def test_a_threshold_the_record_does_not_hold_is_not_quoted() -> None:
         _ocr_row("aesthetic_floor", raw_features={"aesthetic": 3.5}), {"gates": {}}
     )
     assert found.sentence is not None and not re.search(r"\d", found.sentence)
-    assert [(line.label, line.value) for line in found.lines] == [("Quality score", "3.50")]
+    assert [(line.label, line.value) for line in found.lines] == [("Aesthetic score", "3.50")]
 
 
 def test_text_heavy_quotes_the_limits_only_for_a_built_in_profile() -> None:
@@ -293,7 +296,7 @@ def test_regions_carry_their_kind_whether_they_counted_and_their_polygon() -> No
     assert tagline.polygon == [tuple(p) for p in BOX]
     # A box whose geometry the reader called invalid is listed and never drawn.
     assert (second.kind, second.counted, second.polygon) == ("Unclassified", False, None)
-    assert second.note == "Duplicate title read (ignored)"
+    assert second.note == "Repeated title reading · Ignored"
     assert found.title_area == [tuple(p) for p in TITLE]
     assert found.drawable and found.drawable_note is None
 
@@ -334,14 +337,14 @@ def test_a_ranked_row_says_where_it_ranked_and_what_it_was_measured_on() -> None
     found = evidence.explain(row, CONFIG)
 
     assert (found.group, found.heading, found.tag) == ("ranked", "Ranked", None)
-    assert found.sentence == "It passed every gate and is the run's top pick."
+    assert found.sentence == "It passed the text check and is the run's top pick."
     # The page takes the score and its parts from the run response and what was read from
     # the regions: a ranked poster has no lines of its own.
     assert found.lines == []
     assert [region.text for region in found.regions] == ["ZEPHYR QUILL", "a tale of brass", "mm"]
     assert found.missing == []
     assert evidence.explain({**row, "rank": 4}, CONFIG).sentence == (
-        "It passed every gate and ranked 4."
+        "It passed the text check and ranked 4."
     )
 
 
@@ -356,19 +359,19 @@ def test_a_removed_rows_lines_are_its_reasons_own_values() -> None:
     assert lines("no_title") == []
     assert lines("no_text") == []
     assert lines("aesthetic_floor", raw_features={"aesthetic": 3.875, "knn_sim": 0.5}) == [
-        ("Quality score", "3.88"),
-        ("Quality floor", "4.25"),
+        ("Aesthetic score", "3.88"),
+        ("Minimum aesthetic score", "4.25"),
     ]
     assert lines("off_style_floor", raw_features={"aesthetic": 5.5, "knn_sim": 0.25}) == [
         ("Taste match", "0.250"),
-        ("Taste floor", "0.375"),
+        ("Minimum taste match", "0.375"),
     ]
     assert lines(
         "fan_junk_combo",
         raw_features={"aesthetic": 4.5, "provenance": 0.25, "resolution": 0.5, "knn_sim": 0.5},
     ) == [
-        ("Quality score", "4.50 (limit 4.75)"),
-        ("Source", "0.25 (limit 0.55)"),
+        ("Aesthetic score", "4.50 (limit 4.75)"),
+        ("TMDB rating", "0.25 (limit 0.55)"),
         ("Size (megapixels)", "0.5 (limit 1.25)"),
     ]
     for _section, values, _tag, _words in SECTION_ROWS:
@@ -428,20 +431,20 @@ def test_a_built_in_is_named_by_its_current_name_whatever_the_archive_says(
 def test_a_value_just_under_its_floor_never_reads_as_equal() -> None:
     row = _ocr_row("off_style_floor", raw_features={"knn_sim": 0.37498})
     found = evidence.explain(row, CONFIG)
-    assert found.sentence == "Taste match below the floor."
+    assert found.sentence == "Taste match below the minimum."
     assert [(x.label, x.value) for x in found.lines] == [
         ("Taste match", "0.37498"),
-        ("Taste floor", "0.375"),
+        ("Minimum taste match", "0.375"),
     ]
 
 
 def test_outside_a_personalized_run_the_floor_has_no_taste_rescue() -> None:
     row = _ocr_row("aesthetic_floor", raw_features={"aesthetic": 4.0})
     found = evidence.explain(row, CONFIG, mode="neutral")
-    assert found.sentence == "Quality score below the floor."
+    assert found.sentence == "Aesthetic score below the minimum."
     assert [(x.label, x.value) for x in found.lines] == [
-        ("Quality score", "4.00"),
-        ("Quality floor", "4.25"),
+        ("Aesthetic score", "4.00"),
+        ("Minimum aesthetic score", "4.25"),
     ]
     assert found.missing == []
 
@@ -470,7 +473,7 @@ def test_a_record_that_cannot_be_read_gives_the_rows_reason_alone() -> None:
     found = evidence.unreadable("text_heavy", None, "gone")
     assert (found.group, found.tag, found.sentence, found.missing) == (
         "other_text",
-        "Other text",
+        "Excess text",
         None,
         ["gone"],
     )
@@ -483,11 +486,11 @@ def test_a_record_that_cannot_be_read_gives_the_rows_reason_alone() -> None:
     [
         ("dedup_sha256", "Same file"),
         ("dedup_phash", "Same picture"),
-        ("aesthetic_floor", "Low quality score"),
-        ("fan_junk_combo", "Low on three counts"),
+        ("aesthetic_floor", "Low aesthetic score"),
+        ("fan_junk_combo", "Low score, rating, and size"),
         ("download_error: timed out", "Download failed"),
-        ("feature_error", "Could not be measured"),
-        ("ocr_error", "Could not be read"),
+        ("feature_error", "Measurement failed"),
+        ("ocr_error", "Text detection failed"),
         ("brand_new_gate", "brand_new_gate"),
     ],
 )
@@ -509,9 +512,9 @@ def test_outside_other_text_a_region_never_says_whether_it_counted(reason: str) 
     found = evidence.explain(_ocr_row(reason), CONFIG)
 
     assert [r.counted for r in found.regions] == [None, None, None]
-    assert all(r.note in (None, "Duplicate title read (ignored)") for r in found.regions)
+    assert all(r.note in (None, "Repeated title reading · Ignored") for r in found.regions)
     # A note that says what the reader did with a piece stays.
-    assert found.regions[2].note == "Duplicate title read (ignored)"
+    assert found.regions[2].note == "Repeated title reading · Ignored"
 
 
 def test_other_text_and_ranked_posters_keep_whether_each_region_counted() -> None:
@@ -559,13 +562,13 @@ def test_aesthetic_floor_uses_recorded_taste_rescue_thresholds() -> None:
     row = _ocr_row("aesthetic_floor", raw_features={"aesthetic": 4.1, "knn_sim": 0.512})
     found = evidence.explain(row, config)
 
-    assert "Taste rescue threshold" not in found.missing
+    assert "Minimum for a strong taste match" not in found.missing
     lines = {line.label: line.value for line in found.lines}
-    assert lines["Quality score"] == "4.10"
-    assert lines["Quality floor"] == "4.5"
+    assert lines["Aesthetic score"] == "4.10"
+    assert lines["Minimum aesthetic score"] == "4.5"
     assert lines["Taste match"] == "0.512"
-    assert lines["Taste rescue"] == "0.55"
-    assert lines["Rescued floor"] == "2"
+    assert lines["Minimum for a strong taste match"] == "0.55"
+    assert lines["Minimum aesthetic score, strong taste match"] == "2"
 
 
 def test_a_format_mark_is_named_and_a_saved_custom_profile_quotes_the_runs_limits() -> None:
@@ -585,5 +588,5 @@ def test_a_region_the_movies_own_text_allowed_says_so() -> None:
     row = _ocr_row(None, rank=3)
     row["ocr_display_regions"][1]["is_allowed_extra"] = True
     found = evidence.explain(row, CONFIG)
-    assert found.regions[1].kind == "Allowed for this movie"
+    assert found.regions[1].kind == "Additional allowed text"
     assert found.regions[0].kind == "Title"

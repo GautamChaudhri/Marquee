@@ -14,7 +14,7 @@ function evidence(values: Partial<CandidateEvidence> = {}): CandidateEvidence {
 		candidate_id: 1,
 		group: 'other_text',
 		heading: 'Excess text',
-		reason: 'Other text',
+		reason: 'Excess text',
 		sentence: 'Made up.',
 		lines: [],
 		regions: [

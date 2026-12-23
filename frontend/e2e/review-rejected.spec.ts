@@ -118,7 +118,7 @@ test('the Rejected tab lists a section per reason, and the tab is kept in the ad
 		/Duplicate\s*1/,
 		/No title found\s*1/,
 		/Excess text\s*2/,
-		/Below the quality floor\s*2/,
+		/Low aesthetic score\s*2/,
 		/Processing failed\s*1/,
 		/Other\s*1/
 	]);
@@ -188,7 +188,7 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(rows.nth(1).getByRole('img')).toHaveAccessibleName('Counted');
 	// The kind word and the reader's confidence stay on each row; a row's own note stays.
 	await expect(rows.nth(1)).toContainText('“a brass and copper tale” Tagline 93%');
-	await expect(rows.nth(3)).toContainText('Duplicate title read (ignored)');
+	await expect(rows.nth(3)).toContainText('Repeated title reading · Ignored');
 	// Two columns at this width, filled down the first and then the second.
 	const at = await columnsOf(page);
 	expect(at[1]!.x).toBe(at[0]!.x);
@@ -196,7 +196,7 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	expect(at[2]!.x).toBeGreaterThan(at[0]!.x);
 	expect(at[3]!.x).toBe(at[2]!.x);
 	await expect(grid(page, 1211)).toHaveAttribute('aria-pressed', 'true');
-	await expect(grid(page, 1211)).toHaveAccessibleName('Excess text, poster 2 of 2: Other text');
+	await expect(grid(page, 1211)).toHaveAccessibleName('Excess text, poster 2 of 2');
 	// The boxes: the title's area, two pieces that counted, one that did not.
 	const boxes = box.getByTestId('reader-boxes');
 	await expect(boxes).toHaveAttribute('aria-hidden', 'true');
@@ -213,20 +213,22 @@ test('a rejected poster previews with its reason, the run’s numbers, and the r
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(1);
 	// The change is said politely to a screen reader.
 	await expect(box.getByTestId('preview-announce')).toHaveAttribute('aria-live', 'polite');
-	await expect(box.getByTestId('preview-announce')).toHaveText('Preview: Rejected · Other text');
+	await expect(box.getByTestId('preview-announce')).toHaveText('Preview: Rejected · Excess text');
 
 	await grid(page, 1212).click();
-	await expect(box.getByTestId('evidence-tag')).toHaveText('Below the quality floor');
+	await expect(box.getByTestId('evidence-tag')).toHaveText('Low aesthetic score');
 	// The sentence says what happened; its numbers are lines of their own, said once.
 	await expect(box.getByTestId('evidence-sentence')).toHaveText(
-		'Quality score below the floor; taste match too low to pass it.'
+		'Aesthetic score below the minimum, and the taste match is not strong enough for the lower minimum.'
 	);
 	await expect(box.getByTestId('evidence-lines').locator('dt')).toHaveText([
-		'Quality score',
-		'Quality floor'
+		'Aesthetic score',
+		'Minimum aesthetic score'
 	]);
 	await expect(box.getByTestId('evidence-lines').locator('dd')).toHaveText(['3.88', '4.5']);
-	await expect(box.getByTestId('evidence-missing')).toContainText('Taste rescue threshold');
+	await expect(box.getByTestId('evidence-missing')).toContainText(
+		'Minimum for a strong taste match'
+	);
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
 
 	// Outside the other-text section no piece says whether it counted: drawn plain, keyed
@@ -300,7 +302,7 @@ test('one poster’s evidence failing leaves the grid usable', async ({ page }) 
 	await grid(page, 1210).click();
 	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Excess text');
 	await grid(page, 1213).click();
-	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Below the quality floor');
+	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Low aesthetic score');
 });
 
 test('a movie with no poster in its folder shows the previewed poster alone', async ({ page }) => {
@@ -517,7 +519,7 @@ test('a long list of detected text keeps each row’s kind and percentage on its
 	expect(gap).toBeLessThan(16);
 	// A note under a short text does not push its kind and percentage away from it.
 	const noted = preview(page).getByTestId('evidence-regions').locator('li').nth(7);
-	await expect(noted).toContainText('Duplicate title read (ignored)');
+	await expect(noted).toContainText('Repeated title reading · Ignored');
 	const noteGap = await noted.evaluate((li) => {
 		const text = li.querySelector('.text')!.getBoundingClientRect();
 		const meta = li.querySelector('[data-testid="region-meta"]')!.getBoundingClientRect();
@@ -574,7 +576,7 @@ test('an older reader’s run lists what it read and draws no boxes', async ({ p
 	await expect(box.getByTestId('reader-boxes')).toHaveCount(0);
 	await expect(box.getByTestId('boxes-toggle')).toHaveCount(0);
 	await expect(box.getByTestId('evidence-undrawable')).toHaveText(
-		'Older reader: text positions unavailable.'
+		'Text positions: Unavailable (earlier text reader)'
 	);
 });
 

@@ -45,7 +45,7 @@ function candidate(id: number, rank: number | null, stack: string | null, sha = 
 		large_image_url: null,
 		score_parts: null,
 		group: rank === null ? 'other_text' : 'ranked',
-		reason: rank === null ? 'Other text' : null
+		reason: rank === null ? 'Excess text' : null
 	};
 }
 

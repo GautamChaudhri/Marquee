@@ -37,36 +37,21 @@ OTHER = "other"
 class Section:
     key: str
     label: str
-    hint: str
 
 
 SECTIONS: tuple[Section, ...] = (
-    Section(
-        "duplicate", "Duplicate", "The same poster as another one of this run, which was kept."
-    ),
-    Section("too_small", "Too small", "Narrower than this run accepts."),
-    Section("off_style", "Style mismatch", "Too far from the posters you like."),
-    Section("no_text", "No text found", "The reader found no text it was sure of."),
-    Section("no_title", "No title found", "Text was read, but none of it matched the title."),
-    Section(
-        "other_text",
-        "Excess text",
-        "Text the run does not accept was read: credits, names, taglines, marks.",
-    ),
-    Section("format_badge", "Format badge", "It carries a format mark such as 4K or IMAX."),
-    Section(
-        "missing_required",
-        "Required text missing",
-        "Text the profile requires was not read.",
-    ),
-    Section("title_excluded", "Title present", "The run accepts only posters with no text."),
-    Section(
-        "quality_floor",
-        "Below the quality floor",
-        "Its quality score was under the floor, and its taste match did not make up for it.",
-    ),
-    Section("not_processed", "Processing failed", "A download or a reading step failed."),
-    Section(OTHER, "Other", "A reason this page does not know; the engine's code is shown."),
+    Section("duplicate", "Duplicate"),
+    Section("too_small", "Too small"),
+    Section("off_style", "Style mismatch"),
+    Section("no_text", "No text found"),
+    Section("no_title", "No title found"),
+    Section("other_text", "Excess text"),
+    Section("format_badge", "Format badge"),
+    Section("missing_required", "Required text missing"),
+    Section("title_excluded", "Title present"),
+    Section("quality_floor", "Low aesthetic score"),
+    Section("not_processed", "Processing failed"),
+    Section(OTHER, "Other"),
 )
 _SECTION = {section.key: section for section in SECTIONS}
 RANKED_LABEL = "Ranked"
@@ -76,19 +61,19 @@ _CODES: dict[str, tuple[str, str]] = {
     "dedup_phash": ("duplicate", "Same picture"),
     "dedup_min_width": ("too_small", "Too narrow"),
     "resolution_floor": ("too_small", "Too narrow"),
-    "off_style_floor": ("off_style", "Far from your taste"),
-    "no_text": ("no_text", "No text read"),
-    "no_title": ("no_title", "Title not read"),
-    "text_heavy": ("other_text", "Other text"),
+    "off_style_floor": ("off_style", "Low taste match"),
+    "no_text": ("no_text", "No text found"),
+    "no_title": ("no_title", "No title found"),
+    "text_heavy": ("other_text", "Excess text"),
     "format_blocklist": ("format_badge", "Format badge"),
     "missing_required": ("missing_required", "Required text missing"),
     "has_title": ("title_excluded", "Title present"),
-    "aesthetic_floor": ("quality_floor", "Low quality score"),
-    "fan_junk_combo": ("quality_floor", "Low on three counts"),
+    "aesthetic_floor": ("quality_floor", "Low aesthetic score"),
+    "fan_junk_combo": ("quality_floor", "Low score, rating, and size"),
     "download_error": ("not_processed", "Download failed"),
-    "feature_error": ("not_processed", "Could not be measured"),
-    "ocr_error": ("not_processed", "Could not be read"),
-    "ocr_rejected": (OTHER, "Text gate, no reason"),
+    "feature_error": ("not_processed", "Measurement failed"),
+    "ocr_error": ("not_processed", "Text detection failed"),
+    "ocr_rejected": (OTHER, "Text check · Reason not recorded"),
 }
 """Reason code -> (section key, tag). The one place a code is spelled."""
 
@@ -99,7 +84,7 @@ _TOLD_APART = frozenset(
 """Sections whose tag tells two cases apart (Same file or Same picture, say), and Other, whose
 tag is the engine's code. Elsewhere the tag adds nothing to the section's name."""
 
-NO_REASON = "No reason recorded"
+NO_REASON = "Reason not recorded"
 
 _KINDS = {
     "title": "Title",
@@ -120,7 +105,7 @@ _SAVED_CUSTOM_PREFIX = "custom-"
 older Engine tab's ``custom`` profile and the old file's profiles carried their own, which
 are not recorded."""
 
-OLD_READER_NOTE = "Older reader: text positions unavailable."
+OLD_READER_NOTE = "Text positions: Unavailable (earlier text reader)"
 """The older reader turned some posters before reading them, so its boxes are in a turned
 frame and are never drawn."""
 
@@ -183,8 +168,9 @@ class Explanation:
 class GroupCount:
     key: str
     label: str
-    hint: str
     count: int
+    hint: str = ""
+    """Kept for the response's shape: the heading says what the section holds."""
 
 
 # ── The table ─────────────────────────────────────────────────────────────
@@ -218,7 +204,7 @@ def group_counts(groups: Iterable[str]) -> list[GroupCount]:
     """The removed candidates' sections present, in :data:`SECTIONS` order, with counts."""
     counts = Counter(group for group in groups if group != RANKED)
     return [
-        GroupCount(section.key, section.label, section.hint, counts[section.key])
+        GroupCount(section.key, section.label, counts[section.key])
         for section in SECTIONS
         if counts[section.key]
     ]
@@ -295,7 +281,7 @@ def _region_key(text: Any, confidence: Any) -> tuple[str, float | None]:
     return str(text), None if number is None else round(number, 6)
 
 
-ALLOWED_FOR_MOVIE = "Allowed for this movie"
+ALLOWED_FOR_MOVIE = "Additional allowed text"
 """A region the movie's additional allowed text covers (``is_allowed_extra``)."""
 
 
@@ -312,7 +298,7 @@ def _kind(region: Mapping[str, Any]) -> str:
 
 def _note(region: Mapping[str, Any]) -> str | None:
     if region.get("is_second_read") is True:
-        return "Duplicate title read (ignored)"
+        return "Repeated title reading · Ignored"
     if region.get("is_title_piece") is True:
         return "Part of the title"
     # Whether it counted is the region's ``counted``, which the page shows as its swatch; no
@@ -483,9 +469,9 @@ class _Builder:
 
     def ranked(self, rank: int) -> None:
         self.sentence = (
-            "It passed every gate and is the run's top pick."
+            "It passed the text check and is the run's top pick."
             if rank == 1
-            else f"It passed every gate and ranked {rank}."
+            else f"It passed the text check and ranked {rank}."
         )
         # The page shows a ranked poster's score and its parts from the run response and what
         # the reader read from the regions, so a ranked poster has no lines of its own.
@@ -501,10 +487,10 @@ class _Builder:
         if handler is not None:
             handler(detail)
         elif not reason:
-            self.sentence = "No reason recorded."
+            self.sentence = f"{NO_REASON}."
         else:
             self.sentence = "Unknown reason."
-            self.line("Engine's code", code)
+            self.line("Reason code", code)
             if detail:
                 self.line("Detail", _scrub(detail))
         if self.group in {"quality_floor", "off_style"} and not self.raw:
@@ -538,24 +524,24 @@ class _Builder:
     def _resolution_floor(self, _detail: str | None) -> None:
         width = self.gate("min_width")
         self.sentence = (
-            f"TMDB file narrower than the minimum width ({_fmt(width, 0)} px); not downloaded."
+            f"Source file narrower than the minimum width ({_fmt(width, 0)} px). Not downloaded."
             if width is not None
-            else "TMDB file narrower than the minimum width; not downloaded."
+            else "Source file narrower than the minimum width. Not downloaded."
         )
         self.lack("File width")
 
     def _off_style_floor(self, _detail: str | None) -> None:
         knn = self.feature("knn_sim")
         floor = self.gate("min_knn_sim")
-        self.sentence = "Taste match below the floor."
+        self.sentence = "Taste match below the minimum."
         if knn is not None and floor is not None:
             # Both to as many places as tell the value from the floor.
             shown, bound = _apart(knn, floor, 3)
             self.line("Taste match", shown)
-            self.line("Taste floor", bound)
+            self.line("Minimum taste match", bound)
         else:
             self.line("Taste match", _fixed(knn, 3) if knn is not None else None)
-            self.line("Taste floor", _fmt(floor, 3) if floor is not None else None)
+            self.line("Minimum taste match", _fmt(floor, 3) if floor is not None else None)
 
     def _aesthetic_floor(self, _detail: str | None) -> None:
         aesthetic = self.feature("aesthetic")
@@ -563,29 +549,32 @@ class _Builder:
         rescue_knn = self.gate("aesthetic_rescue_knn")
         rescued_floor = self.gate("min_aesthetic_rescued")
         if self.personalized:
-            self.sentence = "Quality score below the floor; taste match too low to pass it."
+            self.sentence = (
+                "Aesthetic score below the minimum, and the taste match is not strong enough "
+                "for the lower minimum."
+            )
         else:
-            self.sentence = "Quality score below the floor."
+            self.sentence = "Aesthetic score below the minimum."
         if aesthetic is not None and floor is not None:
             # Both to as many places as tell the score from the floor.
             shown, bound = _apart(aesthetic, floor, 2)
-            self.line("Quality score", shown)
-            self.line("Quality floor", bound)
+            self.line("Aesthetic score", shown)
+            self.line("Minimum aesthetic score", bound)
         else:
-            self.line("Quality score", _fixed(aesthetic, 2) if aesthetic is not None else None)
-            self.line("Quality floor", _fmt(floor) if floor is not None else None)
+            self.line("Aesthetic score", _fixed(aesthetic, 2) if aesthetic is not None else None)
+            self.line("Minimum aesthetic score", _fmt(floor) if floor is not None else None)
         if self.personalized:
             if rescue_knn is not None and rescued_floor is not None:
                 knn = self.feature("knn_sim")
                 if knn is not None:
                     shown_knn, bound_knn = _apart(knn, rescue_knn, 3)
                     self.line("Taste match", shown_knn)
-                    self.line("Taste rescue", bound_knn)
+                    self.line("Minimum for a strong taste match", bound_knn)
                 else:
-                    self.line("Taste rescue", _fmt(rescue_knn, 3))
-                self.line("Rescued floor", _fmt(rescued_floor))
+                    self.line("Minimum for a strong taste match", _fmt(rescue_knn, 3))
+                self.line("Minimum aesthetic score, strong taste match", _fmt(rescued_floor))
             else:
-                self.lack("Taste rescue threshold")
+                self.lack("Minimum for a strong taste match")
 
     def _fan_junk_combo(self, _detail: str | None) -> None:
         limits = [
@@ -596,18 +585,18 @@ class _Builder:
                 "fan_junk_max_resolution_mp",
             )
         ]
-        self.sentence = "All three below their limits."
+        self.sentence = "Aesthetic score, TMDB rating, and size are all below their limits."
         quality = self.feature("aesthetic")
         if quality is not None:
             self.line(
-                "Quality score",
+                "Aesthetic score",
                 _fixed(quality, 2)
                 + (f" (limit {_fmt(limits[0])})" if limits[0] is not None else ""),
             )
         elif limits[0] is not None:
-            self.line("Quality limit", _fmt(limits[0]))
+            self.line("Aesthetic score limit", _fmt(limits[0]))
         for label, feature, limit in zip(
-            ("Source", "Size (megapixels)"),
+            ("TMDB rating", "Size (megapixels)"),
             ("provenance", "resolution"),
             limits[1:],
             strict=True,
@@ -672,7 +661,7 @@ class _Builder:
         self.line("Error", _scrub(detail) if detail else None)
 
     def _ocr_rejected(self, _detail: str | None) -> None:
-        self.sentence = "Removed by the text gate; no reason recorded."
+        self.sentence = "Rejected by the text check. Reason not recorded."
 
     # The end.
 

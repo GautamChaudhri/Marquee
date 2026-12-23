@@ -9731,7 +9731,7 @@
           "hint": {
             "type": "string",
             "title": "Hint",
-            "description": "One line saying what it means"
+            "description": "Always empty: the heading says it"
           },
           "count": {
             "type": "integer",

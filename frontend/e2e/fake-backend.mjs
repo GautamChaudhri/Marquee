@@ -390,7 +390,7 @@ function initialState() {
 		rejection_reason: 'text_heavy',
 		gate_decision: 'reject',
 		group: 'other_text',
-		reason: 'Other text'
+		reason: 'Excess text'
 	});
 	const runs = {
 		11: {
@@ -2017,35 +2017,35 @@ function manyScoreParts(score) {
 
 // ── Why a poster was removed: made-up sections and evidence, in the API's shape ──
 
-/** The sections the fake knows, in the API's order: key, heading, hint, and each reason
+/** The sections the fake knows, in the API's order: key, heading, and each reason
  *  code's short tag. Made up for the tests; the web app never sees a code. */
 const SECTIONS = [
-	['duplicate', 'Duplicate', 'The same poster as another one of this run, which was kept.'],
-	['no_title', 'No title found', 'Text was read, but none of it matched the title.'],
-	['other_text', 'Excess text', 'Text the run does not accept was read: credits, names.'],
-	['quality_floor', 'Below the quality floor', 'Its quality score was under the floor.'],
-	['not_processed', 'Processing failed', 'A download or a reading step failed.'],
-	['other', 'Other', 'A reason this page does not know; the engine’s code is shown.']
+	['duplicate', 'Duplicate'],
+	['no_title', 'No title found'],
+	['other_text', 'Excess text'],
+	['quality_floor', 'Low aesthetic score'],
+	['not_processed', 'Processing failed'],
+	['other', 'Other']
 ];
 const REASONS = {
 	dedup_sha256: ['duplicate', 'Same file'],
-	no_title: ['no_title', 'Title not read'],
-	text_heavy: ['other_text', 'Other text'],
-	aesthetic_floor: ['quality_floor', 'Low quality score'],
+	no_title: ['no_title', 'No title found'],
+	text_heavy: ['other_text', 'Excess text'],
+	aesthetic_floor: ['quality_floor', 'Low aesthetic score'],
 	download_error: ['not_processed', 'Download failed']
 };
 
 function groupOf(rank, reason) {
 	if (rank !== null) return ['ranked', null];
 	const code = (reason ?? '').split(':')[0];
-	return REASONS[code] ?? ['other', code || 'No reason recorded'];
+	return REASONS[code] ?? ['other', code || 'Reason not recorded'];
 }
 
 function groupsOf(candidates) {
-	return SECTIONS.map(([key, label, hint]) => ({
+	return SECTIONS.map(([key, label]) => ({
 		key,
 		label,
-		hint,
+		hint: '',
 		count: candidates.filter((c) => c.group === key).length
 	})).filter((g) => g.count > 0);
 }
@@ -2094,8 +2094,8 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		found = {
 			sentence:
 				candidate.rank === 1
-					? 'It passed every gate and is the run’s top pick.'
-					: `It passed every gate and ranked ${candidate.rank}.`,
+					? 'It passed the text check and is the run’s top pick.'
+					: `It passed the text check and ranked ${candidate.rank}.`,
 			lines: [],
 			regions: [title],
 			title_area: TITLE_AREA
@@ -2120,7 +2120,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 				read('directed by Imre Holt', 'Director', 0.86, true),
 				read('IN CINEMAS SPRING', 'Unclassified', 0.79, true),
 				read('PG-13', 'Rating', 0.95, true),
-				read('QUIL', 'Unclassified', 0.61, false, 'Duplicate title read (ignored)'),
+				read('QUIL', 'Unclassified', 0.61, false, 'Repeated title reading · Ignored'),
 				read('music by Sorrel Pike', 'Billing', 0.74, true),
 				read('written by Imre Holt and Dana Coyle', 'Billing', 0.7, true),
 				read('produced by Halden Fry, Mira Toft, Joss Abernathy-Kettering', 'Billing', 0.66, true),
@@ -2167,7 +2167,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 					confidence: 0.61,
 					kind: 'Unclassified',
 					counted: false,
-					note: 'Duplicate title read (ignored)',
+					note: 'Repeated title reading · Ignored',
 					polygon: BOX(250, 575, 150, 60)
 				}
 			],
@@ -2175,12 +2175,13 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		};
 	} else if (candidate.group === 'quality_floor') {
 		found = {
-			sentence: 'Quality score below the floor; taste match too low to pass it.',
+			sentence:
+				'Aesthetic score below the minimum, and the taste match is not strong enough for the lower minimum.',
 			lines: [
-				{ label: 'Quality score', value: '3.88' },
-				{ label: 'Quality floor', value: '4.5' }
+				{ label: 'Aesthetic score', value: '3.88' },
+				{ label: 'Minimum aesthetic score', value: '4.5' }
 			],
-			missing: ['Taste rescue threshold']
+			missing: ['Minimum for a strong taste match']
 		};
 	} else if (candidate.group === 'no_title') {
 		found = {
@@ -2218,7 +2219,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 	if (oldReader) {
 		evidence.regions = evidence.regions.map((r) => ({ ...r, polygon: null }));
 		if (evidence.title_area || found.regions?.some((r) => r.polygon))
-			evidence.drawable_note = 'Older reader: text positions unavailable.';
+			evidence.drawable_note = 'Text positions: Unavailable (earlier text reader)';
 		evidence.title_area = null;
 	}
 	return evidence;

@@ -169,7 +169,7 @@ describe('the evaluation in words', () => {
 		expect(gateLabel('no_title')).toBe('No title found');
 		expect(gateLabel('resolution_floor')).toBe('Too small');
 		expect(gateLabel('off_style_floor')).toBe('Style mismatch');
-		expect(gateLabel('fan_junk_combo')).toBe('Below the quality floor');
+		expect(gateLabel('fan_junk_combo')).toBe('Low aesthetic score');
 		expect(gateLabel('download_error: timed out')).toBe('Processing failed');
 		expect(gateLabel('ocr_rejected')).toBe('Text check');
 		expect(gateLabel('missing_required')).toBe('Required text missing');
@@ -345,7 +345,7 @@ describe('where the posters landed', () => {
 			})
 		).toEqual([
 			{ label: 'Excess text', term: 'text_heavy', count: 5 },
-			{ label: 'Below the quality floor', term: 'aesthetic_floor', count: 4 },
+			{ label: 'Low aesthetic score', term: 'aesthetic_floor', count: 4 },
 			{ label: 'No text found', term: 'no_text', count: 2 },
 			{ label: 'resolution: too_small', term: null, count: 2 },
 			{ label: 'Reason not recorded', term: null, count: 1 }

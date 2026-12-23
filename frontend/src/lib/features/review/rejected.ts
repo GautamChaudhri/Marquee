@@ -2,7 +2,7 @@
  *  the preview's caption says, where the reader's boxes go on a picture, how the arrow keys
  *  move through the grid, and which tab the address names.
  *
- *  Every heading, hint, and reason comes from the API; nothing here knows an engine code. */
+ *  Every heading and reason comes from the API; nothing here knows an engine code. */
 import type { Candidate, RunDetail } from '#lib/api/types.ts';
 
 export type Tab = 'ranked' | 'rejected';
@@ -12,7 +12,6 @@ export const TABS: readonly Tab[] = ['ranked', 'rejected'];
 export interface Section {
 	key: string;
 	label: string;
-	hint: string;
 	candidates: Candidate[];
 }
 
@@ -22,7 +21,6 @@ export function sectionsOf(run: Pick<RunDetail, 'groups' | 'candidates'>): Secti
 	const sections: Section[] = run.groups.map((group) => ({
 		key: group.key,
 		label: group.label,
-		hint: group.hint,
 		candidates: []
 	}));
 	const byKey = new Map(sections.map((section) => [section.key, section]));
@@ -34,7 +32,7 @@ export function sectionsOf(run: Pick<RunDetail, 'groups' | 'candidates'>): Secti
 		else stray.push(candidate);
 	}
 	if (stray.length > 0) {
-		sections.push({ key: 'unlisted', label: 'Other', hint: '', candidates: stray });
+		sections.push({ key: 'unlisted', label: 'Other', candidates: stray });
 	}
 	return sections.filter((section) => section.candidates.length > 0);
 }

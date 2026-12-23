@@ -39,8 +39,8 @@ function candidate(id: number, group: string, rank: number | null = null): Candi
 type Run = Pick<RunDetail, 'groups' | 'candidates'>;
 
 const groups: RunDetail['groups'] = [
-	{ key: 'duplicate', label: 'Duplicate', hint: 'Same as another.', count: 1 },
-	{ key: 'other_text', label: 'Excess text', hint: 'Credits.', count: 2 }
+	{ key: 'duplicate', label: 'Duplicate', hint: '', count: 1 },
+	{ key: 'other_text', label: 'Excess text', hint: '', count: 2 }
 ];
 
 describe('the rejected sections', () => {
@@ -75,7 +75,7 @@ describe('the rejected sections', () => {
 
 	it('name each poster by its section, place, and reason', () => {
 		const [, text] = sectionsOf(run);
-		expect(posterName(text!, 1, 'Other text')).toBe('Excess text, poster 2 of 2: Other text');
+		expect(posterName(text!, 1, 'Counted twice')).toBe('Excess text, poster 2 of 2: Counted twice');
 		expect(posterName(text!, 0, 'Excess text')).toBe('Excess text, poster 1 of 2');
 	});
 });
@@ -174,10 +174,10 @@ describe('the tab in the address', () => {
 
 describe('what a section shows', () => {
 	it('labels posters only where the reason tells them apart or names an unknown one', () => {
-		const one = { key: 'other_text', label: 'Excess text', hint: '', candidates: [] };
+		const one = { key: 'other_text', label: 'Excess text', candidates: [] };
 		const same = [candidate(1, 'other_text'), candidate(2, 'other_text')].map((c) => ({
 			...c,
-			reason: 'Other text'
+			reason: 'Excess text'
 		}));
 		expect(showsReasons({ ...one, candidates: same })).toBe(false);
 		const mixed = [
