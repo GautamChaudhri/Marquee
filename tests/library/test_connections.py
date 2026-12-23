@@ -519,6 +519,25 @@ async def test_a_sync_that_loses_radarr_records_unreachable(
 
 
 @pytest.mark.db
+@pytest.mark.parametrize(
+    ("fail", "says"),
+    [
+        (httpx.ReadTimeout("slow"), "Radarr request timed out"),
+        (httpx.ConnectError("refused"), f"Radarr unreachable at {ADDRESS}"),
+    ],
+)
+async def test_a_sync_tells_a_timeout_from_no_answer(
+    sync_setup: Callable[[httpx.MockTransport], None], fail: Exception, says: str
+) -> None:
+    from marquee.library import sync
+
+    sync_setup(_radarr(fail=fail))
+    with pytest.raises(sync.SyncUnavailableError) as failure:
+        await sync.sync_from_settings()
+    assert str(failure.value) == says
+
+
+@pytest.mark.db
 async def test_a_sync_without_radarr_says_where_to_set_it(
     sync_setup: Callable[[httpx.MockTransport], None], env_values: Callable[..., None]
 ) -> None:

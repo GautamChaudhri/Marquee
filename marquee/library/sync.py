@@ -781,7 +781,11 @@ async def sync_from_settings(
                 async with sessions() as session:
                     await connections.record_by_id(session, details.id, outcome)
             if outcome.status == connections.STATUS_UNREACHABLE:
-                raise SyncUnavailableError(f"Radarr unreachable at {details.address}")
+                raise SyncUnavailableError(
+                    "Radarr request timed out"
+                    if outcome.detail == connections.NO_ANSWER_IN_TIME
+                    else f"Radarr unreachable at {details.address}"
+                )
             if not outcome.ok:
                 raise SyncError(outcome.detail or "Unexpected answer from Radarr")
             try:

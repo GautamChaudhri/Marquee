@@ -79,6 +79,8 @@ _IMPORT_LOCK_BASE = 0x4D51_0900
 
 UNREADABLE_DETAIL = "Enter the key again."
 """Beside "Key unreadable" on a connection's card."""
+NO_ANSWER_IN_TIME = "No answer within 5 s"
+"""What a timed-out request to Radarr says; the sync tells it from no answer at all."""
 _SECRET_NAMES = {
     KIND_RADARR: "Radarr API key",
     KIND_TMDB: "TMDB token",
@@ -92,6 +94,8 @@ FOLDER_NOT_MAPPED = "not_mapped"
 
 class ConnectionDetailsError(Exception):
     """A connection's details cannot be used; the message says why, in words."""
+
+    plain_message = True
 
 
 class AddressError(ConnectionDetailsError):
@@ -278,7 +282,7 @@ def radarr_failure(exc: BaseException) -> Outcome:
     if isinstance(exc, ArrConnectionError):
         text = str(exc)
         if "timed out" in text:
-            return Outcome(STATUS_UNREACHABLE, "No answer within 5 s")
+            return Outcome(STATUS_UNREACHABLE, NO_ANSWER_IN_TIME)
         return Outcome(STATUS_UNREACHABLE, "No answer at this address")
     if isinstance(exc, httpx.HTTPError):
         return Outcome(STATUS_UNREACHABLE, "No answer at this address")
