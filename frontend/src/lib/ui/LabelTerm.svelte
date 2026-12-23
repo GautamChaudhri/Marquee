@@ -16,7 +16,7 @@
 	} = $props();
 </script>
 
-<svelte:element this={as} class="pair {size}">
+<svelte:element this={as} class="pair {size}" class:heading={as !== 'span'}>
 	<span class="label">{label}</span>
 	{#if term}<span class="term">{term}</span>{/if}
 </svelte:element>
@@ -39,6 +39,9 @@
 		color: var(--muted);
 		font-size: var(--fs-control);
 		font-weight: 500;
+	}
+	.heading .label {
+		font-weight: 600;
 	}
 	.md .label {
 		font-size: var(--fs-card);

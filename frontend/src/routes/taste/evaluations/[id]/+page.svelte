@@ -303,7 +303,7 @@
 	}
 	figcaption {
 		color: var(--muted);
-		font-size: var(--fs-count);
+		font-size: var(--fs-label);
 		text-align: center;
 	}
 	.text {

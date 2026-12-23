@@ -625,7 +625,7 @@
 				<Row label="Color token">
 					<div class="set">
 						<Badge token="--land-top">Top pick</Badge>
-						<Badge token="--land-lower">Lower</Badge>
+						<Badge token="--land-lower">Designs 6+</Badge>
 						<Badge token="--land-gated">Rejected</Badge>
 						{#each ['top', 'top3', 'top5', 'lower', 'gated', 'none', 'failed'] as key (key)}
 							<Badge token="--land-{key}" filled>{key}</Badge>
