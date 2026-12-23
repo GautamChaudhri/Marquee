@@ -1,5 +1,5 @@
 /** What Enter and Space press while it has the focus. */
-const PRESSED = 'button, a, summary, [role="button"], [role="switch"]';
+export const PRESSED = 'button, a, summary, [role="button"], [role="switch"]';
 
 /** One press is one action: a focused button or link is not pressed again while Enter or Space
  *  is held down. A page listens for it on the window in the capture phase, ahead of its popups,

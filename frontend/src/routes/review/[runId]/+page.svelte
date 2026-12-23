@@ -51,6 +51,7 @@
 	} from '#lib/features/review/review.ts';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
+	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
@@ -549,20 +550,11 @@
 	const OWN_KEYS =
 		'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, ' +
 		'[role="dialog"], [role="tablist"], [role="radiogroup"], [role="listbox"], [role="menu"]';
-	/** What Enter and Space press while it has the focus; every other key passes it by. */
-	const PRESSED = 'button, a, summary, [role="button"], [role="switch"]';
 
 	function isTaken(e: KeyboardEvent): boolean {
 		if (!(e.target instanceof Element)) return false;
 		if (e.target.closest(OWN_KEYS)) return true;
 		return (e.key === 'Enter' || e.key === ' ') && e.target.closest(PRESSED) !== null;
-	}
-
-	/** One press is one answer: a focused button or link is not pressed again while Enter or
-	 *  Space is held down. Heard before the popups, which keep their keys to themselves. */
-	function onRepeat(e: KeyboardEvent) {
-		if (!e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
-		if (e.target instanceof Element && e.target.closest(PRESSED)) e.preventDefault();
 	}
 
 	function onKeydown(e: KeyboardEvent) {
@@ -611,7 +603,7 @@
 	}
 </script>
 
-<svelte:window onkeydowncapture={onRepeat} onkeydown={onKeydown} />
+<svelte:window onkeydowncapture={pressOnce} onkeydown={onKeydown} />
 
 <svelte:head>
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
