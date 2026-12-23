@@ -104,7 +104,7 @@
 		movie = null;
 		run = null;
 		history = null;
-		leaveRun();
+		leaveMovie();
 		if (!Number.isInteger(id) || id < 1) {
 			movieError = null;
 			notFound = true;
@@ -120,12 +120,17 @@
 	let runBusy = $state(false);
 	let stopRun: () => void = () => {};
 
-	/** Another movie is open: the run started for the one before is not its. */
-	function leaveRun() {
+	/** Another movie is open: the run and the restore started for the one before are not its. */
+	function leaveMovie() {
 		stopRun();
 		runJob = null;
 		runNote = null;
 		runBusy = false;
+		stopRestore();
+		confirming = null;
+		restoreJob = null;
+		restoringId = null;
+		restoreNote = null;
 	}
 
 	async function startRun() {
@@ -171,6 +176,7 @@
 	let stopRestore: () => void = () => {};
 
 	async function restore(deployment: Deployment) {
+		const here = stillHere();
 		confirming = null;
 		restoringId = deployment.id;
 		restoreNote = null;
@@ -179,6 +185,7 @@
 				params: { path: { deployment_id: deployment.id } }
 			})
 		);
+		if (!here()) return;
 		if (!result.ok) {
 			restoringId = null;
 			restoreNote = `Not restored: ${result.message}`;

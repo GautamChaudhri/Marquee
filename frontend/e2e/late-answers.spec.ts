@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { answers, holdNext } from './checks';
+import { answers, holdNext, holdPosts } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, holdJobs, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -160,6 +160,79 @@ test('a movie page queues the movie its button was pressed for', async ({ page }
 	// The movie opened meanwhile says nothing of it.
 	await expect(run).toBeEnabled();
 	await expect(page.getByTestId('run-job')).toHaveCount(0);
+});
+
+test.describe('a restore belongs to the movie it was started on', () => {
+	const note = (page: Page) => page.getByTestId(/^restore-(job|note)$/);
+
+	/** Start a restore of Heat's newest deployment. */
+	async function restore(page: Page) {
+		const deployments = page.getByTestId('poster-history');
+		await deployments.getByRole('button', { name: 'Restore', exact: true }).first().click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
+	}
+
+	/** Alien's page is open and says nothing of a restore: its own can be started. */
+	async function untouched(page: Page) {
+		await expect(page.getByRole('heading', { name: 'Alien' })).toBeVisible();
+		await expect(note(page)).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Restore', exact: true })).toBeEnabled();
+	}
+
+	for (const [what, status] of [
+		['queued', undefined],
+		['refused', 409]
+	] as const)
+		test(`${what} after another movie was opened`, async ({ page }) => {
+			await resetBackend({ hold: true });
+			await signIn(page, '/movies/1');
+			const url = /\/api\/deployments\/\d+\/restore$/;
+			const release = await holdPosts(page, url, status);
+			const sent = page.waitForRequest(url);
+			await restore(page);
+			await sent;
+			await follow(page, '/movies/2');
+			await untouched(page);
+			const reply = page.waitForResponse(url);
+			release();
+			await (await reply).finished();
+			await settle(page);
+			await untouched(page);
+			await releaseJobs();
+		});
+
+	test('ended after another movie was opened', async ({ page }) => {
+		await resetBackend({ hold: true });
+		await signIn(page, '/movies/1');
+		await restore(page);
+		await expect(note(page)).toBeVisible();
+		// The next look at the job is on its way when the page changes, and finds it ended.
+		const asked = page.waitForRequest(/\/api\/jobs\/\d+$/);
+		const answer = await holdNext(page, /\/api\/jobs\/\d+$/, (job) => (job.state = 'succeeded'));
+		await asked;
+		await follow(page, '/movies/2');
+		await untouched(page);
+		const reads: string[] = [];
+		page.on('request', (request) => reads.push(new URL(request.url()).pathname));
+		await answer();
+		await settle(page);
+		await untouched(page);
+		expect(reads.filter((path) => /^\/api\/(movies|deployments)/.test(path))).toEqual([]);
+		await expect(page.getByText('Restore: Succeeded')).toHaveCount(0);
+		await releaseJobs();
+	});
+
+	test('asked about when another movie was opened', async ({ page }) => {
+		await resetBackend();
+		await signIn(page, '/movies/2');
+		await follow(page, '/movies/1');
+		const deployments = page.getByTestId('poster-history');
+		await deployments.getByRole('button', { name: 'Restore', exact: true }).first().click();
+		await expect(page.getByRole('dialog')).toBeVisible();
+		await page.evaluate(() => history.back());
+		await untouched(page);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+	});
 });
 
 test('Text profile: a save needs nothing more read, so it cannot be sent twice', async ({
