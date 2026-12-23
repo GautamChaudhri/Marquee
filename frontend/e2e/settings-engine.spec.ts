@@ -309,3 +309,12 @@ test('Engine: a saved GPU choice the host cannot run says why', async ({ page })
 		/In use: CPU\s*NVIDIA GPU: None found/
 	);
 });
+
+test('Engine: with forced colours a weight slider is the browser’s own', async ({ page }) => {
+	await resetBackend();
+	await openEngine(page);
+	const slider = page.getByTestId('weight-knn_sim');
+	await expect(slider).toHaveCSS('appearance', 'none');
+	await page.emulateMedia({ forcedColors: 'active' });
+	await expect(slider).toHaveCSS('appearance', 'auto');
+});

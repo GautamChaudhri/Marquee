@@ -152,6 +152,17 @@ describe.each(Object.entries(themes))('the %s theme', (_, { block, hex, share })
 		}
 	});
 
+	it('draws a weight slider, its track included, at 3:1 or better on a card', () => {
+		const slider = readFileSync(
+			new URL('./features/settings/EngineTab.svelte', import.meta.url),
+			'utf8'
+		);
+		const track = [...slider.matchAll(/var\(--([\w-]+)\) 0\s*\)/g)].map((m) => m[1]);
+		expect(track).toHaveLength(2);
+		for (const token of [...track, 'gold'])
+			expect(contrast(colour(token), colour('panel')), token).toBeGreaterThanOrEqual(3);
+	});
+
 	it('draws the focus ring at 3:1 or better on every surface', () => {
 		const ring = /^var\(--([\w-]+)\)$/.exec(raw(block, 'focus-ring'))![1];
 		for (const surface of SURFACES) {
