@@ -114,20 +114,48 @@ test('Library folders: Detect proposes, the picker browses, and Save sends every
 	]);
 });
 
-test('Library folders: a refused folder names its row and nothing is saved', async ({ page }) => {
+test('Library folders: a refused folder is said under its row, and nothing is saved', async ({
+	page
+}) => {
 	await resetBackend({ folders: 'none' });
 	await signIn(page);
 	await page.goto('/settings?tab=connections');
 	const card = page.getByTestId('library-folders');
 	const rows = card.getByTestId('folder-row');
-	await rows.nth(1).getByTestId('folder-input').fill('/media/movies/8K');
+	const second = rows.nth(1).getByTestId('folder-input');
+	const refusal = card.getByTestId('folder-refusal');
+	await second.fill('/media/movies/8K');
 	await card.getByTestId('save').click();
-	await expect(card.getByTestId('folders-error')).toHaveText(
-		'Row 1: Folder in Marquee: Not found on this machine'
+	// The only row sent is the card's second: the API calls it row 1.
+	await expect(rows.nth(1).getByTestId('folder-refusal')).toHaveText(
+		'Folder in Marquee: Not found on this machine'
 	);
+	await expect(refusal).toHaveCount(1);
+	await expect(second).toHaveAttribute('aria-invalid', 'true');
+	await expect(second).toHaveAccessibleDescription(/Folder in Marquee: Not found on this machine$/);
+	await expect(card.getByTestId('folders-error')).toHaveCount(0);
 	await expect(card.getByTestId('save-state')).toHaveText('Unsaved changes');
+
+	// A refusal of Radarr's side stands there too; one that names no row sent, in the notice.
+	let detail = 'Row 1: Folder in Radarr: Already listed';
+	await page.route('**/api/library-folders', (route) =>
+		route.request().method() === 'PUT'
+			? route.fulfill({ status: 422, json: { detail } })
+			: route.fallback()
+	);
+	await card.getByTestId('save').click();
+	await expect(rows.nth(1).getByTestId('folder-refusal')).toHaveText(
+		'Folder in Radarr: Already listed'
+	);
+	detail = 'Row 2: Folder in Radarr: Already listed';
+	await card.getByTestId('save').click();
+	await expect(card.getByTestId('folders-error')).toHaveText(detail);
+	await expect(refusal).toHaveCount(0);
+	await expect(second).not.toHaveAttribute('aria-invalid', 'true');
+
 	await card.getByTestId('revert').click();
-	await expect(rows.nth(1).getByTestId('folder-input')).toHaveValue('');
+	await expect(second).toHaveValue('');
+	await expect(card.getByTestId('folders-error')).toHaveCount(0);
 });
 
 test('Library folders: under the environment each row says where its folder comes from', async ({

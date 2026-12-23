@@ -104,9 +104,9 @@
 		const result = await call(api.PUT('/api/library-folders', { body: { pairs: sent } }));
 		saving = false;
 		if (!result.ok) {
-			// Under the environment a row's number in the message is not its place on the
-			// card, so the reason is shown on the row or mapping it names.
-			refusal = fromEnvironment ? refusalOf(result.message, sent) : null;
+			// A row's number in the message counts the rows sent, not the rows on the card, so
+			// the reason is shown on the row or mapping it names.
+			refusal = refusalOf(result.message, sent);
 			if (!refusal) saveError = result.message;
 			return;
 		}
