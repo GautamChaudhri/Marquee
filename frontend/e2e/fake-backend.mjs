@@ -1499,7 +1499,8 @@ function routeSettings(req, res, path, method) {
 	if (path === '/api/settings/proxy/test' && method === 'POST') {
 		const body = req.body ?? {};
 		const problem = proxyHostProblem(body.host ?? '');
-		if (!body.host || problem) return send(res, 422, { detail: `proxy_host: ${problem}` });
+		if (!body.host || problem)
+			return send(res, 422, { detail: labelled('Address', problem ?? 'Required') });
 		return send(res, 200, proxyTestOutcome(body));
 	}
 	if (path === '/api/settings' && method === 'PUT') {
@@ -1508,7 +1509,7 @@ function routeSettings(req, res, path, method) {
 		const { proxy_password: password, ...values } = req.body;
 		const after = { ...state.appSettings, ...values };
 		if (after.proxy_enabled && after.proxy_host.trim() === '')
-			return send(res, 422, { detail: 'proxy_host: needed while the proxy is on' });
+			return send(res, 422, { detail: 'Address: Required' });
 		const kept = state.proxyPassword;
 		if (
 			kept &&
