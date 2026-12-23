@@ -60,16 +60,17 @@ UNTIL_THE_ACCOUNT = {("get", "/api/setup/checks"), ("post", "/api/setup/account"
 
 async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) -> None:
     api_paths = [path for path in schema["paths"] if path.startswith("/api")]
-    # 83 paths and 97 operations: signing in added /api/auth/sessions (POST),
+    # 84 paths and 98 operations: signing in added /api/auth/sessions (POST),
     # /api/auth/sessions/current (DELETE), /api/auth/state, /api/auth/api-key, and
     # /api/auth/api-key/regenerate; the proxy added /api/settings/proxy/test; the processor
     # added /api/settings/processor (GET, PUT); the account and setup added
     # /api/setup/{checks,account,state,complete}, /api/account (GET, PUT), and
     # /api/account/password; the first taste profile added /api/taste/seed/preview and
-    # /api/taste/seed (POST).
-    assert len(api_paths) == 83
+    # /api/taste/seed (POST); unranked runs added
+    # /api/runs/{run_id}/candidates/{candidate_id}/large (POST).
+    assert len(api_paths) == 84
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 97
+    assert len(operations) == 98
     assert set(operations) >= OPEN | UNTIL_THE_ACCOUNT
     for method, path in operations:
         if (method, path) in OPEN:

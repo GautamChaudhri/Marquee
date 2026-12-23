@@ -1852,7 +1852,7 @@
           "runs"
         ],
         "summary": "Get Run",
-        "description": "One run and its candidates: ranked ones by rank, then the rest.",
+        "description": "One run and its candidates: ranked ones by rank, or an unranked run's posters by design\nand place in it; then the rest.",
         "operationId": "get_run_api_runs__run_id__get",
         "security": [
           {
@@ -2028,6 +2028,9 @@
           "404": {
             "description": "No such run, or the candidate is not one of its candidates"
           },
+          "409": {
+            "description": "The run is unranked: nothing was checked"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2105,6 +2108,72 @@
           },
           "404": {
             "description": "No such run or candidate, or the run kept no large copy of it"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/candidates/{candidate_id}/large": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Fetch Candidate Large Image",
+        "description": "Fetch the large copy (at most 1500 px wide) of a poster an unranked run shows from the\nposter's own source, keep it in the run's folder, and answer once it is there; at once\nwhen it already is. ``GET …/image/large`` then serves it.",
+        "operationId": "fetch_candidate_large_image_api_runs__run_id__candidates__candidate_id__large_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "candidate_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Candidate Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LargeCopy"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such run or candidate, or the run's folder is gone"
+          },
+          "409": {
+            "description": "The run is ranked or not completed, it does not show the poster, or the source did not send it"
           },
           "422": {
             "description": "Validation Error",
@@ -6739,7 +6808,7 @@
               }
             ],
             "title": "Stack",
-            "description": "Design stack and variant, e.g. 1A"
+            "description": "Design stack and variant, e.g. 1A; in an unranked run the design's number and the poster's place in it, in the order the sources gave them"
           },
           "is_pick": {
             "type": "boolean",
@@ -6768,7 +6837,7 @@
               }
             ],
             "title": "Large Image Url",
-            "description": "A copy up to 1500 px wide, kept for ranked candidates of newer runs; null when the run has none"
+            "description": "A copy up to 1500 px wide, kept for ranked candidates of newer runs, or fetched on request in an unranked run; null when the run has none"
           },
           "score_parts": {
             "anyOf": [
@@ -6788,7 +6857,7 @@
           "group": {
             "type": "string",
             "title": "Group",
-            "description": "ranked, or the key of the section a removed candidate belongs to (one of the run's groups)"
+            "description": "ranked; shown, for a poster an unranked run shows; or the key of the section a removed candidate belongs to (one of the run's groups)"
           },
           "reason": {
             "anyOf": [
@@ -6800,7 +6869,18 @@
               }
             ],
             "title": "Reason",
-            "description": "A removed candidate's short reason, in plain words; null when ranked"
+            "description": "A removed candidate's short reason, in plain words; null when ranked or shown"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PosterSize"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The poster's size at its source, from an unranked run's record; null for a ranked run"
           }
         },
         "type": "object",
@@ -7321,6 +7401,22 @@
               }
             ],
             "title": "Run Id"
+          },
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ranked",
+                  "unranked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type",
+            "description": "The type of the run the written poster came from, kept after the run is gone; null for a restore, a recovery, and an older deploy whose run was gone already"
           },
           "candidate_id": {
             "anyOf": [
@@ -10471,6 +10567,20 @@
         ],
         "title": "JobSummary"
       },
+      "LargeCopy": {
+        "properties": {
+          "large_image_url": {
+            "type": "string",
+            "title": "Large Image Url",
+            "description": "Where the copy is served"
+          }
+        },
+        "type": "object",
+        "required": [
+          "large_image_url"
+        ],
+        "title": "LargeCopy"
+      },
       "LastSync": {
         "properties": {
           "job_id": {
@@ -12401,6 +12511,24 @@
         "title": "PosterNameInfo",
         "description": "What the poster file name row shows beside the setting."
       },
+      "PosterSize": {
+        "properties": {
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "PosterSize"
+      },
       "PosterSourcesInfo": {
         "properties": {
           "fanart_enabled": {
@@ -13388,6 +13516,15 @@
             ],
             "title": "Job Id"
           },
+          "run_type": {
+            "type": "string",
+            "enum": [
+              "ranked",
+              "unranked"
+            ],
+            "title": "Run Type",
+            "description": "ranked; or unranked: its posters are shown by design, none checked or ranked"
+          },
           "state": {
             "type": "string",
             "enum": [
@@ -13599,7 +13736,7 @@
             },
             "type": "array",
             "title": "Groups",
-            "description": "The sections of the removed candidates present, in order, with counts; ranked candidates are not among them"
+            "description": "The sections of the removed candidates present, in order, with counts; ranked and shown candidates are not among them"
           },
           "text_profile": {
             "anyOf": [
@@ -13633,6 +13770,7 @@
           "id",
           "movie_id",
           "job_id",
+          "run_type",
           "state",
           "run_folder",
           "engine_run_id",
@@ -13677,6 +13815,15 @@
               }
             ],
             "title": "Job Id"
+          },
+          "run_type": {
+            "type": "string",
+            "enum": [
+              "ranked",
+              "unranked"
+            ],
+            "title": "Run Type",
+            "description": "ranked; or unranked: its posters are shown by design, none checked or ranked"
           },
           "state": {
             "type": "string",
@@ -13865,6 +14012,7 @@
           "id",
           "movie_id",
           "job_id",
+          "run_type",
           "state",
           "run_folder",
           "engine_run_id",

@@ -30,6 +30,8 @@ from typing import Any
 from marquee.pipeline.text_profiles import BUILTINS
 
 RANKED = "ranked"
+SHOWN = "shown"
+"""The group of an unranked run's posters: neither ranked nor removed."""
 OTHER = "other"
 
 
@@ -200,7 +202,7 @@ def heading(group: str) -> str:
 
 def group_counts(groups: Iterable[str]) -> list[GroupCount]:
     """The removed candidates' sections present, in :data:`SECTIONS` order, with counts."""
-    counts = Counter(group for group in groups if group != RANKED)
+    counts = Counter(group for group in groups if group not in (RANKED, SHOWN))
     return [
         GroupCount(section.key, section.label, counts[section.key])
         for section in SECTIONS

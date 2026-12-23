@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.artwork import large, runs
 from marquee.config import settings
 from marquee.db.models import PosterRun, RunCandidate
-from marquee.db.models.run import RUN_COMPLETED
+from marquee.db.models.run import RUN_COMPLETED, RUN_UNRANKED
 from marquee.library import text_profiles
 from marquee.library.queries import has_standing_feedback
 from marquee.logging import with_detail
@@ -44,6 +44,7 @@ State = Literal["none", "current", "stale", "rerun_required"]
 
 BEING_RUN = "A run of this movie is queued or running"
 ANSWERED = "The run already has an answer"
+UNRANKED = "The run is unranked"
 
 
 class ResortRefusedError(Exception):
@@ -116,6 +117,8 @@ async def _refusal(
     as a phrase; None when nothing does."""
     if run.masked or run.state != RUN_COMPLETED:
         return "Only a completed run can be re-sorted"
+    if run.run_type == RUN_UNRANKED:
+        return UNRANKED
     if being_run:
         return BEING_RUN
     if await session.scalar(
@@ -142,7 +145,8 @@ async def state_of(
 ) -> ResortState:
     """The state of ``movie_id``'s run awaiting review against ``policy``."""
     run = await review_run(session, movie_id)
-    if run is None:
+    if run is None or run.run_type == RUN_UNRANKED:
+        # An unranked run read no text: the movie's settings wait for its next ranked run.
         return ResortState("none")
     sorted_with = _profile_name(run.text_policy)
     if is_current(run, policy):

@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import weakref
 from pathlib import PurePosixPath
 from typing import Annotated, Any, BinaryIO
 
@@ -25,6 +26,7 @@ from marquee.api.schemas.runs import (
     BatchRequest,
     CandidateEvidence,
     DeployRequest,
+    LargeCopy,
     MaskedFilter,
     RunDetail,
     RunItem,
@@ -37,7 +39,9 @@ from marquee.api.sessions import Session
 from marquee.artwork import evidence, large, resort, runs
 from marquee.config import settings
 from marquee.db.models import Movie, RunCandidate
+from marquee.db.models.run import RUN_COMPLETED, RUN_UNRANKED
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
+from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs.handlers.poster_large import enqueue_large
 from marquee.jobs.handlers.poster_run import (
     enqueue_run,
@@ -47,7 +51,7 @@ from marquee.jobs.handlers.poster_run import (
     scope_movies,
 )
 from marquee.jobs.handlers.poster_write import WriteRefusedError, enqueue_deploy
-from marquee.library import text_profiles
+from marquee.library import proxy_settings, text_profiles
 from marquee.taste import agreement, feedback
 
 logger = logging.getLogger(__name__)
@@ -159,12 +163,15 @@ async def list_runs(
 
 @router.get("/runs/{run_id}", responses=_RUN_NOT_FOUND)
 async def get_run(session: Session, run_id: int) -> RunDetail:
-    """One run and its candidates: ranked ones by rank, then the rest."""
+    """One run and its candidates: ranked ones by rank, or an unranked run's posters by design
+    and place in it; then the rest."""
     run = await runs.get_run(session, run_id)
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     candidates = await runs.candidates_of(session, run_id)
+    unranked = run.run_type == RUN_UNRANKED
     parts, copies, text_profile = await asyncio.to_thread(_from_folder, run.run_folder)
+    sizes = await asyncio.to_thread(_poster_sizes, run.run_folder) if unranked else None
     policy = await text_profiles.resolve(session, run.movie_id)
     sorted_with = (run.text_policy or {}).get("extra_allowed")
     return RunDetail.build(
@@ -183,6 +190,7 @@ async def get_run(session: Session, run_id: int) -> RunDetail:
             for c in candidates
             if c.sha256 is not None and _large_name(c.source_file) in copies
         ),
+        sizes=sizes,
     )
 
 
@@ -208,6 +216,14 @@ def _from_folder(
         large.available(run_folder),
         evidence.run_text_profile(payload),
     )
+
+
+def _poster_sizes(run_folder: str) -> dict[str, tuple[int, int]]:
+    """Blocking: each poster's size at its source, from an unranked run's record."""
+    try:
+        return runs.read_poster_sizes(runs.run_dir(run_folder))
+    except runs.RunRecordError:
+        return {}
 
 
 def _image_response(
@@ -324,7 +340,10 @@ def _frame(run_folder: str, source_file: str) -> tuple[int, int] | None:
 
 @router.get(
     "/runs/{run_id}/candidates/{candidate_id}/evidence",
-    responses={404: {"description": "No such run, or the candidate is not one of its candidates"}},
+    responses={
+        404: {"description": "No such run, or the candidate is not one of its candidates"},
+        409: {"description": "The run is unranked: nothing was checked"},
+    },
 )
 async def get_candidate_evidence(
     session: Session, run_id: int, candidate_id: int
@@ -336,6 +355,10 @@ async def get_candidate_evidence(
     candidate = await runs.get_candidate(session, run_id, candidate_id) if run else None
     if run is None or candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poster not found")
+    if run.run_type == RUN_UNRANKED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Not available: {resort.UNRANKED}"
+        )
     found = await asyncio.to_thread(
         _explain, run.run_folder, candidate.source_file, candidate.rejection_reason, candidate.rank
     )
@@ -409,6 +432,70 @@ async def get_candidate_large_image(
         ) from exc
 
 
+LARGE_TIME_LIMIT_S = 60.0
+"""For one large copy fetched while the owner waits."""
+
+_large_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+"""One lock per candidate whose large copy is being fetched, so a second request for it waits
+for the first instead of fetching it again; an entry goes when nobody holds it."""
+
+
+@router.post(
+    "/runs/{run_id}/candidates/{candidate_id}/large",
+    responses={
+        404: {"description": "No such run or candidate, or the run's folder is gone"},
+        409: {
+            "description": "The run is ranked or not completed, it does not show the poster, or "
+            "the source did not send it"
+        },
+    },
+)
+async def fetch_candidate_large_image(
+    session: Session, run_id: int, candidate_id: int
+) -> LargeCopy:
+    """Fetch the large copy (at most 1500 px wide) of a poster an unranked run shows from the
+    poster's own source, keep it in the run's folder, and answer once it is there; at once
+    when it already is. ``GET …/image/large`` then serves it."""
+    run = await runs.get_run(session, run_id)
+    candidate = await runs.get_candidate(session, run_id, candidate_id) if run else None
+    if run is None or candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poster not found")
+    if run.run_type != RUN_UNRANKED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Large copy: Only available for an unranked run",
+        )
+    if run.state != RUN_COMPLETED or candidate.sha256 is None or not runs.is_shown(candidate):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Large copy: The run shows no such poster"
+        )
+    folder = run.run_folder
+    source = SourceRef(
+        candidate.source_file,
+        candidate.provider,
+        candidate.provider_ref,
+        dict(candidate.provider_meta or {}),
+    )
+    proxy = await proxy_settings.current(session)
+    # The download may take a while; the connection goes back to the pool first.
+    await session.commit()
+    if not await asyncio.to_thread(lambda: runs.run_dir(folder).is_dir()):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run folder not found")
+    async with _large_locks.setdefault(candidate_id, asyncio.Lock()):
+        copies = await large.fetch_large(
+            folder, [source], proxy=proxy, time_limit_s=LARGE_TIME_LIMIT_S
+        )
+    if copies.failed:
+        logger.warning(
+            "API | no large copy of candidate %s: %s", candidate_id, *copies.failed.values()
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Large copy not fetched: The source did not send the poster",
+        )
+    return LargeCopy(large_image_url=f"/api/runs/{run_id}/candidates/{candidate_id}/image/large")
+
+
 @router.post(
     "/runs/{run_id}/deploy",
     status_code=status.HTTP_202_ACCEPTED,
@@ -459,6 +546,10 @@ async def resort_run(session: Session, run_id: int) -> Resorted:
     run = await runs.get_run(session, run_id)
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if run.run_type == RUN_UNRANKED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"Not sorted: {resort.UNRANKED}"
+        )
     review = await resort.review_run(session, run.movie_id)
     if review is None or review.id != run.id:
         raise HTTPException(

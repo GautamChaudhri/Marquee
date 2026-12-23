@@ -32,6 +32,7 @@ from marquee.api.schemas.text_profiles import (
 from marquee.api.sessions import Session
 from marquee.artwork import resort
 from marquee.db.models import Movie, PosterRun
+from marquee.db.models.run import RUN_UNRANKED
 from marquee.jobs.handlers import poster_run
 from marquee.jobs.handlers.poster_large import enqueue_large
 from marquee.jobs.handlers.poster_run import enqueue_runs, movies_being_run
@@ -273,7 +274,8 @@ async def put_movie_text_settings(
 
 async def _following_active(session: AsyncSession) -> list[tuple[int, PosterRun, Any]]:
     """The movies awaiting review that follow the active profile (no override), with their
-    run and policy, whose run is not sorted with their policy now."""
+    run and policy, whose run is not sorted with their policy now. An unranked run is not
+    sorted at all, so it is never one of them."""
     being_run = await movies_being_run(session)
     movie_ids = list(
         await session.scalars(
@@ -287,7 +289,9 @@ async def _following_active(session: AsyncSession) -> list[tuple[int, PosterRun,
     found = []
     for movie_id in movie_ids:
         run = await resort.review_run(session, movie_id)
-        if run is not None and not resort.is_current(run, policies[movie_id]):
+        if run is None or run.run_type == RUN_UNRANKED:
+            continue
+        if not resort.is_current(run, policies[movie_id]):
             found.append((movie_id, run, policies[movie_id]))
     return found
 
@@ -314,7 +318,8 @@ async def post_review_text_profile_apply(session: Session) -> ReviewApplied:
         (movie_id, run.id, policy) for movie_id, run, policy in await _following_active(session)
     ]
     if found:
-        await poster_run.require_profile()  # before any run is re-sorted: some may need a new run
+        # Before any run is re-sorted: some may need a new run.
+        await poster_run.require_profile_for_runs(session)
     for movie_id, run_id, policy in found:
         # A refused re-sort rolls the session back, which expires every run the session
         # holds: each run is read again before it is used.

@@ -6,8 +6,10 @@ re-sort works from a real record. Against a real PostgreSQL server."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -397,3 +399,25 @@ async def test_applying_goes_on_past_a_run_that_cannot_be_resorted(
     assert (await _jobs(db_engine)).count("poster_run") == 2
     assert (await signed_in.get("/api/review/text-profile")).json()["count"] == 0
     del first_old, second_old
+
+
+async def test_applying_a_profile_leaves_unranked_runs_alone(
+    signed_in: AsyncClient,
+    db_engine: AsyncEngine,
+    fake_run,
+    data: Path,
+    unranked_run: Callable[..., Any],
+) -> None:
+    follows = await _movie_with_run(db_engine, fake_run, 1)
+    other = await _movie_with_run(db_engine, fake_run, 2)
+    async with create_session_factory(db_engine)() as session:
+        unranked = await unranked_run(session, other["movie"])
+    textless = await _id_of(db_engine, "textless")
+    await signed_in.post(f"/api/text-profiles/{textless}/activate")
+    assert (await signed_in.get("/api/review/text-profile")).json()["count"] == 1
+    applied = (await signed_in.post("/api/review/text-profile/apply")).json()
+    assert (applied["resorted"], applied["queued"]) == (1, 0)
+    assert (await _rows(db_engine, unranked["run"]))["one-a.jpg"].rank is None
+    del follows
+    text = (await signed_in.get(f"/api/movies/{other['movie']}/text-settings")).json()
+    assert text["run"]["state"] == "none"

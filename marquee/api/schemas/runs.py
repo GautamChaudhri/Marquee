@@ -8,9 +8,11 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from marquee.api.schemas.jobs import JobItem
+from marquee.api.schemas.settings import RunType
 from marquee.artwork import evidence
-from marquee.artwork.runs import ScorePart
+from marquee.artwork.runs import ScorePart, is_shown
 from marquee.db.models import Deployment, PosterRun, RunCandidate
+from marquee.db.models.run import RUN_UNRANKED
 
 RunState = Literal["running", "completed", "failed", "cancelled"]
 Provider = Literal["tmdb", "fanart", "mediux"]
@@ -44,6 +46,9 @@ class RunItem(BaseModel):
     id: int
     movie_id: int
     job_id: int | None
+    run_type: RunType = Field(
+        description="ranked; or unranked: its posters are shown by design, none checked or ranked"
+    )
     state: RunState
     run_folder: str = Field(description="The run folder's name inside the runs directory")
     engine_run_id: str | None
@@ -90,6 +95,11 @@ class ScorePartItem(BaseModel):
     )
 
 
+class PosterSize(BaseModel):
+    width: int
+    height: int
+
+
 class CandidateItem(BaseModel):
     id: int
     source_file: str = Field(
@@ -106,23 +116,31 @@ class CandidateItem(BaseModel):
     rejection_reason: str | None
     rank: int | None
     final_score: float | None
-    stack: str | None = Field(description="Design stack and variant, e.g. 1A")
+    stack: str | None = Field(
+        description="Design stack and variant, e.g. 1A; in an unranked run the design's number "
+        "and the poster's place in it, in the order the sources gave them"
+    )
     is_pick: bool = Field(description="The run's recommendation: rank 1")
     image_url: str | None = Field(description="The 500 px file, with the API key")
     large_image_url: str | None = Field(
-        description="A copy up to 1500 px wide, kept for ranked candidates of newer runs; "
-        "null when the run has none"
+        description="A copy up to 1500 px wide, kept for ranked candidates of newer runs, or "
+        "fetched on request in an unranked run; null when the run has none"
     )
     score_parts: list[ScorePartItem] | None = Field(
         description="What a ranked candidate's score is made of, from the run archive; "
         "null when it is not ranked or the archive is gone"
     )
     group: str = Field(
-        description="ranked, or the key of the section a removed candidate belongs to "
-        "(one of the run's groups)"
+        description="ranked; shown, for a poster an unranked run shows; or the key of the "
+        "section a removed candidate belongs to (one of the run's groups)"
     )
     reason: str | None = Field(
-        description="A removed candidate's short reason, in plain words; null when ranked"
+        description="A removed candidate's short reason, in plain words; null when ranked or shown"
+    )
+    size: PosterSize | None = Field(
+        default=None,
+        description="The poster's size at its source, from an unranked run's record; null for "
+        "a ranked run",
     )
 
     @classmethod
@@ -133,13 +151,19 @@ class CandidateItem(BaseModel):
         *,
         parts: list[ScorePart] | None = None,
         large: bool = False,
+        unranked: bool = False,
+        size: tuple[int, int] | None = None,
     ) -> Self:
         stack = (
             f"{row.stack_rank}{row.stack_label or ''}"
             if row.stack_rank is not None
             else row.stack_label
         )
-        group, reason = evidence.classify(row.rejection_reason, row.rank)
+        group, reason = (
+            (evidence.SHOWN, None)
+            if unranked and is_shown(row)
+            else evidence.classify(row.rejection_reason, row.rank)
+        )
         return cls(
             id=row.id,
             source_file=row.source_file,
@@ -162,6 +186,7 @@ class CandidateItem(BaseModel):
             score_parts=([ScorePartItem.model_validate(part) for part in parts] if parts else None),
             group=group,
             reason=reason,
+            size=PosterSize(width=size[0], height=size[1]) if size is not None else None,
         )
 
 
@@ -181,7 +206,7 @@ class RunDetail(RunItem):
     candidates: list[CandidateItem]
     groups: list[GroupItem] = Field(
         description="The sections of the removed candidates present, in order, with counts; "
-        "ranked candidates are not among them"
+        "ranked and shown candidates are not among them"
     )
     text_profile: str | None = Field(
         description="The text profile the run is sorted with, by name, from its archive; "
@@ -210,9 +235,10 @@ class RunDetail(RunItem):
         text_profile: str | None = None,
         extra_allowed: list[str] | None = None,
         policy_changed: bool = False,
+        sizes: dict[str, tuple[int, int]] | None = None,
     ) -> Self:
-        """``parts`` is by TMDB file name; ``large`` holds the ids of the candidates whose
-        large copy is in the run's folder."""
+        """``parts`` and ``sizes`` are by file name; ``large`` holds the ids of the candidates
+        whose large copy is in the run's folder."""
         base = RunItem.model_validate(run).model_dump()
         items = [
             CandidateItem.build(
@@ -220,6 +246,8 @@ class RunDetail(RunItem):
                 c,
                 parts=(parts or {}).get(c.source_file) if c.rank is not None else None,
                 large=c.id in large,
+                unranked=run.run_type == RUN_UNRANKED,
+                size=(sizes or {}).get(c.source_file),
             )
             for c in candidates
         ]
@@ -331,6 +359,10 @@ class CandidateEvidence(BaseModel):
         )
 
 
+class LargeCopy(BaseModel):
+    large_image_url: str = Field(description="Where the copy is served")
+
+
 class RunList(BaseModel):
     total: int
     page: int
@@ -387,6 +419,11 @@ class DeploymentItem(BaseModel):
     action: Literal["deploy", "restore", "recover"]
     initiated_by: Literal["policy", "owner"]
     run_id: int | None
+    run_type: RunType | None = Field(
+        default=None,
+        description="The type of the run the written poster came from, kept after the run is "
+        "gone; null for a restore, a recovery, and an older deploy whose run was gone already",
+    )
     candidate_id: int | None
     source_file: str | None
     provider: Provider | None = Field(

@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import json
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from marquee.artwork import runs
+from marquee.artwork import large, runs
 from marquee.config import settings
-from marquee.db.models import Deployment, Job, Movie, PosterRun, RunCandidate
+from marquee.db.models import Artwork, Deployment, Job, Movie, PosterRun, RunCandidate
 
 NOW = datetime(2026, 11, 24, tzinfo=UTC)
 RADARR_ROOT = "/radarr/movies"
@@ -31,6 +35,7 @@ ROUTES = [
     ("GET", "/api/runs/1/candidates/1/image"),
     ("GET", "/api/runs/1/candidates/1/image/large"),
     ("GET", "/api/runs/1/candidates/1/evidence"),
+    ("POST", "/api/runs/1/candidates/1/large"),
     ("POST", "/api/runs/1/deploy"),
     ("GET", "/api/deployments"),
     ("POST", "/api/deployments/1/restore"),
@@ -1064,3 +1069,199 @@ async def test_a_request_no_page_sends_is_refused_in_two_words(
     assert refused.json() == {
         "detail": [{"type": "value_error", "loc": ["body"], "msg": "Invalid request"}]
     }
+
+
+# ── Unranked runs ─────────────────────────────────────────────────────────
+
+
+async def _unranked(session: AsyncSession, make: Callable[..., Any]) -> dict[str, Any]:
+    movie = _movie(1, "Alpha")
+    session.add(movie)
+    await session.commit()
+    return {"movie": movie.id, **await make(session, movie.id)}
+
+
+async def test_an_unranked_run_gives_its_posters_by_design_and_nothing_measured(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    runs_dir: Path,
+    unranked_run: Callable[..., Any],
+) -> None:
+    ids = await _unranked(db_session, unranked_run)
+    url = f"/api/runs/{ids['run']}"
+    body = (await client.get(url, headers=headers)).json()
+
+    assert (body["run_type"], body["ranked_count"], body["counts"]) == (
+        "unranked",
+        None,
+        {"posters": 3, "designs": 2},
+    )
+    assert (body["text_profile"], body["scorer_name"], body["blind"]) == (None, None, None)
+    shown = [c for c in body["candidates"] if c["group"] == "shown"]
+    assert [(c["source_file"], c["stack"]) for c in shown] == [
+        ("one-a.jpg", "1A"),
+        ("one-b.jpg", "1B"),
+        ("fanart-7.jpg", "2A"),
+    ]
+    for c in shown:
+        assert (c["rank"], c["final_score"], c["score_parts"], c["reason"]) == (
+            None,
+            None,
+            None,
+            None,
+        )
+        assert c["is_pick"] is False and c["size"] == {"width": 2000, "height": 3000}
+        assert c["image_url"] == f"{url}/candidates/{c['id']}/image"
+        assert c["large_image_url"] is None
+    assert [c["source_file"] for c in body["candidates"][3:]] == ["small.jpg", "twin.jpg"]
+    (item,) = (await client.get("/api/runs", headers=headers)).json()["items"]
+    assert item["run_type"] == "unranked"
+
+    evidence = await client.get(f"{url}/candidates/{ids['one-a.jpg']}/evidence", headers=headers)
+    assert evidence.status_code == 409
+    assert evidence.json()["detail"] == "Not available: The run is unranked"
+    resort = await client.post(f"{url}/resort", headers=headers)
+    assert resort.status_code == 409
+    assert resort.json()["detail"] == "Not sorted: The run is unranked"
+
+
+async def test_a_ranked_run_says_so_and_its_posters_have_no_size(
+    client: AsyncClient, db_session: AsyncSession, headers: dict, runs_dir: Path
+) -> None:
+    ids = await _run(db_session, runs_dir)
+    body = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
+    assert body["run_type"] == "ranked"
+    assert {c["size"] for c in body["candidates"]} == {None}
+    assert "shown" not in {c["group"] for c in body["candidates"]}
+
+
+@pytest.fixture
+def originals(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every source sends a 2000 px poster; the addresses asked for are kept."""
+    asked: list[str] = []
+
+    async def fetch(_client: object, url: str) -> httpx.Response:
+        asked.append(url.rsplit("/", 1)[1])
+        await asyncio.sleep(0.05)
+        out = io.BytesIO()
+        Image.new("RGB", (2000, 3000), (10, 90, 160)).save(out, format="JPEG")
+        return httpx.Response(200, content=out.getvalue(), headers={"content-type": "image/jpeg"})
+
+    monkeypatch.setattr(large, "get_image", fetch)
+    return asked
+
+
+async def test_a_large_copy_is_fetched_once_when_asked_for_and_then_served(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    runs_dir: Path,
+    unranked_run: Callable[..., Any],
+    originals: list[str],
+) -> None:
+    ids = await _unranked(db_session, unranked_run)
+    image = f"/api/runs/{ids['run']}/candidates/{ids['one-b.jpg']}/image/large"
+    ask = f"/api/runs/{ids['run']}/candidates/{ids['one-b.jpg']}/large"
+    assert (await client.get(image, headers=headers)).status_code == 404
+
+    both = await asyncio.gather(*(client.post(ask, headers=headers) for _ in range(2)))
+    later = await client.post(ask, headers=headers)
+
+    for answer in (*both, later):
+        assert (answer.status_code, answer.json()) == (200, {"large_image_url": image})
+    assert originals == ["one-b.jpg"]
+    served = await client.get(image, headers=headers)
+    assert served.status_code == 200
+    with Image.open(io.BytesIO(served.content)) as picture:
+        assert picture.size == (1500, 2250)
+    body = (await client.get(f"/api/runs/{ids['run']}", headers=headers)).json()
+    copies = {c["source_file"]: c["large_image_url"] for c in body["candidates"]}
+    assert copies["one-b.jpg"] == image and copies["one-a.jpg"] is None
+
+
+async def test_a_large_copy_is_refused_with_its_reason(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    runs_dir: Path,
+    unranked_run: Callable[..., Any],
+    originals: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = await _unranked(db_session, unranked_run)
+
+    async def ask(run: int, candidate: int) -> tuple[int, str]:
+        answer = await client.post(f"/api/runs/{run}/candidates/{candidate}/large", headers=headers)
+        return answer.status_code, answer.json()["detail"]
+
+    assert await ask(999, ids["one-a.jpg"]) == (404, "Poster not found")
+    assert await ask(ids["run"], 999) == (404, "Poster not found")
+    for hidden in ("small.jpg", "twin.jpg"):
+        assert await ask(ids["run"], ids[hidden]) == (
+            409,
+            "Large copy: The run shows no such poster",
+        )
+    assert originals == []
+
+    async def away(_client: object, _url: str) -> httpx.Response:
+        raise httpx.ConnectError("no answer")
+
+    monkeypatch.setattr(large, "get_image", away)
+    assert await ask(ids["run"], ids["one-a.jpg"]) == (
+        409,
+        "Large copy not fetched: The source did not send the poster",
+    )
+    shutil.rmtree(ids["folder"])
+    assert await ask(ids["run"], ids["one-a.jpg"]) == (404, "Run folder not found")
+    run = await db_session.get(PosterRun, ids["run"])
+    assert run is not None
+    run.run_type = "ranked"
+    await db_session.commit()
+    assert await ask(ids["run"], ids["one-a.jpg"]) == (
+        409,
+        "Large copy: Only available for an unranked run",
+    )
+
+
+async def test_a_poster_and_its_deployment_say_they_are_unranked(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    runs_dir: Path,
+    unranked_run: Callable[..., Any],
+) -> None:
+    ids = await _unranked(db_session, unranked_run)
+    sha = "d" * 64
+    db_session.add_all(
+        [
+            Artwork(
+                movie_id=ids["movie"],
+                artwork_kind="poster",
+                file_name="poster.jpg",
+                sha256=sha,
+                size_bytes=9,
+                file_modified_at=NOW,
+                origin="marquee",
+                first_seen_at=NOW,
+                last_seen_at=NOW,
+            ),
+            Deployment(
+                movie_id=ids["movie"],
+                artwork_kind="poster",
+                action="deploy",
+                initiated_by="owner",
+                run_id=ids["run"],
+                run_type="unranked",
+                file_name="poster.jpg",
+                new_sha256=sha,
+                new_size_bytes=9,
+            ),
+        ]
+    )
+    await db_session.commit()
+    movie = (await client.get(f"/api/movies/{ids['movie']}", headers=headers)).json()
+    listed = (await client.get("/api/movies", headers=headers)).json()["items"]
+    assert movie["poster_unranked"] is True and listed[0]["poster_unranked"] is True
+    (deployment,) = (await client.get("/api/deployments", headers=headers)).json()["items"]
+    assert deployment["run_type"] == "unranked"
