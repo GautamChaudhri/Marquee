@@ -239,7 +239,7 @@ def group_posters(
         set_signals(shown, extractor, should_cancel)
     _check(should_cancel)
     designs = assign_designs(shown)
-    runner._stage_done(STAGE_DESIGNS, started, timings, survivors=designs, progress=progress)
+    runner._stage_done(STAGE_DESIGNS, started, timings, survivors=len(shown), progress=progress)
     return {"posters": len(shown), "designs": designs}
 
 

@@ -187,15 +187,23 @@ def movie_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]
         embedding_cache_enabled=False,
     )
     events: list[tuple[str, str]] = []
+    left: list[int | None] = []
+
+    def progress(event: Any) -> None:
+        events.append((event.stage, event.state))
+        if event.state == "end":
+            left.append(event.survivors)
+
     return {
         "dino": dino,
         "clip": clip,
         "events": events,
+        "left": left,
         "kwargs": {
             "movie": SubjectRef(id=9, title="Heat", tmdb_id=949),
             "run_dir": tmp_path / "00000001-heat",
             "tmdb_token": "token",
-            "progress": lambda event: events.append((event.stage, event.state)),
+            "progress": progress,
             "extractor": extractor,
             "sources": [_Fanart(), SkippedSource("mediux", "Off in Settings")],
             "source_cache": tmp_path / "cache",
@@ -257,6 +265,8 @@ async def test_every_poster_is_shown_in_the_order_fetched_grouped_by_design(
     assert movie_run["events"] == [
         (stage, state) for stage in ("fetch", "sha256", "designs") for state in ("start", "end")
     ]
+    # What each stage leaves is posters, the last one's too.
+    assert movie_run["left"] == [5, 4, 4]
     # Grouped on DINOv2 alone.
     assert movie_run["dino"].batches == 1
     assert movie_run["clip"].batches == 0
