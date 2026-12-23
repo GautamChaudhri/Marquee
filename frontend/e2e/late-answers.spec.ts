@@ -103,7 +103,7 @@ test('Library: "Try again" after a failed reload reads the list again, however m
 	await resetBackend();
 	await signIn(page);
 	// Four movies, on one page: every page is loaded.
-	await page.getByLabel('Review').selectOption('yes');
+	await page.goto('/?review=yes');
 	await expect(tiles(page)).toHaveCount(4);
 	await holdJobs();
 	await page.getByTestId('sync-now').click();

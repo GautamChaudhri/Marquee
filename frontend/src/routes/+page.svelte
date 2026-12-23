@@ -8,13 +8,14 @@
 	import { followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import {
 		DEFAULT_FILTERS,
-		effectiveOrder,
+		filterCount,
 		filtersFromParams,
 		isFiltered,
 		movieQuery,
 		paramsFromFilters,
 		type LibraryFilters
 	} from '#lib/features/library/filters.ts';
+	import FiltersDialog from '#lib/features/library/FiltersDialog.svelte';
 	import LoadingTile from '#lib/features/library/LoadingTile.svelte';
 	import MovieTile from '#lib/features/library/MovieTile.svelte';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
@@ -28,21 +29,16 @@
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import CountDot from '#lib/ui/CountDot.svelte';
-	import Field from '#lib/ui/Field.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import SearchField from '#lib/ui/SearchField.svelte';
-	import Select from '#lib/ui/Select.svelte';
 	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	const filters = $derived(filtersFromParams(page.url.searchParams));
-	const currentOrder = $derived(effectiveOrder(filters));
-	const orderLabel = $derived(
-		`Sort direction: ${currentOrder === 'asc' ? 'Ascending' : 'Descending'}`
-	);
+	const inUse = $derived(filterCount(filters));
+	let filtersOpen = $state(false);
 
 	let movies = $state<Movie[]>([]);
 	let total = $state<number | null>(null);
@@ -109,8 +105,9 @@
 		void goto(query, { replace: true, reset: false });
 	}
 
-	function toggleOrder() {
-		apply({ order: currentOrder === 'asc' ? 'desc' : 'asc' });
+	/** Every filter and the sort at their defaults; the search text stays. */
+	function resetFilters() {
+		apply({ ...DEFAULT_FILTERS, q: filters.q });
 	}
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -260,7 +257,7 @@
 
 <h1 class="sr-only">Library</h1>
 
-<div class="bars">
+<div class="bar">
 	<Toolbar>
 		<div class="search">
 			<SearchField
@@ -269,6 +266,13 @@
 				oninput={(e) => onSearch(e.currentTarget.value)}
 			/>
 		</div>
+		<Button aria-haspopup="dialog" onclick={() => (filtersOpen = true)} data-testid="open-filters">
+			Filters
+			{#if inUse}<CountDot inline count={inUse} label="In use" />{/if}
+		</Button>
+		<span class="fact count" aria-live="polite"
+			>{#if total}Movies: {total}{/if}</span
+		>
 		{#snippet actions()}
 			<div
 				class="actions"
@@ -312,98 +316,16 @@
 			</div>
 		{/snippet}
 	</Toolbar>
-
-	<Toolbar>
-		<div class="filters">
-			<Field label="Poster">
-				<Select
-					value={filters.poster}
-					onchange={(poster) => apply({ poster })}
-					options={[
-						{ value: 'any', label: 'Any' },
-						{ value: 'yes', label: 'Present' },
-						{ value: 'no', label: 'Missing' }
-					]}
-				/>
-			</Field>
-			<Field label="Origin">
-				<Select
-					value={filters.origin}
-					onchange={(origin) => apply({ origin })}
-					options={[
-						{ value: 'any', label: 'Any' },
-						{ value: 'library', label: 'Yours' },
-						{ value: 'marquee', label: 'Marquee' }
-					]}
-				/>
-			</Field>
-			<Field label="Runs">
-				<Select
-					value={filters.run}
-					onchange={(run) => apply({ run })}
-					options={[
-						{ value: 'any', label: 'Any' },
-						{ value: 'yes', label: 'Has run' },
-						{ value: 'no', label: 'Never run' }
-					]}
-				/>
-			</Field>
-			<Field label="Review">
-				<Select
-					value={filters.review}
-					onchange={(review) => apply({ review })}
-					options={[
-						{ value: 'any', label: 'Any' },
-						{ value: 'yes', label: 'Awaiting' },
-						{ value: 'no', label: 'Not awaiting' }
-					]}
-				/>
-			</Field>
-			<Field label="Text settings">
-				<Select
-					value={filters.text}
-					onchange={(text) => apply({ text })}
-					data-testid="filter-text"
-					options={[
-						{ value: 'any', label: 'Any' },
-						{ value: 'custom', label: 'Movie-specific' }
-					]}
-				/>
-			</Field>
-			<div class="sort">
-				<Field label="Sort">
-					<Select
-						value={filters.sort}
-						onchange={(sort) => apply({ sort, order: null })}
-						options={[
-							{ value: 'title', label: 'Title' },
-							{ value: 'year', label: 'Year' },
-							{ value: 'added', label: 'Added' }
-						]}
-					/>
-				</Field>
-				<Button
-					icon={currentOrder === 'asc' ? 'arrow-up' : 'arrow-down'}
-					aria-label={orderLabel}
-					title={orderLabel}
-					onclick={toggleOrder}
-					data-testid="sort-order"
-				/>
-			</div>
-			<div class="unavailable">
-				<Checkbox
-					label="Include unavailable"
-					checked={filters.unavailable}
-					onchange={(unavailable) => apply({ unavailable })}
-					testid="show-unavailable"
-				/>
-			</div>
-			<span class="fact count" aria-live="polite"
-				>{#if total}Movies: {total}{/if}</span
-			>
-		</div>
-	</Toolbar>
 </div>
+
+{#if filtersOpen}
+	<FiltersDialog
+		{filters}
+		onChange={apply}
+		onReset={resetFilters}
+		onClose={() => (filtersOpen = false)}
+	/>
+{/if}
 
 {#if sync.job || sync.note || runsJob || runsMessage}
 	<div class="notes">
@@ -488,39 +410,21 @@
 />
 
 <style>
-	.bars {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-12);
+	.bar {
 		margin-bottom: var(--space-16);
 	}
 	.search {
 		flex: 1 1 220px;
 		max-width: 360px;
 	}
-	.actions,
-	.filters {
+	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
+		justify-content: flex-end;
 		gap: var(--space-8);
 	}
-	.actions {
-		justify-content: flex-end;
-	}
-	.filters {
-		flex: 1;
-	}
 	.count {
-		margin-left: auto;
-	}
-	.sort {
-		display: flex;
-		align-items: flex-end;
-		gap: var(--space-4);
-	}
-	/* The checkbox is no field: a little more room sets it apart from the ones before it. */
-	.unavailable {
 		margin-left: var(--space-8);
 	}
 	/* As tall as the controls it stands beside. */
@@ -557,24 +461,20 @@
 		.search {
 			max-width: none;
 		}
-		.filters {
-			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			gap: var(--space-12) var(--space-8);
-		}
-		.sort > :global(.field) {
-			flex: 1;
-		}
-		.unavailable {
-			margin-left: 0;
-		}
 		.grid {
 			grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
 			gap: var(--space-16) var(--space-12);
 		}
 	}
-	/* A line of its own, so the buttons under it stay together. */
+	/* Lines of their own for the search and for what is selected, so the buttons under each
+	   stay together. */
 	@media (max-width: 480px) {
+		.search {
+			flex-basis: 100%;
+		}
+		.count {
+			margin-left: auto;
+		}
 		.actions .fact {
 			flex: 1 1 100%;
 			min-height: 0;

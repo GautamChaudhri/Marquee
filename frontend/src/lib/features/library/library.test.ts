@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	DEFAULT_FILTERS,
 	PAGE_SIZE,
+	filterCount,
 	filtersFromParams,
+	isAdjusted,
 	isFiltered,
 	movieQuery,
 	paramsFromFilters
@@ -57,6 +59,32 @@ describe('library filters', () => {
 		expect(isFiltered({ ...DEFAULT_FILTERS, review: 'yes' })).toBe(true);
 		expect(isFiltered({ ...DEFAULT_FILTERS, unavailable: true })).toBe(true);
 		expect(isFiltered({ ...DEFAULT_FILTERS, q: '   ' })).toBe(false);
+	});
+
+	it('are counted while in use, without the search text and the sort', () => {
+		expect(filterCount(DEFAULT_FILTERS)).toBe(0);
+		expect(filterCount({ ...DEFAULT_FILTERS, q: 'heat', sort: 'year', order: 'asc' })).toBe(0);
+		expect(filterCount({ ...DEFAULT_FILTERS, origin: 'marquee' })).toBe(1);
+		expect(
+			filterCount({
+				...DEFAULT_FILTERS,
+				poster: 'no',
+				origin: 'library',
+				run: 'yes',
+				review: 'no',
+				text: 'custom',
+				unavailable: true
+			})
+		).toBe(6);
+	});
+
+	it('can be reset once a filter or the sort differs (the search text does not count)', () => {
+		expect(isAdjusted(DEFAULT_FILTERS)).toBe(false);
+		expect(isAdjusted({ ...DEFAULT_FILTERS, q: 'heat' })).toBe(false);
+		expect(isAdjusted({ ...DEFAULT_FILTERS, order: 'asc' })).toBe(false);
+		expect(isAdjusted({ ...DEFAULT_FILTERS, order: 'desc' })).toBe(true);
+		expect(isAdjusted({ ...DEFAULT_FILTERS, sort: 'added' })).toBe(true);
+		expect(isAdjusted({ ...DEFAULT_FILTERS, unavailable: true })).toBe(true);
 	});
 
 	it('become the query GET /api/movies takes', () => {

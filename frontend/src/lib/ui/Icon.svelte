@@ -12,8 +12,6 @@
 		moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
 		chevron: '<path d="m9 6 6 6-6 6"/>',
 		'arrow-right': '<path d="M5 12h14M13 6l6 6-6 6"/>',
-		'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
-		'arrow-down': '<path d="M12 5v14M6 13l6 6 6-6"/>',
 		folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 		'folder-up':
 			'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 16v-5M9.5 13.5 12 11l2.5 2.5"/>',

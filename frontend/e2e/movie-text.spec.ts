@@ -258,12 +258,14 @@ test('Movie text: the Library filter keeps movies with their own text settings',
 	await expect(page.getByText('Saved · Run 12: Re-sorted')).toBeVisible();
 
 	await page.goto('/');
-	await page.getByLabel('Text settings').selectOption('custom');
+	await page.getByTestId('open-filters').click();
+	const filter = page.getByTestId('filter-text');
+	await filter.selectOption('custom');
 	await expect(page).toHaveURL(/text=custom/);
 	const tiles = page.getByTestId('movie-tile');
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles).toContainText('Film 05');
-	await page.getByLabel('Text settings').selectOption('any');
+	await filter.selectOption('any');
 	await expect(tiles).not.toHaveCount(1);
 });
 

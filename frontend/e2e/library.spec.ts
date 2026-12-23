@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { fits, open, passes, whole } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, queueRuns, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -15,25 +16,15 @@ async function pressLoadMore(page: Page) {
 	await page.getByRole('button', { name: /Load more/ }).dispatchEvent('click');
 }
 
+async function openFilters(page: Page) {
+	await page.getByTestId('open-filters').click();
+	return page.getByRole('dialog', { name: 'Filters and sort' });
+}
+
 test('the Library renders the grid, loads more, and filters', async ({ page }) => {
 	const tiles = page.getByTestId('movie-tile');
 	await expect(tiles).toHaveCount(48);
 	await expect(page.getByText('Movies: 60', { exact: true })).toBeVisible();
-	await expect(page.getByLabel('Poster').locator('option')).toHaveText([
-		'Any',
-		'Present',
-		'Missing'
-	]);
-	await expect(page.getByLabel('Origin').locator('option')).toHaveText(['Any', 'Yours', 'Marquee']);
-	await expect(page.getByLabel('Runs').locator('option')).toHaveText([
-		'Any',
-		'Has run',
-		'Never run'
-	]);
-	await expect(page.getByLabel('Text settings').locator('option')).toHaveText([
-		'Any',
-		'Movie-specific'
-	]);
 	await expect(page.getByRole('button', { name: 'Load more', exact: true })).toBeVisible();
 	const first = tiles.first();
 	await expect(first).toContainText('Alien');
@@ -60,19 +51,23 @@ test('the Library renders the grid, loads more, and filters', async ({ page }) =
 	await page.getByLabel('Search movies').fill('');
 	await expect(tiles).toHaveCount(48);
 
-	await page.getByLabel('Origin').selectOption('marquee');
+	// Each choice in the popup applies at once, to the address and to the grid behind it.
+	const popup = await openFilters(page);
+	await popup.getByLabel('Origin').selectOption('marquee');
+	await expect(page).toHaveURL('/?origin=marquee');
 	await expect(tiles).toHaveCount(1);
 	await expect(page.getByText('Movies: 1', { exact: true })).toBeVisible();
-	await page.getByLabel('Origin').selectOption('any');
+	await popup.getByLabel('Origin').selectOption('any');
 
-	await page.getByLabel('Poster').selectOption('no');
+	await popup.getByLabel('Poster').selectOption('no');
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles.first()).toContainText('Moon');
-	await page.getByLabel('Poster').selectOption('any');
+	await popup.getByLabel('Poster').selectOption('any');
 
-	await page.getByLabel('Runs').selectOption('yes');
+	await popup.getByLabel('Runs').selectOption('yes');
 	await expect(tiles).toHaveCount(1);
 	await expect(tiles.first()).toContainText('Heat');
+	await popup.getByText('Close', { exact: true }).click();
 
 	await page.getByLabel('Search movies').fill('nothing like this');
 	await expect(page.getByText('No matches', { exact: true })).toBeVisible();
@@ -318,27 +313,99 @@ test('Sync now spins until its sync job ends', async ({ page }) => {
 	await expect(button).not.toHaveAttribute('aria-busy');
 });
 
+test('the Filters button opens every filter and the sort, and takes the focus back', async ({
+	page
+}) => {
+	const button = page.getByTestId('open-filters');
+	await expect(button).toHaveAccessibleName('Filters');
+	const popup = await openFilters(page);
+	await expect(popup.getByRole('heading')).toHaveText(['Filters and sort', 'Filters', 'Sort']);
+	for (const [label, options] of [
+		['Poster', ['Any', 'Present', 'Missing']],
+		['Origin', ['Any', 'Yours', 'Marquee']],
+		['Runs', ['Any', 'Has run', 'Never run']],
+		['Review', ['Any', 'Awaiting', 'Not awaiting']],
+		['Text settings', ['Any', 'Movie-specific']],
+		['Sort by', ['Title', 'Year', 'Added']]
+	] as const) {
+		await expect(popup.getByLabel(label).locator('option')).toHaveText([...options]);
+	}
+	await expect(popup.getByRole('radio')).toHaveCount(2);
+	// Nothing to save: what is chosen applies at once.
+	await expect(popup.getByRole('button')).toHaveText(['', 'Reset', 'Close']);
+	await popup.getByText('Close', { exact: true }).click();
+	await expect(popup).toHaveCount(0);
+	await expect(button).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(popup).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(popup).toHaveCount(0);
+	await expect(button).toBeFocused();
+});
+
+test('the Filters button counts what is in use, and Reset puts it all back', async ({ page }) => {
+	const button = page.getByTestId('open-filters');
+	// An address from before the popup still says what it said.
+	await page.goto('/?q=film&poster=yes&sort=year&unavailable=1&order=asc');
+	await expect(page.getByLabel('Search movies')).toHaveValue('film');
+	// The search and the sort do not count.
+	await expect(button).toHaveAccessibleName(/^Filters\s*In use: 2$/);
+	const popup = await openFilters(page);
+	await expect(popup.getByLabel('Poster')).toHaveValue('yes');
+	await expect(popup.getByTestId('show-unavailable')).toBeChecked();
+	await expect(popup.getByLabel('Sort by')).toHaveValue('year');
+	const chosen = popup.getByRole('radio', { checked: true });
+	await expect(chosen).toHaveAccessibleName('Ascending');
+	await popup.getByLabel('Origin').selectOption('library');
+	await expect(button).toContainText('In use: 3');
+
+	// Another sort starts in its own direction.
+	await popup.getByLabel('Sort by').selectOption('added');
+	await expect(chosen).toHaveAccessibleName('Descending');
+	await expect(page).not.toHaveURL(/order=/);
+
+	const reset = popup.getByRole('button', { name: 'Reset' });
+	await reset.focus();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL('/?q=film');
+	await expect(page.getByLabel('Search movies')).toHaveValue('film');
+	await expect(popup.getByLabel('Poster')).toHaveValue('any');
+	await expect(popup.getByLabel('Origin')).toHaveValue('any');
+	await expect(popup.getByTestId('show-unavailable')).not.toBeChecked();
+	await expect(popup.getByLabel('Sort by')).toHaveValue('title');
+	await expect(chosen).toHaveAccessibleName('Ascending');
+	await expect(reset).toBeDisabled();
+	// The button that was pressed is off now; the keyboard stays in the popup.
+	await expect(popup).toBeFocused();
+	// With nothing in use there is no dot.
+	await expect(button).toHaveText('Filters');
+	// The sort alone can be reset too, and is no filter.
+	await popup.getByText('Descending').click();
+	await expect(reset).toBeEnabled();
+	await expect(button).toHaveText('Filters');
+});
+
 test('Library filters by review status, reverses sort, and runs selected movies', async ({
 	page
 }) => {
-	await page.getByLabel('Review').selectOption('yes');
+	const popup = await openFilters(page);
+	await popup.getByLabel('Review').selectOption('yes');
 	const tiles = page.getByTestId('movie-tile');
 	await expect(tiles).toHaveCount(4);
-	await page.getByLabel('Review').selectOption('any');
+	await popup.getByLabel('Review').selectOption('any');
 	await expect(tiles).toHaveCount(48);
 
 	// Reverse sort order (Title descending starts at Moon, not Alien).
 	await expect(tiles.first()).toContainText('Alien');
-	const direction = page.getByTestId('sort-order');
-	await expect(direction).toHaveAccessibleName('Sort direction: Ascending');
-	await expect(direction).toHaveAttribute('title', 'Sort direction: Ascending');
-	await direction.click();
+	const direction = popup.getByRole('radiogroup', { name: 'Direction' });
+	await expect(direction.getByRole('radio', { name: 'Ascending' })).toBeChecked();
+	await direction.getByText('Descending').click();
 	await expect(page).toHaveURL(/order=desc/);
-	await expect(direction).toHaveAccessibleName('Sort direction: Descending');
-	await expect(direction).toHaveAttribute('title', 'Sort direction: Descending');
+	await expect(direction.getByRole('radio', { name: 'Descending' })).toBeChecked();
 	await expect(tiles.first()).toContainText('Moon');
-	await page.getByTestId('sort-order').click();
+	await direction.getByText('Ascending').click();
 	await expect(tiles.first()).toContainText('Alien');
+	await popup.getByText('Close', { exact: true }).click();
 
 	// Multi-select batch run queues only the chosen movies after confirmation.
 	await page.getByTestId('toggle-select').click();
@@ -440,19 +507,30 @@ test('a refused run says so once, under the toolbar', async ({ page }) => {
 	await expect(page.getByText('The fake failed this request on purpose')).toHaveCount(1);
 });
 
-test('at 390 px the filters fill the width in two columns', async ({ page }) => {
-	await page.setViewportSize({ width: 390, height: 844 });
-	const left = (await page.getByLabel('Poster').boundingBox())!;
-	const right = (await page.getByLabel('Origin').boundingBox())!;
-	expect(Math.abs(left.width - right.width)).toBeLessThan(1);
-	expect(right.y).toBe(left.y);
-	const search = (await page.getByLabel('Search movies').boundingBox())!;
-	expect(Math.abs(right.x + right.width - (search.x + search.width))).toBeLessThan(2);
-	const sideways = await page.evaluate(
-		() => document.documentElement.scrollWidth > window.innerWidth
-	);
-	expect(sideways).toBe(false);
-});
+for (const theme of ['dark', 'light'])
+	test(`at 390 px the toolbar and the filters fit in ${theme}, while selecting too`, async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await open(page, '/?origin=marquee&review=yes', theme);
+		const main = page.getByRole('main');
+		const button = page.getByTestId('open-filters');
+		await expect(button).toHaveAccessibleName(/^Filters\s*In use: 2$/);
+		await fits(page, main);
+		await page.getByTestId('toggle-select').click();
+		await expect(page.getByTestId('select-bar')).toBeVisible();
+		await fits(page, main);
+
+		await button.click();
+		const popup = page.getByTestId('filters-dialog');
+		await whole(page, popup, popup.getByText('Close', { exact: true }));
+		// Two columns of one width.
+		const left = (await popup.getByLabel('Poster').boundingBox())!;
+		const right = (await popup.getByLabel('Origin').boundingBox())!;
+		expect(Math.abs(left.width - right.width)).toBeLessThan(1);
+		expect(right.y).toBe(left.y);
+		await passes(page, theme);
+	});
 
 test('a restore that takes a poster away is red, and its failure is said once in the history', async ({
 	page
@@ -555,7 +633,8 @@ test('"Include unavailable" asks for the movies without a file, which are marked
 		}
 	);
 	await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(0);
-	await page.getByRole('checkbox', { name: 'Include unavailable' }).check();
+	const popup = await openFilters(page);
+	await popup.getByRole('checkbox', { name: 'Include unavailable' }).check();
 	await expect(page).toHaveURL(/unavailable=/);
 	await expect(page.getByTestId('movie-tile').first()).toContainText('Unavailable');
 	await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(1);

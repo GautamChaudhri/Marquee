@@ -94,6 +94,17 @@ export function isFiltered(filters: LibraryFilters): boolean {
 	);
 }
 
+/** How many filters are in use. The search text and the sort are not among them. */
+export function filterCount(filters: LibraryFilters): number {
+	const names = ['poster', 'origin', 'run', 'review', 'text', 'unavailable'] as const;
+	return names.filter((name) => filters[name] !== DEFAULT_FILTERS[name]).length;
+}
+
+/** Whether a filter or the sort differs from its default, whatever is searched for. */
+export function isAdjusted(filters: LibraryFilters): boolean {
+	return paramsFromFilters({ ...filters, q: '' }).size > 0;
+}
+
 function tri(value: Tri): boolean | undefined {
 	return value === 'any' ? undefined : value === 'yes';
 }
