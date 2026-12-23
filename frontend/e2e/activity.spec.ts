@@ -59,19 +59,13 @@ test('the badge on another page says the state, the jobs, and the issues', async
 	await resetBackend({ batch: 'running', hold: true });
 	await page.goto('/');
 	const badge = page.getByTestId('worker-badge');
-	await expect(badge).toHaveAttribute(
-		'title',
-		'Worker: Running · Running: 1 · Queued: 48 · Issues: 1'
-	);
+	await expect(badge).toHaveAttribute('title', 'Worker: Running · Queued: 48 · Issues: 1');
 	await expect(badge).toContainText('Worker: Running');
 	await expect(badge).toContainText('Issues: 1');
 	await resetBackend({ worker: 'offline' });
 	await page.reload();
 	// Offline is red whatever is open; the issues are still counted.
-	await expect(badge).toHaveAttribute(
-		'title',
-		'Worker: Offline · Running: 0 · Queued: 1 · Issues: 1'
-	);
+	await expect(badge).toHaveAttribute('title', 'Worker: Offline · Queued: 1 · Issues: 1');
 	await expect(badge.getByTestId('worker-badge-dot')).toHaveClass(/bad/);
 });
 

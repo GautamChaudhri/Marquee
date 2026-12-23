@@ -70,10 +70,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	// The top bar's worker badge, in Label: value, the same words in its title.
 	const badge = page.getByTestId('worker-badge');
 	await expect(badge).toContainText('Worker: Attention');
-	await expect(badge).toHaveAttribute(
-		'title',
-		'Worker: Attention · Running: 0 · Queued: 1 · Issues: 1'
-	);
+	await expect(badge).toHaveAttribute('title', 'Worker: Attention · Queued: 1 · Issues: 1');
 	await atTopRight(page, 'rerun-all', '[data-testid="review-toolbar"]');
 
 	// It asks first, with the number; Cancel sends nothing.

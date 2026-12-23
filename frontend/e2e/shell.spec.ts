@@ -111,7 +111,7 @@ test('the top bar has room for the state and the issues at every width', async (
 				titleFree: words(title).right <= link.getBoundingClientRect().left
 			};
 		});
-		const counts = width > 1000 ? '· Running: 1 · Queued: 48 ' : '';
+		const counts = width > 1000 ? '· Queued: 48 ' : '';
 		expect(seen, `${width} px`).toEqual({
 			text: expect.stringMatching(new RegExp(`^Worker: Running ${counts}· Issues: \\d+$`)),
 			inside: true,
@@ -120,7 +120,7 @@ test('the top bar has room for the state and the issues at every width', async (
 			titleFree: true
 		});
 		// Read aloud and in its tooltip, the line is whole at every width.
-		const line = /^Worker: Running · Running: 1 · Queued: 48 · Issues: \d+$/;
+		const line = /^Worker: Running · Queued: 48 · Issues: \d+$/;
 		await expect(badge).toHaveAttribute('title', line);
 		await expect(badge).toHaveAccessibleName(line);
 	}
@@ -134,6 +134,35 @@ test('the top bar has room for the state and the issues at every width', async (
 		return [getComputedStyle(el).borderTopColor, wanted];
 	});
 	expect(edge).toBe(faint);
+});
+
+test('the worker pill counts the queue only while something waits', async ({ page }) => {
+	await resetBackend({ issues: 'none' });
+	await signIn(page);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const badge = page.getByTestId('worker-badge');
+	const words = () =>
+		badge.evaluate((el) =>
+			[...el.querySelectorAll('[aria-hidden="true"]')]
+				.map((part) => part.textContent!.trim())
+				.filter(Boolean)
+				.join(' ')
+		);
+	// What the worker answers: how many jobs run and how many wait.
+	let counts = { state: 'standby', running_jobs: 0, queued: 0 };
+	await answers(page, '**/api/worker', (body) => Object.assign(body, counts));
+	for (const [now, line] of [
+		[{ state: 'standby', running_jobs: 0, queued: 0 }, 'Worker: Standby'],
+		[{ state: 'running', running_jobs: 1, queued: 0 }, 'Worker: Running'],
+		[{ state: 'running', running_jobs: 1, queued: 5 }, 'Worker: Running · Queued: 5'],
+		[{ state: 'offline', running_jobs: 0, queued: 5 }, 'Worker: Offline · Queued: 5']
+	] as const) {
+		counts = { ...now };
+		await page.goto('/');
+		await expect(badge).toHaveAttribute('title', line);
+		await expect(badge).toHaveAccessibleName(line);
+		expect(await words()).toBe(line);
+	}
 });
 
 test('a short run gives its time to a tenth of a second, on both pages that name it', async ({

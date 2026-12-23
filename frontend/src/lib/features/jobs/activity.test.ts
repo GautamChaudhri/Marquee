@@ -94,14 +94,33 @@ describe('the worker state', () => {
 		);
 		expect(badgeLine(running)).toEqual({
 			label: 'Worker: Running',
-			detail: 'Running: 1 · Queued: 5',
-			title: 'Worker: Running · Running: 1 · Queued: 5 · Issues: 2'
+			detail: 'Queued: 5',
+			title: 'Worker: Running · Queued: 5 · Issues: 2'
 		});
 		expect(badgeLine(workerView(null, true))).toEqual({
 			label: 'Worker: Unreachable',
 			detail: '',
 			title: 'Worker: Unreachable'
 		});
+	});
+
+	it('says how many jobs wait only while some do, whatever the state', () => {
+		expect(badgeLine(workerView(info, false))).toEqual({
+			label: 'Worker: Standby',
+			detail: '',
+			title: 'Worker: Standby'
+		});
+		expect(badgeLine(workerView({ ...info, state: 'running', running_jobs: 1 }, false))).toEqual({
+			label: 'Worker: Running',
+			detail: '',
+			title: 'Worker: Running'
+		});
+		expect(badgeLine(workerView({ ...info, state: 'offline', queued: 5 }, false))).toEqual({
+			label: 'Worker: Offline',
+			detail: 'Queued: 5',
+			title: 'Worker: Offline · Queued: 5'
+		});
+		expect(badgeLine(workerView(null, false)).title).toBe('Worker: …');
 	});
 
 	it('words the GPU', () => {

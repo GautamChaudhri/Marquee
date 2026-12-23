@@ -6,7 +6,7 @@
 	import StatusDot from '#lib/ui/StatusDot.svelte';
 
 	/** The top bar's worker badge on every page: the state's word in its colour, the jobs that
-	 *  run and wait, and the open issues. It shows the shared read (`stores/worker.ts`), so on
+	 *  wait, and the open issues. It shows the shared read (`stores/worker.ts`), so on
 	 *  the Activity page it changes when the page's panel does. */
 	const EVERY_MS = 15_000;
 
@@ -56,7 +56,7 @@
 	.issues {
 		color: var(--warn-copy);
 	}
-	/* No room for the counts beside the title: the tooltip and the name read aloud keep them. */
+	/* No room for the count beside the title: the tooltip and the name read aloud keep it. */
 	@media (max-width: 1000px) {
 		.detail {
 			display: none;

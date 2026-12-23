@@ -36,11 +36,11 @@ export function workerView(
 	return { word: 'Standby', tone: 'good', ...counts };
 }
 
-/** The badge's words: "Worker: Running", then "Running: 1 · Queued: 5", then "Issues: 2". */
+/** The badge's words: "Worker: Running", then "Queued: 5" while jobs wait, then "Issues: 2". The
+ *  state's word already says whether a job runs. */
 export function badgeLine(view: WorkerView): { label: string; detail: string; title: string } {
 	const label = `Worker: ${view.word}`;
-	const known = view.word !== 'Unreachable' && view.word !== '…';
-	const detail = known ? `Running: ${view.active} · Queued: ${view.queued}` : '';
+	const detail = view.queued > 0 ? `Queued: ${view.queued}` : '';
 	const issues = view.issues > 0 ? `Issues: ${view.issues}` : '';
 	return {
 		label,
