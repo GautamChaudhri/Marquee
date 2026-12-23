@@ -167,7 +167,10 @@ def test_a_run_that_kept_no_measurements_of_rejected_posters_cannot_be_resorted(
     record = engine.read_record(path)
     record["scored_text_rejected"] = False
     engine.write_record(path, record)
-    with pytest.raises(engine.RerunRequiredError, match="did not measure"):
+    with pytest.raises(
+        engine.RerunRequiredError,
+        match="^Posters rejected by the text check were not measured in this run",
+    ):
         _resort(base, folder, TEXTLESS)
 
 
@@ -182,10 +185,12 @@ def test_a_title_box_other_than_the_measured_one_requires_a_rerun(fake_run, tmp_
 
 
 def test_no_record_means_a_rerun(tmp_path):
-    with pytest.raises(engine.RerunRequiredError, match="before re-sorting existed"):
+    with pytest.raises(
+        engine.RerunRequiredError, match="^The run was made by an earlier version. Rerun required.$"
+    ):
         engine.read_record(tmp_path / engine.RESORT_RECORD)
     (tmp_path / engine.RESORT_RECORD).write_bytes(b"not gzip")
-    with pytest.raises(engine.RerunRequiredError, match="cannot be read"):
+    with pytest.raises(engine.RerunRequiredError, match="^Run record unreadable. Rerun required."):
         engine.read_record(tmp_path / engine.RESORT_RECORD)
 
 

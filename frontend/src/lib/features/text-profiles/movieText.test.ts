@@ -84,8 +84,11 @@ describe("the footer's line about the run awaiting review", () => {
 				state: 'rerun_required',
 				run_id: 796,
 				sorted_with: 'Title only',
-				reason: 'the run was made before re-sorting existed'
+				reason: 'A run of this movie is queued or running'
 			})
-		).toEqual({ text: 'Run 796: Rerun required', resortable: false });
+		).toEqual({
+			text: 'Run 796: Rerun required (A run of this movie is queued or running)',
+			resortable: false
+		});
 	});
 });

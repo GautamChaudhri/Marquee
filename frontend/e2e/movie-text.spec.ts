@@ -209,7 +209,9 @@ test('Movie text: a run that cannot be re-sorted says a rerun is required', asyn
 	await popup.getByTestId('profile-item-textless').click();
 	await popup.getByTestId('save').click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-	await expect(runLine(popup)).toHaveText('Run 12: Rerun required');
+	await expect(runLine(popup)).toHaveText(
+		'Run 12: Rerun required (The run was made by an earlier version. Rerun required.)'
+	);
 	await expect(popup.getByTestId('resort-run')).toHaveCount(0);
 	// Nothing was re-sorted: the run keeps its profile.
 	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title Only');

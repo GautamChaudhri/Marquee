@@ -64,7 +64,7 @@ export interface RunLine {
 
 /** The footer's line about the movie's run awaiting review when it is sorted with another
  *  policy: "Run 796 · Sorted with: Title only" (it can be re-sorted) or "Run 796: Rerun
- *  required". Nothing when there is no such run or it is current. */
+ *  required (A run of this movie is queued or running)". Nothing when there is no such run or it is current. */
 export function runLine(run: TextSettingsRun): RunLine | null {
 	if (
 		run.run_id === null ||
@@ -79,5 +79,6 @@ export function runLine(run: TextSettingsRun): RunLine | null {
 			resortable: true
 		};
 	}
-	return { text: `Run ${run.run_id}: Rerun required`, resortable: false };
+	const why = run.reason ? ` (${run.reason})` : '';
+	return { text: `Run ${run.run_id}: Rerun required${why}`, resortable: false };
 }

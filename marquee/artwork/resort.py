@@ -34,6 +34,7 @@ from marquee.db.models import PosterRun, RunCandidate
 from marquee.db.models.run import RUN_COMPLETED
 from marquee.library import text_profiles
 from marquee.library.queries import has_standing_feedback
+from marquee.logging import with_detail
 from marquee.pipeline import resort as engine
 from marquee.pipeline import runner
 
@@ -41,9 +42,8 @@ logger = logging.getLogger(__name__)
 
 State = Literal["none", "current", "stale", "rerun_required"]
 
-BEING_RUN = "a run of this movie is queued or running"
-BEFORE_RESORTS = "the run was made before re-sorting existed"
-ANSWERED = "the run has an answer"
+BEING_RUN = "A run of this movie is queued or running"
+ANSWERED = "The run already has an answer"
 
 
 class ResortRefusedError(Exception):
@@ -105,7 +105,7 @@ def is_current(run: PosterRun, policy: text_profiles.TextPolicy) -> bool:
 async def rerun_reason(session: AsyncSession, run: PosterRun, *, being_run: bool) -> str | None:
     """Why ``run`` cannot be re-sorted from its record, or None when it can."""
     if run.masked or run.state != RUN_COMPLETED:
-        return "only a completed run of the review loop can be re-sorted"
+        return "Only a completed run can be re-sorted"
     if being_run:
         return BEING_RUN
     if await session.scalar(
@@ -113,17 +113,17 @@ async def rerun_reason(session: AsyncSession, run: PosterRun, *, being_run: bool
     ):
         return ANSWERED
     if run.text_policy is None:
-        return BEFORE_RESORTS
+        return engine.EARLIER_VERSION
     folder = runs.run_dir(run.run_folder)
     if not (folder / engine.RESORT_RECORD).is_file():
-        return BEFORE_RESORTS
+        return engine.EARLIER_VERSION
     if run.scorer_name == "residual":
         record = await asyncio.to_thread(_read_record, folder)
         if isinstance(record, str):
             return record
         name = (record.get("scorer") or {}).get("residual_file")
         if not name or not (settings.residuals_dir / str(name)).is_file():
-            return "the learned correction that ranked the run is no longer kept"
+            return engine.CORRECTION_GONE
     return None
 
 
@@ -170,7 +170,7 @@ def _sort(folder: Path, policy: text_profiles.TextPolicy) -> engine.ResortOutcom
     try:
         payload = json.loads(archive.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise engine.RerunRequiredError(f"the run's archive cannot be read: {exc}") from exc
+        raise engine.RerunRequiredError(engine.UNREADABLE, f"{archive.name}: {exc}") from exc
     record = engine.read_record(folder / engine.RESORT_RECORD)
     outcome = engine.resort(
         payload,
@@ -204,6 +204,7 @@ async def resort_run(
     try:
         outcome = await asyncio.to_thread(_sort, folder, policy)
     except engine.RerunRequiredError as exc:
+        logger.warning("RESORT | run %d not re-sorted: %s", run.id, with_detail(exc))
         raise ResortRefusedError(str(exc)) from exc
     pick = outcome.ranked[0] if outcome.ranked else None
     # One pick per run (a unique index): the old one goes before the new one is set.

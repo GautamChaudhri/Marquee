@@ -1323,7 +1323,7 @@ function textRunState(movieId) {
 			state: 'rerun_required',
 			run_id: pending.run_id,
 			sorted_with: sortedWith,
-			reason: 'the run was made before re-sorting existed'
+			reason: 'The run was made by an earlier version. Rerun required.'
 		};
 	return { state: 'stale', run_id: pending.run_id, sorted_with: sortedWith, reason: null };
 }
@@ -1419,7 +1419,7 @@ function routeMovieText(req, res, path, method) {
 		const pending = pendingReviews().find((p) => p.run_id === run.id);
 		if (!pending) return send(res, 409, { detail: 'Only a run awaiting review can be re-sorted' });
 		if (state.rerunRequired)
-			return send(res, 409, { detail: 'the run was made before re-sorting existed' });
+			return send(res, 409, { detail: 'The run was made by an earlier version. Rerun required.' });
 		return send(res, 200, resortRun(run));
 	}
 	if (path === '/api/review/text-profile' && method === 'GET') {

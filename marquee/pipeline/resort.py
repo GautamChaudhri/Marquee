@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from marquee.config.pipeline import PipelineSettings, pipeline_settings
+from marquee.logging import PlainMessageError
 from marquee.pipeline.types import CandidateScore, FeatureVector, OCRCandidateResult
 
 if TYPE_CHECKING:
@@ -67,7 +68,12 @@ the process's own and is never touched."""
 _SETTINGS_LOCK = threading.Lock()
 
 
-class RerunRequiredError(Exception):
+EARLIER_VERSION = "The run was made by an earlier version. Rerun required."
+UNREADABLE = "Run record unreadable. Rerun required."
+CORRECTION_GONE = "The run's learned correction is no longer kept. Rerun required."
+
+
+class RerunRequiredError(PlainMessageError):
     """The run cannot be re-sorted; the message says why, in words."""
 
 
@@ -198,11 +204,11 @@ def read_record(path: Path) -> dict[str, Any]:
     try:
         record = json.loads(gzip.decompress(path.read_bytes()))
     except FileNotFoundError as exc:
-        raise RerunRequiredError("the run was made before re-sorting existed") from exc
+        raise RerunRequiredError(EARLIER_VERSION) from exc
     except (OSError, ValueError) as exc:
-        raise RerunRequiredError(f"the run's record cannot be read: {exc}") from exc
+        raise RerunRequiredError(UNREADABLE, f"{path.name}: {exc}") from exc
     if not isinstance(record, dict) or record.get("version") != RECORD_VERSION:
-        raise RerunRequiredError("the run's record is of another version")
+        raise RerunRequiredError("Run record from another version. Rerun required.")
     return record
 
 
@@ -307,15 +313,15 @@ def _scorer(record: Mapping[str, Any], residual_dir: Path) -> tuple[PosterScorer
     name = spec.get("residual_file")
     context = spec.get("residual_context")
     if not name or not isinstance(context, Mapping):
-        raise RerunRequiredError("the run's learned correction is not recorded")
+        raise RerunRequiredError("The run's learned correction was not recorded. Rerun required.")
     path = residual_dir / str(name)
     if not path.is_file():
-        raise RerunRequiredError("the learned correction that ranked the run is no longer kept")
+        raise RerunRequiredError(CORRECTION_GONE)
     scorer = select_scorer(
         pipeline_settings, artifact_path=path, context=ResidualRuntimeContext(**context)
     )
     if scorer.name != "residual":
-        raise RerunRequiredError("the learned correction that ranked the run no longer applies")
+        raise RerunRequiredError("The run's learned correction no longer applies. Rerun required.")
     return scorer, path
 
 
@@ -344,11 +350,13 @@ def resort(
     if record.get("personalization_mode") != "personalized" or not record.get(
         "scored_text_rejected"
     ):
-        raise RerunRequiredError("the run did not measure the posters the text gate left out")
+        raise RerunRequiredError(
+            "Posters rejected by the text check were not measured in this run. Rerun required."
+        )
     ledger = payload.get("diagnostic_ledger")
     rows = ledger.get("candidates") if isinstance(ledger, Mapping) else None
     if not isinstance(rows, list):
-        raise RerunRequiredError("the run's archive has no candidates")
+        raise RerunRequiredError("The run record holds no posters. Rerun required.")
     with recorded_settings(record.get("settings") or {}):
         records = {str(row["orig_filename"]): _candidate_from_row(row) for row in rows}
         raw_context = record["context"]
@@ -376,7 +384,7 @@ def resort(
             try:
                 parsed = TextReading.from_json(reading)
             except ValueError as exc:
-                raise RerunRequiredError(f"a recorded reading cannot be read: {exc}") from exc
+                raise RerunRequiredError(UNREADABLE, f"the reading of {name}: {exc}") from exc
             results.append(decide_reading(path, parsed, context, dict(extras)))
             decided.append(name)
         results = apply_no_text_fallback(results)
@@ -418,12 +426,14 @@ def resort(
             name = result.image_path.name
             entry = measured.get(name)
             if entry is None:
-                raise RerunRequiredError("a poster this policy accepts was never measured")
+                raise RerunRequiredError(
+                    "A poster this text profile accepts was not measured. Rerun required."
+                )
             if entry.get("error") is None and not _same_box(
                 entry.get("title_bbox"), result.title_bbox
             ):
                 raise RerunRequiredError(
-                    "a poster's title would be found elsewhere than its features were measured with"
+                    "A poster's title position differs from the one measured. Rerun required."
                 )
             features = (
                 _features_from(entry["features"])
