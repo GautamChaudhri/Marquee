@@ -41,8 +41,16 @@ test.describe('pages fill a wide window', () => {
 		const legend = page.getByTestId('outcome-legend');
 		await expect(bar).toBeVisible();
 		await expect(legend).toBeVisible();
-		expect(Math.abs(await shortOfEdge(page, bar))).toBeLessThanOrEqual(1);
-		expect(Math.abs(await shortOfEdge(page, legend))).toBeLessThanOrEqual(1);
+		// The card reaches the page's edge, and the bar and its legend reach the card's.
+		const card = page.getByTestId('evaluation-summary');
+		expect(Math.abs(await shortOfEdge(page, card))).toBeLessThanOrEqual(1);
+		const inset = await card.evaluate((el) => {
+			const style = getComputedStyle(el);
+			return parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth);
+		});
+		expect(inset).toBeLessThanOrEqual(24);
+		for (const block of [bar, legend])
+			expect(Math.abs((await shortOfEdge(page, block)) - inset)).toBeLessThanOrEqual(1);
 		const units = await legend.locator('.row').evaluateAll((rows) =>
 			rows.map((row) => {
 				const [label, count, share] = [...row.children].map((c) => c.getBoundingClientRect());

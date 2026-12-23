@@ -27,6 +27,5 @@
 	"src/lib/features/taste/map/MapLegend.svelte": 7,
 	"src/routes/activity/+page.svelte": 3,
 	"src/routes/taste/+page.svelte": 10,
-	"src/routes/taste/evaluations/[id]/+page.svelte": 8,
 	"src/routes/taste/map/+page.svelte": 14
 }
