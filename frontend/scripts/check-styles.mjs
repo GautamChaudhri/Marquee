@@ -22,9 +22,9 @@ const ALLOWED = {
 
 	// A poster that is pressed as a whole. The picture is the button, so no button's look fits.
 	'src/lib/features/library/MovieTile.svelte': ['<button>'],
+	'src/lib/features/review/DesignCard.svelte': ['<button>'],
 	'src/lib/features/review/DesignDialog.svelte': ['<button>'],
 	'src/lib/features/review/RejectedSections.svelte': ['<button>'],
-	'src/lib/features/review/ReviewCard.svelte': ['<button>'],
 	'src/lib/features/runs/CandidateGrid.svelte': ['<button>'],
 	'src/lib/features/taste/PosterTile.svelte': ['<button>'],
 	// The nearest posters: a thumbnail, a title, and a figure in one row.

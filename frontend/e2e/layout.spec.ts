@@ -22,7 +22,7 @@ for (const width of [390, 1440]) {
 		expect(columns).toBeGreaterThanOrEqual(width < 500 ? 3 : 6);
 
 		await page.goto('/movies/1');
-		await expect(page.getByTestId('candidates')).toBeVisible();
+		await expect(page.getByTestId('design-row')).toBeVisible();
 		expect(await overflowsSideways(page)).toBe(false);
 
 		await page.goto('/activity?job=31');

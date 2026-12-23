@@ -5,7 +5,7 @@
 	/** A card: a CardHead, then rows (Row.svelte) or anything else, then an optional CardFoot.
 	 *  `pad`: `md` for a card of rows, which bring their own space above and below; `even` for
 	 *  free content; `lg` for a card alone on a page; `none` for a canvas that reaches the
-	 *  edges. `labelledby` is the id of the title, and makes it a named region. */
+	 *  edges. What is inside may read the padding at its sides as `--card-inset`. `labelledby` is the id of the title, and makes it a named region. */
 	let {
 		as = 'section',
 		pad = 'md',
@@ -38,24 +38,28 @@
 		background: var(--panel);
 	}
 	.md {
-		padding: 14px var(--space-20) var(--space-6);
+		--card-inset: var(--space-20);
+		padding: 14px var(--card-inset) var(--space-6);
 	}
 	.even {
-		padding: var(--space-16) var(--space-20);
+		--card-inset: var(--space-20);
+		padding: var(--space-16) var(--card-inset);
 	}
 	.lg {
-		padding: var(--space-24);
+		--card-inset: var(--space-24);
+		padding: var(--space-24) var(--card-inset);
 	}
 	.none {
 		overflow: hidden;
 	}
 	@media (max-width: 480px) {
-		.md {
-			padding-inline: var(--space-16);
-		}
+		.md,
 		.even,
 		.lg {
-			padding: var(--space-16);
+			--card-inset: var(--space-16);
+		}
+		.lg {
+			padding-block: var(--space-16);
 		}
 	}
 </style>

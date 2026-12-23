@@ -28,6 +28,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import Note from '#lib/ui/Note.svelte';
+	import './design-grid.css';
 	import DesignDialog from './DesignDialog.svelte';
 	import Lightbox from './Lightbox.svelte';
 	import {
@@ -251,7 +252,7 @@
 	{/if}
 	<div
 		bind:this={orderZone}
-		class="zone order"
+		class="zone order design-grid"
 		aria-label="Your ranking"
 		data-testid="order-list"
 		use:dragHandleZone={zone(orderItems)}
@@ -294,7 +295,7 @@
 	<h2 class="second">Disliked designs</h2>
 	<div
 		bind:this={hatedZone}
-		class="zone hated"
+		class="zone hated design-grid"
 		aria-label="Disliked designs"
 		data-testid="hate-pile"
 		use:dragHandleZone={zone(hatedItems)}
@@ -414,12 +415,6 @@
 		font-weight: 600;
 	}
 	.zone {
-		display: grid;
-		/* The least width a card's three buttons fit in. */
-		grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-		/* Every card in a row is as tall as the row. */
-		align-items: stretch;
-		gap: 10px;
 		min-height: 60px;
 		padding: var(--space-6);
 		border: 1px dashed transparent;
@@ -445,7 +440,6 @@
 	}
 	@media (max-width: 720px) {
 		.zone {
-			gap: var(--space-8);
 			padding: var(--space-4);
 		}
 		.zone:not(.hated) {

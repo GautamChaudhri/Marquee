@@ -104,18 +104,11 @@ test('a movie page shows its poster, facts, latest run, and history', async ({ p
 	await expect(meta).toContainText(/Reviewed|Awaiting review/);
 	await expect(meta).not.toContainText(/blind/i);
 	await expect(meta.getByRole('link', { name: 'View in Review' })).toBeVisible();
-	await expect(page.getByTestId('candidates').locator('img').first()).toHaveAttribute(
-		'alt',
-		'Poster ranked 1'
-	);
-	await expect(page.getByTestId('candidates').locator('.score').first()).toHaveAttribute(
-		'title',
-		'Score'
-	);
-	const candidates = page.getByTestId('candidates').locator('li');
-	await expect(candidates).toHaveCount(4);
-	await expect(candidates.first()).toContainText('#1');
-	await expect(candidates.first()).toContainText('Top pick');
+	const designs = page.getByTestId('design-row').getByTestId('design-card');
+	await expect(designs).toHaveCount(4);
+	await expect(designs.first()).toContainText('#1');
+	await expect(designs.first()).toContainText(/Score: 0\.\d+/);
+	await expect(designs.first()).toContainText('Top pick');
 	await expect(page.getByTestId('poster-history').locator('li')).toHaveCount(2);
 	// Read-only: nothing on this page deploys or gives feedback.
 	await expect(page.getByRole('button', { name: /deploy|approve|pick|reject/i })).toHaveCount(0);
@@ -131,7 +124,7 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 	await expect(
 		page.getByTestId('run-job').getByRole('link', { name: 'View in Activity' })
 	).toBeVisible();
-	await expect(page.getByTestId('candidates').locator('li')).toHaveCount(4);
+	await expect(page.getByTestId('design-card')).toHaveCount(4);
 
 	// A run of this movie is already queued: that job is shown, not a second one, and its
 	// line says the state once; no note repeats it.

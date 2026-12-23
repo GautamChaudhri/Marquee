@@ -1,0 +1,14 @@
+/* The grid the design cards stand in, wherever they are shown: the ranking, a read-only run,
+   and a movie's latest run. 150 px is the least width a ranking card's three buttons fit in. */
+.design-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	/* Every card in a row is as tall as the row. */
+	align-items: stretch;
+	gap: 10px;
+}
+@media (max-width: 720px) {
+	.design-grid {
+		gap: var(--space-8);
+	}
+}

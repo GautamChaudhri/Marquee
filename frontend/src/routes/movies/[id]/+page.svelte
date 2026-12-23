@@ -7,8 +7,8 @@
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
+	import DesignRow from '#lib/features/review/DesignRow.svelte';
 	import SourceLine from '#lib/features/review/SourceLine.svelte';
-	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import { restoreQuestion, runSummary } from '#lib/features/runs/runs.ts';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
@@ -336,7 +336,10 @@
 			{:else if !shownRun}
 				<Notice plain tone="loading" message="Loading…" />
 			{:else if shownRun.candidates.some((c) => c.rank !== null)}
-				<CandidateGrid candidates={shownRun.candidates} />
+				<DesignRow
+					candidates={shownRun.candidates}
+					href={shownRun.state === 'completed' ? `/review/${shownRun.id}` : undefined}
+				/>
 			{/if}
 		</Card>
 
