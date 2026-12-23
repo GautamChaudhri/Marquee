@@ -81,9 +81,9 @@ export function undoneLine(id: number): string {
 	return `Answer ${id}: Undone · ${UNCHANGED}`;
 }
 
-/** The confirmation for using a poster with a saved ranking, each part only while it is true:
- *  the folder has a poster to replace (`replaces`), the ranking dislikes designs, and the
- *  poster used was not first in it (`moved`). */
+/** The confirmation for using a poster with a saved ranking: what happens in the folder, which
+ *  has a poster to replace (`replaces`) or none, then each other part only while it is true:
+ *  the ranking dislikes designs, and the poster used was not first in it (`moved`). */
 export function rankConfirmation(facts: {
 	replaces: boolean;
 	disliked: number;
@@ -92,7 +92,7 @@ export function rankConfirmation(facts: {
 	return [
 		facts.replaces
 			? 'Replaces the current poster with the selected poster. The current poster is backed up first.'
-			: null,
+			: 'Deploys the selected poster to the movie folder.',
 		facts.disliked > 0
 			? 'Disliked designs in ranks 1–10 are learned as disliked, 8 per movie at most.'
 			: null,

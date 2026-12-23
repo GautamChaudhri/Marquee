@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { FeedbackResult, Job } from '#lib/api/types.ts';
-	import { describeJob, followJob } from '#lib/features/jobs/jobs.ts';
+	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
@@ -19,7 +19,8 @@
 		nextBusy = false,
 		nextNote = null,
 		onUndo,
-		onNext
+		onNext,
+		onDeployEnd
 	}: {
 		result: FeedbackResult;
 		status: number;
@@ -32,6 +33,8 @@
 		nextNote?: { tone: 'info' | 'bad'; message: string } | null;
 		onUndo: () => void;
 		onNext: () => void;
+		/** The deploy job ended: the movie's current poster may be another one now. */
+		onDeployEnd?: () => void;
 	} = $props();
 
 	let deployJob = $state<Job | null>(null);
@@ -46,7 +49,10 @@
 		deployJob = null;
 		rebuildJob = null;
 		const stops = [
-			follow(result.jobs.deploy, (job) => (deployJob = job)),
+			follow(result.jobs.deploy, (job) => {
+				deployJob = job;
+				if (isFinal(job.state)) onDeployEnd?.();
+			}),
 			follow(result.jobs.rebuild, (job) => (rebuildJob = job))
 		];
 		return () => stops.forEach((stop) => stop());

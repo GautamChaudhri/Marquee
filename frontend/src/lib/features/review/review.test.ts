@@ -88,8 +88,11 @@ describe('confirmations', () => {
 		);
 		expect(rankConfirmation({ replaces: true, disliked: 0, moved: false })).toBe(replaces);
 		// No poster in the folder: nothing is replaced or backed up.
-		expect(rankConfirmation({ replaces: false, disliked: 1, moved: false })).toBe(disliked);
-		expect(rankConfirmation({ replaces: false, disliked: 0, moved: false })).toBe('');
+		const deploys = 'Deploys the selected poster to the movie folder.';
+		expect(rankConfirmation({ replaces: false, disliked: 1, moved: false })).toBe(
+			`${deploys} ${disliked}`
+		);
+		expect(rankConfirmation({ replaces: false, disliked: 0, moved: false })).toBe(deploys);
 		expect(rejectConfirmation()).toBe(
 			'The current poster is not changed. The 8 best-ranked designs in ranks 1–10 are learned as disliked.'
 		);

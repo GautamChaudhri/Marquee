@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
@@ -135,9 +135,9 @@
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
 	const tab = $derived(tabFrom(page.url.searchParams, run === null || rankedTotal > 0));
 
-	function setTab(next: Tab) {
+	async function setTab(next: Tab) {
 		if (next === tab) return;
-		void goto(withTab(page.url, next), { reset: false });
+		await goto(withTab(page.url, next), { reset: false });
 	}
 
 	/** Preview a poster; a click on a narrow screen brings the preview into view. */
@@ -179,6 +179,8 @@
 		shown = initialShown(fresh);
 		ranking = initialRanking(fresh);
 		rankingSaved = false;
+		// An answer that failed was made of what stood here before.
+		failure = null;
 		opened = null;
 		await Promise.all([loadMovie(result.data.movie_id, id), loadLatest(result.data.movie_id, id)]);
 	}
@@ -217,12 +219,19 @@
 		runError = null;
 		notFound = false;
 		dragging = false;
+		opened = null;
+		closeup = null;
+		confirming = null;
 		previewId = null;
 		movie = null;
 		latest = undefined;
 		events = null;
+		sending = null;
 		answer = null;
 		failure = null;
+		undoBusy = false;
+		undoError = null;
+		historyBusy = null;
 		historyNote = null;
 		nextNote = null;
 		rerunBusy = false;
@@ -235,14 +244,13 @@
 		void loadEvents(id);
 	});
 
-	// What came of a press is brought into view: on a phone the preview's words stand between
-	// the buttons and what is said under them, and a popup or a key can be used from anywhere.
-	$effect(() => {
-		if (failure || answer?.result) bring(afterBox, 'nearest');
-	});
-	$effect(() => {
-		if (nextNote && !untrack(() => answer)) bring(noticesBox, 'nearest');
-	});
+	/** Bring what came of a press into view, once, when it comes: on a phone the preview's
+	 *  words stand between the buttons and what is said under them, and a popup or a key can be
+	 *  used from anywhere. */
+	async function reveal(place: 'after' | 'notices') {
+		await tick();
+		bring(place === 'after' ? afterBox : noticesBox, 'nearest');
+	}
 
 	// ── Rerun ────────────────────────────────────────────────────────────
 
@@ -255,15 +263,18 @@
 	 *  the review list, which leaves the movie out until its run finishes. */
 	async function rerunThis() {
 		if (!run) return;
+		// The movie the button was pressed for, whichever run is open by the time it is queued.
+		const { id, movie_id } = run;
 		rerunBusy = true;
 		rerunError = null;
 		if (!(await mayRun())) {
-			rerunBusy = false;
+			if (id === runId) rerunBusy = false;
 			return;
 		}
 		const result = await call(
-			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: run.movie_id } } })
+			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id } } })
 		);
+		if (id !== runId) return;
 		if (!result.ok) {
 			rerunBusy = false;
 			rerunError = result.message;
@@ -290,7 +301,10 @@
 		answer: Answer;
 	} | null>(null);
 
+	/** Send an answer for the run it was made on. The next run may be open when the reply
+	 *  comes: what it says is then about a run that is no longer here, and is left out. */
 	async function send(next: Answer, retry = false) {
+		const id = runId;
 		confirming = null;
 		failure = null;
 		sending = next.action;
@@ -298,8 +312,10 @@
 		// these" sends none (decision 2), and the API ignores it for a reject anyway.
 		const body = withKey(next, keys.keyFor(next, retry)) as FeedbackRequest;
 		const result = await call(
-			api.POST('/api/runs/{run_id}/feedback', { params: { path: { run_id: runId } }, body })
+			api.POST('/api/runs/{run_id}/feedback', { params: { path: { run_id: id } }, body })
 		);
+		if (result.ok) void refreshPendingReviews();
+		if (id !== runId) return;
 		sending = null;
 		if (result.ok) {
 			keys.settled();
@@ -313,16 +329,14 @@
 			undoError = null;
 			historyNote = null;
 			nextNote = null;
-			void loadEvents(runId);
-			void refreshPendingReviews();
+			void loadEvents(id);
+			void reveal('after');
 			return;
 		}
-		if (worthRetrying(result.status)) {
-			failure = { message: result.message, retry: next };
-			return;
-		}
-		keys.settled();
-		failure = { message: result.message, retry: null };
+		const again = worthRetrying(result.status);
+		if (!again) keys.settled();
+		failure = { message: result.message, retry: again ? next : null };
+		void reveal('after');
 	}
 
 	/** Send now, or ask first when the decision says to. */
@@ -357,7 +371,8 @@
 			});
 			return;
 		}
-		const message = replaceConfirmation(true, movie?.poster_origin);
+		// Until the movie is read its poster may be the owner's own, so that is asked about.
+		const message = replaceConfirmation(true, movie ? movie.poster_origin : 'library');
 		ask(
 			used.answer,
 			message
@@ -373,10 +388,13 @@
 		if (failure?.retry?.action === 'rank') failure = null;
 	}
 
-	/** Open a design's popup, which belongs to the Ranked tab: hidden with it on the other. */
-	function openDesign(key: string) {
-		setTab('ranked');
-		opened = key;
+	/** Open a design's popup, which belongs to the Ranked tab. That tab is shown first: a popup
+	 *  in a hidden panel is not seen and cannot take the focus. */
+	async function openDesign(key: string) {
+		const id = runId;
+		await setTab('ranked');
+		await tick();
+		if (id === runId) opened = key;
 	}
 
 	function dislikeAll() {
@@ -433,23 +451,31 @@
 
 	async function undoAnswer() {
 		if (!answer) return;
+		const id = runId;
+		const eventId = answer.result.event.id;
 		undoBusy = true;
 		undoError = null;
-		const result = await revoke(answer.result.event.id);
+		const result = await revoke(eventId);
+		if (result.ok) void refreshPendingReviews();
+		if (id !== runId) return;
 		undoBusy = false;
+		// A newer answer may have taken this one's place meanwhile.
+		const same = answer?.result.event.id === eventId;
 		if (!result.ok) {
-			undoError = result.message;
+			if (same) undoError = result.message;
 			return;
 		}
-		answer.undone = result.data;
-		void loadEvents(runId);
-		void refreshPendingReviews();
+		if (answer && same) answer.undone = result.data;
+		void loadEvents(id);
 	}
 
 	async function undoEvent(event: FeedbackEvent) {
+		const id = runId;
 		historyBusy = event.id;
 		historyNote = null;
 		const result = await revoke(event.id);
+		if (result.ok) void refreshPendingReviews();
+		if (id !== runId) return;
 		historyBusy = null;
 		if (!result.ok) {
 			toast(`Not undone: ${result.message}`, 'bad');
@@ -461,19 +487,26 @@
 			answer.undone = result.data;
 			undoError = null;
 		}
-		void loadEvents(runId);
-		void refreshPendingReviews();
+		void loadEvents(id);
 	}
 
 	const NO_OTHERS = { tone: 'info', message: 'No other runs awaiting review' } as const;
 
+	function notStepped(note: { tone: 'info' | 'bad'; message: string }) {
+		nextNote = note;
+		if (!answer) void reveal('notices');
+	}
+
 	async function stepQueue(direction: 1 | -1) {
+		const id = runId;
 		nextBusy = true;
 		nextNote = null;
 		const result = await call(api.GET('/api/review'));
 		nextBusy = false;
+		// Another page was opened meanwhile: it is not left again.
+		if (id !== runId) return;
 		if (!result.ok) {
-			nextNote = { tone: 'bad', message: `Failed to load: ${result.message}` };
+			notStepped({ tone: 'bad', message: `Failed to load: ${result.message}` });
 			return;
 		}
 		const items = result.data.items;
@@ -481,7 +514,7 @@
 			const idx = items.findIndex((item) => item.run_id === runId);
 			const next = idx >= 0 ? (items[idx + 1] ?? items[0]) : nextRun(items, runId);
 			if (next && next.run_id !== runId) await goto(`/review/${next.run_id}`);
-			else nextNote = NO_OTHERS;
+			else notStepped(NO_OTHERS);
 		} else {
 			const idx = items.findIndex((item) => item.run_id === runId);
 			const prev =
@@ -491,7 +524,7 @@
 						? items[items.length - 1]
 						: nextRun(items, runId);
 			if (prev && prev.run_id !== runId) await goto(`/review/${prev.run_id}`);
-			else nextNote = NO_OTHERS;
+			else notStepped(NO_OTHERS);
 		}
 	}
 
@@ -525,9 +558,18 @@
 		return (e.key === 'Enter' || e.key === ' ') && e.target.closest(PRESSED) !== null;
 	}
 
+	/** One press is one answer: a focused button or link is not pressed again while Enter or
+	 *  Space is held down. Heard before the popups, which keep their keys to themselves. */
+	function onRepeat(e: KeyboardEvent) {
+		if (!e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+		if (e.target instanceof Element && e.target.closest(PRESSED)) e.preventDefault();
+	}
+
 	function onKeydown(e: KeyboardEvent) {
 		// Something on the page has taken the key already.
 		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+		// A key held down counts once, but for the arrows.
+		if (e.repeat && !e.key.startsWith('Arrow')) return;
 		if (opened !== null || closeup !== null || confirming !== null || textOpen || dragging) return;
 		if (isTaken(e)) return;
 		if (e.key === '?') {
@@ -569,7 +611,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydowncapture={onRepeat} onkeydown={onKeydown} />
 
 <svelte:head>
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
@@ -693,6 +735,7 @@
 					{nextNote}
 					onUndo={undoAnswer}
 					onNext={goNext}
+					onDeployEnd={() => run && void loadMovie(run.movie_id, run.id)}
 				/>
 			{/if}
 		</div>
@@ -729,7 +772,7 @@
 			active={tab}
 			label="Run posters"
 			idPrefix="run-tabs"
-			onChange={setTab}
+			onChange={(next) => void setTab(next)}
 		/>
 	</div>
 
@@ -828,7 +871,7 @@
 		{/if}
 		{#if previewedCard && previewedCard.variants.length > 1}
 			{@const key = previewedCard.key}
-			<Button onclick={() => openDesign(key)} data-testid="see-variants"
+			<Button onclick={() => void openDesign(key)} data-testid="see-variants"
 				>View variants ({previewedCard.variants.length})</Button
 			>
 		{/if}
