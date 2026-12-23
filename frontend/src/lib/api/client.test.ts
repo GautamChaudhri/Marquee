@@ -38,7 +38,7 @@ describe('the API client', () => {
 		const result = await call(
 			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: 3 } } })
 		);
-		expect(result).toEqual({ ok: false, status: 409, message: 'Movie 3 (Heat) has no TMDB id.' });
+		expect(result).toEqual({ ok: false, status: 409, message: 'Movie 3 (Heat) has no TMDB id' });
 	});
 
 	it('turns a network failure into a result, not a throw', async () => {

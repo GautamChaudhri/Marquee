@@ -197,7 +197,7 @@ export function removedLine(event: Pick<FeedbackListItem, 'id'>, status: number)
 	return status === 200 ? `Already recorded: Answer ${event.id}` : `Answer ${event.id} recorded`;
 }
 
-/** The taste rebuild an answer queued, before and after its job is read: "Taste rebuild: Done ·
+/** The taste rebuild an answer queued, before and after its job is read: "Taste rebuild: Succeeded ·
  *  Job 12". */
 export function rebuildLine(id: number, job: Job | null): string {
 	return job ? jobLine('Taste rebuild', job) : `Taste rebuild: Loading… · Job ${id}`;
@@ -211,9 +211,4 @@ export function buildReason(job: Pick<Job, 'state' | 'error' | 'result'> | null)
 	if (job?.state !== 'succeeded') return null;
 	const skipped = (job.result as { skipped?: unknown } | null)?.skipped;
 	return typeof skipped === 'string' && skipped !== '' ? skipped : null;
-}
-
-/** A reason a job or the API gives, starting with a capital: it stands after a label. */
-export function reasonText(reason: string): string {
-	return `${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
 }

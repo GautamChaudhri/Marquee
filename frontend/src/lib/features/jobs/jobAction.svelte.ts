@@ -1,6 +1,7 @@
 /** A button that queues a job and follows it to the end: "Sync now", and the Settings page's
  *  "Run now" and "Back up now". The button spins from the press until the job ends, not only
- *  while the request is sent, and a toast names the job's end. */
+ *  while the request is sent, and a toast names the job's end. A refused request is said once,
+ *  by `note`: the page shows it beside the button. */
 import type { Job } from '#lib/api/types.ts';
 import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 import { toast } from '#lib/stores/toast.ts';
@@ -9,6 +10,7 @@ type Queued = { ok: true; data: Job } | { ok: false; message: string };
 
 export class JobAction {
 	job = $state<Job | null>(null);
+	/** Why the last press queued nothing: "Not queued: …". */
 	note = $state<string | null>(null);
 	#busy = $state(false);
 	#stop: () => void = () => {};
@@ -20,21 +22,12 @@ export class JobAction {
 
 	readonly active = $derived(this.#busy || (this.job !== null && !isFinal(this.job.state)));
 
-	/** What the toast says of a job that did its work, in place of "Done". */
-	readonly #done: string | null;
-
 	/** `request` queues the job (202) or answers the one already active (200); `label`
-	 *  starts the toast ("Sync: Done"); `ended` runs for every job that reaches a final state. */
-	constructor(
-		request: () => Promise<Queued>,
-		label: string,
-		ended: (job: Job) => void = () => {},
-		done: string | null = null
-	) {
+	 *  starts the toast ("Sync: Succeeded"); `ended` runs for every job that reaches a final state. */
+	constructor(request: () => Promise<Queued>, label: string, ended: (job: Job) => void = () => {}) {
 		this.#request = request;
 		this.#label = label;
 		this.#ended = ended;
-		this.#done = done;
 	}
 
 	/** Queue the job; `onEnd` sees it once it reaches a final state. */
@@ -47,8 +40,7 @@ export class JobAction {
 		this.#busy = false;
 		if (!result.ok) {
 			this.job = null;
-			this.note = result.message;
-			toast(result.message, 'bad');
+			this.note = `Not queued: ${result.message}`;
 			return;
 		}
 		this.job = result.data;
@@ -56,9 +48,7 @@ export class JobAction {
 		this.#stop = followJob(result.data.id, (job) => {
 			this.job = job;
 			if (isFinal(job.state)) {
-				const line = describeJob(job);
-				const said = line === 'Done' && this.#done ? this.#done : line;
-				toast(`${this.#label}: ${said}`, job.state === 'succeeded' ? 'good' : 'bad');
+				toast(`${this.#label}: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');
 				this.#ended(job);
 				onEnd(job);
 			}

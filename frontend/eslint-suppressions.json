@@ -1,14 +1,4 @@
 {
-  "src/lib/features/jobs/JobDetail.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/lib/features/jobs/JobTable.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
   "src/lib/features/library/MovieTile.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
@@ -65,11 +55,6 @@
     }
   },
   "src/lib/features/taste/map/MapLegend.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
-  "src/routes/activity/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
     }

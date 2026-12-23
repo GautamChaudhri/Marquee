@@ -11,7 +11,8 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
-	import { buildReason, reasonText } from './taste.ts';
+	import { phrase } from '#lib/format.ts';
+	import { buildReason } from './taste.ts';
 
 	let {
 		liked,
@@ -42,7 +43,8 @@
 	const refusal = $derived(records > 0 ? null : (preview?.refusal ?? null));
 	const ready = $derived(records > 0 || preview !== null);
 	const count = $derived(records > 0 ? liked : (preview?.staged ?? preview?.posters ?? 0));
-	const reason = $derived(action.note ?? buildReason(action.job) ?? refusal);
+	const reason = $derived(buildReason(action.job) ?? refusal);
+	const why = $derived(action.note ?? (reason && `Not built: ${phrase(reason)}`));
 
 	async function read() {
 		if (records > 0) return;
@@ -94,13 +96,8 @@
 		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void read()} />
 	{:else if !ready}
 		<Notice plain tone="loading" message="Loading…" />
-	{:else if reason && !action.active}
-		<Notice
-			plain
-			tone="bad"
-			message="Not built: {reasonText(reason)}"
-			testid="build-profile-reason"
-		/>
+	{:else if why && !action.active}
+		<Notice plain tone="bad" message={why} testid="build-profile-reason" />
 	{/if}
 </Card>
 

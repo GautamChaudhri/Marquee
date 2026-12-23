@@ -162,6 +162,9 @@
 							>
 						{/snippet}
 					</Row>
+					{#if sync.note}
+						<Notice plain tone="bad" message={sync.note} testid="radarr-sync-note" />
+					{/if}
 				{/snippet}
 			</ConnectionCard>
 		{/if}

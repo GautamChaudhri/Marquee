@@ -80,7 +80,7 @@ export async function forward(
 	const declared = declaredLength(request);
 	if (declared === 'invalid') return problem(400, 'The request has a malformed Content-Length.');
 	if (declared !== null && declared > MAX_REQUEST_BODY_BYTES) {
-		return problem(413, 'The request body is larger than 1 MB.');
+		return problem(413, 'Request too large · Limit: 1 MB');
 	}
 
 	const headers = withoutHopByHop(request.headers, DROPPED_REQUEST_HEADERS);
@@ -120,11 +120,11 @@ export async function forward(
 	try {
 		upstream = await target.fetch(`${target.apiUrl}/api/${path}${search}`, init);
 	} catch (err) {
-		if (tooLarge) return problem(413, 'The request body is larger than 1 MB.');
+		if (tooLarge) return problem(413, 'Request too large · Limit: 1 MB');
 		if (err instanceof DOMException && err.name === 'TimeoutError') {
-			return problem(504, 'API timed out.');
+			return problem(504, 'API timed out');
 		}
-		return problem(502, 'API unreachable.');
+		return problem(502, 'API unreachable');
 	}
 
 	const responseHeaders = withoutHopByHop(upstream.headers, DROPPED_RESPONSE_HEADERS);

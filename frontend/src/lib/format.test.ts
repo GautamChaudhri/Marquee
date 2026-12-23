@@ -10,7 +10,9 @@ import {
 	formatEstimate,
 	formatMonth,
 	formatScore,
-	formatWhen
+	formatSeconds,
+	formatWhen,
+	phrase
 } from './format';
 
 describe('formatting', () => {
@@ -67,6 +69,22 @@ describe('formatting', () => {
 		expect(formatMonth('2026-01', { date: 'dmy', time: '12' })).toBe('Jan 2026');
 		expect(formatMonth('2026-11', { date: 'ymd', time: '12' })).toBe('2026-11');
 		expect(formatMonth('soon')).toBe('—');
+	});
+
+	it('gives another program’s text a capital, and one phrase no period', () => {
+		expect(phrase('too few liked posters')).toBe('Too few liked posters');
+		expect(phrase('the GPU process died.')).toBe('The GPU process died');
+		expect(phrase('  up to\n date ')).toBe('Up to date');
+		expect(phrase('The file changed. Sync first.')).toBe('The file changed. Sync first.');
+		expect(phrase('Loading…')).toBe('Loading…');
+		expect(phrase('')).toBe('');
+	});
+
+	it('one length of time the same way wherever it is written', () => {
+		expect(formatDuration('2026-11-24T12:00:00Z', '2026-11-24T12:03:00Z')).toBe('3 min');
+		expect(formatSeconds(180)).toBe('3 min');
+		expect(formatDuration('2026-11-24T12:00:00.000Z', '2026-11-24T12:00:02.400Z')).toBe('2.4 s');
+		expect(formatSeconds(2.4)).toBe('2.4 s');
 	});
 
 	it('durations and estimates', () => {

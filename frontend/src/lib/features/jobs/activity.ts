@@ -2,8 +2,8 @@
  *  colour, each job's result, a batch's name, durations, day headers, and the issues. Pure
  *  functions, so each wording has a unit test. */
 import type { Job, JobChildren, JobState, WorkerInfo, WorkerIssue } from '#lib/api/types.ts';
-import { formatBytes, formatDay, formatDayKey } from '#lib/format.ts';
-import { kindLabel, subjectLabel } from './jobs';
+import { formatBytes, formatDay, formatDayKey, formatSeconds, phrase } from '#lib/format.ts';
+import { kindLabel, progressStage, skipReason, STATE_WORDS, stageName, subjectLabel } from './jobs';
 
 // ── The worker's state ──────────────────────────────────────────────────
 
@@ -19,10 +19,10 @@ export interface WorkerView {
 	queued: number;
 }
 
-/** The one rule for the badge and the page. Running (green) only while a job runs, even with
- *  issues open; Attention (yellow) when nothing runs and an issue is open; Standby (blue);
- *  Offline (red) when no worker holds the lock; Unreachable (red) when the API did not
- *  answer. Before the first answer: a grey "…". */
+/** The one rule for the badge and the page, in the job states' own colours. Running (blue, as a
+ *  running job) only while a job runs, even with issues open; Attention (yellow) when nothing
+ *  runs and an issue is open; Standby (green: ready); Offline (red) when no worker holds the
+ *  lock; Unreachable (red) when the API did not answer. Before the first answer: a grey "…". */
 export function workerView(
 	info: Pick<WorkerInfo, 'state' | 'issues_total' | 'running_jobs' | 'queued'> | null,
 	unreachable: boolean
@@ -31,20 +31,17 @@ export function workerView(
 	if (info === null) return { word: '…', tone: 'muted', issues: 0, active: 0, queued: 0 };
 	const counts = { issues: info.issues_total, active: info.running_jobs, queued: info.queued };
 	if (info.state === 'offline') return { word: 'Offline', tone: 'bad', ...counts };
-	if (info.state === 'running') return { word: 'Running', tone: 'good', ...counts };
+	if (info.state === 'running') return { word: 'Running', tone: 'info', ...counts };
 	if (info.issues_total > 0) return { word: 'Attention', tone: 'warn', ...counts };
-	return { word: 'Standby', tone: 'info', ...counts };
+	return { word: 'Standby', tone: 'good', ...counts };
 }
 
-/** The badge's words: "Worker: Running", then "Active: 1 · Queued: 5", then "Issues: 2". */
+/** The badge's words: "Worker: Running", then "Running: 1 · Queued: 5", then "Issues: 2". */
 export function badgeLine(view: WorkerView): { label: string; detail: string; title: string } {
 	const label = `Worker: ${view.word}`;
-	const parts = [];
-	if (view.word !== 'Unreachable' && view.word !== '…') {
-		parts.push(`Active: ${view.active}`, `Queued: ${view.queued}`);
-	}
+	const known = view.word !== 'Unreachable' && view.word !== '…';
+	const detail = known ? `Running: ${view.active} · Queued: ${view.queued}` : '';
 	const issues = view.issues > 0 ? `Issues: ${view.issues}` : '';
-	const detail = parts.join(' · ');
 	return {
 		label,
 		detail,
@@ -54,27 +51,10 @@ export function badgeLine(view: WorkerView): { label: string; detail: string; ti
 
 export function gpuLine(info: Pick<WorkerInfo, 'gpu'> | null): string | null {
 	if (!info || info.gpu === null) return null;
-	return info.gpu === 'loaded' ? 'GPU: Loaded' : 'GPU: Asleep';
+	return `GPU models: ${info.gpu === 'loaded' ? 'Loaded' : 'Not loaded'}`;
 }
 
 // ── Durations ───────────────────────────────────────────────────────────
-
-/** Seconds in words: "0.3 s", "18 s", "3 min 40 s", "2 h 5 min". */
-export function formatSeconds(seconds: number | null | undefined): string {
-	if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
-		return '—';
-	}
-	if (seconds < 10) {
-		const tenths = Math.round(seconds * 10) / 10;
-		return tenths < 10 ? `${tenths} s` : '10 s';
-	}
-	const whole = Math.round(seconds);
-	if (whole < 60) return `${whole} s`;
-	const minutes = Math.floor(whole / 60);
-	if (minutes < 60) return whole % 60 ? `${minutes} min ${whole % 60} s` : `${minutes} min`;
-	const hours = Math.floor(minutes / 60);
-	return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
-}
 
 function ms(iso: string | null | undefined): number | null {
 	if (!iso) return null;
@@ -111,10 +91,12 @@ export function slowMark(
 	const usual = typical[job.kind];
 	const took = jobSeconds(job, now);
 	if (usual === undefined || took === null) return null;
-	return took > usual * 5 && took - usual >= 60 ? `Typical: ${formatSeconds(usual)}` : null;
+	return took > usual * 5 && took - usual >= 60
+		? `Typical run time: ${formatSeconds(usual)}`
+		: null;
 }
 
-/** "Remaining: about …" for a batch: elapsed, divided by the children finished, times the
+/** What a batch has left: elapsed, divided by the children finished, times the
  *  children left. Only once two have finished. The elapsed time also holds any wait (a child
  *  retried much later, a stopped worker), so a pace far slower than a run's `typical` seconds
  *  gives way to that figure. */
@@ -145,8 +127,8 @@ export interface BatchChildren {
 const SCOPE_NAMES: Record<string, string> = {
 	'needs-poster': 'Run missing',
 	'never-run': 'Run new movies',
-	'no-poster': 'Runs: No poster',
-	all: 'Runs: All movies'
+	'no-poster': 'Run movies with no poster',
+	all: 'Run all movies'
 };
 
 function payloadValue(job: Pick<Job, 'payload'>, key: string): unknown {
@@ -160,15 +142,14 @@ export function batchName(job: Pick<Job, 'payload'>): string {
 	const scope = payloadValue(job, 'scope');
 	if (typeof scope === 'string') return SCOPE_NAMES[scope] ?? `Runs: ${scope}`;
 	if (payloadValue(job, 'rerun') === true) return 'Rerun all';
-	if (typeof payloadValue(job, 'movies') === 'number') return 'Runs: Selected movies';
+	if (typeof payloadValue(job, 'movies') === 'number') return 'Run selected movies';
 	return 'Batch';
 }
 
-/** "148 movies" from the children's total (or the payload's count while none is known). */
+/** "Movies: 148" from the children's total (or the payload's count while none is known). */
 export function batchSize(job: Pick<Job, 'payload' | 'children'>): string {
 	const total = job.children?.total ?? payloadValue(job, 'movies');
-	const n = typeof total === 'number' ? total : 0;
-	return `${n} ${n === 1 ? 'movie' : 'movies'}`;
+	return `Movies: ${typeof total === 'number' ? total : 0}`;
 }
 
 export const SEGMENT_ORDER = ['succeeded', 'running', 'queued', 'failed', 'cancelled'] as const;
@@ -185,29 +166,26 @@ export function batchSegments(
 	}));
 }
 
-/** A batch's result: "148 of 148 succeeded" once done; while it runs, its children by state,
- *  each once so the parts add up to the total: "12 done · 1 running · 8 queued · 1 failed"
- *  ("done" is the succeeded ones; a part at zero is left out). */
+/** A batch's result: "Succeeded: 147 of 148 · Failed: 1" once done; while it runs, its children
+ *  by state, each once so the parts add up to the total: "Succeeded: 12 · Running: 1 · Queued:
+ *  8" (a part at zero is left out). */
 export function batchResult(job: Pick<Job, 'state' | 'children'>): {
 	text: string;
 	tone: 'bad' | null;
 } {
 	const c = job.children;
 	if (!c) return { text: '', tone: null };
-	if (job.state === 'running' || job.state === 'queued') {
-		const parts = [
-			c.succeeded ? `${c.succeeded} done` : '',
-			c.running ? `${c.running} running` : '',
-			c.queued ? `${c.queued} queued` : '',
-			c.failed ? `${c.failed} failed` : '',
-			c.cancelled ? `${c.cancelled} canceled` : ''
-		].filter(Boolean);
-		return { text: parts.join(' · '), tone: null };
-	}
-	const parts = [`${c.succeeded} of ${c.total} succeeded`];
-	if (c.failed) parts.push(`Failed: ${c.failed}`);
-	if (c.cancelled) parts.push(`Canceled: ${c.cancelled}`);
-	return { text: parts.join(' · '), tone: c.failed ? 'bad' : null };
+	const underWay = job.state === 'running' || job.state === 'queued';
+	const parts = SEGMENT_ORDER.filter((state) => c[state] > 0).map(
+		(state) => `${STATE_WORDS[state]}: ${c[state]}`
+	);
+	if (underWay) return { text: parts.join(' · '), tone: null };
+	const rest = [
+		`Succeeded: ${c.succeeded} of ${c.total}`,
+		...(c.failed ? [`Failed: ${c.failed}`] : []),
+		...(c.cancelled ? [`Canceled: ${c.cancelled}`] : [])
+	];
+	return { text: rest.join(' · '), tone: c.failed ? 'bad' : null };
 }
 
 // ── Results ─────────────────────────────────────────────────────────────
@@ -223,7 +201,7 @@ function num(value: unknown): number | null {
 }
 
 const WRITE_OUTCOMES: Record<string, string> = {
-	written: 'Written',
+	written: 'Deployed',
 	already_in_place: 'Already in place',
 	already_deployed: 'Already in place',
 	removed: 'Removed'
@@ -236,18 +214,14 @@ export function resultLine(
 ): { text: string; tone: 'bad' | null } {
 	if (job.state === 'failed') {
 		const attempt = job.max_attempts > 1 ? ` · Attempt: ${job.attempt} of ${job.max_attempts}` : '';
-		return { text: `${job.error ?? 'Failed'}${attempt}`, tone: 'bad' };
+		return { text: `${job.error ? phrase(job.error) : 'Failed'}${attempt}`, tone: 'bad' };
 	}
 	if (job.state !== 'succeeded') return { text: '', tone: null };
 	const r = record(job.result);
 	if (!r) return { text: '', tone: null };
-	const skipped = r.skipped;
-	if (typeof skipped === 'string' && skipped) return { text: `Skipped: ${skipped}`, tone: null };
-	if (skipped === true) {
-		return {
-			text: typeof r.note === 'string' && r.note ? `Skipped: ${r.note}` : 'Skipped',
-			tone: null
-		};
+	const skipped = skipReason(r);
+	if (skipped !== null) {
+		return { text: skipped ? `Skipped: ${skipped}` : 'Skipped', tone: null };
 	}
 	const text = (() => {
 		switch (job.kind) {
@@ -265,12 +239,12 @@ export function resultLine(
 				return `Movies: ${listed} · Changed: ${changed}`;
 			}
 			case 'db_backup': {
-				if (r.kind === 'manual') return 'Manual dump';
+				if (r.kind === 'manual') return 'Manual backup';
 				const kept = num(r.kept);
 				const keep = num(r.keep);
 				// A job from before the count was recorded knows the limit alone.
 				if (kept === null) return keep === null ? '' : `Limit: ${keep}`;
-				return keep === null ? `Dumps kept: ${kept}` : `Dumps kept: ${kept} · Limit: ${keep}`;
+				return keep === null ? `Backups kept: ${kept}` : `Backups kept: ${kept} · Limit: ${keep}`;
 			}
 			case 'retention': {
 				const count = num(r.count);
@@ -283,7 +257,7 @@ export function resultLine(
 			case 'health_check': {
 				const checks = num(r.checks);
 				const failed = num(r.failed) ?? 0;
-				return checks === null ? '' : `GPU checks passed: ${checks - failed} of ${checks}`;
+				return checks === null ? '' : `Checks passed: ${checks - failed} of ${checks}`;
 			}
 			case 'poster_deploy':
 				return typeof r.outcome === 'string' ? (WRITE_OUTCOMES[r.outcome] ?? '') : '';
@@ -323,18 +297,6 @@ export function resultLine(
 
 // ── A run's stages ──────────────────────────────────────────────────────
 
-const STAGE_NAMES: Record<string, string> = {
-	fetch: 'Download',
-	sha256: 'Duplicates',
-	'gate-resolution': 'Resolution',
-	'style-features': 'Style',
-	'gate-style': 'Style',
-	ocr: 'Reading text',
-	'detail-features': 'Detail',
-	rank: 'Ranking',
-	output: 'Output'
-};
-
 export interface StagePart {
 	name: string;
 	seconds: number;
@@ -354,7 +316,7 @@ export function stageParts(result: unknown): StagePart[] {
 	for (const raw of stages) {
 		const stage = record(raw);
 		if (!stage || typeof stage.stage !== 'string') continue;
-		const name = STAGE_NAMES[stage.stage] ?? stage.stage;
+		const name = stageName(stage.stage);
 		const seconds = Math.max(0, num(stage.seconds) ?? 0);
 		const survivors = num(stage.survivors);
 		const last = parts.at(-1);
@@ -460,7 +422,7 @@ export function issueLine(
 		case 'connection':
 			return {
 				text: `${CONNECTION_NAMES[issue.connection_kind ?? ''] ?? 'Connection'}: ${
-					CONNECTION_STATUS[issue.connection_status ?? ''] ?? 'Failing'
+					CONNECTION_STATUS[issue.connection_status ?? ''] ?? 'Failed'
 				}`,
 				action: 'connections'
 			};
@@ -483,7 +445,10 @@ export function issueLine(
 			};
 		}
 		case 'health_check':
-			return { text: `Health check: Failed: ${issue.failed_checks ?? 0}`, action: 'health' };
+			return {
+				text: `Health check: Failed · Checks: ${issue.failed_checks ?? 0}`,
+				action: 'health'
+			};
 		case 'backup':
 			return {
 				text: `Database backup: Overdue · Newest: ${
@@ -498,11 +463,9 @@ export function issueLine(
 
 /** "Run · Deadpool (2016) · Reading text": its kind, its movie, its stage in plain words. */
 export function activeLine(job: Pick<Job, 'kind' | 'subject' | 'progress'>): string {
-	const message = job.progress?.message ?? '';
-	// A run reports "<stage> <start|end>"; any other job, its own words.
-	const first = message.split(' ')[0];
-	const stage = STAGE_NAMES[first] ?? message;
-	return [kindLabel(job.kind), subjectLabel(job.subject), stage].filter(Boolean).join(' · ');
+	return [kindLabel(job.kind), subjectLabel(job.subject), progressStage(job.progress)]
+		.filter(Boolean)
+		.join(' · ');
 }
 
 // ── The address ─────────────────────────────────────────────────────────

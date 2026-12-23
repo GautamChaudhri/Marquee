@@ -6,7 +6,7 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { SystemInfo } from '#lib/api/types.ts';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
-	import { describeJob, isFinal } from '#lib/features/jobs/jobs.ts';
+	import { describeJob, isFinal, STATE_WORDS } from '#lib/features/jobs/jobs.ts';
 	import ApiKeyCard from '#lib/features/settings/ApiKeyCard.svelte';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -24,14 +24,6 @@
 	let error = $state<string | null>(null);
 	let finishing = $state(false);
 	let refused = $state<string | null>(null);
-
-	const STATE_WORDS = {
-		queued: 'Queued',
-		running: 'Running',
-		succeeded: 'Done',
-		failed: 'Failed',
-		cancelled: 'Canceled'
-	} as const;
 
 	const sync = new SyncNow();
 	const syncState = $derived(sync.job?.state ?? system?.last_sync?.state ?? null);
@@ -106,6 +98,7 @@
 				{/if}
 			</span>
 		</Row>
+		{#if sync.note}<Notice plain tone="bad" message={sync.note} testid="setup-sync-note" />{/if}
 		{#if synced && system}
 			<Row label="Movies with a file">
 				<span data-testid="setup-movies">{system.library.movies_with_file}</span>

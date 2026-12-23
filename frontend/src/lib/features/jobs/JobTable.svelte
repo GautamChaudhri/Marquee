@@ -1,17 +1,18 @@
 <script lang="ts">
 	import type { Job } from '#lib/api/types.ts';
-	import { formatClock, formatWhen } from '#lib/format.ts';
+	import { formatClock, formatSeconds, formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Table from '#lib/ui/Table.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import {
 		type BatchChildren,
 		batchName,
 		batchResult,
 		batchSize,
 		dayHeader,
-		formatSeconds,
+		type DetailAction,
 		jobSeconds,
 		resultLine,
 		slowMark
@@ -21,7 +22,9 @@
 	import StateBadge from './StateBadge.svelte';
 
 	/** The jobs under their day, newest first. A batch is one row whose chevron opens its
-	 *  movies beneath it; a search lists every match flat, each naming its batch. */
+	 *  movies beneath it; a search lists every match flat, each naming its batch. Where the
+	 *  table is narrow (a phone, or beside an open job) a row is a block instead: its number,
+	 *  state, and action on the first line. */
 	let {
 		groups,
 		open,
@@ -32,6 +35,7 @@
 		now,
 		busy,
 		hrefFor,
+		onOpen,
 		onToggle,
 		onMore,
 		onDismiss
@@ -44,19 +48,17 @@
 		typical: Record<string, number>;
 		selected: number | null;
 		now: number;
-		busy: number | null;
+		/** What is being asked of a job now, by its id. */
+		busy: Readonly<Record<number, DetailAction>>;
 		hrefFor: (job: Job) => string;
+		/** A job's link was followed. */
+		onOpen: (job: Job) => void;
 		onToggle: (job: Job) => void;
 		onMore: (job: Job) => void;
 		onDismiss: (job: Job) => void;
 	} = $props();
 
 	let noPoster = $state<Record<number, boolean>>({});
-
-	function started(job: Job): string {
-		if (!job.started_at) return job.state === 'queued' ? 'Queued' : '—';
-		return formatClock(job.started_at);
-	}
 
 	function duration(job: Job): string {
 		const seconds = jobSeconds(job, now);
@@ -92,65 +94,70 @@
 	{@const line = result(job)}
 	{@const mark = slowMark(job, typical, now)}
 	{@const isBatch = job.job_class === 'batch'}
+	{@const opened = open.has(job.id)}
 	<tr
+		class="job"
 		class:child
-		class:selected={selected === job.id}
-		class:batch={isBatch}
+		aria-selected={selected === job.id ? 'true' : undefined}
 		data-testid={child ? 'child-row' : 'job-row'}
 		data-job={job.id}
 	>
 		<td class="chev">
 			{#if isBatch}
-				<button
-					class="toggle"
-					type="button"
-					aria-expanded={open.has(job.id)}
-					aria-label="{open.has(job.id) ? 'Close' : 'Open'} the movies of job {job.id}"
+				<Button
+					icon={opened ? 'chevron-down' : 'chevron'}
+					look="bare"
+					size="sm"
+					aria-expanded={opened}
+					aria-label="{opened ? 'Hide' : 'Show'} movies: Job {job.id}"
 					onclick={() => onToggle(job)}
 					data-testid="batch-toggle"
-				>
-					<Icon name={open.has(job.id) ? 'chevron-down' : 'chevron'} size={15} />
-				</button>
+				/>
 			{/if}
 		</td>
-		<td class="id"><a href={hrefFor(job)}>#{job.id}</a></td>
+		<td class="id">
+			<!-- The page stays where it is; the job opens beside the list. -->
+			<TextLink
+				href={hrefFor(job)}
+				aria-label="Job {job.id}"
+				data-sveltekit-reset="false"
+				onclick={() => onOpen(job)}>{job.id}</TextLink
+			>
+		</td>
 		<td class="what">
 			{#if isBatch}
 				<span class="stack">
 					<span class="name">
 						<Icon name="layers" size={14} />
-						{batchName(job)} · {batchSize(job)}
+						<span>{batchName(job)} · {batchSize(job)}</span>
 					</span>
 					<BatchBar children={job.children} thin />
 				</span>
 			{:else}
 				<span class="name">
 					{#if !child}<Icon name={kindIcon(job.kind)} size={14} />{/if}
-					{#if !child || !job.subject}<span class="kind">{kindLabel(job.kind)}</span>{/if}
+					{#if !child || !job.subject}<span>{kindLabel(job.kind)}</span>{/if}
 					{#if job.subject}
 						{@render poster(job)}
-						<a class="movie" href="/movies/{job.subject.movie_id}">{subjectLabel(job.subject)}</a>
+						<TextLink href="/movies/{job.subject.movie_id}">{subjectLabel(job.subject)}</TextLink>
 					{/if}
 				</span>
 				{#if !child && job.parent_id}
 					{@const parent = parents[job.parent_id]}
 					<span class="in-batch" data-testid="in-batch"
-						>Batch: {parent ? batchName(parent) : 'Job'} · Job {job.parent_id}</span
+						>Batch: {parent ? `${batchName(parent)} · ` : ''}Job {job.parent_id}</span
 					>
 				{/if}
 			{/if}
 		</td>
 		<td class="state"><StateBadge state={job.state} /></td>
-		<td class="result" class:bad={line.tone === 'bad'}>
-			<span class="text">{line.text}</span>
-			{#if job.counts_as_issue}
-				<span class="dismiss">
-					<Button disabled={busy !== null} onclick={() => onDismiss(job)}>Dismiss</Button>
-				</span>
-			{/if}
-		</td>
-		<td class="when" title={formatWhen(job.started_at ?? job.created_at)}>{started(job)}</td>
-		<td class="dur">
+		<td class="result" class:bad={line.tone === 'bad'}>{line.text}</td>
+		<td
+			class="when"
+			class:unstarted={!job.started_at}
+			title={formatWhen(job.started_at ?? job.created_at)}>{formatClock(job.started_at)}</td
+		>
+		<td class="took">
 			{duration(job)}
 			{#if mark}
 				<span class="slow" title={mark} data-testid="slow-mark"
@@ -158,268 +165,247 @@
 				>
 			{/if}
 		</td>
+		<td class="act">
+			{#if job.counts_as_issue}
+				<Button
+					size="sm"
+					aria-label="Dismiss: Job {job.id}"
+					busy={busy[job.id] === 'dismiss'}
+					disabled={busy[job.id] !== undefined}
+					onclick={() => onDismiss(job)}>Dismiss</Button
+				>
+			{/if}
+		</td>
 	</tr>
 {/snippet}
 
-<table data-testid="jobs">
-	<thead>
-		<tr>
-			<th class="chev"><span class="sr-only">Open</span></th>
-			<th>Job</th>
-			<th>What</th>
+<div class="jobs">
+	<Table label="Jobs" dense grouped testid="jobs">
+		{#snippet head()}
+			<th class="chev"><span class="sr-only">Expand</span></th>
+			<th aria-sort="descending">Job</th>
+			<th>Description</th>
 			<th>State</th>
 			<th>Result</th>
 			<th>Started</th>
-			<th>Duration</th>
-		</tr>
-	</thead>
-	{#each groups as group (group.day)}
-		<tbody data-testid="day">
-			<tr class="day">
-				<th colspan="7" scope="colgroup">{dayHeader(group.day, new Date(now))}</th>
-			</tr>
-			{#each group.jobs as job (job.id)}
-				{@render row(job, false)}
-				{#if job.job_class === 'batch' && open.has(job.id)}
-					{@const kids = children[job.id]}
-					{#if kids}
-						{#each kids.items as kid (kid.id)}
-							{@render row(kid, true)}
-						{/each}
-						{#if kids.error}
-							<tr class="child note"
-								><td colspan="7"
-									><Notice tone="bad" message="The movies could not be loaded. {kids.error}" /></td
-								></tr
-							>
-						{:else if kids.items.length < kids.total}
-							<tr class="child note"
-								><td colspan="7"
-									><LoadMore
-										busy={kids.loading}
-										onMore={() => onMore(job)}
-										label="Load more · {kids.items.length} of {kids.total}"
-									/></td
-								></tr
-							>
-						{:else if kids.loading && kids.items.length === 0}
-							<tr class="child note"
-								><td colspan="7"><Notice tone="loading" message="Loading the movies…" /></td></tr
-							>
+			<th>Run time</th>
+			<td class="act"></td>
+		{/snippet}
+		{#each groups as group (group.day)}
+			<tbody data-testid="day">
+				<tr class="day">
+					<th colspan="8" scope="rowgroup">{dayHeader(group.day, new Date(now))}</th>
+				</tr>
+				{#each group.jobs as job (job.id)}
+					{@render row(job, false)}
+					{#if job.job_class === 'batch' && open.has(job.id)}
+						{@const kids = children[job.id]}
+						{#if kids}
+							{#each kids.items as kid (kid.id)}
+								{@render row(kid, true)}
+							{/each}
+							{#if kids.error}
+								<tr class="child note"
+									><td colspan="8"
+										><Notice plain tone="bad" message="Failed to load: {kids.error}" /></td
+									></tr
+								>
+							{:else if kids.items.length < kids.total}
+								<tr class="child note"
+									><td colspan="8"
+										><Button
+											size="sm"
+											busy={kids.loading && kids.items.length > 0}
+											onclick={() => onMore(job)}
+											>Load more · Shown: {kids.items.length} of {kids.total}</Button
+										></td
+									></tr
+								>
+							{:else if kids.loading && kids.items.length === 0}
+								<tr class="child note"
+									><td colspan="8"><Notice plain tone="loading" message="Loading…" /></td></tr
+								>
+							{/if}
 						{/if}
 					{/if}
-				{/if}
-			{/each}
-		</tbody>
-	{/each}
-</table>
+				{/each}
+			</tbody>
+		{/each}
+	</Table>
+</div>
 
 <style>
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
+	.jobs {
+		container: jobs / inline-size;
 	}
-	thead th {
-		text-align: left;
-		font-weight: 550;
-		color: var(--muted);
-		font-size: 12px;
-		padding: 6px 8px;
-		border-bottom: 1px solid var(--line);
+	/* One height for every row: a job's, a batch's with its bar, and one with a poster. */
+	.job > td {
+		height: 46px;
 	}
-	tr.day th {
-		padding: 18px 8px 6px;
-		text-align: left;
-		font-weight: 550;
-		font-size: 12.5px;
-		color: var(--muted);
-		border-bottom: 1px solid var(--line);
+	.day > th {
+		padding-top: var(--space-16);
+		font-size: var(--fs-note);
 	}
-	td {
-		padding: 9px 8px;
-		border-bottom: 1px solid var(--line);
-		vertical-align: middle;
-	}
-	tr.child td {
+	.child:not([aria-selected]) > td {
 		background: var(--ink2);
 	}
-	tr.selected td {
-		background: var(--gold-soft);
-	}
 	.chev {
-		width: 28px;
-		padding-right: 0;
-	}
-	.toggle {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 26px;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		color: var(--muted);
-	}
-	.toggle:hover {
-		color: var(--text);
-		background: var(--panel2);
-	}
-	.id a {
-		color: var(--gold-copy);
-		font-variant-numeric: tabular-nums;
+		width: var(--control-h-sm);
 	}
 	.what {
-		min-width: 0;
 		width: 34%;
 	}
 	.stack {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-6);
 	}
 	.name {
 		display: flex;
 		align-items: center;
-		gap: 7px;
+		gap: var(--space-8);
 		min-width: 0;
 	}
-	tr.child .name {
-		padding-left: 4px;
+	.name > :global(svg) {
+		flex: none;
+		color: var(--muted);
 	}
-	.kind {
-		white-space: nowrap;
-	}
-	.movie {
-		color: var(--text);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-	.movie:hover {
-		color: var(--gold-copy);
+	.child .name {
+		padding-left: var(--space-4);
 	}
 	.thumb {
 		width: 22px;
 		height: 33px;
 		flex: none;
-		border-radius: 3px;
+		border-radius: var(--radius-xs);
 		object-fit: cover;
 		background: var(--panel2);
 	}
-	.thumb.empty {
-		display: inline-block;
+	.empty {
 		border: 1px solid var(--line2);
 	}
 	.in-batch {
 		display: block;
 		margin-top: 3px;
 		color: var(--muted);
-		font-size: 12px;
+		font-size: var(--fs-note);
 	}
 	.result {
 		color: var(--muted);
 		overflow-wrap: anywhere;
 	}
-	.result.bad .text {
+	.bad {
 		color: var(--bad);
 	}
-	.dismiss {
-		display: inline-block;
-		margin-left: 8px;
+	/* The red alone falls short of 4.5:1 on the soft gold of the light theme. */
+	[aria-selected] > .bad {
+		color: color-mix(in srgb, var(--bad) 75%, var(--text));
 	}
 	.when,
-	.dur {
-		white-space: nowrap;
+	.took {
 		color: var(--muted);
-		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 	.slow {
 		display: inline-grid;
 		place-items: center;
-		margin-left: 4px;
+		margin-left: var(--space-4);
 		vertical-align: -1px;
 		color: var(--warn-copy);
 	}
-	tr.note td {
-		padding: 6px 8px;
+	/* The action stands at the end of the row, in one column; without one it takes no room. */
+	.act {
+		width: 1px;
+		white-space: nowrap;
 	}
-	@media (max-width: 720px) {
-		thead {
+	/* Beside an open job, or on a small screen, a row is two lines: what it is, then what came
+	   of it. The number, the state, and the action stand at the same place in every row. */
+	@container jobs (max-width: 860px) {
+		.jobs :global(thead) {
 			display: none;
 		}
-		table,
-		tbody {
+		.jobs :global(:is(table, tbody)),
+		.day,
+		.day > th,
+		.note,
+		.note > td {
 			display: block;
 		}
-		tr {
+		.job {
 			display: grid;
-			grid-template-columns: auto auto 1fr auto;
+			grid-template-columns: 3.4em 92px minmax(0, 1fr) auto;
+			grid-template-areas:
+				'id state what end'
+				'id state result times';
 			align-items: center;
-			gap: 6px 10px;
-			padding: 10px 4px;
+			gap: var(--space-2) var(--space-12);
+			padding: var(--space-8);
 			border-bottom: 1px solid var(--line);
 		}
-		tr.day {
-			display: block;
+		.jobs .job > td {
+			width: auto;
+			height: auto;
 			padding: 0;
 			border: 0;
-		}
-		tr.day th {
-			display: block;
-			border-bottom: 1px solid var(--line);
-		}
-		tr.child {
-			padding-left: 14px;
-			background: var(--ink2);
-		}
-		tr.child td,
-		tr.selected td {
 			background: none;
 		}
-		tr.selected {
-			background: var(--gold-soft);
-		}
-		td {
-			padding: 0;
-			border: 0;
-		}
-		.chev {
-			width: auto;
-		}
-		.what {
-			grid-column: 1 / -1;
-			order: 1;
-			width: auto;
-		}
-		.result {
-			grid-column: 1 / -1;
-			order: 2;
-		}
-		.result .text:empty {
-			display: none;
-		}
-		.dismiss {
-			display: none;
-		}
-		.when {
-			grid-column: 2 / 4;
-			order: 3;
-			font-size: 12px;
-		}
-		.dur {
-			order: 3;
-			font-size: 12px;
-			justify-self: end;
+		.id {
+			grid-area: id;
 		}
 		.state {
+			grid-area: state;
+		}
+		.what {
+			grid-area: what;
+		}
+		.result {
+			grid-area: result;
+		}
+		.chev,
+		.act {
+			grid-area: end;
 			justify-self: end;
 		}
-		tr.note {
-			display: block;
+		/* A batch that failed has both. */
+		.chev:not(:empty) ~ .act {
+			margin-right: calc(var(--control-h-sm) + var(--space-8));
 		}
-		tr.note td {
-			display: block;
+		.when,
+		.took {
+			grid-area: times;
+			justify-self: end;
+			font-size: var(--fs-note);
+		}
+		.when {
+			margin-right: 7.5em;
+		}
+		/* With no heading over it, a dash says nothing. */
+		.jobs .job > .unstarted {
+			display: none;
+		}
+		.child {
+			background: var(--ink2);
+		}
+		.job[aria-selected] {
+			background: var(--switched-bg);
+		}
+	}
+	@container jobs (max-width: 560px) {
+		.job {
+			grid-template-columns: auto auto minmax(0, 1fr) auto;
+			grid-template-areas:
+				'id state . end'
+				'what what what what'
+				'result result result result'
+				'times times times times';
+			row-gap: 0;
+		}
+		.jobs .job > :is(.what, .result, .when, .took):not(:empty) {
+			margin-top: var(--space-6);
+		}
+		.job > .when {
+			justify-self: start;
+			margin-right: 0;
 		}
 	}
 </style>

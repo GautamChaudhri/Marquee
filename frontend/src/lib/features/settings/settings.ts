@@ -308,7 +308,7 @@ export const POLICY_LINES: Record<DeployPolicy, string> = {
 
 export const SCHEDULE_LABELS: Record<ScheduleName, string> = {
 	library_sync: 'Library sync',
-	poster_recovery: 'Poster restoration',
+	poster_recovery: 'Missing poster recovery',
 	db_backup: 'Database backup',
 	retention: 'Retention'
 };

@@ -57,8 +57,7 @@
 		() => {
 			void readDumps();
 			void readStorage();
-		},
-		'Succeeded'
+		}
 	);
 
 	async function readDumps() {
@@ -163,6 +162,9 @@
 				>
 			{/snippet}
 		</CardHead>
+		{#if backup.note}
+			<Notice plain tone="bad" message={backup.note} testid="back-up-note" />
+		{/if}
 		<Row
 			label="Scheduled backups kept"
 			for="dumps-kept"

@@ -1,57 +1,68 @@
 <script lang="ts">
 	import type { ScheduleState } from '#lib/api/types.ts';
+	import { formatSeconds } from '#lib/format.ts';
 	import Icon from '#lib/ui/Icon.svelte';
-	import { formatSeconds } from './activity';
 	import { kindIcon, kindLabel } from './jobs';
 
-	/** When each schedule is next due, as chips in one link to the Automation settings. */
+	/** When each schedule is next due: one link to the Automation settings, at the foot of the
+	 *  worker's card. */
 	let { schedules, now }: { schedules: ScheduleState[]; now: number } = $props();
 
 	function until(schedule: ScheduleState): string {
 		if (schedule.interval <= 0 || !schedule.next_due_at) return 'Off';
 		const seconds = (new Date(schedule.next_due_at).getTime() - now) / 1000;
 		if (seconds <= 60) return 'Due now';
-		// Minutes are enough here: "5 h 39 min", "12 min".
-		return formatSeconds(Math.round(seconds / 60) * 60);
+		// Minutes are enough here: "In 5 h 39 min", "In 12 min".
+		return `In ${formatSeconds(Math.round(seconds / 60) * 60)}`;
 	}
 </script>
 
 <a class="upnext" href="/settings?tab=automation" data-testid="up-next">
-	<span class="label">Up next</span>
+	<span class="label">Next scheduled</span>
 	{#each schedules as schedule (schedule.name)}
-		<span class="chip" data-testid="up-next-{schedule.name}">
+		<span class="item" data-testid="up-next-{schedule.name}">
 			<Icon name={kindIcon(schedule.name)} size={13} />
-			{kindLabel(schedule.name)} · {until(schedule)}
+			<span class="words">{kindLabel(schedule.name)}: {until(schedule)}</span>
 		</span>
 	{/each}
+	<span class="chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span>
 </a>
 
 <style>
 	.upnext {
+		position: relative;
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 8px;
+		gap: var(--space-6) var(--space-20);
+		padding: var(--space-12) var(--space-24) 0 0;
+		border-top: 1px solid var(--line);
 		color: var(--muted);
-		font-size: 12.5px;
-		width: fit-content;
-		max-width: 100%;
+		font-size: var(--fs-control);
 	}
-	.label {
-		margin-right: 2px;
-	}
-	.chip {
+	.item {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		padding: 4px 10px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		color: var(--text);
+		gap: var(--space-6);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
-	.upnext:hover .chip {
-		border-color: var(--faint);
+	.words {
+		color: var(--text);
+	}
+	.upnext:hover .words {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	/* It leads somewhere, as a figure's card does. */
+	.chevron {
+		position: absolute;
+		top: 14px;
+		right: 0;
+		display: grid;
+		color: var(--faint);
+	}
+	.upnext:hover .chevron {
+		color: var(--muted);
 	}
 </style>

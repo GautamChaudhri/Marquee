@@ -252,7 +252,7 @@ describe('the hooks', () => {
 		expect(page.event.cookies.delete).not.toHaveBeenCalled();
 		const proxied = await run('/api/worker', {}, VALID);
 		expect(proxied.response?.status).toBe(502);
-		expect(await proxied.response?.json()).toEqual({ detail: 'API unreachable.' });
+		expect(await proxied.response?.json()).toEqual({ detail: 'API unreachable' });
 	});
 
 	it('refuses a cross-origin change with 403, signed in or not', async () => {

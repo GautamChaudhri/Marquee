@@ -22,9 +22,9 @@
 	import ProfileDialog from '#lib/features/taste/ProfileDialog.svelte';
 	import ReviewsDialog from '#lib/features/taste/ReviewsDialog.svelte';
 	import RunningLine from '#lib/features/taste/RunningLine.svelte';
-	import { buildReason, learningFigure, reasonText } from '#lib/features/taste/taste.ts';
+	import { buildReason, learningFigure } from '#lib/features/taste/taste.ts';
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
-	import { formatDay } from '#lib/format.ts';
+	import { formatDay, phrase } from '#lib/format.ts';
 	import { pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
@@ -108,7 +108,7 @@
 				if (reason !== null) {
 					// Nothing to build is no failure.
 					rebuildNote = {
-						text: `Not rebuilt: ${reasonText(reason)}`,
+						text: `Not rebuilt: ${phrase(reason)}`,
 						bad: job.state !== 'succeeded'
 					};
 				}

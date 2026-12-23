@@ -9,6 +9,7 @@
 	import type { SeedPreview } from '#lib/api/types.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
 	import { isFinal } from '#lib/features/jobs/jobs.ts';
+	import { phrase } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import CardHead from '#lib/ui/CardHead.svelte';
@@ -113,8 +114,14 @@
 				</div>
 			{/if}
 		{/if}
+		{#if action.note}<Notice
+				plain
+				tone="bad"
+				message={action.note}
+				testid="setup-seed-refused"
+			/>{/if}
 		{#if synced && stage === 'failed' && !built && job?.error}
-			<Notice plain tone="bad" message={sentence(job.error)} />
+			<Notice plain tone="bad" message={phrase(job.error)} />
 		{/if}
 		{#if !synced || (!built && !active && preview)}
 			<div class="notes">

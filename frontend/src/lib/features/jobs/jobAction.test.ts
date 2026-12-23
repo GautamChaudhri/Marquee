@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Job } from '#lib/api/types.ts';
+import { toasts } from '#lib/stores/toast.ts';
+import { get } from 'svelte/store';
 import { JobAction } from './jobAction.svelte';
 import { followJob } from './jobs';
 
@@ -26,6 +28,23 @@ it('follows the job it queued', async () => {
 	await started;
 	expect(followJob).toHaveBeenCalledOnce();
 	expect(action.job?.id).toBe(7);
+});
+
+it('says a refused request once, in its note, and clears it with the next press', async () => {
+	toasts.set([]);
+	let refused = true;
+	const action = new JobAction(
+		async () => (refused ? { ok: false as const, message: 'Radarr is not connected' } : queued),
+		'Sync'
+	);
+	await action.start();
+	expect(action.note).toBe('Not queued: Radarr is not connected');
+	expect(get(toasts)).toEqual([]);
+	expect(action.active).toBe(false);
+
+	refused = false;
+	await action.start();
+	expect(action.note).toBeNull();
 });
 
 it('leaves out an answer that comes after it was stopped, and can start again', async () => {

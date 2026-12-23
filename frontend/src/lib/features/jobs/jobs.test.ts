@@ -4,9 +4,14 @@ import {
 	canRetry,
 	describeJob,
 	detailHeadline,
+	errorLine,
+	eventLabel,
+	eventMessage,
 	isFinal,
 	KIND_NAMES,
 	kindLabel,
+	progressStage,
+	skipReason,
 	subjectLabel
 } from './jobs';
 
@@ -36,19 +41,21 @@ describe('jobs', () => {
 			describeJob({
 				...base,
 				state: 'running',
-				progress: { current: 3, total: 10, message: 'ocr gate' }
+				progress: { current: 3, total: 10, message: 'ocr start' }
 			})
-		).toBe('Running · 3/10 · ocr gate');
-		expect(describeJob({ ...base, state: 'running', cancel_requested: true })).toBe('Stopping…');
+		).toBe('Running · 3 of 10 · Reading text');
+		expect(describeJob({ ...base, state: 'running', cancel_requested: true })).toBe('Canceling');
 		expect(describeJob({ ...base, state: 'succeeded', result: { outcome: 'written' } })).toBe(
-			'Done'
+			'Succeeded'
 		);
 		expect(
 			describeJob({ ...base, state: 'succeeded', result: { skipped: 'superseded by job 9' } })
-		).toBe('Done · skipped: superseded by job 9');
-		expect(describeJob({ ...base, state: 'succeeded', result: { skipped: false } })).toBe('Done');
+		).toBe('Succeeded · Skipped: Superseded by job 9');
+		expect(describeJob({ ...base, state: 'succeeded', result: { skipped: false } })).toBe(
+			'Succeeded'
+		);
 		expect(describeJob({ ...base, state: 'failed', error: 'timed out after 600 s' })).toBe(
-			'Failed · timed out after 600 s'
+			'Failed · Timed out after 600 s'
 		);
 		expect(describeJob({ ...base, state: 'cancelled' })).toBe('Canceled');
 	});
@@ -58,23 +65,63 @@ describe('jobs', () => {
 		expect(detailHeadline({ ...base, state: 'queued' })).toBeNull();
 		expect(detailHeadline({ ...base, state: 'succeeded' })).toBeNull();
 		expect(detailHeadline({ ...base, state: 'cancelled' })).toBeNull();
-		expect(detailHeadline({ ...base, state: 'running', cancel_requested: true })).toBe('Stopping…');
+		expect(detailHeadline({ ...base, state: 'running', cancel_requested: true })).toBe('Canceling');
 		expect(
 			detailHeadline({
 				...base,
 				state: 'running',
-				progress: { current: 3, total: 10, message: 'ocr gate' }
+				progress: { current: 3, total: 10, message: 'ocr start' }
 			})
-		).toBe('3/10 · ocr gate');
+		).toBe('3 of 10 · Reading text');
 		expect(
 			detailHeadline({ ...base, state: 'succeeded', result: { skipped: 'superseded by job 9' } })
-		).toBe('Skipped: superseded by job 9');
+		).toBe('Skipped: Superseded by job 9');
+	});
+
+	it('name a run’s stage plainly, and give any other progress its own words', () => {
+		const at = (message: string) => progressStage({ current: null, total: null, message });
+		expect(at('gate-style end')).toBe('Style');
+		expect(at('sha256 start')).toBe('Duplicates');
+		expect(at('laying out the posters')).toBe('Laying out the posters');
+		expect(at('Reading library posters')).toBe('Reading library posters');
+		expect(progressStage(null)).toBe('');
+	});
+
+	it('say why one that ended well did nothing, wherever the reason is held', () => {
+		expect(skipReason({ skipped: 'up to date' })).toBe('Up to date');
+		expect(skipReason({ skipped: true, reason: 'a sync is running.' })).toBe('A sync is running');
+		expect(skipReason({ skipped: true, note: 'the policy is off' })).toBe('The policy is off');
+		expect(skipReason({ skipped: true })).toBe('');
+		expect(skipReason({ skipped: false, note: 'nothing' })).toBeNull();
+		expect(skipReason(null)).toBeNull();
+		expect(describeJob({ ...base, state: 'succeeded', result: { skipped: true } })).toBe(
+			'Succeeded · Skipped'
+		);
+	});
+
+	it('call an error the last attempt’s while another one waits', () => {
+		const error = 'the GPU process died.';
+		expect(errorLine({ state: 'failed', error })).toBe('The GPU process died');
+		expect(errorLine({ state: 'queued', error })).toBe('Last attempt: The GPU process died');
+		expect(errorLine({ state: 'running', error })).toBe('Last attempt: The GPU process died');
+		expect(errorLine({ state: 'queued', error: null })).toBeNull();
+	});
+
+	it('name their events, and what each recorded', () => {
+		expect(eventLabel('retry_scheduled')).toBe('Retry scheduled');
+		expect(eventLabel('cancel_requested')).toBe('Cancel requested');
+		expect(eventLabel('cancelled')).toBe('Canceled');
+		expect(eventMessage({ type: 'progress', message: 'ocr start' })).toBe('Reading text');
+		expect(eventMessage({ type: 'failed', message: 'the share is away.' })).toBe(
+			'The share is away'
+		);
+		expect(eventMessage({ type: 'queued', message: null })).toBeNull();
 	});
 
 	it('name the kinds', () => {
 		expect(kindLabel('library_sync')).toBe('Library sync');
 		expect(kindLabel('poster_restore')).toBe('Restore');
-		expect(kindLabel('poster_recovery')).toBe('Poster restoration');
+		expect(kindLabel('poster_recovery')).toBe('Missing poster recovery');
 		expect(KIND_NAMES).toContain('poster_recovery');
 		expect(kindLabel('poster_run_masked')).toBe('Blind run');
 		expect(KIND_NAMES).toContain('poster_run_masked');
@@ -83,6 +130,8 @@ describe('jobs', () => {
 		expect(KIND_NAMES).toEqual(expect.arrayContaining(['db_backup', 'retention']));
 		expect(kindLabel('taste_map')).toBe('Taste map');
 		expect(KIND_NAMES).toContain('taste_map');
+		expect(kindLabel('taste_seed')).toBe('Taste profile build');
+		expect(kindLabel('poster_large')).toBe('Large poster copies');
 		expect(kindLabel('something_new')).toBe('something new');
 	});
 

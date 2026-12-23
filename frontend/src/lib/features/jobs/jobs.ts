@@ -1,6 +1,7 @@
 /** What the pages say about a job, and following one until it ends. */
 import { api, call } from '#lib/api/client.ts';
 import type { Job, JobState } from '#lib/api/types.ts';
+import { phrase } from '#lib/format.ts';
 import { poll } from '#lib/poll.ts';
 
 export const FINAL_STATES: readonly JobState[] = ['succeeded', 'failed', 'cancelled'];
@@ -19,15 +20,25 @@ export function canRetry(job: Pick<Job, 'state'>): boolean {
 	return job.state === 'failed' || job.state === 'cancelled';
 }
 
+/** Each state in a word, the same one on every page. */
+export const STATE_WORDS: Record<JobState, string> = {
+	queued: 'Queued',
+	running: 'Running',
+	succeeded: 'Succeeded',
+	failed: 'Failed',
+	cancelled: 'Canceled'
+};
+
 const KIND_LABELS: Record<string, string> = {
 	library_sync: 'Library sync',
 	poster_run: 'Run',
 	poster_run_masked: 'Blind run',
 	poster_deploy: 'Deploy',
 	poster_restore: 'Restore',
-	poster_recovery: 'Poster restoration',
+	poster_recovery: 'Missing poster recovery',
+	poster_large: 'Large poster copies',
 	taste_rebuild: 'Taste rebuild',
-	taste_seed: 'First taste profile',
+	taste_seed: 'Taste profile build',
 	taste_map: 'Taste map',
 	gpu_selftest: 'GPU self-test',
 	db_backup: 'Database backup',
@@ -43,6 +54,7 @@ const KIND_ICONS: Record<string, string> = {
 	poster_deploy: 'upload',
 	poster_restore: 'undo',
 	poster_recovery: 'image',
+	poster_large: 'maximize',
 	taste_rebuild: 'taste',
 	taste_seed: 'taste',
 	taste_map: 'map',
@@ -71,33 +83,72 @@ export function subjectLabel(subject: Job['subject']): string | null {
 	return subject.year ? `${subject.title} (${subject.year})` : subject.title;
 }
 
-/** One line for a job's state: its progress while it runs, its error when it failed, and
- *  what it skipped when it stepped aside. */
-export function describeJob(
-	job: Pick<Job, 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>
-): string {
+/** A run's stages in plain words, by the engine's names for them. */
+const STAGE_NAMES: Record<string, string> = {
+	fetch: 'Download',
+	sha256: 'Duplicates',
+	'gate-resolution': 'Resolution',
+	'style-features': 'Style',
+	'gate-style': 'Style',
+	ocr: 'Reading text',
+	'detail-features': 'Detail',
+	rank: 'Ranking',
+	output: 'Output'
+};
+
+export function stageName(stage: string): string {
+	return STAGE_NAMES[stage] ?? phrase(stage);
+}
+
+/** What a running job is at: a run reports "<stage> start" and "<stage> end", any other job
+ *  its own words. */
+export function progressStage(progress: Job['progress']): string {
+	const message = progress?.message ?? '';
+	return stageName(message.replace(/^(\S+) (start|end)$/, '$1'));
+}
+
+/** Why a job that ended well did nothing: '' when it did not say, null when it did its work.
+ *  Three jobs name the reason three ways: `skipped` itself, `reason`, or `note`. */
+export function skipReason(result: unknown): string | null {
+	if (!result || typeof result !== 'object') return null;
+	const { skipped, reason, note } = result as Record<string, unknown>;
+	if (!skipped) return null;
+	const why = [skipped, reason, note].find((text) => typeof text === 'string' && text !== '');
+	return typeof why === 'string' ? phrase(why) : '';
+}
+
+function skippedLine(result: unknown): string | null {
+	const reason = skipReason(result);
+	return reason === null ? null : reason ? `Skipped: ${reason}` : 'Skipped';
+}
+
+type Described = Pick<Job, 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>;
+
+/** What there is to say of a job beyond its state's own word: how far it is, why it failed or
+ *  did nothing, or that it is being canceled. Null when the word says it all. */
+function stateDetail(job: Described): string | null {
 	switch (job.state) {
-		case 'queued':
-			return 'Queued';
 		case 'running': {
-			if (job.cancel_requested) return 'Stopping…';
 			const p = job.progress;
-			const count = p && p.total ? `${p.current ?? 0}/${p.total}` : '';
-			const parts = [count, p?.message ?? ''].filter(Boolean).join(' · ');
-			return parts ? `Running · ${parts}` : 'Running';
+			const count = p?.total ? `${p.current ?? 0} of ${p.total}` : '';
+			return [count, progressStage(p)].filter(Boolean).join(' · ') || null;
 		}
-		case 'succeeded': {
-			const skipped =
-				job.result && typeof job.result === 'object' && 'skipped' in job.result
-					? (job.result as { skipped: unknown }).skipped
-					: null;
-			return typeof skipped === 'string' && skipped ? `Done · skipped: ${skipped}` : 'Done';
-		}
+		case 'succeeded':
+			return skippedLine(job.result);
 		case 'failed':
-			return job.error ? `Failed · ${job.error}` : 'Failed';
-		case 'cancelled':
-			return 'Canceled';
+			return job.error ? phrase(job.error) : null;
+		default:
+			return null;
 	}
+}
+
+const canceling = (job: Described) => job.state === 'running' && job.cancel_requested;
+
+/** One line for a job's state: "Running · 3 of 10 · Reading text", "Succeeded · Skipped: Up to
+ *  date", "Failed · The GPU process died". */
+export function describeJob(job: Described): string {
+	if (canceling(job)) return 'Canceling';
+	return [STATE_WORDS[job.state], stateDetail(job)].filter(Boolean).join(' · ');
 }
 
 /** A job in one line, by what it is to the page that started it: "Sync: Queued · Job 12". */
@@ -108,25 +159,30 @@ export function jobLine(
 	return `${label}: ${describeJob(job)} · Job ${job.id}`;
 }
 
-/** Extra status line under the job header, only when it adds detail beyond the state badge. */
-export function detailHeadline(
-	job: Pick<Job, 'state' | 'progress' | 'error' | 'result' | 'cancel_requested'>
-): string | null {
-	if (job.state === 'running') {
-		if (job.cancel_requested) return 'Stopping…';
-		const p = job.progress;
-		const count = p && p.total ? `${p.current ?? 0}/${p.total}` : '';
-		const parts = [count, p?.message ?? ''].filter(Boolean).join(' · ');
-		return parts || null;
-	}
-	if (job.state === 'succeeded') {
-		const skipped =
-			job.result && typeof job.result === 'object' && 'skipped' in job.result
-				? (job.result as { skipped: unknown }).skipped
-				: null;
-		return typeof skipped === 'string' && skipped ? `Skipped: ${skipped}` : null;
-	}
-	return null;
+/** The line under an open job's title, only when it adds to the state's badge; a failed job's
+ *  error is shown on its own. */
+export function detailHeadline(job: Described): string | null {
+	if (canceling(job)) return 'Canceling';
+	return job.state === 'failed' ? null : stateDetail(job);
+}
+
+/** An open job's error: a job queued or running again shows what ended its last attempt. */
+export function errorLine(job: Pick<Job, 'state' | 'error'>): string | null {
+	if (!job.error) return null;
+	const error = phrase(job.error);
+	return isFinal(job.state) ? error : `Last attempt: ${error}`;
+}
+
+/** A job's event in words: "Retry scheduled", "Canceled". */
+export function eventLabel(type: string): string {
+	return type === 'cancelled' ? STATE_WORDS.cancelled : phrase(type.replaceAll('_', ' '));
+}
+
+/** What an event recorded: a stage in plain words, or its own message. */
+export function eventMessage(event: { type: string; message: string | null }): string | null {
+	if (!event.message) return null;
+	if (event.type !== 'progress') return phrase(event.message);
+	return progressStage({ current: null, total: null, message: event.message });
 }
 
 /** Read a job every `intervalMs` until it reaches a final state; `onUpdate` sees each read,

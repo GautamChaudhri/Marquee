@@ -12,7 +12,6 @@ import {
 	exemplarMarker,
 	exemplarSentence,
 	learningFigure,
-	reasonText,
 	rebuildLine,
 	REMOVE_CONFIRMATION,
 	removedLine
@@ -340,12 +339,6 @@ describe('lines about a job', () => {
 	it('names the taste rebuild an answer queued, before and after its job is read', () => {
 		expect(rebuildLine(12, null)).toBe('Taste rebuild: Loading… · Job 12');
 		const job = { id: 12, state: 'succeeded', progress: null, error: null, result: {} } as never;
-		expect(rebuildLine(12, job)).toBe('Taste rebuild: Done · Job 12');
-	});
-
-	it('starts a reason with a capital and leaves its end as it is', () => {
-		expect(reasonText('too few liked posters')).toBe('Too few liked posters');
-		expect(reasonText('Set it in Settings.')).toBe('Set it in Settings.');
-		expect(reasonText('')).toBe('');
+		expect(rebuildLine(12, job)).toBe('Taste rebuild: Succeeded · Job 12');
 	});
 });

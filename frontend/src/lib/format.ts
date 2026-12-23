@@ -88,21 +88,39 @@ export function formatClock(
 	return date ? formatTime(date, prefs) : '—';
 }
 
+/** A text another program wrote (an error, a reason, a stage), as the pages show it: a capital
+ *  first letter, and no period after a single phrase. Several sentences keep theirs. */
+export function phrase(text: string): string {
+	const line = text.trim().replace(/\s+/g, ' ');
+	const capital = line.charAt(0).toUpperCase() + line.slice(1);
+	return /[.!?] /.test(capital) ? capital : capital.replace(/([^.])\.$/, '$1');
+}
+
+/** Seconds in words, the one way every page writes a duration: "0.3 s", "18 s", "3 min 40 s",
+ *  "3 min", "2 h 5 min". */
+export function formatSeconds(seconds: number | null | undefined): string {
+	if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+		return '—';
+	}
+	if (seconds < 10) {
+		const tenths = Math.round(seconds * 10) / 10;
+		return tenths < 10 ? `${tenths} s` : '10 s';
+	}
+	const whole = Math.round(seconds);
+	if (whole < 60) return `${whole} s`;
+	const minutes = Math.floor(whole / 60);
+	if (minutes < 60) return whole % 60 ? `${minutes} min ${whole % 60} s` : `${minutes} min`;
+	const hours = Math.floor(minutes / 60);
+	return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+}
+
 /** How long something took, from two moments. */
 export function formatDuration(
 	start: string | null | undefined,
 	end: string | null | undefined
 ): string {
 	if (!start || !end) return '—';
-	const ms = new Date(end).getTime() - new Date(start).getTime();
-	if (!Number.isFinite(ms) || ms < 0) return '—';
-	const seconds = Math.round(ms / 1000);
-	if (seconds < 60) return `${seconds} s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes} min ${seconds % 60} s`;
-	const hours = Math.floor(minutes / 60);
-	const remMin = minutes % 60;
-	return remMin > 0 ? `${hours} h ${remMin} min` : `${hours} h`;
+	return formatSeconds((new Date(end).getTime() - new Date(start).getTime()) / 1000);
 }
 
 /** An approximate duration in whole minutes (rounded up), for batch and evaluation estimates. */

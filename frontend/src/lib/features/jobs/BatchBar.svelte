@@ -1,22 +1,15 @@
 <script lang="ts">
 	import type { JobChildren } from '#lib/api/types.ts';
 	import { batchSegments } from './activity';
+	import { STATE_WORDS } from './jobs';
 
 	/** A batch's children as one bar, a segment for each state in its state's colour:
 	 *  succeeded, running, queued, failed, cancelled. A reader hears the counts. */
 	let { children, thin = false }: { children: JobChildren | null | undefined; thin?: boolean } =
 		$props();
 
-	const WORDS = {
-		succeeded: 'Succeeded',
-		running: 'Running',
-		queued: 'Queued',
-		failed: 'Failed',
-		cancelled: 'Canceled'
-	} as const;
-
 	const segments = $derived(batchSegments(children));
-	const label = $derived(segments.map((s) => `${WORDS[s.state]}: ${s.count}`).join(' · '));
+	const label = $derived(segments.map((s) => `${STATE_WORDS[s.state]}: ${s.count}`).join(' · '));
 </script>
 
 <div class="bar" class:thin role="img" aria-label={label || 'No movies'} data-testid="batch-bar">

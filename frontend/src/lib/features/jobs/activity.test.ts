@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatSeconds } from '#lib/format.ts';
 import type { Job, WorkerIssue } from '#lib/api/types.ts';
 import {
 	activeLine,
@@ -9,7 +10,6 @@ import {
 	batchSize,
 	byDay,
 	dayHeader,
-	formatSeconds,
 	gpuLine,
 	issueLine,
 	jobSeconds,
@@ -63,7 +63,7 @@ describe('the worker state', () => {
 	const info = { state: 'standby' as const, issues_total: 0, running_jobs: 0, queued: 0 };
 
 	it('gives a word and a colour for each state', () => {
-		expect(workerView(info, false)).toMatchObject({ word: 'Standby', tone: 'info' });
+		expect(workerView(info, false)).toMatchObject({ word: 'Standby', tone: 'good' });
 		expect(workerView({ ...info, issues_total: 2 }, false)).toMatchObject({
 			word: 'Attention',
 			tone: 'warn',
@@ -71,7 +71,7 @@ describe('the worker state', () => {
 		});
 		expect(workerView({ ...info, state: 'running', running_jobs: 1 }, false)).toMatchObject({
 			word: 'Running',
-			tone: 'good'
+			tone: 'info'
 		});
 		expect(workerView({ ...info, state: 'offline', queued: 3 }, false)).toMatchObject({
 			word: 'Offline',
@@ -82,9 +82,9 @@ describe('the worker state', () => {
 		expect(workerView(null, false)).toMatchObject({ word: '…', tone: 'muted' });
 	});
 
-	it('stays green while a job runs, with the issues beside it', () => {
+	it('stays blue while a job runs, with the issues beside it', () => {
 		const view = workerView({ ...info, state: 'running', running_jobs: 1, issues_total: 3 }, false);
-		expect(view).toMatchObject({ word: 'Running', tone: 'good', issues: 3 });
+		expect(view).toMatchObject({ word: 'Running', tone: 'info', issues: 3 });
 	});
 
 	it('words the badge', () => {
@@ -94,8 +94,8 @@ describe('the worker state', () => {
 		);
 		expect(badgeLine(running)).toEqual({
 			label: 'Worker: Running',
-			detail: 'Active: 1 · Queued: 5',
-			title: 'Worker: Running · Active: 1 · Queued: 5 · Issues: 2'
+			detail: 'Running: 1 · Queued: 5',
+			title: 'Worker: Running · Running: 1 · Queued: 5 · Issues: 2'
 		});
 		expect(badgeLine(workerView(null, true))).toEqual({
 			label: 'Worker: Unreachable',
@@ -105,8 +105,8 @@ describe('the worker state', () => {
 	});
 
 	it('words the GPU', () => {
-		expect(gpuLine({ gpu: 'loaded' })).toBe('GPU: Loaded');
-		expect(gpuLine({ gpu: 'asleep' })).toBe('GPU: Asleep');
+		expect(gpuLine({ gpu: 'loaded' })).toBe('GPU models: Loaded');
+		expect(gpuLine({ gpu: 'asleep' })).toBe('GPU models: Not loaded');
 		expect(gpuLine({ gpu: null })).toBeNull();
 		expect(gpuLine(null)).toBeNull();
 	});
@@ -133,7 +133,7 @@ describe('durations', () => {
 	it('marks a job far past its kind’s typical duration', () => {
 		const typical = { library_sync: 18 };
 		const slow = job({ finished_at: '2026-12-18T10:01:40Z' }); // 100 s: > 90 s, 82 s more
-		expect(slowMark(slow, typical)).toBe('Typical: 18 s');
+		expect(slowMark(slow, typical)).toBe('Typical run time: 18 s');
 		const notEnough = job({ finished_at: '2026-12-18T10:01:20Z' }); // 80 s: < 5 × 18
 		expect(slowMark(notEnough, typical)).toBeNull();
 		// Five times a tiny typical, but not a minute more.
@@ -164,15 +164,19 @@ describe('batches', () => {
 		expect(batchName(job({ payload: { scope: 'needs-poster', movies: 5 } }))).toBe('Run missing');
 		expect(batchName(job({ payload: { scope: 'never-run', movies: 2 } }))).toBe('Run new movies');
 		expect(batchName(job({ payload: { movies: 21, rerun: true } }))).toBe('Rerun all');
-		expect(batchName(job({ payload: { movies: 21 } }))).toBe('Runs: Selected movies');
+		expect(batchName(job({ payload: { movies: 21 } }))).toBe('Run selected movies');
+		expect(batchName(job({ payload: { scope: 'no-poster', movies: 5 } }))).toBe(
+			'Run movies with no poster'
+		);
+		expect(batchName(job({ payload: { scope: 'all', movies: 5 } }))).toBe('Run all movies');
 		expect(batchName(job({ payload: {} }))).toBe('Batch');
 	});
 
 	const children = { queued: 8, running: 1, succeeded: 12, failed: 0, cancelled: 0, total: 21 };
 
 	it('counts its movies and draws its segments', () => {
-		expect(batchSize(job({ children }))).toBe('21 movies');
-		expect(batchSize(job({ payload: { movies: 1 } }))).toBe('1 movie');
+		expect(batchSize(job({ children }))).toBe('Movies: 21');
+		expect(batchSize(job({ payload: { movies: 1 } }))).toBe('Movies: 1');
 		expect(batchSegments(children).map((s) => [s.state, s.count])).toEqual([
 			['succeeded', 12],
 			['running', 1],
@@ -183,28 +187,28 @@ describe('batches', () => {
 
 	it('words its result while running and when done', () => {
 		expect(batchResult(job({ state: 'running', children })).text).toBe(
-			'12 done · 1 running · 8 queued'
+			'Succeeded: 12 · Running: 1 · Queued: 8'
 		);
 		// Each child once: the parts add up to the total, a part at zero left out.
 		const mixed = { queued: 0, running: 1, succeeded: 1, failed: 0, cancelled: 1, total: 3 };
 		expect(batchResult(job({ state: 'running', children: mixed })).text).toBe(
-			'1 done · 1 running · 1 canceled'
+			'Succeeded: 1 · Running: 1 · Canceled: 1'
 		);
 		const some = { queued: 2, running: 1, succeeded: 3, failed: 1, cancelled: 1, total: 8 };
 		expect(batchResult(job({ state: 'running', children: some })).text).toBe(
-			'3 done · 1 running · 2 queued · 1 failed · 1 canceled'
+			'Succeeded: 3 · Running: 1 · Queued: 2 · Failed: 1 · Canceled: 1'
 		);
 		const started = { ...some, succeeded: 0, failed: 0, cancelled: 0, total: 3 };
 		expect(batchResult(job({ state: 'running', children: started })).text).toBe(
-			'1 running · 2 queued'
+			'Running: 1 · Queued: 2'
 		);
 		const done = { ...children, queued: 0, running: 0, succeeded: 20, failed: 1 };
 		expect(batchResult(job({ state: 'failed', children: done }))).toEqual({
-			text: '20 of 21 succeeded · Failed: 1',
+			text: 'Succeeded: 20 of 21 · Failed: 1',
 			tone: 'bad'
 		});
 		const all = { ...done, succeeded: 21, failed: 0 };
-		expect(batchResult(job({ children: all })).text).toBe('21 of 21 succeeded');
+		expect(batchResult(job({ children: all })).text).toBe('Succeeded: 21 of 21');
 	});
 });
 
@@ -219,13 +223,13 @@ describe('results', () => {
 		expect(ok('library_sync', { movies_listed: 489, created: 1, updated: 2, retired: 0 })).toBe(
 			'Movies: 489 · Changed: 3'
 		);
-		expect(ok('db_backup', { kept: 1, keep: 14 })).toBe('Dumps kept: 1 · Limit: 14');
+		expect(ok('db_backup', { kept: 1, keep: 14 })).toBe('Backups kept: 1 · Limit: 14');
 		expect(ok('db_backup', { keep: 14 })).toBe('Limit: 14');
-		expect(ok('db_backup', { kind: 'manual' })).toBe('Manual dump');
+		expect(ok('db_backup', { kind: 'manual' })).toBe('Manual backup');
 		expect(ok('retention', { count: 0, bytes: 0 })).toBe('Deleted: 0');
 		expect(ok('retention', { count: 4, bytes: 31_457_280 })).toBe('Deleted: 4 · Freed: 30.0 MB');
-		expect(ok('health_check', { checks: 4, failed: 0 })).toBe('GPU checks passed: 4 of 4');
-		expect(ok('poster_deploy', { outcome: 'written' })).toBe('Written');
+		expect(ok('health_check', { checks: 4, failed: 0 })).toBe('Checks passed: 4 of 4');
+		expect(ok('poster_deploy', { outcome: 'written' })).toBe('Deployed');
 		expect(ok('poster_deploy', { outcome: 'already_in_place' })).toBe('Already in place');
 		expect(ok('poster_restore', { outcome: 'written' })).toBe('Restored');
 		expect(ok('poster_restore', { outcome: 'removed' })).toBe('Restored');
@@ -251,16 +255,20 @@ describe('results', () => {
 				job({ state: 'failed', error: 'Radarr: Request timed out', attempt: 3, max_attempts: 3 })
 			)
 		).toEqual({ text: 'Radarr: Request timed out · Attempt: 3 of 3', tone: 'bad' });
-		expect(resultLine(job({ state: 'failed', error: 'boom' })).text).toBe('boom');
+		expect(resultLine(job({ state: 'failed', error: 'boom' })).text).toBe('Boom');
 	});
 
 	it('says what a job that stepped aside skipped', () => {
 		expect(ok('poster_deploy', { skipped: 'superseded by job 9' })).toBe(
-			'Skipped: superseded by job 9'
+			'Skipped: Superseded by job 9'
 		);
 		expect(ok('poster_deploy', { skipped: true, note: 'the deploy policy is off now' })).toBe(
-			'Skipped: the deploy policy is off now'
+			'Skipped: The deploy policy is off now'
 		);
+		// A sync names its reason in a field of its own.
+		expect(
+			ok('library_sync', { skipped: true, reason: 'another library sync is already running' })
+		).toBe('Skipped: Another library sync is already running');
 	});
 });
 
@@ -303,7 +311,7 @@ describe('a run’s stages', () => {
 					progress: { current: null, total: null, message: 'laying out the posters' }
 				})
 			)
-		).toBe('Taste map · laying out the posters');
+		).toBe('Taste map · Laying out the posters');
 	});
 });
 
@@ -379,7 +387,7 @@ describe('issues', () => {
 			}).text
 		).toBe('Library sync: Failed · Job 12');
 		expect(lines({ kind: 'health_check', failed_checks: 2 })).toEqual({
-			text: 'Health check: Failed: 2',
+			text: 'Health check: Failed · Checks: 2',
 			action: 'health'
 		});
 		expect(lines({ kind: 'backup', backup_newest_at: '2026-12-16T22:00:00Z' })).toEqual({

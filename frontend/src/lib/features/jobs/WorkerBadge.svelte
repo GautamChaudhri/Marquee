@@ -35,13 +35,13 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		height: 32px;
-		padding: 0 10px;
+		height: var(--control-h);
+		padding: 0 var(--space-12);
 		border-radius: var(--radius-pill);
 		border: 1px solid var(--line2);
 		background: var(--panel);
 		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 		white-space: nowrap;
 		min-width: 0;
 	}
@@ -63,7 +63,10 @@
 			display: none;
 		}
 		.badge {
-			padding: 0 11px;
+			/* A circle as wide as the buttons beside it. */
+			justify-content: center;
+			width: var(--control-h);
+			padding: 0;
 		}
 	}
 </style>

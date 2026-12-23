@@ -85,6 +85,12 @@
 		() => void refreshSchedules()
 	);
 
+	/** The schedules with a "Run now" of their own. */
+	const actions: Partial<Record<string, JobAction>> = {
+		retention,
+		poster_recovery: posterRecovery
+	};
+
 	function apply(info: AppSettingsInfo) {
 		stored = info.values;
 		form = { ...info.values };
@@ -207,6 +213,7 @@
 		{#each schedules as schedule (schedule.name)}
 			{@const key = INTERVAL_KEYS[schedule.name]}
 			{@const active = underWay(schedule.name)}
+			{@const action = actions[schedule.name]}
 			{#snippet times()}
 				<span class="times">
 					<span data-testid="schedule-{schedule.name}-next">{nextLine(schedule)}</span>
@@ -224,7 +231,7 @@
 			{/snippet}
 			{#snippet runNow()}
 				<Button
-					busy={schedule.name === 'retention' ? retention.active : posterRecovery.active}
+					busy={action?.active}
 					onclick={() => {
 						if (schedule.name === 'retention') confirmRetention = true;
 						else void posterRecovery.start();
@@ -236,9 +243,7 @@
 				label={SCHEDULE_LABELS[schedule.name]}
 				for="schedule-{schedule.name}"
 				note={times}
-				end={schedule.name === 'retention' || schedule.name === 'poster_recovery'
-					? runNow
-					: undefined}
+				end={action ? runNow : undefined}
 				testid="schedule-{schedule.name}"
 			>
 				<Select
@@ -248,6 +253,9 @@
 					data-testid="schedule-{schedule.name}-interval"
 				/>
 			</Row>
+			{#if action?.note}
+				<Notice plain tone="bad" message={action.note} testid="schedule-{schedule.name}-note" />
+			{/if}
 		{/each}
 	</Card>
 	<SaveFooter {dirty} valid={nameProblem === null} {saving} onSave={save} onRevert={revert} />

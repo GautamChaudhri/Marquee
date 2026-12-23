@@ -96,7 +96,7 @@ describe('the proxy', () => {
 		});
 		const tooBig = await forward(declared, 'sync', '', target(vi.fn()));
 		expect(tooBig.status).toBe(413);
-		expect(await tooBig.json()).toEqual({ detail: 'The request body is larger than 1 MB.' });
+		expect(await tooBig.json()).toEqual({ detail: 'Request too large · Limit: 1 MB' });
 
 		const streamed = new Request('http://localhost:3000/api/sync', {
 			method: 'POST',
@@ -119,7 +119,7 @@ describe('the proxy', () => {
 			target(timeout)
 		);
 		expect(slow.status).toBe(504);
-		expect(await slow.json()).toEqual({ detail: 'API timed out.' });
+		expect(await slow.json()).toEqual({ detail: 'API timed out' });
 
 		const refused = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
 		const down = await forward(
@@ -129,7 +129,7 @@ describe('the proxy', () => {
 			target(refused)
 		);
 		expect(down.status).toBe(502);
-		expect(await down.json()).toEqual({ detail: 'API unreachable.' });
+		expect(await down.json()).toEqual({ detail: 'API unreachable' });
 	});
 
 	it('never writes the credential to the log or into an answer of its own', async () => {

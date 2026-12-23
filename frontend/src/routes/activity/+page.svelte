@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { api, call } from '#lib/api/client.ts';
@@ -45,8 +45,9 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import SearchField from '#lib/ui/SearchField.svelte';
+	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	const CHILD_PAGE = 50;
 	const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -63,7 +64,6 @@
 	let jobs = $state<Job[]>([]);
 	let total = $state<number | null>(null);
 	let listError = $state<string | null>(null);
-	let listLoading = $state(false);
 	const open = new SvelteSet<number>();
 	let children = $state<Record<number, BatchChildren>>({});
 	let parents = $state<Record<number, Job>>({});
@@ -71,9 +71,11 @@
 	let detailError = $state<string | null>(null);
 	let events = $state<JobEvent[] | null>(null);
 	let eventsError = $state<string | null>(null);
-	let detailBusy = $state<DetailAction | null>(null);
-	let rowBusy = $state<number | null>(null);
-	let confirmCancel = $state(false);
+	/** What is being asked of a job now, by its id: its buttons wait, wherever they are. */
+	let busy = $state<Record<number, DetailAction>>({});
+	/** The batch the open question is about. */
+	let cancelling = $state<Job | null>(null);
+	let side = $state<HTMLDivElement>();
 	let now = $state(Date.now());
 	let cursor: number | null = null;
 	let listToken = 0;
@@ -93,7 +95,7 @@
 
 	function go(changes: Partial<ActivityView>) {
 		const params = paramsFromView({ ...view, ...changes });
-		void goto(params.size ? `?${params}` : '/activity', {
+		return goto(params.size ? `?${params}` : '/activity', {
 			reset: false,
 			replace: 'page' in changes && !('q' in changes) ? false : true
 		});
@@ -153,7 +155,6 @@
 
 	async function readList(current: ActivityView = view) {
 		const token = ++listToken;
-		listLoading = true;
 		const kinds = kindsFor(current, KIND_NAMES);
 		const result = await call(
 			api.GET('/api/jobs', {
@@ -170,7 +171,6 @@
 			})
 		);
 		if (token !== listToken) return;
-		listLoading = false;
 		if (!result.ok) {
 			listError = result.message;
 			return;
@@ -229,7 +229,8 @@
 		children[parentId] = {
 			items: known?.items ?? [],
 			total: known?.total ?? 0,
-			loading: true,
+			// Reading the same rows again is not waited for: "Load more" stays usable.
+			loading: how !== 'again',
 			error: null
 		};
 		const results = await Promise.all(pageNos.map((pageNo) => childPage(parentId, pageNo)));
@@ -243,7 +244,13 @@
 			}
 			const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
 			const read = pages.flatMap((data) => data.items);
-			const items = how === 'more' ? [...current.items, ...read] : read;
+			// Rows "Load more" brought while these were read again stay.
+			const items =
+				how === 'more'
+					? [...current.items, ...read]
+					: how === 'again'
+						? [...read, ...current.items.slice(read.length)]
+						: read;
 			for (const job of read) parentOf[job.id] = parentId;
 			children[parentId] = {
 				items: items.filter(
@@ -401,12 +408,13 @@
 			await Promise.all([readList(), readWorker(), readSummary(), readSchedules()]);
 			if (view.job !== null) await Promise.all([readJob(view.job), readEvents(view.job)]);
 		}, LIST_EVERY_MS);
-		const tick = setInterval(() => (now = Date.now()), 1000);
+		const clock = setInterval(() => (now = Date.now()), 1000);
 		const unpair = readWorkerThrough(readWorker);
 		return () => {
 			stopFeed();
 			stopList();
-			clearInterval(tick);
+			clearInterval(clock);
+			clearTimeout(searchTimer);
 			unpair();
 		};
 	});
@@ -432,7 +440,7 @@
 			api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
 		);
 		if (!result.ok) {
-			toast(result.message, 'bad');
+			toast(`Not queued: ${result.message}`, 'bad');
 			return null;
 		}
 		toast(`Job ${result.data.id}: Queued`, 'good');
@@ -445,20 +453,11 @@
 			api.POST('/api/jobs/{job_id}/dismiss', { params: { path: { job_id: job.id } } })
 		);
 		if (!result.ok) {
-			toast(result.message, 'bad');
+			toast(`Not dismissed: ${result.message}`, 'bad');
 			return;
 		}
 		toast(`Job ${result.data.id}: Dismissed`, 'good');
 		await afterChange(result.data);
-	}
-
-	async function onRow(kind: 'retry' | 'dismiss', job: Job) {
-		rowBusy = job.id;
-		try {
-			await (kind === 'retry' ? retry(job) : dismiss(job));
-		} finally {
-			rowBusy = null;
-		}
 	}
 
 	async function cancel(job: Job) {
@@ -466,7 +465,7 @@
 			api.POST('/api/jobs/{job_id}/cancel', { params: { path: { job_id: job.id } } })
 		);
 		if (!result.ok) {
-			toast(result.message, 'bad');
+			toast(`Not canceled: ${result.message}`, 'bad');
 			return;
 		}
 		toast(`Job ${result.data.id}: ${describeJob(result.data)}`, 'good');
@@ -485,7 +484,7 @@
 				})
 			);
 			if (!result.ok) {
-				toast(result.message, 'bad');
+				toast(`Not queued: ${result.message}`, 'bad');
 				return;
 			}
 			failed.push(...result.data.items);
@@ -506,38 +505,88 @@
 		if (open.has(batch.id)) await readChildren(batch.id, 'again');
 	}
 
-	const stopping = $derived(
-		detail?.children ? detail.children.queued + detail.children.running : 0
-	);
-
-	async function act(action: DetailAction) {
-		if (!detail) return;
-		const job = detail;
-		if (action === 'cancel' && job.job_class === 'batch') {
-			confirmCancel = true;
+	/** Ask one thing of a job. A job is asked one thing at a time, from whichever of its
+	 *  buttons: in its row, its issue, or its panel. */
+	async function act(action: DetailAction, job: Job) {
+		if (busy[job.id]) return;
+		if (action === 'cancel' && job.job_class === 'batch' && cancelling?.id !== job.id) {
+			cancelling = job;
 			return;
 		}
-		detailBusy = action;
+		const pressed = document.activeElement;
+		busy[job.id] = action;
 		try {
 			if (action === 'cancel') await cancel(job);
 			else if (action === 'retry') await retry(job);
 			else if (action === 'dismiss') await dismiss(job);
 			else await retryFailed(job);
 		} finally {
-			detailBusy = null;
+			delete busy[job.id];
+			if (cancelling?.id === job.id) cancelling = null;
+			await keepFocus(job.id, pressed);
 		}
 	}
 
-	async function confirmBatchCancel() {
-		if (!detail) return;
-		detailBusy = 'cancel';
-		try {
-			await cancel(detail);
-		} finally {
-			detailBusy = null;
-			confirmCancel = false;
-		}
+	/** A button that did its work is often gone afterwards: the focus then goes to its job, not
+	 *  to the top of the page. It is left alone when it is somewhere else already. */
+	async function keepFocus(jobId: number, pressed: Element | null) {
+		await tick();
+		if (document.activeElement !== document.body) return;
+		if (pressed instanceof HTMLElement && pressed.isConnected) pressed.focus();
+		if (document.activeElement !== document.body) return;
+		if (view.job === jobId) side?.focus();
+		else rowLink(jobId)?.focus();
 	}
+
+	function rowLink(jobId: number): HTMLElement | null {
+		return document.querySelector<HTMLElement>(`tr[data-job="${jobId}"] .id a`);
+	}
+
+	/** Where a job's row stands in the window, when it is in sight. */
+	function rowTop(jobId: number): number | null {
+		const top = rowLink(jobId)?.getBoundingClientRect().top ?? -1;
+		return top >= 0 && top < window.innerHeight ? top : null;
+	}
+
+	/** The rows change their height as a job opens and closes beside them: the row that was
+	 *  pressed stays where it was. */
+	function keepRow(jobId: number, before: number | null) {
+		const after = rowLink(jobId)?.getBoundingClientRect().top;
+		if (before !== null && after !== undefined) window.scrollBy(0, after - before);
+	}
+
+	/** A job opens beside the list. Where there is no room beside it, it opens above, out of
+	 *  sight of the row that was pressed: then the page goes to it. */
+	let toShow: { id: number; top: number | null } | null = null;
+	function opening(job: Job) {
+		toShow = { id: job.id, top: rowTop(job.id) };
+	}
+	$effect(() => {
+		if (!side || toShow === null || view.job !== toShow.id) return;
+		const { id, top } = toShow;
+		toShow = null;
+		keepRow(id, top);
+		const at = side.getBoundingClientRect().top;
+		if (at >= 0 && at < window.innerHeight - 200) return;
+		side.focus({ preventScroll: true });
+		side.scrollIntoView({ block: 'start' });
+	});
+
+	/** Close the open job; the focus goes back to its row. */
+	async function closeDetail() {
+		const jobId = view.job;
+		const top = jobId === null ? null : rowTop(jobId);
+		await go({ job: null });
+		await tick();
+		if (jobId === null) return;
+		keepRow(jobId, top);
+		if (document.activeElement === document.body) rowLink(jobId)?.focus();
+	}
+
+	const stopping = $derived.by(() => {
+		const counts = cancelling && (parents[cancelling.id] ?? cancelling).children;
+		return counts ? counts.queued + counts.running : 0;
+	});
 
 	function toggle(job: Job) {
 		if (open.has(job.id)) {
@@ -549,18 +598,18 @@
 	}
 
 	function chooseState(next: 'all' | 'active' | 'failed') {
-		go({ states: next === 'all' ? [] : [...STATE_CHIP_STATES[next]], page: 1 });
+		void go({ states: next === 'all' ? [] : [...STATE_CHIP_STATES[next]], page: 1 });
 	}
 
 	function chooseType(next: 'runs' | 'maintenance') {
-		go({ type: view.type === next ? null : next, kinds: [], page: 1 });
+		void go({ type: view.type === next ? null : next, kinds: [], page: 1 });
 	}
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	function onSearch(value: string) {
 		search = value;
 		clearTimeout(searchTimer);
-		searchTimer = setTimeout(() => go({ q: value, page: 1 }), 300);
+		searchTimer = setTimeout(() => void go({ q: value, page: 1 }), 300);
 	}
 </script>
 
@@ -577,117 +626,126 @@
 		batches={parents}
 		{typical}
 		{now}
-		busy={rowBusy}
-		onRetry={(job) => onRow('retry', job)}
-		onDismiss={(job) => onRow('dismiss', job)}
-	/>
+		{busy}
+		onOpen={opening}
+		onRetry={(job) => void act('retry', job)}
+		onDismiss={(job) => void act('dismiss', job)}
+	>
+		{#if schedules}<UpNext {schedules} {now} />{/if}
+	</StatusPanel>
 	{#if summary}<ActivityTiles {summary} />{/if}
-	{#if schedules}<UpNext {schedules} {now} />{/if}
 </div>
 
-<div class="toolbar">
-	<div class="chips" role="group" aria-label="State">
-		<Chip
-			on={chip === 'all'}
-			count={summary?.chips.total ?? null}
-			onclick={() => chooseState('all')}
-			testid="chip-all">All</Chip
-		>
-		<Chip
-			on={chip === 'active'}
-			count={summary?.chips.active ?? null}
-			onclick={() => chooseState('active')}
-			testid="chip-active">Active</Chip
-		>
-		<Chip
-			on={chip === 'failed'}
-			count={summary?.chips.failed ?? null}
-			onclick={() => chooseState('failed')}
-			testid="chip-failed">Failed</Chip
-		>
+<Toolbar>
+	<div class="filters">
+		<div class="chips" role="group" aria-label="State">
+			<Chip
+				on={chip === 'all'}
+				count={summary?.chips.total ?? null}
+				onclick={() => chooseState('all')}
+				testid="chip-all">All</Chip
+			>
+			<Chip
+				on={chip === 'active'}
+				count={summary?.chips.active ?? null}
+				onclick={() => chooseState('active')}
+				testid="chip-active">Unfinished</Chip
+			>
+			<Chip
+				on={chip === 'failed'}
+				count={summary?.chips.failed ?? null}
+				onclick={() => chooseState('failed')}
+				testid="chip-failed">Failed</Chip
+			>
+		</div>
+		<div class="chips" role="group" aria-label="Type">
+			<Chip on={view.type === 'runs'} onclick={() => chooseType('runs')} testid="chip-runs"
+				>Runs</Chip
+			>
+			<Chip
+				on={view.type === 'maintenance'}
+				onclick={() => chooseType('maintenance')}
+				testid="chip-maintenance">Maintenance</Chip
+			>
+		</div>
+		<div class="search">
+			<SearchField
+				label="Search movies"
+				value={search}
+				oninput={(e) => onSearch(e.currentTarget.value)}
+				data-testid="job-search"
+			/>
+		</div>
 	</div>
-	<div class="chips" role="group" aria-label="Type">
-		<Chip on={view.type === 'runs'} onclick={() => chooseType('runs')} testid="chip-runs">Runs</Chip
-		>
-		<Chip
-			on={view.type === 'maintenance'}
-			onclick={() => chooseType('maintenance')}
-			testid="chip-maintenance">Maintenance</Chip
-		>
-	</div>
-	<label class="search">
-		<Icon name="search" size={14} />
-		<span class="sr-only">Search a movie</span>
-		<input
-			type="search"
-			placeholder="Search a movie"
-			value={search}
-			oninput={(e) => onSearch(e.currentTarget.value)}
-			data-testid="job-search"
-		/>
-	</label>
-</div>
+</Toolbar>
 
 <div class="layout" class:with-detail={view.job !== null}>
 	<div class="list">
 		{#if listError && jobs.length === 0}
-			<Notice tone="bad" message="Failed to load: {listError}">
-				{#snippet action()}<Button onclick={() => readList()}>Try again</Button>{/snippet}
-			</Notice>
+			<Notice
+				tone="bad"
+				message="Failed to load: {listError}"
+				onRetry={() => void readList()}
+				testid="list-error"
+			/>
 		{:else if total === null}
 			<Notice tone="loading" message="Loading…" />
-		{:else if total === 0}
-			<Notice message={filtered ? 'No matches.' : 'No jobs.'} />
 		{:else}
-			{#if listError}<Notice tone="bad" message="Refresh failed: {listError}" />{/if}
-			<JobTable
-				{groups}
-				{open}
-				{children}
-				{parents}
-				{typical}
-				selected={view.job}
-				{now}
-				busy={rowBusy}
-				{hrefFor}
-				onToggle={toggle}
-				onMore={(job) => readChildren(job.id, 'more')}
-				onDismiss={(job) => onRow('dismiss', job)}
-			/>
-			{#if pages > 1}
-				<nav class="pager" aria-label="Pages">
-					<Button
-						disabled={view.page <= 1 || listLoading}
-						onclick={() => go({ page: view.page - 1 })}
-					>
-						Newer
-					</Button>
-					<span>Page {view.page} of {pages}</span>
-					<Button
-						disabled={view.page >= pages || listLoading}
-						onclick={() => go({ page: view.page + 1 })}
-					>
-						Older
-					</Button>
-				</nav>
+			{#if listError}<Notice
+					tone="bad"
+					message="Failed to refresh: {listError}"
+					testid="list-error"
+				/>{/if}
+			{#if total === 0}
+				<Notice message={filtered ? 'No matches' : 'No jobs'} testid="no-jobs" />
+			{:else}
+				<JobTable
+					{groups}
+					{open}
+					{children}
+					{parents}
+					{typical}
+					selected={view.job}
+					{now}
+					{busy}
+					{hrefFor}
+					onOpen={opening}
+					onToggle={toggle}
+					onMore={(job) => void readChildren(job.id, 'more')}
+					onDismiss={(job) => void act('dismiss', job)}
+				/>
+				{#if pages > 1}
+					<nav class="pager" aria-label="Pages">
+						<Button disabled={view.page <= 1} onclick={() => void go({ page: view.page - 1 })}
+							>Newer</Button
+						>
+						<span>Page {view.page} of {pages}</span>
+						<Button disabled={view.page >= pages} onclick={() => void go({ page: view.page + 1 })}
+							>Older</Button
+						>
+					</nav>
+				{/if}
 			{/if}
 		{/if}
 	</div>
 	{#if view.job !== null}
-		<div class="side">
+		<!-- It takes the focus when it opens out of sight, or when its pressed button is gone. -->
+		<div class="side" bind:this={side} tabindex="-1" role="region" aria-label="Job {view.job}">
 			{#if detail}
+				{@const job = detail}
 				<JobDetail
-					job={detail}
+					{job}
 					{events}
 					{eventsError}
-					busy={detailBusy}
+					busy={busy[job.id] ?? null}
 					{now}
-					onAction={act}
-					onClose={() => go({ job: null })}
+					onAction={(action) => void act(action, job)}
+					onClose={() => void closeDetail()}
 				/>
 			{:else if detailError}
-				<Notice tone="bad" message="Failed to load job {view.job}: {detailError}">
-					{#snippet action()}<Button onclick={() => go({ job: null })}>Close</Button>{/snippet}
+				<Notice tone="bad" message="Failed to load: {detailError}" testid="job-detail-error">
+					{#snippet action()}<Button size="sm" onclick={() => void closeDetail()}>Close</Button
+						>{/snippet}
 				</Notice>
 			{:else}
 				<Notice tone="loading" message="Loading…" />
@@ -697,79 +755,75 @@
 </div>
 
 <ConfirmDialog
-	open={confirmCancel}
-	title="Cancel batch"
-	message="Jobs stopped: {stopping}"
+	open={cancelling !== null}
+	title="Cancel batch?"
+	message="Jobs to cancel: {stopping}"
 	confirmLabel="Cancel batch"
-	cancelLabel="Keep it"
+	cancelLabel="Keep batch"
 	tone="bad"
-	busy={detailBusy === 'cancel'}
-	onConfirm={confirmBatchCancel}
-	onCancel={() => (confirmCancel = false)}
+	busy={cancelling !== null && busy[cancelling.id] !== undefined}
+	confirmDisabled={stopping === 0}
+	onConfirm={() => cancelling && void act('cancel', cancelling)}
+	onCancel={() => (cancelling = null)}
 />
 
 <style>
 	.top {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
-		margin-bottom: 18px;
+		gap: var(--space-12);
+		margin-bottom: var(--space-16);
 	}
-	.toolbar {
+	.filters {
 		display: flex;
+		flex: 1;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px 16px;
-		margin-bottom: 4px;
+		gap: var(--space-8) var(--space-16);
+		min-width: 0;
 	}
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
+		gap: var(--space-8);
 	}
 	.search {
-		display: flex;
-		align-items: center;
-		gap: 7px;
+		width: min(100%, 240px);
 		margin-left: auto;
-		min-height: 32px;
-		padding: 0 12px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		color: var(--muted);
-	}
-	.search:focus-within {
-		border-color: var(--faint);
-	}
-	.search input {
-		width: 180px;
-		border: 0;
-		background: none;
-		color: var(--text);
-		font: inherit;
-		font-size: 13px;
-		outline: none;
 	}
 	.layout {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 16px;
+		gap: var(--space-16);
+		margin-top: var(--space-12);
 	}
 	.layout.with-detail {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
 	}
+	.list {
+		min-width: 0;
+	}
+	/* Beside the list the open job stays in sight, and scrolls by itself when it is taller
+	   than the window. */
 	.side {
 		align-self: start;
 		position: sticky;
-		top: calc(var(--header-h) + 12px);
+		top: calc(var(--header-h) + var(--space-12));
+		max-height: calc(100dvh - var(--header-h) - var(--space-24));
+		overflow-y: auto;
+		border-radius: var(--radius);
+		scroll-margin-top: calc(var(--header-h) + var(--space-12));
+	}
+	.side:focus {
+		outline: none;
 	}
 	.pager {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 12px;
-		margin-top: 14px;
-		font-size: 12.5px;
+		gap: var(--space-12);
+		margin-top: var(--space-16);
+		font-size: var(--fs-control);
 		color: var(--muted);
 	}
 	@media (max-width: 1000px) {
@@ -779,16 +833,14 @@
 		.side {
 			position: static;
 			order: -1;
+			max-height: none;
+			overflow: visible;
 		}
 	}
-	@media (max-width: 560px) {
+	@media (max-width: 480px) {
 		.search {
-			margin-left: 0;
 			width: 100%;
-		}
-		.search input {
-			flex: 1;
-			width: auto;
+			margin-left: 0;
 		}
 	}
 </style>

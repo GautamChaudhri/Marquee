@@ -163,7 +163,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (access.session === 'unreachable') {
 		return withSecurityHeaders(
 			isApi(pathname)
-				? refuse(pathname, 502, 'API unreachable.')
+				? refuse(pathname, 502, 'API unreachable')
 				: refuse(pathname, 503, 'API unreachable. Reload this page once it is running.'),
 			event.url
 		);

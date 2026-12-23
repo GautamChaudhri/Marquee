@@ -29,7 +29,9 @@ describe('Run missing', () => {
 
 	it('names the batch job and its state', () => {
 		expect(jobLine('Runs', job)).toBe('Runs: Queued · Job 42');
-		expect(jobLine('Runs', { ...job, state: 'succeeded', result: {} })).toBe('Runs: Done · Job 42');
+		expect(jobLine('Runs', { ...job, state: 'succeeded', result: {} })).toBe(
+			'Runs: Succeeded · Job 42'
+		);
 	});
 
 	it('words the sync note the same way', () => {
