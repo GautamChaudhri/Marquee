@@ -15,6 +15,11 @@ reject     none                 none                         the same, from ever
                                                              when none is named
 ========== ==================== ============================ =================================
 
+An unranked run takes two answers of its own, and only those: ``select`` (the candidate named
+is deployed) and ``dismiss`` (nothing is). They settle the run and teach nothing: no exemplar
+is made or ended, nothing that learns or counts agreement reads them
+(:func:`marquee.db.models.taste.about_taste`), and their revoke changes no exemplar either.
+
 An override that names the pick is recorded as an approval. A hated candidate whose bytes are
 the movie's active positive ends that positive. When one event hates more hard negatives than
 a movie may hold, the best-ranked :data:`~marquee.taste.exemplars.MAX_ACTIVE_NEGATIVES` become
@@ -46,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.artwork import runs
 from marquee.config import pipeline_settings
 from marquee.db.models import Exemplar, PosterRun, PreferenceEvent, RunCandidate
-from marquee.db.models.run import RUN_COMPLETED, in_product_loop
+from marquee.db.models.run import RUN_COMPLETED, RUN_UNRANKED, in_product_loop
 from marquee.db.models.taste import (
     ACTION_APPROVAL,
     ACTION_OVERRIDE,
@@ -54,18 +59,27 @@ from marquee.db.models.taste import (
     ACTION_REJECT,
     ACTION_REMOVE,
     ACTION_REVOKE,
+    ACTION_SELECT,
     MAX_EXPOSED,
     MAX_IDEMPOTENCY_KEY,
     POLARITY_POSITIVE,
     STATE_ACTIVE,
+    UNRANKED_ACTIONS,
+    about_taste,
 )
 from marquee.logging import PlainMessageError
 from marquee.taste import exemplars, rebuild
 
 logger = logging.getLogger(__name__)
 
-FEEDBACK_ACTIONS = (ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK, ACTION_REJECT)
-DEPLOYING = frozenset({ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK})
+FEEDBACK_ACTIONS = (
+    ACTION_APPROVAL,
+    ACTION_OVERRIDE,
+    ACTION_RANK,
+    ACTION_REJECT,
+    *UNRANKED_ACTIONS,
+)
+DEPLOYING = frozenset({ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK, ACTION_SELECT})
 
 
 class FeedbackError(PlainMessageError):
@@ -137,9 +151,12 @@ async def latest_completed_run_id(session: AsyncSession, movie_id: int) -> int |
 async def blind_for(session: AsyncSession, run: PosterRun) -> bool | None:
     """Whether the run's profile had no positive exemplar of its movie; ``None`` when that
     profile is not registered, so nobody can say. A masked run is blind by construction:
-    its movie's exemplars were left out of the profile it scored against."""
+    its movie's exemplars were left out of the profile it scored against. An unranked run
+    used no profile, so the question does not arise (``None``)."""
     if run.masked:
         return True
+    if run.run_type == RUN_UNRANKED:
+        return None
     profile = await rebuild.profile_by_sha(session, run.profile_sha256)
     if profile is None:
         return None
@@ -254,6 +271,65 @@ def hard_negatives(hated: list[RunCandidate]) -> list[RunCandidate]:
     return hard[: exemplars.MAX_ACTIVE_NEGATIVES]
 
 
+async def _is_downloaded(run: PosterRun, row: RunCandidate) -> bool:
+    if row.sha256 is None:
+        return False
+    return await asyncio.to_thread((runs.run_dir(run.run_folder) / row.source_file).is_file)
+
+
+async def _record_unranked(
+    session: AsyncSession,
+    run: PosterRun,
+    *,
+    action: str,
+    idempotency_key: str,
+    candidate_id: int | None,
+    extra: bool,
+) -> Outcome:
+    """An answer to an unranked run, whose movie is locked: ``select`` or ``dismiss``. It is
+    kept as an event with nothing shown and no profile, and no exemplar changes."""
+    if extra or (candidate_id is not None) != (action == ACTION_SELECT):
+        raise FeedbackRefusedError(
+            "Invalid request", f"a {action} takes no order, and only a select names a poster"
+        )
+    chosen: RunCandidate | None = None
+    if candidate_id is not None:
+        chosen = await runs.get_candidate(session, run.id, candidate_id)
+        if chosen is None:
+            raise UnknownCandidateError(f"Poster not in run {run.id}")
+        if not runs.is_shown(chosen):
+            raise FeedbackRefusedError("Poster not among those shown")
+        if not await _is_downloaded(run, chosen):
+            raise FeedbackRefusedError("File not downloaded, so the poster cannot be chosen")
+    event = PreferenceEvent(
+        movie_id=run.movie_id,
+        run_id=run.id,
+        action=action,
+        chosen_source_file=chosen.source_file if chosen else None,
+        chosen_sha256=chosen.sha256 if chosen else None,
+        exposed=[],
+        context={"selected_candidate": chosen.source_file} if chosen else {},
+        idempotency_key=idempotency_key,
+        created_at=datetime.now(UTC),
+    )
+    session.add(event)
+    await session.flush()
+    revision = await exemplars.revision(session)
+    logger.info(
+        "FEEDBACK | event %d: %s on unranked run %d of movie %d",
+        event.id,
+        action,
+        run.id,
+        run.movie_id,
+    )
+    return Outcome(
+        event=event,
+        deploy_candidate_id=chosen.id if chosen else None,
+        revision_before=revision,
+        revision_after=revision,
+    )
+
+
 async def record(
     session: AsyncSession,
     *,
@@ -291,6 +367,21 @@ async def record(
     if latest != run.id:
         raise FeedbackRefusedError(
             f"Run {run.id} is not the latest run of {movie.title}. Answer run {latest}."
+        )
+    if (action in UNRANKED_ACTIONS) != (run.run_type == RUN_UNRANKED):
+        raise FeedbackRefusedError(
+            "Answer: Only available for an unranked run"
+            if action in UNRANKED_ACTIONS
+            else "Answer: Not available for an unranked run"
+        )
+    if run.run_type == RUN_UNRANKED:
+        return await _record_unranked(
+            session,
+            run,
+            action=action,
+            idempotency_key=idempotency_key,
+            candidate_id=candidate_id,
+            extra=bool(order or hated or shown),
         )
 
     candidates = await runs.candidates_of(session, run.id)
@@ -349,8 +440,7 @@ async def record(
         hated_ids = [row.id for row in shown_rows if row.sha256 is not None]
     folder = runs.run_dir(run.run_folder)
     for n in ([chosen.id] if chosen else []) + hated_ids:
-        row = by_id[n]
-        if row.sha256 is None or not await asyncio.to_thread((folder / row.source_file).is_file):
+        if not await _is_downloaded(run, by_id[n]):
             raise FeedbackRefusedError(
                 "File not downloaded, so the poster cannot be chosen or disliked"
             )
@@ -470,7 +560,12 @@ async def revoke(
     now = datetime.now(UTC)
     revision_before = await exemplars.revision(session)
     changes = exemplars.Changes()
-    newly_ended = await exemplars.revoke_event(session, changes, event_id=target.id, now=now)
+    # An unranked run's answer changed no exemplar, so its undo changes none either.
+    newly_ended = (
+        []
+        if target.action in UNRANKED_ACTIONS
+        else await exemplars.revoke_event(session, changes, event_id=target.id, now=now)
+    )
     # The event is written once, after the exemplars changed, so its context can say what
     # came back: the table is append-only.
     event = PreferenceEvent(
@@ -672,12 +767,12 @@ def residual_event(event: PreferenceEvent, revoked_by: int | None) -> ResidualEv
 
 
 async def residual_events(session: AsyncSession) -> list[ResidualEvent]:
-    """Every event, oldest first, in the shape the residual reads. A remove showed nothing
-    and is never a training row, so it is left out."""
+    """Every event about taste, oldest first, in the shape the residual reads. A remove showed
+    nothing and is never a training row, so it is left out."""
     revoked = await revoked_ids(session)
     events = await session.scalars(
         select(PreferenceEvent)
-        .where(PreferenceEvent.action != ACTION_REMOVE)
+        .where(PreferenceEvent.action != ACTION_REMOVE, about_taste())
         .order_by(PreferenceEvent.id)
     )
     return [residual_event(event, revoked.get(event.id)) for event in events]

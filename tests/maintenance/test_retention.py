@@ -1119,3 +1119,36 @@ async def test_a_run_s_source_cache_stays_while_a_run_is_active(
     report = await _run(sessions)
     assert kept.exists()
     assert any("sources/00000043 is kept: a queued or running job" in n for n in report.kept)
+
+
+async def test_an_unranked_runs_answers_count_for_both_run_rules(
+    data: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """Dismissed or used, an unranked run is an answered run: the movie's older runs go at
+    once, and its own large copies 30 days after the answer. An undone answer counts too, as
+    it does on a ranked run (``answered`` in artwork/runs.py)."""
+    day31 = NOW - timedelta(days=31)
+    async with sessions() as session:
+        movies = [await _movie(session, n) for n in range(1, 4)]
+        older = [(await _run_row(session, movie, when=OLD))[1] for movie in movies]
+        newest = []
+        for n, (movie, action) in enumerate(
+            zip(movies, ("select", "dismiss", "dismiss"), strict=True)
+        ):
+            run_id, folder = await _run_row(session, movie, when=OLD)
+            run = await session.get(PosterRun, run_id)
+            assert run is not None
+            run.run_type = "unranked"
+            newest.append(folder)
+            answer = await _answer(session, movie, run_id, day31, f"a-{n}", action=action)
+            if n == 2:
+                await _answer(session, movie, run_id, day31, "undo", revokes=answer)
+        await session.commit()
+    for folder in newest:
+        _inside(folder, OLD)
+
+    report = await _run(sessions)
+
+    assert _names(report, "run_slim") == [f"runs/{folder}/large" for folder in newest]
+    assert [(data / "runs" / folder).exists() for folder in older] == [False, False, False]
+    assert all((data / "runs" / folder).exists() for folder in newest)

@@ -11,22 +11,26 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from marquee.api.schemas.evaluation import EvaluationHeadline
 from marquee.api.schemas.jobs import JobItem
 from marquee.api.schemas.library import Poster
+from marquee.api.schemas.settings import RunType
 from marquee.db.models import Exemplar, PreferenceEvent
 from marquee.db.models.taste import MAX_EXPOSED, MAX_IDEMPOTENCY_KEY
 
-FeedbackAction = Literal["approval", "override", "rank", "reject"]
-EventAction = Literal["approval", "override", "rank", "reject", "revoke", "remove"]
+FeedbackAction = Literal["approval", "override", "rank", "reject", "select", "dismiss"]
+EventAction = Literal[
+    "approval", "override", "rank", "reject", "revoke", "remove", "select", "dismiss"
+]
 ExemplarState = Literal["active", "superseded", "revoked", "removed"]
 Polarity = Literal["positive", "negative"]
 
 
 class FeedbackRequest(BaseModel):
-    """One act of feedback on a run. Candidates are named by their ids in the run."""
+    """One act of feedback on a run. Candidates are named by their ids in the run. An unranked
+    run takes ``select`` and ``dismiss``, a ranked one the others."""
 
     model_config = ConfigDict(extra="forbid")
 
     action: FeedbackAction
-    candidate_id: int | None = Field(default=None, description="override: the one chosen")
+    candidate_id: int | None = Field(default=None, description="override or select: the one chosen")
     order: list[int] | None = Field(
         default=None, max_length=MAX_EXPOSED, description="rank: best first"
     )
@@ -41,7 +45,7 @@ class FeedbackRequest(BaseModel):
         description="What the owner was shown, in that order; default every ranked candidate",
     )
     deploy: bool = Field(
-        default=True, description="Deploy the chosen poster (approval, override, rank)"
+        default=True, description="Deploy the chosen poster (approval, override, rank, select)"
     )
     idempotency_key: str = Field(
         min_length=1,
@@ -51,11 +55,12 @@ class FeedbackRequest(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self) -> Self:
-        """An override names a candidate, and only it does; a rank gives an order; only a
-        rank and a reject take ``hated``, and a reject takes no order. No page sends
-        anything else."""
+        """An override or a select names a candidate, and only they do; a rank gives an order;
+        only a rank and a reject take ``hated``, and a reject takes no order; an unranked run's
+        answer says nothing of what was shown. No page sends anything else."""
         if (
-            (self.action == "override") != (self.candidate_id is not None)
+            (self.action in ("override", "select")) != (self.candidate_id is not None)
+            or (self.action in ("select", "dismiss") and self.shown)
             or (self.action == "rank" and not self.order)
             or (self.action not in ("rank", "reject") and (self.order or self.hated))
             or (self.action == "reject" and self.order)
@@ -264,9 +269,12 @@ class PendingItem(BaseModel):
     title: str
     year: int | None
     run_id: int
-    ranked: int | None
+    run_type: RunType
+    ranked: int | None = Field(description="Posters the run ranked; null for an unranked run")
+    posters: int | None = Field(description="Posters an unranked run shows; null for a ranked run")
     designs: int = Field(
-        description="How many designs the ranked posters make (the cards of the review page)"
+        description="How many designs the ranked (or shown) posters make: the cards of the "
+        "review page"
     )
     finished_at: datetime | None
     policy_deployed: bool = Field(description="The deploy policy deployed this run's pick")
@@ -277,8 +285,8 @@ class PendingItem(BaseModel):
     )
     design_image_urls: list[str | None] = Field(
         default_factory=list,
-        description="Up to 6 top designs in rank order (500 px file URL, or null when never "
-        "downloaded)",
+        description="Up to 6 top designs in rank order, or an unranked run's first designs "
+        "(500 px file URL, or null when never downloaded)",
     )
 
 

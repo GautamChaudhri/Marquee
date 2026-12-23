@@ -31,6 +31,10 @@ export function eventLine(event: EventLike): string {
 		}
 		case 'reject':
 			return 'All designs disliked';
+		case 'select':
+			return 'Poster chosen';
+		case 'dismiss':
+			return 'Dismissed';
 		case 'revoke':
 			return `Undo of answer ${event.revokes_event_id ?? ''}`.trim();
 		case 'remove':
@@ -67,7 +71,7 @@ export function folderLine(
 	deployJob: number | null | undefined,
 	deployNote: string | null | undefined
 ): string {
-	if (action === 'reject') return UNCHANGED;
+	if (action === 'reject' || action === 'dismiss') return UNCHANGED;
 	if (deployJob) return `Deploy job: ${deployJob}`;
 	if (deployNote) return `Not deployed: ${deployNote}`;
 	return UNCHANGED;

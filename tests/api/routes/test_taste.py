@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -1332,3 +1334,67 @@ async def test_review_queue_includes_top_six_design_image_urls_and_exemplars_fil
         alpha["movie"],
         beta["movie"],
     }
+
+
+async def test_an_unranked_run_in_the_review_queue_is_used_or_dismissed(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    unranked_run: Callable[..., Any],
+) -> None:
+    ranked = await _run(db_session, data_dir, title="Alpha", n=1)
+    beta = await _run(db_session, data_dir, title="Beta", n=2)
+    ids = await unranked_run(db_session, beta["movie"])
+    url = f"/api/runs/{ids['run']}"
+
+    items = {
+        i["title"]: i for i in (await client.get("/api/review", headers=headers)).json()["items"]
+    }
+    item = items["Beta"]
+    assert (item["run_id"], item["run_type"]) == (ids["run"], "unranked")
+    assert (item["designs"], item["posters"], item["ranked"]) == (2, 3, None)
+    assert item["pick_image_url"] is None and item["blind"] is None
+    assert item["design_image_urls"] == [
+        f"{url}/candidates/{ids[name]}/image" for name in ("one-a.jpg", "fanart-7.jpg")
+    ]
+    assert (items["Alpha"]["run_type"], items["Alpha"]["posters"]) == ("ranked", None)
+
+    async def answer(run: int, key: str, **body: Any) -> Any:
+        return await client.post(
+            f"/api/runs/{run}/feedback",
+            headers=headers,
+            json={"idempotency_key": key, "deploy": False, **body},
+        )
+
+    refused = await answer(ids["run"], "a", action="approval")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "Answer: Not available for an unranked run",
+    )
+    refused = await answer(ranked["run"], "b", action="dismiss")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "Answer: Only available for an unranked run",
+    )
+
+    for key, body in (
+        ("c", {"action": "select", "candidate_id": ids["one-b.jpg"]}),
+        ("d", {"action": "dismiss"}),
+    ):
+        made = await answer(ids["run"], key, **body)
+        assert made.status_code == 201, made.text
+        result = made.json()
+        assert result["exemplars"] == {"created": [], "ended": [], "reactivated": []}
+        assert result["jobs"]["rebuild"] is None
+        listed, _ = await _review(client, headers)
+        assert set(listed) == {"Alpha"}
+        of_run = (await client.get(f"{url}/feedback", headers=headers)).json()["items"]
+        assert body["action"] in {event["action"] for event in of_run}
+        assert (await client.get("/api/feedback", headers=headers)).json()["total"] == 0
+        undone = await client.post(f"/api/feedback/{result['event']['id']}/revoke", headers=headers)
+        assert undone.status_code == 201, undone.text
+        listed, _ = await _review(client, headers)
+        assert set(listed) == {"Alpha", "Beta"}
+    status = (await client.get("/api/taste", headers=headers)).json()
+    assert status["agreement"]["blind"]["reviewed"] == 0 and status["pending_reviews"] == 2

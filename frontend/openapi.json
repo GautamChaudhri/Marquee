@@ -2713,7 +2713,7 @@
           "review"
         ],
         "summary": "List Feedback",
-        "description": "Every act of feedback, revokes included, newest first, each with its movie's title and\nyear and the revoke that undid it.",
+        "description": "Every act of feedback on taste, revokes included, newest first, each with its movie's\ntitle and year and the revoke that undid it. The answers to unranked runs say nothing about\ntaste and are left out.",
         "operationId": "list_feedback_api_feedback_get",
         "security": [
           {
@@ -8929,7 +8929,9 @@
               "rank",
               "reject",
               "revoke",
-              "remove"
+              "remove",
+              "select",
+              "dismiss"
             ],
             "title": "Action"
           },
@@ -9517,7 +9519,9 @@
               "rank",
               "reject",
               "revoke",
-              "remove"
+              "remove",
+              "select",
+              "dismiss"
             ],
             "title": "Action"
           },
@@ -9622,7 +9626,9 @@
               "approval",
               "override",
               "rank",
-              "reject"
+              "reject",
+              "select",
+              "dismiss"
             ],
             "title": "Action"
           },
@@ -9636,7 +9642,7 @@
               }
             ],
             "title": "Candidate Id",
-            "description": "override: the one chosen"
+            "description": "override or select: the one chosen"
           },
           "order": {
             "anyOf": [
@@ -9689,7 +9695,7 @@
           "deploy": {
             "type": "boolean",
             "title": "Deploy",
-            "description": "Deploy the chosen poster (approval, override, rank)",
+            "description": "Deploy the chosen poster (approval, override, rank, select)",
             "default": true
           },
           "idempotency_key": {
@@ -9707,7 +9713,7 @@
           "idempotency_key"
         ],
         "title": "FeedbackRequest",
-        "description": "One act of feedback on a run. Candidates are named by their ids in the run."
+        "description": "One act of feedback on a run. Candidates are named by their ids in the run. An unranked\nrun takes ``select`` and ``dismiss``, a ranked one the others."
       },
       "FeedbackResult": {
         "properties": {
@@ -12316,6 +12322,14 @@
             "type": "integer",
             "title": "Run Id"
           },
+          "run_type": {
+            "type": "string",
+            "enum": [
+              "ranked",
+              "unranked"
+            ],
+            "title": "Run Type"
+          },
           "ranked": {
             "anyOf": [
               {
@@ -12325,12 +12339,25 @@
                 "type": "null"
               }
             ],
-            "title": "Ranked"
+            "title": "Ranked",
+            "description": "Posters the run ranked; null for an unranked run"
+          },
+          "posters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posters",
+            "description": "Posters an unranked run shows; null for a ranked run"
           },
           "designs": {
             "type": "integer",
             "title": "Designs",
-            "description": "How many designs the ranked posters make (the cards of the review page)"
+            "description": "How many designs the ranked (or shown) posters make: the cards of the review page"
           },
           "finished_at": {
             "anyOf": [
@@ -12396,7 +12423,7 @@
             },
             "type": "array",
             "title": "Design Image Urls",
-            "description": "Up to 6 top designs in rank order (500 px file URL, or null when never downloaded)"
+            "description": "Up to 6 top designs in rank order, or an unranked run's first designs (500 px file URL, or null when never downloaded)"
           }
         },
         "type": "object",
@@ -12405,7 +12432,9 @@
           "title",
           "year",
           "run_id",
+          "run_type",
           "ranked",
+          "posters",
           "designs",
           "finished_at",
           "policy_deployed",

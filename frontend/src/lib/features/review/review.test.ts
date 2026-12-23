@@ -33,6 +33,10 @@ describe('events', () => {
 		expect(
 			eventLine({ ...base, action: 'reject', chosen_source_file: null, context: { hated: [] } })
 		).toBe('All designs disliked');
+		expect(eventLine({ ...base, action: 'select', context: {} })).toBe('Poster chosen');
+		expect(eventLine({ ...base, action: 'dismiss', chosen_source_file: null, context: {} })).toBe(
+			'Dismissed'
+		);
 		expect(eventLine({ ...base, action: 'revoke', revokes_event_id: 7, context: {} })).toBe(
 			'Undo of answer 7'
 		);

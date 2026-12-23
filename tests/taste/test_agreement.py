@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from marquee.config import settings
 from marquee.db.models import (
     Deployment,
     Movie,
@@ -15,7 +18,7 @@ from marquee.db.models import (
     RunCandidate,
     TasteProfile,
 )
-from marquee.taste import agreement
+from marquee.taste import agreement, feedback
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
@@ -221,3 +224,39 @@ async def test_a_pending_review_counts_its_designs(db_session: AsyncSession) -> 
 
     assert pending[stacked].designs == 4
     assert pending[bare].designs == 0
+
+
+async def test_an_unranked_run_is_reviewed_by_its_own_answers_and_counted_nowhere(
+    db_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unranked_run: Any
+) -> None:
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    ranked_movie = await _movie(db_session, 1)
+    ranked = await _run(db_session, ranked_movie)
+    await _event(db_session, ranked_movie, ranked, chosen_rank=1)
+    movie_id = await _movie(db_session, 2)
+    ids = await unranked_run(db_session, movie_id)
+    before = await agreement.agreement(db_session)
+
+    (waiting,) = await agreement.pending_reviews(db_session)
+    assert (waiting.run_id, waiting.run_type) == (ids["run"], "unranked")
+    assert (waiting.designs, waiting.posters, waiting.ranked) == (2, 3, None)
+    assert waiting.design_ids == (ids["one-a.jpg"], ids["fanart-7.jpg"])
+    assert waiting.pick_id is None and waiting.blind is None
+
+    for action, chosen in (("select", ids["one-b.jpg"]), ("dismiss", None)):
+        outcome = await feedback.record(
+            db_session,
+            run_id=ids["run"],
+            action=action,
+            candidate_id=chosen,
+            idempotency_key=action,
+        )
+        assert await agreement.pending_reviews(db_session) == []
+        assert await agreement.agreement(db_session) == before
+        await feedback.revoke(db_session, event_id=outcome.event.id)
+        assert [p.run_id for p in await agreement.pending_reviews(db_session)] == [ids["run"]]
+        assert await agreement.agreement(db_session) == before
+    listed = await agreement.list_events(db_session)
+    assert listed.total == 1 and len(listed.items) == 1
+    assert (await agreement.list_events(db_session, movie_id=movie_id)).total == 0
+    assert (await agreement.status(db_session)).residual_pairs == 0

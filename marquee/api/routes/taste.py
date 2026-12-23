@@ -146,7 +146,9 @@ async def review_list(session: Session) -> PendingList:
                 title=row.title,
                 year=row.year,
                 run_id=row.run_id,
+                run_type=row.run_type,  # type: ignore[arg-type]
                 ranked=row.ranked,
+                posters=row.posters,
                 designs=row.designs,
                 finished_at=row.finished_at,
                 policy_deployed=row.policy_deployed,
@@ -212,8 +214,9 @@ async def list_feedback(
     page: Annotated[int, Query(ge=1, description="Page number, from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> FeedbackList:
-    """Every act of feedback, revokes included, newest first, each with its movie's title and
-    year and the revoke that undid it."""
+    """Every act of feedback on taste, revokes included, newest first, each with its movie's
+    title and year and the revoke that undid it. The answers to unranked runs say nothing about
+    taste and are left out."""
     found = await agreement.list_events(session, movie_id=movie_id, page=page, page_size=page_size)
     revoked = await feedback.revoked_ids(session)
     return FeedbackList(

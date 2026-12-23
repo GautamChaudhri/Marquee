@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -862,3 +863,114 @@ async def test_a_deletion_that_fails_leaves_the_answer_and_the_sweep_finishes(
     report = await _sweep(monkeypatch, sessions)
     assert _swept(report) == [first["run"]]
     assert await _run_ids(sessions) == {newest["run"]}
+
+
+# ── An unranked run's answers ─────────────────────────────────────────────
+
+
+async def _unranked(
+    sessions: async_sessionmaker[AsyncSession], make: Callable[..., Any], movie_id: int
+) -> dict[str, Any]:
+    async with sessions() as session:
+        return await make(session, movie_id)
+
+
+async def test_a_select_deploys_the_poster_as_unranked_and_rebuilds_nothing(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    unranked_run: Callable[..., Any],
+) -> None:
+    (movie_folder / "poster.jpg").write_bytes(ORIGINALS["r1.jpg"])
+    older = await _run(sessions)
+    ids = await _unranked(sessions, unranked_run, older["movie"])
+    monkeypatch.setitem(ORIGINALS, "one-b.jpg", _jpeg((90, 90, 0)))
+
+    result = await _answer(
+        sessions, ids["run"], "k", action="select", candidate_id=ids["one-b.jpg"]
+    )
+
+    assert result.deploy_job is not None and result.rebuild_job is None
+    assert await _run_ids(sessions) == {ids["run"]}  # the answered run is the movie's only one
+    again = await _answer(sessions, ids["run"], "k", action="select", candidate_id=ids["one-b.jpg"])
+    assert not again.created and await _count(sessions, Job) == 2  # the run's own, and the write
+    await _drain_writes(database_url)
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["one-b.jpg"]
+    async with sessions() as session:
+        (deployment,) = list(await session.scalars(select(Deployment)))
+    assert (deployment.run_type, deployment.run_id) == ("unranked", ids["run"])
+    assert deployment.initiated_by == "owner" and deployment.backup_file is not None
+    assert await _count(sessions, Exemplar) == 0
+
+    # The record of how it was chosen outlives the run.
+    ranked = await _add_run(sessions, older["movie"])
+    await _answer(sessions, ranked["run"], "k2", deploy=False)
+    assert await _run_ids(sessions) == {ranked["run"]}
+    async with sessions() as session:
+        kept = await session.get(Deployment, deployment.id)
+        assert kept is not None and (kept.run_id, kept.run_type) == (None, "unranked")
+
+
+async def test_a_ranked_choice_is_recorded_as_ranked(
+    sessions: async_sessionmaker[AsyncSession], movie_folder: Path, database_url: str
+) -> None:
+    ids = await _run(sessions)
+    await _choose(sessions, ids, "r2", "k")
+    await _drain_writes(database_url)
+    async with sessions() as session:
+        assert await session.scalar(select(Deployment.run_type)) == "ranked"
+
+
+async def test_undoing_a_select_cancels_a_write_that_has_not_happened(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    database_url: str,
+    unranked_run: Callable[..., Any],
+) -> None:
+    (movie_folder / "poster.jpg").write_bytes(ORIGINALS["r1.jpg"])
+    movie_id = (await _run(sessions))["movie"]
+    ids = await _unranked(sessions, unranked_run, movie_id)
+    chosen = await _answer(
+        sessions, ids["run"], "k", action="select", candidate_id=ids["one-a.jpg"]
+    )
+    assert chosen.deploy_job is not None
+    async with sessions() as session:
+        undone = await review.revoke(session, event_id=chosen.outcome.event.id)
+    assert undone.rebuild_job is None
+    assert (await _job(sessions, chosen.deploy_job.id)).state == "cancelled"
+    await _drain_writes(database_url)
+    assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r1.jpg"]
+    assert await _count(sessions, Deployment) == 0
+
+
+async def test_a_dismiss_queues_nothing_and_removes_the_older_runs(
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    unranked_run: Callable[..., Any],
+) -> None:
+    older = await _run(sessions)
+    ids = await _unranked(sessions, unranked_run, older["movie"])
+    jobs = await _count(sessions, Job)
+    result = await _answer(sessions, ids["run"], "k", action="dismiss")
+    assert (result.deploy_job, result.rebuild_job) == (None, None)
+    assert await _count(sessions, Job) == jobs
+    assert await _run_ids(sessions) == {ids["run"]}
+    assert _swept(await _sweep(monkeypatch, sessions)) == []
+
+
+async def test_a_select_for_a_folder_that_cannot_be_written_is_refused(
+    sessions: async_sessionmaker[AsyncSession],
+    movie_folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unranked_run: Callable[..., Any],
+) -> None:
+    movie_id = (await _run(sessions))["movie"]
+    ids = await _unranked(sessions, unranked_run, movie_id)
+    movie_folder.chmod(0o555)
+    try:
+        with pytest.raises(feedback.FeedbackRefusedError, match="no permission to write"):
+            await _answer(sessions, ids["run"], "k", action="select", candidate_id=ids["one-a.jpg"])
+    finally:
+        movie_folder.chmod(0o755)
+    assert await _count(sessions, PreferenceEvent) == 0

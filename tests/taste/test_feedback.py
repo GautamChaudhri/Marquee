@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1004,3 +1005,133 @@ async def test_a_removal_is_no_review_and_no_training_row(
 
     await feedback.revoke(db_session, event_id=removed.event.id)
     assert await agreement.agreement(db_session) == counted
+
+
+# ── an unranked run's two answers ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("action", ["select", "dismiss"])
+async def test_an_unranked_answer_teaches_nothing_and_its_undo_changes_nothing(
+    db_session: AsyncSession, unranked_run: Callable[..., Any], action: str
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _profile(db_session, [movie_id])
+    ids = await unranked_run(db_session, movie_id)
+    before = await exemplars.revision(db_session)
+    chosen = ids["fanart-7.jpg"] if action == "select" else None
+
+    outcome = await feedback.record(
+        db_session, run_id=ids["run"], action=action, candidate_id=chosen, idempotency_key="k"
+    )
+
+    event = outcome.event
+    assert (event.action, event.run_id) == (action, ids["run"])
+    assert event.chosen_source_file == ("fanart-7.jpg" if chosen else None)
+    assert event.exposed == [] and event.pick_source_file is None
+    assert (event.profile_sha256, event.scorer_name, event.blind) == (None, None, None)
+    assert outcome.deploy_candidate_id == chosen
+    assert not outcome.revision_changed
+    assert (outcome.changes.created, outcome.changes.ended) == ([], [])
+    assert (await _exemplars(db_session)) == [seed] and seed.state == "active"
+    assert await feedback.residual_events(db_session) == []
+
+    again = await feedback.record(
+        db_session, run_id=ids["run"], action=action, candidate_id=chosen, idempotency_key="k"
+    )
+    assert again.replayed and again.event is event
+
+    undone = await feedback.revoke(db_session, event_id=event.id)
+    assert undone.event.revokes_event_id == event.id and not undone.revision_changed
+    assert (undone.changes.ended, undone.changes.reactivated) == ([], [])
+    assert seed.state == "active" and await exemplars.revision(db_session) == before
+    # Neither the answer nor its undo is a training row; the run's own list has both.
+    assert await feedback.residual_events(db_session) == []
+    assert [e.action for e in await feedback.events_of_run(db_session, ids["run"])] == [
+        action,
+        "revoke",
+    ]
+
+
+@pytest.mark.parametrize("action", ["approval", "override", "rank", "reject"])
+async def test_a_ranked_answer_is_refused_on_an_unranked_run(
+    db_session: AsyncSession, unranked_run: Callable[..., Any], action: str
+) -> None:
+    ids = await unranked_run(db_session, await _movie(db_session))
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match="^Answer: Not available for an unranked run$"
+    ):
+        await feedback.record(
+            db_session,
+            run_id=ids["run"],
+            action=action,
+            candidate_id=ids["one-a.jpg"] if action == "override" else None,
+            order=[ids["one-a.jpg"]] if action == "rank" else None,
+            idempotency_key="k",
+        )
+    assert await db_session.scalar(select(func.count()).select_from(PreferenceEvent)) == 0
+
+
+@pytest.mark.parametrize("action", ["select", "dismiss"])
+async def test_an_unranked_answer_is_refused_on_a_ranked_run(
+    db_session: AsyncSession, action: str
+) -> None:
+    ids = await _run(db_session, await _movie(db_session))
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match="^Answer: Only available for an unranked run$"
+    ):
+        await feedback.record(
+            db_session,
+            run_id=ids["run"],
+            action=action,
+            candidate_id=ids["r1.jpg"] if action == "select" else None,
+            idempotency_key="k",
+        )
+
+
+@pytest.mark.parametrize(
+    ("action", "args", "message"),
+    [
+        ("select", {}, "Invalid request"),
+        ("dismiss", {"candidate_id": "one-a.jpg"}, "Invalid request"),
+        ("select", {"candidate_id": "one-a.jpg", "hated": ["one-b.jpg"]}, "Invalid request"),
+        ("dismiss", {"shown": ["one-b.jpg"]}, "Invalid request"),
+        ("select", {"candidate_id": "small.jpg"}, "Poster not among those shown"),
+        ("select", {"candidate_id": "twin.jpg"}, "Poster not among those shown"),
+    ],
+)
+async def test_unranked_refusals(
+    db_session: AsyncSession,
+    unranked_run: Callable[..., Any],
+    action: str,
+    args: dict[str, Any],
+    message: str,
+) -> None:
+    ids = await unranked_run(db_session, await _movie(db_session))
+    values = {
+        name: [ids[v] for v in value] if isinstance(value, list) else ids[value]
+        for name, value in args.items()
+    }
+    with pytest.raises(feedback.FeedbackRefusedError, match=message):
+        await feedback.record(
+            db_session, run_id=ids["run"], action=action, idempotency_key="k", **values
+        )
+
+
+async def test_a_select_names_a_poster_of_its_run_whose_file_is_there(
+    db_session: AsyncSession, unranked_run: Callable[..., Any]
+) -> None:
+    ids = await unranked_run(db_session, await _movie(db_session))
+    with pytest.raises(feedback.UnknownCandidateError):
+        await feedback.record(
+            db_session, run_id=ids["run"], action="select", candidate_id=9999, idempotency_key="k"
+        )
+    (ids["folder"] / "one-a.jpg").unlink()
+    with pytest.raises(feedback.FeedbackRefusedError, match="File not downloaded"):
+        await feedback.record(
+            db_session,
+            run_id=ids["run"],
+            action="select",
+            candidate_id=ids["one-a.jpg"],
+            idempotency_key="k",
+        )

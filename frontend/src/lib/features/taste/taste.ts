@@ -103,6 +103,11 @@ export function answerAction(
 		}
 		case 'reject':
 			return 'All designs disliked';
+		// An unranked run's answers are never on the Taste page's list.
+		case 'select':
+			return 'Poster chosen';
+		case 'dismiss':
+			return 'Dismissed';
 		case 'revoke':
 			return `Undo of answer ${item.revokes_event_id ?? ''}`.trim();
 		case 'remove':

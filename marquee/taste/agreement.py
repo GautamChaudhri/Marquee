@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from marquee.artwork import runs
 from marquee.config import pipeline_settings
 from marquee.db.models import (
     Artwork,
@@ -31,8 +32,8 @@ from marquee.db.models import (
     TasteProfile,
 )
 from marquee.db.models.deployment import INITIATED_BY_POLICY
-from marquee.db.models.run import RUN_COMPLETED, in_product_loop
-from marquee.db.models.taste import ACTION_REJECT, ACTION_REMOVE, ACTION_REVOKE
+from marquee.db.models.run import RUN_COMPLETED, RUN_RANKED, RUN_UNRANKED, in_product_loop
+from marquee.db.models.taste import ACTION_REJECT, ACTION_REMOVE, ACTION_REVOKE, about_taste
 from marquee.library.queries import has_standing_feedback, latest_completed_runs, posters_of
 from marquee.taste import exemplars, feedback, rebuild
 
@@ -128,8 +129,13 @@ def first_reviews(events: list[PreferenceEvent], revoked: set[int]) -> list[Pref
 
 
 async def agreement(session: AsyncSession) -> Agreement:
-    """Decision 10, over every recorded event."""
-    events = list(await session.scalars(select(PreferenceEvent).order_by(PreferenceEvent.id)))
+    """Decision 10, over every recorded event about taste: an unranked run named no pick to
+    agree with."""
+    events = list(
+        await session.scalars(
+            select(PreferenceEvent).where(about_taste()).order_by(PreferenceEvent.id)
+        )
+    )
     revoked = set(await feedback.revoked_ids(session))
     profiles = dict((await session.execute(select(TasteProfile.sha256, TasteProfile.id))).all())
     result = Agreement()
@@ -169,6 +175,9 @@ class Pending:
     design_ids: tuple[int | None, ...] = ()
     """Up to :data:`TOP_DESIGNS` top design representative candidate ids in rank order
     (``None`` when a design's best variant was never downloaded)."""
+    run_type: str = RUN_RANKED
+    posters: int | None = None
+    """How many posters an unranked run shows; ``None`` for a ranked one (see ``ranked``)."""
 
 
 async def pending_reviews(
@@ -238,8 +247,12 @@ async def pending_reviews(
             reps = top_design_ids.setdefault(rid, [])
             if len(reps) < TOP_DESIGNS:
                 reps.append(cand.id if cand.sha256 is not None else None)
+    shown = await _shown_by_unranked(
+        session, [run.id for _, run, _ in rows if run.run_type == RUN_UNRANKED]
+    )
     out = []
     for movie, run, deployed in rows:
+        unranked = shown.get(run.id)
         out.append(
             Pending(
                 movie_id=movie.id,
@@ -250,13 +263,50 @@ async def pending_reviews(
                 finished_at=run.finished_at,
                 policy_deployed=bool(deployed),
                 blind=await feedback.blind_for(session, run),
-                designs=designs.get(run.id, 0),
+                designs=unranked.designs if unranked else designs.get(run.id, 0),
                 poster=posters.get(movie.id),
                 pick_id=picks.get(run.id),
-                design_ids=tuple(top_design_ids.get(run.id, ())),
+                design_ids=(
+                    tuple(unranked.first) if unranked else tuple(top_design_ids.get(run.id, ()))
+                ),
+                run_type=run.run_type,
+                posters=unranked.posters if unranked else None,
             )
         )
     return out
+
+
+@dataclass
+class _Shown:
+    posters: int = 0
+    designs: int = 0
+    first: list[int | None] = field(default_factory=list)
+    """The first poster of each of the first :data:`TOP_DESIGNS` designs."""
+
+
+async def _shown_by_unranked(session: AsyncSession, run_ids: list[int]) -> dict[int, _Shown]:
+    """What each unranked run shows, by run id."""
+    shown = {run_id: _Shown() for run_id in run_ids}
+    if not run_ids:
+        return shown
+    found = await session.scalars(
+        select(RunCandidate).where(
+            RunCandidate.run_id.in_(run_ids), RunCandidate.stack_rank.is_not(None)
+        )
+    )
+    seen: dict[int, set[int]] = {}
+    for row in sorted((row for row in found if runs.is_shown(row)), key=runs.place):
+        run = shown[row.run_id]
+        run.posters += 1
+        designs = seen.setdefault(row.run_id, set())
+        assert row.stack_rank is not None
+        if row.stack_rank in designs:
+            continue
+        designs.add(row.stack_rank)
+        run.designs += 1
+        if len(run.first) < TOP_DESIGNS:
+            run.first.append(row.id if row.sha256 is not None else None)
+    return shown
 
 
 async def coming_back(session: AsyncSession, being_run: Collection[int]) -> int:
@@ -288,8 +338,12 @@ class EventPage:
 async def list_events(
     session: AsyncSession, *, movie_id: int | None = None, page: int = 1, page_size: int = 50
 ) -> EventPage:
-    """Preference events, newest first, revokes included, with each movie's title and year."""
-    conditions = [] if movie_id is None else [PreferenceEvent.movie_id == movie_id]
+    """Preference events about taste, newest first, revokes included, with each movie's title
+    and year. An unranked run's answers are not among them (``feedback.events_of_run`` has
+    them)."""
+    conditions = [about_taste()]
+    if movie_id is not None:
+        conditions.append(PreferenceEvent.movie_id == movie_id)
     total = await session.scalar(
         select(func.count()).select_from(PreferenceEvent).where(*conditions)
     )
