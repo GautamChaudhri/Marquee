@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
+import { answers } from './checks';
 
 // Run 12 (Film 05, the owner's own poster) shows six designs, in rank order:
 //   s1: 1201 (rank 1, the pick) and 1203 (1B) · s2: 1202 and 1205 · s3: 1204 and 1208
@@ -75,10 +76,8 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	await expect(rows.first()).toContainText('Deployed by: Deploy policy');
 	const film05 = rows.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
-	// The facts as the run page gives them: the run, its time, then Label: value.
-	await expect(film05.getByTestId('queue-meta')).toHaveText(
-		/^Run 12 · .+ · Designs: 6 · Posters: 9$/
-	);
+	// Its counts alone: which run it is, and when it ran, its own page says.
+	await expect(film05.getByTestId('queue-meta')).toHaveText('Designs: 6 · Posters: 9');
 	const deployed = film05.getByTestId('queue-current').locator('img');
 	await expect(deployed).toHaveAttribute('src', /\/api\/movies\/5\/poster\?width=160&v=/);
 	await expect(deployed).toHaveAttribute(
@@ -193,7 +192,8 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 	await expect(
 		film08.getByRole('paragraph').filter({ hasText: 'No ranked posters' })
 	).toBeVisible();
-	await expect(film08.getByTestId('queue-meta')).toHaveText(/^Run 17 · [^·]+$/);
+	// It ranked nothing, so there is nothing to count, and no empty line in its place.
+	await expect(film08.getByTestId('queue-meta')).toHaveCount(0);
 
 	// A wider card has room for seven slots: the sixth design shows, every poster the same
 	// size, still in one row inside the card.
@@ -218,6 +218,30 @@ test('the queue’s cards stand in two columns, facts on top, and every part ope
 		await part.click();
 		await expect(page).toHaveURL(/\/review\/12$/);
 	}
+});
+
+test('the cards of one row line up, with marks or without', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	// Marks on every other card, so each row has one with and one without.
+	await answers(page, '**/api/review', (body) =>
+		body.items.forEach((item: { blind: boolean; policy_deployed: boolean }, i: number) =>
+			Object.assign(item, { blind: i % 2 === 0, policy_deployed: false })
+		)
+	);
+	await page.goto('/review');
+	const cards = page.getByTestId('review-row');
+	await expect(cards).toHaveCount(4);
+	await expect(page.getByText('Blind', { exact: true })).toHaveCount(2);
+	const at = await cards.evaluateAll((els) =>
+		els.map((el) => ({
+			top: Math.round(el.getBoundingClientRect().top),
+			height: Math.round(el.getBoundingClientRect().height),
+			posters: Math.round(el.querySelector('.pictures')!.getBoundingClientRect().top)
+		}))
+	);
+	expect(at[0]).toEqual(at[1]);
+	expect(at[2]).toEqual(at[3]);
+	expect(at[2]!.top).toBeGreaterThan(at[0]!.top);
 });
 
 test('the gallery shows each run’s top pick alone, opens its review, and is remembered', async ({

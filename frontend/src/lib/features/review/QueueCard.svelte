@@ -5,7 +5,6 @@
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
 	import type { RankedCandidate } from '#lib/features/review/panel.ts';
 	import { topDesigns } from '#lib/features/review/queue.ts';
-	import { formatWhen } from '#lib/format.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
@@ -67,13 +66,13 @@
 				<a {href}>{item.title} <span class="year">{item.year ?? ''}</span></a>
 			</h2>
 			<!-- Each Label: value stays on one line when the facts wrap on a narrow card. -->
-			<p class="meta" data-testid="queue-meta">
-				<span class="pair">Run {item.run_id}</span>{SEP}<span class="pair"
-					>{formatWhen(item.finished_at)}</span
-				>{#if !nothing}{SEP}<span class="pair">Designs: {item.designs}</span>{SEP}<span class="pair"
+			{#if !nothing}
+				<p class="meta" data-testid="queue-meta">
+					<span class="pair">Designs: {item.designs}</span>{SEP}<span class="pair"
 						>Posters: {item.ranked}</span
-					>{/if}
-			</p>
+					>
+				</p>
+			{/if}
 			{#if item.blind || item.policy_deployed}
 				<p class="marks">
 					{#if item.blind}<Badge tone="good">Blind</Badge>{/if}
