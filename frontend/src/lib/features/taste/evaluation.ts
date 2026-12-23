@@ -13,6 +13,11 @@ export function progressLine(item: Evaluation): string {
 	return `Movies: ${done} of ${item.queued}${running ? ` · Running: ${running}` : ''}`;
 }
 
+/** The scorer an evaluation's runs were ranked with, as a name: "Weighted" or "Residual". */
+export function scorerName(item: Pick<Evaluation, 'scorer'>): string {
+	return item.scorer.charAt(0).toUpperCase() + item.scorer.slice(1);
+}
+
 /** Why an evaluation stopped short, when it did. */
 export function stateLine(item: Evaluation): string | null {
 	if (item.state === 'cancelled') {

@@ -7,6 +7,7 @@
 		chosenLine,
 		outcomeBadge,
 		progressLine,
+		scorerName,
 		stateLine
 	} from '#lib/features/taste/evaluation.ts';
 	import OutcomeBar from '#lib/features/taste/OutcomeBar.svelte';
@@ -40,9 +41,6 @@
 	let total = $state(0);
 	let error = $state<string | null>(null);
 	let loading = $state(false);
-	const scorer = $derived(
-		item ? `${item.scorer.charAt(0).toUpperCase()}${item.scorer.slice(1)}` : ''
-	);
 	const pages = $derived(Math.max(1, Math.ceil(total / PAGE_SIZE)));
 
 	async function loadItem(id: number) {
@@ -117,7 +115,7 @@
 >
 	{#if item}
 		<span data-testid="evaluation-facts">
-			{formatWhen(item.created_at)} · Movies: {item.queued} · Scorer: {scorer} · Profile:
+			{formatWhen(item.created_at)} · Movies: {item.queued} · Scorer: {scorerName(item)} · Profile:
 			<code title={item.profile_sha256}>{item.profile_sha256.slice(0, 12)}</code>
 		</span>
 	{/if}

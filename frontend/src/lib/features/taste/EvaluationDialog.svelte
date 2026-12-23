@@ -12,7 +12,14 @@
 	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
-	import { chosenLine, gateRows, notCharted, stateLine, trendPoints } from './evaluation';
+	import {
+		chosenLine,
+		gateRows,
+		notCharted,
+		scorerName,
+		stateLine,
+		trendPoints
+	} from './evaluation';
 	import type { EvaluationRun } from './evaluationRun.svelte.ts';
 	import OutcomeBar from './OutcomeBar.svelte';
 	import RunningLine from './RunningLine.svelte';
@@ -57,8 +64,8 @@
 	const gates = $derived(latest ? gateRows(latest.summary.seed.gated_by ?? {}) : []);
 	const term = $derived(
 		latest
-			? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)} · scorer: ${latest.scorer}`
-			: 'blind evaluation'
+			? `Evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)} · Scorer: ${scorerName(latest)}`
+			: undefined
 	);
 </script>
 

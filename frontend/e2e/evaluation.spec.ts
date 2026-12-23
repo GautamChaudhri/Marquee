@@ -53,7 +53,9 @@ test('a finished evaluation: the figures, the placement of the posters, and the 
 	await expect(dialog.getByRole('heading', { level: 2 })).toContainText(
 		'Placement of your posters'
 	);
-	await expect(dialog).toContainText(/blind evaluation 2 · \w{3} \d+ · scorer: weighted/);
+	await expect(dialog.getByRole('heading', { level: 2 })).toHaveText(
+		/^Placement of your posters\s*Evaluation 2 · \w{3} \d+ · Scorer: Weighted$/
+	);
 	await expect(dialog.getByTestId('head-tip')).toBeVisible();
 	await expect(dialog).not.toContainText('How this is measured');
 	await expect(dialog.getByTestId('evaluation-headline')).toHaveCount(0);
@@ -106,7 +108,7 @@ test('a cancelled or failed evaluation is never the headline, and stays reachabl
 	await expect(card.getByTestId('figure-change')).toHaveText('No change since evaluation 1');
 	await card.getByRole('button', { name: 'Details' }).click();
 	const dialog = page.getByTestId('evaluation-dialog');
-	await expect(dialog).toContainText('blind evaluation 2 ·');
+	await expect(dialog).toContainText('Evaluation 2 ·');
 	// The trend draws only the two that succeeded; the others are listed under it.
 	await expect(dialog.getByTestId('trend').locator('circle')).toHaveCount(4);
 	await expect(dialog.getByTestId('not-charted')).toHaveText(
@@ -197,6 +199,14 @@ test('running an evaluation asks first, then follows it to its end', async ({ pa
 	await expect(
 		page.getByRole('button', { name: 'Run blind evaluation', exact: true })
 	).toBeDisabled();
+	// Nothing has been measured yet, so the popup's title has no line under it.
+	const details = page.getByTestId('evaluation-card').getByRole('button', { name: 'Details' });
+	await details.click();
+	const popup = page.getByTestId('evaluation-dialog');
+	await expect(popup.getByTestId('evaluation-progress')).toBeVisible();
+	await expect(popup.getByRole('heading', { level: 2 })).toHaveText('Placement of your posters');
+	await page.keyboard.press('Escape');
+	await expect(popup).toHaveCount(0);
 	await releaseJobs();
 	await expect(page.getByTestId('evaluation-card').getByTestId('outcome-bar')).toBeVisible({
 		timeout: 10_000

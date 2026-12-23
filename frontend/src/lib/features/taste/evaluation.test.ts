@@ -19,6 +19,7 @@ import {
 	residualBadge,
 	residualFeatures,
 	residualWhy,
+	scorerName,
 	stateLine,
 	trendPoints
 } from './evaluation';
@@ -93,6 +94,13 @@ function result(values: Partial<EvaluationResult>): EvaluationResult {
 		...values
 	};
 }
+
+describe('the scorer', () => {
+	it('is named with a capital first letter, whichever ranked the runs', () => {
+		expect(scorerName(evaluation())).toBe('Weighted');
+		expect(scorerName(evaluation({ scorer: 'residual' }))).toBe('Residual');
+	});
+});
 
 describe('the evaluation in words', () => {
 	it('follows a running evaluation and explains a stop', () => {
