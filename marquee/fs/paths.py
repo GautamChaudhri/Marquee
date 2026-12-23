@@ -39,6 +39,8 @@ NOT_SET = "Library folders are not set"
 class PathMappingError(ValueError):
     """A path from Radarr cannot be turned into a local path, or the mapping is unusable."""
 
+    plain_message = True
+
 
 class FoldersNotSetError(PathMappingError):
     """No library folders apply: neither the environment nor the Settings page sets them."""
@@ -63,17 +65,24 @@ class RootMapping:
     local: Path
 
 
+def _invalid(raw: str) -> str:
+    """What to say of a path no folder can have. A null byte is written out, so the message
+    can be stored and shown."""
+    shown = raw.replace("\0", "\\0") if raw else "empty"
+    return f"Radarr sent an invalid folder path ({shown})"
+
+
 def _parse_remote(remote_path: str | PurePosixPath) -> PurePosixPath:
     raw = str(remote_path)
     if "\0" in raw:
-        raise UnsafePathError("path from Radarr contains a null byte")
+        raise UnsafePathError(_invalid(raw))
     if not raw:
-        raise UnmappedPathError("path from Radarr is empty")
+        raise UnmappedPathError(_invalid(raw))
     path = PurePosixPath(raw)
     if ".." in path.parts:
-        raise UnsafePathError(f"path from Radarr has a '..' component: {raw!r}")
+        raise UnsafePathError(_invalid(raw))
     if not path.is_absolute():
-        raise UnmappedPathError(f"path from Radarr is not absolute: {raw!r}")
+        raise UnmappedPathError(_invalid(raw))
     return path
 
 
@@ -88,30 +97,23 @@ class PathMapper:
         for mapping in mappings:
             local = Path(mapping.local)
             if not local.is_absolute():
-                raise PathMappingError(f"movie root {str(local)!r} is not an absolute path")
+                raise PathMappingError(f"Library folder {local} is not an absolute path")
             if local == Path(local.anchor):
-                raise PathMappingError("a movie root cannot be the whole filesystem")
+                raise PathMappingError("A library folder cannot be the filesystem root")
             remote = _parse_remote(mapping.remote)
             if remote in seen:
-                raise PathMappingError(f"{self._remote_name} names {str(remote)!r} twice")
+                raise PathMappingError(f"Library folder {remote} is listed twice")
             seen.add(remote)
         self._given = tuple(RootMapping(_parse_remote(m.remote), Path(m.local)) for m in mappings)
         # Most specific first, so a root nested inside another wins.
         self._mappings = tuple(sorted(self._given, key=lambda m: len(m.remote.parts), reverse=True))
 
     @property
-    def _remote_name(self) -> str:
-        return "RADARR_MOVIE_ROOTS" if self.source == SOURCE_ENVIRONMENT else "the library folders"
-
-    @property
     def where_to_fix(self) -> str:
-        """Where the owner changes these pairs, for an error's last words."""
+        """Where the owner changes these pairs, for an error's last sentence."""
         if self.source == SOURCE_ENVIRONMENT:
-            return (
-                "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment, or the library "
-                "folders on the Settings page (Connections)"
-            )
-        return "check the library folders on the Settings page (Connections)"
+            return "Check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment."
+        return "Check the library folders in Settings, Connections."
 
     @classmethod
     def from_settings(cls, config: Settings | None = None) -> PathMapper:
@@ -122,8 +124,7 @@ class PathMapper:
         remotes = list(config.RADARR_MOVIE_ROOTS) or [PurePosixPath(p) for p in locals_]
         if len(remotes) != len(locals_):
             raise PathMappingError(
-                f"RADARR_MOVIE_ROOTS has {len(remotes)} entries and MOVIE_ROOTS has "
-                f"{len(locals_)}; they pair by position"
+                "RADARR_MOVIE_ROOTS and MOVIE_ROOTS must list the same number of folders"
             )
         return cls(
             [RootMapping(remote, local) for remote, local in zip(remotes, locals_, strict=True)],
@@ -163,6 +164,6 @@ class PathMapper:
                 continue
             local = mapping.local.joinpath(*remote.parts[len(root_parts) :])
             if not local.is_relative_to(mapping.local):
-                raise UnsafePathError(f"path from Radarr leaves its movie root: {str(remote)!r}")
+                raise UnsafePathError(f"Folder {remote} is outside its library folder")
             return local
-        raise UnmappedPathError(f"no library folder covers {str(remote)!r}; {self.where_to_fix}")
+        raise UnmappedPathError(f"No library folder covers {remote}. {self.where_to_fix}")

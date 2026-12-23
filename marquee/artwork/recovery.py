@@ -81,7 +81,9 @@ MovieOutcome = Literal[
 
 
 class RecoveryError(Exception):
-    """Poster recovery cannot run; the message says why."""
+    """Poster recovery cannot run; the message says why, in words for the page."""
+
+    plain_message = True
 
 
 class RecoveryPathError(RecoveryError):
@@ -160,13 +162,14 @@ def check_movie_roots(mapper: PathMapper, movies: list[Movie]) -> None:
         local = mapping.local
         if local.is_symlink() or not local.is_dir():
             raise RecoveryUnavailableError(
-                f"movie root {local} is missing or not a plain folder (is the share mounted?)"
+                f"Library folder {local} not found. Check that the share is mounted."
             )
         try:
             has_visible = any(not entry.name.startswith(".") for entry in os.scandir(local))
         except OSError as exc:
             raise RecoveryUnavailableError(
-                f"movie root {local} cannot be listed: {exc.strerror or exc} (is the share mounted?)"
+                f"Library folder {local} unreadable ({exc.strerror or exc}). "
+                "Check that the share is mounted."
             ) from exc
         if not has_visible:
             empty_roots.add(local)
@@ -182,8 +185,8 @@ def check_movie_roots(mapper: PathMapper, movies: list[Movie]) -> None:
         for root in empty_roots:
             if folder == root or root in folder.parents:
                 raise RecoveryUnavailableError(
-                    f"movie root {root} has no visible folder although present movies with "
-                    "files sit under it (is the share mounted?)"
+                    f"Library folder {root} is empty, but movies are expected in it. "
+                    "Check that the share is mounted."
                 )
 
 
@@ -382,8 +385,8 @@ async def recover_posters(
         )
     except TimeoutError as exc:
         raise RecoveryUnavailableError(
-            f"movie roots did not answer within {ROOT_FOLDER_TIMEOUT_S:.0f} s "
-            "(is the share mounted?)"
+            f"The library share did not answer within {ROOT_FOLDER_TIMEOUT_S:.0f} s. "
+            "Check that it is mounted."
         ) from exc
     raise_if_cancelled(cancel, _CANCELLED)
 

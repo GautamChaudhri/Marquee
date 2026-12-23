@@ -105,7 +105,7 @@ def test_path_mapping_reads_the_library_folders_saved_on_the_page(
     result = doctor.check_path_mapping()
     assert result.status == "FAIL"
     # Saved on the page: the message points there, not at the environment's variables.
-    assert "Settings page" in result.detail and "RADARR_MOVIE_ROOTS" not in result.detail
+    assert "Settings, Connections" in result.detail and "RADARR_MOVIE_ROOTS" not in result.detail
     monkeypatch.setattr(doctor, "_stored_folders", lambda: ())
     assert doctor.check_path_mapping().detail == (
         "Library folders are not set. Set it in the web app: setup, or Settings, Connections"
@@ -764,7 +764,7 @@ def test_permission_bits_that_deny_writing_are_named(
     )
     status, detail = doctor._describe_root(tmp_path, "worker")
     assert status == "FAIL"
-    assert f"its permission bits do not let user {os.geteuid()} write" in detail
+    assert f"no permission to write (user {os.geteuid()})" in detail
 
 
 def test_the_api_role_leaves_out_the_engine_checks(

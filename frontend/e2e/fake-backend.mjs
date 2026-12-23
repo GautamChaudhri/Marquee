@@ -1541,7 +1541,10 @@ function routeSettings(req, res, path, method) {
 	if (path === '/api/backups' && method === 'GET') return send(res, 200, { dumps: state.dumps });
 	if (path === '/api/retention/preview' && method === 'GET') {
 		if (state.retentionRefused)
-			return send(res, 409, { detail: 'the data folder is inside a movie root' });
+			return send(res, 409, {
+				detail:
+					'The data folder is inside a library folder, so retention does not run. Move one of them.'
+			});
 		const rules = [
 			'jobs',
 			'runs',

@@ -64,7 +64,7 @@ from marquee.db.models import (
 )
 from marquee.db.models.artwork import ORIGINS
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
-from marquee.fs.paths import PathMapper, PathMappingError, UnsafePathError
+from marquee.fs.paths import SOURCE_ENVIRONMENT, PathMapper, PathMappingError, UnsafePathError
 from marquee.integrations.arr.exceptions import ArrConnectionError
 from marquee.library import app_settings, poster_name
 from marquee.library.folders import folder_label, visible_subfolders
@@ -294,15 +294,16 @@ def check_root_folders(root_folders: Any, mapper: PathMapper) -> int:
         try:
             local = mapper.to_local(remote)
         except PathMappingError as exc:
-            raise SyncPathError(
-                f"Radarr's root folder {remote} is not under any library folder; "
-                f"{mapper.where_to_fix}"
-            ) from exc
+            raise SyncPathError(str(exc)) from exc
         if not local.is_dir():
-            raise SyncPathError(
-                f"Radarr's root folder {remote} should be {local} here, which is not a folder "
-                f"(is the share mounted?); {mapper.where_to_fix}"
-            )
+            if mapper.source == SOURCE_ENVIRONMENT:
+                fix = f"Check that the share is mounted. {mapper.where_to_fix}"
+            else:
+                fix = (
+                    "Check that the share is mounted, or change the library folders in "
+                    "Settings, Connections."
+                )
+            raise SyncPathError(f"Folder {local} not found. {fix}")
     return len(root_folders)
 
 
@@ -320,8 +321,8 @@ def list_root_folders(roots: Sequence[Path]) -> dict[Path, frozenset[Path]]:
             listing[root] = frozenset(visible_subfolders(root))
         except OSError as exc:
             raise SyncPathError(
-                f"Radarr's root folder {root} cannot be listed: {exc.strerror or exc} "
-                "(is the share mounted?)"
+                f"Folder {root} unreadable ({exc.strerror or exc}). "
+                "Check that the share is mounted."
             ) from exc
     return listing
 
@@ -343,8 +344,8 @@ def check_listing(
         for root in empty:
             if local is not None and root in local.parents:
                 raise SyncPathError(
-                    f"Radarr's root folder {root} has no visible folder although Radarr lists "
-                    "a movie with a file in it (is the share mounted?)"
+                    f"Folder {root} is empty, but Radarr lists movies in it. "
+                    "Check that the share is mounted."
                 )
 
 
@@ -679,8 +680,8 @@ async def sync_library(
         )
     except TimeoutError as exc:
         raise SyncUnavailableError(
-            f"Radarr's root folders did not answer within {ROOT_FOLDER_TIMEOUT_S:.0f} s "
-            "(is the share mounted?)"
+            f"The library share did not answer within {ROOT_FOLDER_TIMEOUT_S:.0f} s. "
+            "Check that it is mounted."
         ) from exc
     raise_if_cancelled(cancel, _CANCELLED)
 

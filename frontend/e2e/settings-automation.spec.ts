@@ -203,6 +203,6 @@ test('Backups: "Back up now" runs the backup job and a refused preview says why'
 	await expect(page.getByText('Database backup: Succeeded')).toBeVisible({ timeout: 10_000 });
 	await page.getByTestId('retention-preview').click();
 	await expect(page.getByTestId('preview-error')).toHaveText(
-		/Failed to load preview: The data folder is inside a movie root/
+		/Failed to load preview: The data folder is inside a library folder, so retention does not run. Move one of them./
 	);
 });

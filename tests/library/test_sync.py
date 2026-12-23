@@ -250,7 +250,7 @@ def test_the_path_check_names_a_missing_folder_and_where_to_fix_it(tmp_path: Pat
     root = tmp_path / "movies"
     (root / "4K").mkdir(parents=True)
     # Folders saved on the Settings page: the message points at the page.
-    with pytest.raises(SyncPathError, match=r"1080p.*library folders on the Settings page"):
+    with pytest.raises(SyncPathError, match=r"1080p not found.*library folders in Settings"):
         check_root_folders([{"path": f"{RADARR_ROOT}/1080p"}], _mapper(root))
     # Folders the environment sets: the message names its variables.
     with pytest.raises(SyncPathError, match=r"1080p.*MOVIE_ROOTS and RADARR_MOVIE_ROOTS"):
@@ -259,9 +259,9 @@ def test_the_path_check_names_a_missing_folder_and_where_to_fix_it(tmp_path: Pat
 
 def test_the_path_check_names_an_unmapped_folder(tmp_path: Path) -> None:
     root = _library(tmp_path / "m")
-    with pytest.raises(SyncPathError, match=r"/elsewhere/movies .*Settings page"):
+    with pytest.raises(SyncPathError, match=r"/elsewhere/movies.*Settings, Connections"):
         check_root_folders([{"path": "/elsewhere/movies"}], _mapper(root))
-    with pytest.raises(SyncPathError, match=r"/elsewhere/movies .*RADARR_MOVIE_ROOTS"):
+    with pytest.raises(SyncPathError, match=r"/elsewhere/movies.*RADARR_MOVIE_ROOTS"):
         check_root_folders([{"path": "/elsewhere/movies"}], _mapper(root, SOURCE_ENVIRONMENT))
 
 
@@ -620,7 +620,7 @@ async def test_a_root_folder_showing_nothing_stops_the_sync_before_any_write(
         entry.unlink()
     (library / "4K" / "Dune (2021)").rmdir()
     (library / "4K" / ".marquee").mkdir()
-    with pytest.raises(SyncPathError, match=r"4K has no visible folder.*is the share mounted"):
+    with pytest.raises(SyncPathError, match=r"4K is empty.*Check that the share is mounted"):
         await run(FakeRadarr([_radarr_movie()]))
     assert await _movies(factory) == []
     # A movie Radarr only wants (no file) may well have no folder yet.
@@ -673,7 +673,7 @@ async def test_a_folder_gone_after_the_listing_keeps_its_row(
 
 
 def test_a_root_folder_that_cannot_be_listed_is_a_path_error(tmp_path: Path) -> None:
-    with pytest.raises(SyncPathError, match="cannot be listed.*is the share mounted"):
+    with pytest.raises(SyncPathError, match="unreadable .*Check that the share is mounted"):
         sync.list_root_folders([tmp_path / "absent"])
 
 

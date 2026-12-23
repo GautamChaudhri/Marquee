@@ -83,7 +83,9 @@ async def test_a_path_mapping_failure_is_permanent(monkeypatch: pytest.MonkeyPat
 async def test_a_share_that_did_not_answer_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     _sync_does(
         monkeypatch,
-        sync.SyncUnavailableError("Radarr's root folders did not answer within 30 s"),
+        sync.SyncUnavailableError(
+            "The library share did not answer within 30 s. Check that it is mounted."
+        ),
     )
 
     with pytest.raises(JobError, match="did not answer") as raised:
@@ -102,7 +104,7 @@ async def test_a_sync_that_timed_out_fails_the_first_attempt_and_passes_the_seco
         calls.append(1)
         if len(calls) == 1:
             raise sync.SyncUnavailableError(
-                "Radarr's root folders did not answer within 30 s (is the share mounted?)"
+                "The library share did not answer within 30 s. Check that it is mounted."
             )
         return sync.SyncReport(dry_run=False, movies_listed=489)
 

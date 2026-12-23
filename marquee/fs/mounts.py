@@ -57,7 +57,7 @@ def write_blocker(
     """Why this process could not write in ``root``, judged without writing: first the
     mount's options, then the folder's permission bits. ``None`` when it could."""
     if read_only(root):
-        return "mounted read-only"
+        return "Mounted read-only"
     if not os.access(root, os.W_OK | os.X_OK):
-        return f"its permission bits do not let user {os.geteuid()} write"
+        return f"No permission to write (user {os.geteuid()})"
     return None

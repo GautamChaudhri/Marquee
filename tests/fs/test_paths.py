@@ -63,10 +63,10 @@ def test_the_container_side_follows_movie_roots() -> None:
 
 def test_a_path_no_root_covers_is_refused() -> None:
     mapper = _mapper(("/data/movies", "/srv/media/movies"))
-    with pytest.raises(UnmappedPathError, match="no library folder covers") as raised:
+    with pytest.raises(UnmappedPathError, match="No library folder covers") as raised:
         mapper.to_local("/some/other/path/Dune")
     # Saved on the page: the message points there, not at the environment.
-    assert "Settings page" in str(raised.value) and "MOVIE_ROOTS" not in str(raised.value)
+    assert "Settings, Connections" in str(raised.value) and "MOVIE_ROOTS" not in str(raised.value)
     assert not mapper.covers("/some/other/path/Dune")
 
 
@@ -75,10 +75,9 @@ def test_an_unmapped_path_under_the_environments_pairs_names_the_variables() -> 
     assert mapper.source == SOURCE_ENVIRONMENT
     with pytest.raises(UnmappedPathError, match="MOVIE_ROOTS and RADARR_MOVIE_ROOTS") as raised:
         mapper.to_local("/some/other/path/Dune")
-    # The page's mappings sit on top of the environment's pairs: both places are named.
-    assert str(raised.value).endswith(
-        "check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment, or the library folders "
-        "on the Settings page (Connections)"
+    assert str(raised.value) == (
+        "No library folder covers /some/other/path/Dune. "
+        "Check MOVIE_ROOTS and RADARR_MOVIE_ROOTS in the environment."
     )
 
 
@@ -126,7 +125,7 @@ def test_translation_uses_the_most_specific_root() -> None:
 
 
 def test_rejects_a_null_byte() -> None:
-    with pytest.raises(UnsafePathError, match="null byte"):
+    with pytest.raises(UnsafePathError, match=r"invalid folder path \(.*\\0"):
         _mapper(("/movies", "/media/movies")).to_local("/movies/\0etc")
 
 
@@ -139,7 +138,7 @@ def test_rejects_a_null_byte() -> None:
     ],
 )
 def test_rejects_dot_dot_instead_of_collapsing_it(remote: str) -> None:
-    with pytest.raises(UnsafePathError, match=r"'\.\.'"):
+    with pytest.raises(UnsafePathError, match=r"^Radarr sent an invalid folder path \(.*\.\..*\)$"):
         _mapper(("/movies", "/media/movies")).to_local(remote)
 
 
@@ -157,7 +156,7 @@ def test_no_roots_fails_closed() -> None:
 
 
 def test_a_local_root_cannot_be_the_whole_filesystem() -> None:
-    with pytest.raises(PathMappingError, match="whole filesystem"):
+    with pytest.raises(PathMappingError, match="filesystem root"):
         _mapper(("/movies", "/"))
 
 

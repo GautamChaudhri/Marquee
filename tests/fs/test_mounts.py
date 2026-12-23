@@ -20,7 +20,7 @@ def test_a_table_that_cannot_be_read_says_nothing(tmp_path: Path) -> None:
 
 
 def test_a_read_only_mount_blocks_first(tmp_path: Path) -> None:
-    assert write_blocker(tmp_path, read_only=lambda path: True) == "mounted read-only"
+    assert write_blocker(tmp_path, read_only=lambda path: True) == "Mounted read-only"
     assert write_blocker(tmp_path, read_only=lambda path: None) is None
     assert write_blocker(tmp_path, read_only=lambda path: False) is None
 
@@ -31,7 +31,7 @@ def test_permission_bits_block_next(tmp_path: Path) -> None:
         if os.access(tmp_path, os.W_OK):
             pytest.skip("this user can write in a read-only folder (root)")
         assert write_blocker(tmp_path, read_only=lambda path: False) == (
-            f"its permission bits do not let user {os.geteuid()} write"
+            f"No permission to write (user {os.geteuid()})"
         )
     finally:
         tmp_path.chmod(0o755)

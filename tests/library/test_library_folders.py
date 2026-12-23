@@ -198,7 +198,7 @@ async def test_the_health_row_judges_each_folder_without_writing(
             {
                 "local": str(closed),
                 "writable": False,
-                "blocker": f"its permission bits do not let user {os.geteuid()} write",
+                "blocker": f"No permission to write (user {os.geteuid()})",
             },
         ]
         monkeypatch.setattr(settings, "MARQUEE_ENVIRONMENT", "production")

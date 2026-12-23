@@ -405,7 +405,7 @@ async def test_unmounted_or_empty_movie_root_stops_without_touching_anything(
 
     # Empty root folder (as an unmounted mountpoint looks) raises retryable RecoveryUnavailableError.
     shutil.rmtree(root / "4K")
-    with pytest.raises(recovery.RecoveryUnavailableError, match="share mounted"):
+    with pytest.raises(recovery.RecoveryUnavailableError, match="Check that the share is mounted"):
         await recovery.recover_posters(sessions)
 
     # Handler maps RecoveryUnavailableError to retryable JobError (not PermanentJobError).

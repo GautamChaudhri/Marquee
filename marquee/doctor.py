@@ -471,7 +471,8 @@ def _subdirectories(path: Path) -> list[Path]:
 def _write_blocker(root: Path) -> str | None:
     """:func:`marquee.fs.mounts.write_blocker`, through this module's mount reader (which the
     tests replace)."""
-    return write_blocker(root, read_only=lambda path: _mount_read_only(path))
+    blocker = write_blocker(root, read_only=lambda path: _mount_read_only(path))
+    return blocker and blocker[0].lower() + blocker[1:]
 
 
 def _describe_root(root: Path, role: Role = "all") -> tuple[Status, str]:
