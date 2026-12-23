@@ -49,6 +49,8 @@
 	let pageLoaded = $state(0);
 	let loading = $state(false);
 	let failure = $state<string | null>(null);
+	/** The page of the list that failed: what "Try again" asks for. */
+	let failedPage = $state(1);
 	let search = $state(page.url.searchParams.get('q') ?? '');
 	let generation = 0;
 
@@ -70,6 +72,7 @@
 		loading = false;
 		if (!result.ok) {
 			failure = result.message;
+			failedPage = next;
 			return;
 		}
 		movies = next === 1 ? result.data.items : [...movies, ...result.data.items];
@@ -96,6 +99,10 @@
 		if (!loading && hasMore) void load(pageLoaded + 1, filters, generation);
 	}
 
+	function retry() {
+		void load(failedPage, filters, generation);
+	}
+
 	function apply(changes: Partial<LibraryFilters>) {
 		const params = paramsFromFilters({ ...filters, ...changes });
 		const query = params.size ? `?${params}` : '/';
@@ -118,9 +125,17 @@
 		apply({ ...DEFAULT_FILTERS, sort: filters.sort, order: filters.order });
 	}
 
+	/** Moves on when the selection is given up: what was asked about it is no longer wanted. */
+	let selection = 0;
+
+	function clearSelected() {
+		selection += 1;
+		selectedIds = [];
+	}
+
 	function toggleSelecting() {
 		selecting = !selecting;
-		if (!selecting) selectedIds = [];
+		clearSelected();
 	}
 
 	function toggleMovie(id: number) {
@@ -198,12 +213,20 @@
 	const estimate = (n: number) =>
 		`Estimated time: ${rerunEstimate(n)} · Results: In Review as each run finishes`;
 
-	/** Ask before queuing, once a run may start at all. */
-	async function ask(open: () => void) {
+	/** Ask before queuing, once a run may start at all, and only if it is still `wanted`. */
+	async function ask(open: () => void, wanted?: () => boolean) {
 		runsBusy = true;
-		const allowed = await mayRun();
+		const allowed = await mayRun(wanted);
 		runsBusy = false;
 		if (allowed) open();
+	}
+
+	function askSelected() {
+		const mine = selection;
+		void ask(
+			() => (confirmSelected = true),
+			() => mine === selection && selectedIds.length > 0
+		);
 	}
 
 	async function runMissing() {
@@ -218,7 +241,7 @@
 		const ok = await startBatch({ movie_ids: ids });
 		if (ok) {
 			selecting = false;
-			selectedIds = [];
+			clearSelected();
 		}
 	}
 
@@ -256,7 +279,7 @@
 				{#if selecting}
 					<span class="fact">Selected: {selectedIds.length}</span>
 					{#if selectedIds.length > 0}
-						<Button onclick={() => (selectedIds = [])}>Clear selection</Button>
+						<Button onclick={clearSelected}>Clear selection</Button>
 					{/if}
 				{/if}
 				<!-- One button in both, so the keyboard's place is kept. -->
@@ -268,7 +291,7 @@
 						variant="primary"
 						busy={runsBusy}
 						disabled={selectedIds.length === 0}
-						onclick={() => void ask(() => (confirmSelected = true))}
+						onclick={askSelected}
 						data-testid="run-selected">Run selected</Button
 					>
 				{:else}
@@ -401,11 +424,7 @@
 {/if}
 
 {#if failure && movies.length === 0}
-	<Notice
-		tone="bad"
-		message="Failed to load: {failure}"
-		onRetry={() => void load(1, filters, generation)}
-	/>
+	<Notice tone="bad" message="Failed to load: {failure}" onRetry={retry} />
 {:else if total === 0}
 	<Notice
 		message={isFiltered(filters) ? 'No matches' : 'No movies. Use Sync now to import from Radarr.'}
@@ -435,7 +454,11 @@
 	{/if}
 	{#if failure && movies.length > 0}
 		<div class="more-failed">
-			<Notice tone="bad" message="Failed to load more: {failure}" onRetry={loadMore} />
+			<Notice
+				tone="bad"
+				message="{failedPage === 1 ? 'Failed to load' : 'Failed to load more'}: {failure}"
+				onRetry={retry}
+			/>
 		</div>
 	{:else if hasMore}
 		<LoadMore busy={loading} rootMargin="600px 0px" onMore={loadMore} />
