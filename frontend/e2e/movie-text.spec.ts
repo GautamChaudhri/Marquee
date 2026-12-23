@@ -48,7 +48,7 @@ test('Movie text: the button sits directly left of "Rerun" and names the profile
 		expect(rerun.x - (own.x + own.width)).toBeLessThan(24);
 		expect(Math.abs(own.y + own.height / 2 - (rerun.y + rerun.height / 2))).toBeLessThan(2);
 	}
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title Only');
+	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
 });
 
 test('Movie text: the popup follows the active profile until an override is chosen', async ({
@@ -214,7 +214,7 @@ test('Movie text: a run that cannot be re-sorted says a rerun is required', asyn
 	);
 	await expect(popup.getByTestId('resort-run')).toHaveCount(0);
 	// Nothing was re-sorted: the run keeps its profile.
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title Only');
+	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
 });
 
 test('Movie text: a movie page shows the two rows, and its popup changes them', async ({

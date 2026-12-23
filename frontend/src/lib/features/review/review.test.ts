@@ -112,7 +112,7 @@ describe('the line under a run page’s title', () => {
 		engine_status: 'completed',
 		candidate_count: 40,
 		ranked_count: 12,
-		text_profile: 'Title Only',
+		text_profile: 'Title only',
 		blind: false,
 		reviewed: false
 	};
@@ -120,10 +120,10 @@ describe('the line under a run page’s title', () => {
 
 	it('names what is true and leaves out what is not, and the counts the tabs give', () => {
 		expect(runMeta(run, when, '14 s')).toBe(
-			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title Only'
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title only'
 		);
 		expect(runMeta({ ...run, blind: true, reviewed: true }, when, '14 s')).toBe(
-			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title Only · Blind · Reviewed'
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Text profile: Title only · Blind · Reviewed'
 		);
 		// Not known to be blind is not blind.
 		expect(runMeta({ ...run, blind: null, text_profile: null }, when, '14 s')).toBe(
@@ -133,10 +133,10 @@ describe('the line under a run page’s title', () => {
 
 	it('says how a run that did not complete ended, and gives no run time without an end', () => {
 		expect(runMeta({ ...run, state: 'running' }, when, null)).toBe(
-			'Run 786 · Dec 10, 2026, 03:17 PM · Running · Text profile: Title Only'
+			'Run 786 · Dec 10, 2026, 03:17 PM · Running · Text profile: Title only'
 		);
 		expect(runMeta({ ...run, state: 'failed', error: 'TMDB answered 500' }, when, '3 s')).toBe(
-			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 3 s · Failed: TMDB answered 500 · Text profile: Title Only'
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 3 s · Failed: TMDB answered 500 · Text profile: Title only'
 		);
 	});
 });

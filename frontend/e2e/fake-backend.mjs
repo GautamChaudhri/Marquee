@@ -2832,7 +2832,7 @@ function pendingReviews() {
 function publicRun(run) {
 	const policy = runPolicyOf(run.id);
 	return {
-		text_profile: run.candidates.length > 0 ? 'Title Only' : null,
+		text_profile: run.candidates.length > 0 ? 'Title only' : null,
 		...run,
 		extra_allowed: [...policy.extra],
 		policy_changed: !run.masked && !sameTextPolicy(policy, effectiveTextPolicy(run.movie_id)),
