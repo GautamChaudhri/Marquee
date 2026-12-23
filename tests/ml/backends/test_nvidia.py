@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -23,19 +24,39 @@ def test_usable_with_the_cuda_builds_and_a_card(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.parametrize(
-    ("onnx", "paddle", "gpus", "reason"),
+    ("onnx", "paddle", "gpus", "reason", "logged"),
     [
-        (False, True, [RTX], "No GPU support in this installation"),
-        (True, False, [RTX], "No GPU support in this installation"),
-        (True, True, [], "No NVIDIA GPU found"),
+        (
+            False,
+            True,
+            [RTX],
+            "No GPU support in this installation",
+            "ONNX Runtime has no CUDA provider",
+        ),
+        (
+            True,
+            False,
+            [RTX],
+            "No GPU support in this installation",
+            "PaddlePaddle is not the CUDA build",
+        ),
+        (True, True, [], "No NVIDIA GPU found", ""),
     ],
 )
 def test_not_usable_says_why(
-    monkeypatch: pytest.MonkeyPatch, onnx: bool, paddle: bool, gpus: list, reason: str
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    onnx: bool,
+    paddle: bool,
+    gpus: list,
+    reason: str,
+    logged: str,
 ) -> None:
+    caplog.set_level(logging.INFO)
     _host(monkeypatch, onnx=onnx, paddle=paddle, gpus=gpus)
     found = nvidia.NvidiaBackend().detect()
     assert not found.usable and found.device_name is None and reason in found.reason
+    assert logged in caplog.text
 
 
 def test_the_kernel_cache_against_its_limit(

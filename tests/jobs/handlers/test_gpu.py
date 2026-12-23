@@ -146,12 +146,12 @@ def test_a_tmdb_failure_is_told_once_in_plain_words(
     from marquee.jobs.registry import JobError, PermanentJobError
 
     async def no_answer(**_: Any) -> None:
-        raise TMDBConnectionError("Cannot connect to TMDB.")
+        raise TMDBConnectionError("TMDB unreachable")
 
     monkeypatch.setattr("marquee.pipeline.single_run.run_single_subject", no_answer)
     with pytest.raises(JobError) as raised:
         gpu.poster_run(_run_payload(), threading.Event(), lambda *_: None)
-    assert describe_error(raised.value) == "Cannot connect to TMDB."
+    assert describe_error(raised.value) == "TMDB unreachable"
     assert not isinstance(raised.value, PermanentJobError)  # it is tried again
 
 
