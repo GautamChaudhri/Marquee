@@ -29,7 +29,7 @@ _SIGN_IN = {
     409: {"description": "No account exists yet"},
     429: {"description": "Too many wrong attempts"},
 }
-WRONG_SIGN_IN = "Invalid username or password."
+WRONG_SIGN_IN = "Invalid username or password"
 NO_ACCOUNT = "No account exists. Finish setup first."
 NO_DATABASE = "Database not responding"
 _NO_STORE = "no-store"

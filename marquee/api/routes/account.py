@@ -17,8 +17,8 @@ from marquee.library import account
 
 router = APIRouter(prefix="/account", tags=["auth"])
 
-NO_ACCOUNT = "No account exists."
-WRONG_PASSWORD = "Invalid current password."
+NO_ACCOUNT = "No account"
+WRONG_PASSWORD = "Current password: Invalid"
 
 
 def _info(view: account.AccountView) -> AccountInfo:

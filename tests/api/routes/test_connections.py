@@ -138,10 +138,16 @@ async def test_a_test_says_how_it_went_and_saves_nothing(
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
-        ({"kind": "radarr", "address": "ftp://x", "api_key": RADARR_KEY}, "http://"),
-        ({"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY}, "credentials"),
+        (
+            {"kind": "radarr", "address": "ftp://x", "api_key": RADARR_KEY},
+            "Address: Must start with http:// or https://",
+        ),
+        (
+            {"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY},
+            "Address: Must not contain a user name or password",
+        ),
         ({"kind": "radarr", "address": ADDRESS}, "Enter the key"),
-        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "Invalid key"),
+        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "Key: Invalid"),
     ],
 )
 async def test_a_refused_address_or_key_is_a_422_with_a_reason(

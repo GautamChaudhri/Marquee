@@ -65,7 +65,7 @@ is set."""
 SOURCE_NONE = "none"
 Source = Literal["environment", "settings", "none"]
 Origin = Literal["environment", "page"]
-OUTSIDE = "is outside MOVIE_ROOTS."
+OUTSIDE = "Outside MOVIE_ROOTS"
 UNPAIRED = "MOVIE_ROOTS and RADARR_MOVIE_ROOTS must list the same number of folders"
 SYSTEM_FOLDERS = frozenset(
     {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "proc", "sbin", "sys", "usr"}
@@ -87,7 +87,7 @@ class FolderRefusedError(FoldersError):
         self.side = side
         self.reason = reason
         side_name = "Folder in Radarr" if side == "radarr" else "Folder in Marquee"
-        super().__init__(f"Row {row}: {side_name} {reason}")
+        super().__init__(f"Row {row}: {side_name}: {reason}")
 
 
 @dataclass(frozen=True)
@@ -302,14 +302,14 @@ async def resolve_with_own_engine() -> Folders:
 
 def _check_radarr(row: int, text: str, seen: set[PurePosixPath]) -> PurePosixPath:
     if "\0" in text:
-        raise FolderRefusedError(row, "radarr", "contains a null byte.")
+        raise FolderRefusedError(row, "radarr", "Null byte not allowed")
     path = PurePosixPath(text)
     if not text or not path.is_absolute():
-        raise FolderRefusedError(row, "radarr", "is not an absolute path.")
+        raise FolderRefusedError(row, "radarr", "Must start with /")
     if ".." in path.parts:
-        raise FolderRefusedError(row, "radarr", "contains '..'.")
+        raise FolderRefusedError(row, "radarr", '".." not allowed')
     if path in seen:
-        raise FolderRefusedError(row, "radarr", "appears twice.")
+        raise FolderRefusedError(row, "radarr", "Already listed")
     seen.add(path)
     return path
 
@@ -319,33 +319,33 @@ def _check_local(row: int, text: str, data_dir: Path, movie_roots: Sequence[Path
     ``movie_roots`` it must be one of them or inside one, as written and once resolved, so
     a symbolic link cannot lead out."""
     if "\0" in text:
-        raise FolderRefusedError(row, "local", "contains a null byte.")
+        raise FolderRefusedError(row, "local", "Null byte not allowed")
     path = Path(text)
     if not text or not path.is_absolute():
-        raise FolderRefusedError(row, "local", "is not an absolute path.")
+        raise FolderRefusedError(row, "local", "Must start with /")
     if ".." in path.parts:
-        raise FolderRefusedError(row, "local", "contains '..'.")
+        raise FolderRefusedError(row, "local", '".." not allowed')
     if path == Path(path.anchor):
-        raise FolderRefusedError(row, "local", "cannot be the filesystem root.")
+        raise FolderRefusedError(row, "local", "Filesystem root not allowed")
     if path.parts[1] in SYSTEM_FOLDERS:
-        raise FolderRefusedError(row, "local", "is a system folder.")
+        raise FolderRefusedError(row, "local", "System folder not allowed")
     if movie_roots and not inside_roots(path, movie_roots):
         raise FolderRefusedError(row, "local", OUTSIDE)
     try:
         exists = path.exists()
         is_dir = path.is_dir()
     except OSError as exc:
-        raise FolderRefusedError(row, "local", f"cannot be read: {exc.strerror or exc}.") from exc
+        raise FolderRefusedError(row, "local", f"Unreadable ({exc.strerror or exc})") from exc
     if not exists:
-        raise FolderRefusedError(row, "local", "does not exist on this machine.")
+        raise FolderRefusedError(row, "local", "Not found on this machine")
     if not is_dir:
-        raise FolderRefusedError(row, "local", "is not a folder.")
+        raise FolderRefusedError(row, "local", "Not a folder")
     resolved = path.resolve()
     data = data_dir.resolve()
     if resolved == data or resolved.is_relative_to(data):
-        raise FolderRefusedError(row, "local", "is inside the data folder.")
+        raise FolderRefusedError(row, "local", "Inside the data folder")
     if data.is_relative_to(resolved):
-        raise FolderRefusedError(row, "local", "contains the data folder.")
+        raise FolderRefusedError(row, "local", "Contains the data folder")
     if movie_roots and not inside_roots(resolved, _resolved_roots(movie_roots)):
         raise FolderRefusedError(row, "local", OUTSIDE)
     return path

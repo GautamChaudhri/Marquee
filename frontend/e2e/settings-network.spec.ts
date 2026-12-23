@@ -57,9 +57,7 @@ test('Network: the proxy waits for a host, tests what the form holds, and saves 
 		'Connection to proxy: Encrypted, certificate checked'
 	);
 	await page.getByTestId('proxy-ignored').fill('a.example, *.');
-	await expect(page.getByTestId('proxy-ignored-line')).toHaveText(
-		'*.: Host name required after *.'
-	);
+	await expect(page.getByTestId('proxy-ignored-line')).toHaveText('*.: Host name required after *');
 	await expect(save).toBeDisabled();
 	await page.getByTestId('proxy-ignored').fill('radarr.example.com, *.example.org');
 	await page.getByTestId('proxy-bypass-local').click();

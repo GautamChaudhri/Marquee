@@ -105,7 +105,10 @@ class TextSettingsRun(BaseModel):
     sorted_with: str | None = Field(
         default=None, description="The name of the profile the run is sorted with"
     )
-    reason: str | None = None
+    reason: str | None = Field(
+        default=None,
+        description='Why it cannot be re-sorted, as a phrase without "Rerun required"',
+    )
 
 
 class MovieTextSettingsInfo(BaseModel):

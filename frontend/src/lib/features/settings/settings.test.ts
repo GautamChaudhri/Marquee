@@ -505,7 +505,7 @@ describe('the outbound proxy', () => {
 
 	it('checks the ignored list and the username', () => {
 		expect(ignoredProblem('a.example, *.b.example, 10.0.0.2')).toBeNull();
-		expect(ignoredProblem('a.example, *.')).toBe('*.: Host name required after *.');
+		expect(ignoredProblem('a.example, *.')).toBe('*.: Host name required after *');
 		expect(ignoredProblem('a b')).toContain('a b:');
 		expect(usernameProblem('marquee')).toBeNull();
 		expect(usernameProblem('a:b')).toContain('Colon');

@@ -217,7 +217,7 @@
 </script>
 
 {#snippet formatNote()}Wildcard: <code>*.example.org</code>{/snippet}
-{#snippet formatError()}Host name required after <code>*.</code>{/snippet}
+{#snippet formatError()}Host name required after <code>*</code>{/snippet}
 
 <svelte:head>
 	<title>UI reference · Marquee</title>

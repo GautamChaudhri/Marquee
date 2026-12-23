@@ -187,7 +187,7 @@ async def preview(session: AsyncSession) -> Preview:
             refusal = describe_error(exc)
     elif refusal is None:
         if not await session.scalar(select(Movie.id).limit(1)):
-            refusal = "The library has not been synced yet."
+            refusal = "Library not synced yet"
         elif (written := await seed.library_written(session)) is not None:
             refusal = written
         elif not movie_ids:

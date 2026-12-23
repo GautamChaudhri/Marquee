@@ -269,9 +269,7 @@ async def test_an_updated_installation_needs_the_key_or_a_session(
     await _mark_set_up(db_engine)
     refused = await client.post("/api/setup/account", json=BODY)
     assert refused.status_code == 401
-    assert refused.json() == {
-        "detail": "This installation was set up before accounts existed. Enter the API key."
-    }
+    assert refused.json() == {"detail": "Existing installation. Enter the API key."}
     wrong = await client.post("/api/setup/account", json=BODY, headers={"X-Api-Key": "nope"})
     assert wrong.status_code == 401
     made = await client.post("/api/setup/account", json=BODY, headers={"X-Api-Key": api_key})

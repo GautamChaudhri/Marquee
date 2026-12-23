@@ -130,15 +130,15 @@ async def radarr_root_folders(session: AsyncSession) -> tuple[list[str] | None, 
     try:
         client = await _radarr_client(session)
     except connections.UnreadableError:
-        return None, "Radarr's key cannot be read. Showing the saved folders only."
+        return None, "Radarr API key unreadable. Showing saved folders only."
     except connections.ConnectionDetailsError:
-        return None, "Radarr is not set. Showing the saved folders only."
+        return None, "Radarr is not set. Showing saved folders only."
     await client.connect()
     try:
         raw = await client.get_root_folders(timeout=RADARR_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - the page says Radarr did not answer
         logger.info("FOLDERS | Radarr's root folders not read: %s", type(exc).__name__)
-        return None, "Radarr did not answer. Showing the saved folders only."
+        return None, "Radarr did not answer. Showing saved folders only."
     finally:
         await client.disconnect()
     paths = [
@@ -326,7 +326,7 @@ async def refuse_misplaced(session: AsyncSession, pairs: Sequence[RootMapping]) 
             names = ", ".join(PurePosixPath(root).name for root in covered[:ROOTS_NAMED])
             more = ", …" if len(covered) > ROOTS_NAMED else ""
             raise library_folders.FolderRefusedError(
-                row, "local", f"holds none of Radarr's root folders ({names}{more})."
+                row, "local", f"No Radarr root folders found ({names}{more})"
             )
 
 

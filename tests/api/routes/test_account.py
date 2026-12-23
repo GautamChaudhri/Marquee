@@ -111,7 +111,7 @@ async def test_a_wrong_current_password_is_401_without_a_challenge_and_counts(
         for _ in range(10):
             response = await client.put("/api/account/password", json=wrong, headers=_bearer(token))
             assert response.status_code == 401
-            assert response.json() == {"detail": "Invalid current password."}
+            assert response.json() == {"detail": "Current password: Invalid"}
             assert "www-authenticate" not in response.headers
         right = {"current_password": admin[1], "new_password": "the next password"}
         waited = await client.put("/api/account/password", json=right, headers=_bearer(token))

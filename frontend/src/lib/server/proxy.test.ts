@@ -183,6 +183,8 @@ describe('the proxy', () => {
 			body: '{}',
 			headers: { 'content-length': '12abc' }
 		});
-		expect((await forward(request, 'sync', '', target(vi.fn()))).status).toBe(400);
+		const answer = await forward(request, 'sync', '', target(vi.fn()));
+		expect(answer.status).toBe(400);
+		expect(await answer.json()).toEqual({ detail: 'Invalid request' });
 	});
 });

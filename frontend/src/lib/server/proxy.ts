@@ -78,7 +78,7 @@ export async function forward(
 	target: ProxyTarget
 ): Promise<Response> {
 	const declared = declaredLength(request);
-	if (declared === 'invalid') return problem(400, 'The request has a malformed Content-Length.');
+	if (declared === 'invalid') return problem(400, 'Invalid request');
 	if (declared !== null && declared > MAX_REQUEST_BODY_BYTES) {
 		return problem(413, 'Request too large · Limit: 1 MB');
 	}

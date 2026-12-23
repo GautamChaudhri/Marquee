@@ -282,7 +282,7 @@ describe('making the account', () => {
 		expect(await make(Response.json({ detail: [{ msg: 'too long' }] }, { status: 422 }))).toEqual({
 			ok: false,
 			reason: 'refused',
-			message: 'Account: refused.'
+			message: 'Account: Refused'
 		});
 		expect(await make(new Response('', { status: 409 }))).toEqual({
 			ok: false,

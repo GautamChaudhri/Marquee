@@ -68,13 +68,18 @@ the process's own and is never touched."""
 _SETTINGS_LOCK = threading.Lock()
 
 
-EARLIER_VERSION = "The run was made by an earlier version. Rerun required."
-UNREADABLE = "Run record unreadable. Rerun required."
-CORRECTION_GONE = "The run's learned correction is no longer kept. Rerun required."
+EARLIER_VERSION = "The run was made by an earlier version"
+UNREADABLE = "Run record unreadable"
+CORRECTION_GONE = "The run's learned correction is no longer kept"
 
 
 class RerunRequiredError(PlainMessageError):
-    """The run cannot be re-sorted; the message says why, in words."""
+    """The run cannot be re-sorted, and only a rerun helps. ``reason`` is why, as a phrase
+    for a line that already says "Rerun required"; the message says both."""
+
+    def __init__(self, reason: str, detail: str | None = None) -> None:
+        super().__init__(f"{reason}. Rerun required.", detail)
+        self.reason = reason
 
 
 def _setting_names() -> list[str]:
@@ -208,7 +213,7 @@ def read_record(path: Path) -> dict[str, Any]:
     except (OSError, ValueError) as exc:
         raise RerunRequiredError(UNREADABLE, f"{path.name}: {exc}") from exc
     if not isinstance(record, dict) or record.get("version") != RECORD_VERSION:
-        raise RerunRequiredError("Run record from another version. Rerun required.")
+        raise RerunRequiredError("Run record from another version")
     return record
 
 
@@ -313,7 +318,7 @@ def _scorer(record: Mapping[str, Any], residual_dir: Path) -> tuple[PosterScorer
     name = spec.get("residual_file")
     context = spec.get("residual_context")
     if not name or not isinstance(context, Mapping):
-        raise RerunRequiredError("The run's learned correction was not recorded. Rerun required.")
+        raise RerunRequiredError("The run's learned correction was not recorded")
     path = residual_dir / str(name)
     if not path.is_file():
         raise RerunRequiredError(CORRECTION_GONE)
@@ -321,7 +326,7 @@ def _scorer(record: Mapping[str, Any], residual_dir: Path) -> tuple[PosterScorer
         pipeline_settings, artifact_path=path, context=ResidualRuntimeContext(**context)
     )
     if scorer.name != "residual":
-        raise RerunRequiredError("The run's learned correction no longer applies. Rerun required.")
+        raise RerunRequiredError("The run's learned correction no longer applies")
     return scorer, path
 
 
@@ -350,13 +355,11 @@ def resort(
     if record.get("personalization_mode") != "personalized" or not record.get(
         "scored_text_rejected"
     ):
-        raise RerunRequiredError(
-            "Posters rejected by the text check were not measured in this run. Rerun required."
-        )
+        raise RerunRequiredError("Posters rejected by the text check were not measured in this run")
     ledger = payload.get("diagnostic_ledger")
     rows = ledger.get("candidates") if isinstance(ledger, Mapping) else None
     if not isinstance(rows, list):
-        raise RerunRequiredError("The run record holds no posters. Rerun required.")
+        raise RerunRequiredError("The run record holds no posters")
     with recorded_settings(record.get("settings") or {}):
         records = {str(row["orig_filename"]): _candidate_from_row(row) for row in rows}
         raw_context = record["context"]
@@ -426,15 +429,11 @@ def resort(
             name = result.image_path.name
             entry = measured.get(name)
             if entry is None:
-                raise RerunRequiredError(
-                    "A poster this text profile accepts was not measured. Rerun required."
-                )
+                raise RerunRequiredError("A poster this text profile accepts was not measured")
             if entry.get("error") is None and not _same_box(
                 entry.get("title_bbox"), result.title_bbox
             ):
-                raise RerunRequiredError(
-                    "A poster's title position differs from the one measured. Rerun required."
-                )
+                raise RerunRequiredError("A poster's title position differs from the one measured")
             features = (
                 _features_from(entry["features"])
                 if entry.get("features") is not None

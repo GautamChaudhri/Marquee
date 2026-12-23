@@ -356,7 +356,7 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
         found = await handler.preview(session)
     assert (found.movie_ids, found.refusal) == (
         [],
-        "The library has not been synced yet.",
+        "Library not synced yet",
     )
 
     ids = await _library(sessions, library)

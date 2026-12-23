@@ -57,12 +57,12 @@ def test_good_pairs_pass_in_order(tmp_path: Path, no_environment: Path) -> None:
 @pytest.mark.parametrize(
     ("radarr", "reason"),
     [
-        ("radarr/movies", "Row 2: Folder in Radarr is not an absolute path."),
-        ("", "Row 2: Folder in Radarr is not an absolute path."),
-        ("/radarr/../etc", "Row 2: Folder in Radarr contains '..'."),
-        ("/radarr/\0movies", "Row 2: Folder in Radarr contains a null byte."),
-        ("/radarr/4K", "Row 2: Folder in Radarr appears twice."),
-        ("/radarr/4K/", "Row 2: Folder in Radarr appears twice."),
+        ("radarr/movies", "Row 2: Folder in Radarr: Must start with /"),
+        ("", "Row 2: Folder in Radarr: Must start with /"),
+        ("/radarr/../etc", 'Row 2: Folder in Radarr: ".." not allowed'),
+        ("/radarr/\0movies", "Row 2: Folder in Radarr: Null byte not allowed"),
+        ("/radarr/4K", "Row 2: Folder in Radarr: Already listed"),
+        ("/radarr/4K/", "Row 2: Folder in Radarr: Already listed"),
     ],
 )
 def test_a_radarr_side_is_refused_by_row(
@@ -79,20 +79,20 @@ def test_a_local_side_is_refused_by_row(tmp_path: Path, no_environment: Path) ->
     file = tmp_path / "a-file"
     file.write_text("x")
     cases = {
-        "movies": "is not an absolute path.",
-        str(tmp_path / ".." / "movies"): "contains '..'.",
-        "/": "cannot be the filesystem root.",
-        str(tmp_path / "gone"): "does not exist on this machine.",
-        str(file): "is not a folder.",
-        str(no_environment): "is inside the data folder.",
-        str(_folder(no_environment, "runs")): "is inside the data folder.",
-        str(tmp_path): "contains the data folder.",
-        "/movies\0": "contains a null byte.",
+        "movies": "Must start with /",
+        str(tmp_path / ".." / "movies"): '".." not allowed',
+        "/": "Filesystem root not allowed",
+        str(tmp_path / "gone"): "Not found on this machine",
+        str(file): "Not a folder",
+        str(no_environment): "Inside the data folder",
+        str(_folder(no_environment, "runs")): "Inside the data folder",
+        str(tmp_path): "Contains the data folder",
+        "/movies\0": "Null byte not allowed",
     }
     for local, reason in cases.items():
         with pytest.raises(FolderRefusedError) as refused:
             check_pairs([("/radarr/movies", local)])
-        assert str(refused.value) == f"Row 1: Folder in Marquee {reason}", local
+        assert str(refused.value) == f"Row 1: Folder in Marquee: {reason}", local
         assert refused.value.side == "local"
 
 
@@ -326,7 +326,7 @@ def test_a_mapping_outside_movie_roots_is_refused_by_row(tmp_path: Path, environ
         check_pairs(
             [("/radarr-side/movies/4K", str(environment / "UHD")), ("/radarr-side/x", str(sibling))]
         )
-    assert str(refused.value) == "Row 2: Folder in Marquee is outside MOVIE_ROOTS."
+    assert str(refused.value) == "Row 2: Folder in Marquee: Outside MOVIE_ROOTS"
 
 
 def test_a_symbolic_link_cannot_lead_out_of_movie_roots(tmp_path: Path, environment: Path) -> None:
@@ -334,7 +334,7 @@ def test_a_symbolic_link_cannot_lead_out_of_movie_roots(tmp_path: Path, environm
     (environment / "escape").symlink_to(outside, target_is_directory=True)
     with pytest.raises(FolderRefusedError) as refused:
         check_pairs([("/radarr-side/movies/4K", str(environment / "escape"))])
-    assert str(refused.value) == "Row 1: Folder in Marquee is outside MOVIE_ROOTS."
+    assert str(refused.value) == "Row 1: Folder in Marquee: Outside MOVIE_ROOTS"
 
 
 def test_without_the_environment_any_folder_passes(tmp_path: Path, no_environment: Path) -> None:
@@ -405,7 +405,7 @@ async def test_a_save_under_the_environment_stores_mappings_in_their_own_row(
 async def test_a_save_under_the_environment_refuses_a_folder_outside_it(
     db_session: AsyncSession, tmp_path: Path, environment: Path
 ) -> None:
-    with pytest.raises(FolderRefusedError, match="^Row 1: Folder in Marquee is outside"):
+    with pytest.raises(FolderRefusedError, match="^Row 1: Folder in Marquee: Outside MOVIE_ROOTS$"):
         await library_folders.save(db_session, (_pair("/radarr-side/movies/4K", tmp_path / "x"),))
     assert await _row(db_session, "library_folder_mappings") is None
 

@@ -53,19 +53,20 @@ def test_an_address_is_kept_tidy(typed: str, kept: str) -> None:
 @pytest.mark.parametrize(
     ("typed", "reason"),
     [
-        ("", "Enter an address"),
-        ("radarr.test:7878", "http:// or https://"),
-        ("ftp://radarr.test", "http:// or https://"),
-        ("file:///etc/passwd", "http:// or https://"),
-        ("http://user:pass@radarr.test", "credentials"),
-        ("http://radarr.test/?apikey=x", "query"),
-        ("http://radarr.test:99999", "Invalid URL"),
-        ("http://radarr test", "spaces"),
-        ("http://", "no host"),
+        ("", "Address: Required"),
+        ("radarr.test:7878", "Address: Must start with http:// or https://"),
+        ("ftp://radarr.test", "Address: Must start with http:// or https://"),
+        ("file:///etc/passwd", "Address: Must start with http:// or https://"),
+        ("http://user:pass@radarr.test", "Address: Must not contain a user name or password"),
+        ("http://radarr.test/?apikey=x", "Address: Query and fragment not allowed"),
+        ("http://radarr.test:99999", "Address: Invalid"),
+        ("http://radarr test", "Address: Spaces and control characters not allowed"),
+        ("http://", "Address: Host required"),
+        ("http://" + "a" * 2000, "Address: Too long"),
     ],
 )
 def test_an_address_the_server_will_not_fetch_is_refused(typed: str, reason: str) -> None:
-    with pytest.raises(AddressError, match=reason):
+    with pytest.raises(AddressError, match=f"^{reason}$"):
         normalize_address(typed)
 
 

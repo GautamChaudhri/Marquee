@@ -159,7 +159,7 @@ export function pairsToSave(rows: FolderRow[], kept: Pair[], fromEnvironment = f
 	return [...sent, ...kept.filter((pair) => !named.has(pair.radarr))];
 }
 
-/** A refusal ("Row 2: Folder in Marquee is outside MOVIE_ROOTS.") placed on the pair it
+/** A refusal ("Row 2: Folder in Marquee: Outside MOVIE_ROOTS") placed on the pair it
  *  names: its Radarr folder and the reason alone. Null when it names no row sent. */
 export function refusalOf(
 	message: string,

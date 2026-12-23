@@ -88,7 +88,7 @@ function routeAuth(req, res, url, value) {
 			username.trim().toLowerCase() !== account.username.toLowerCase() ||
 			password !== account.password
 		) {
-			send(res, 401, { detail: 'Invalid username or password.' });
+			send(res, 401, { detail: 'Invalid username or password' });
 		} else {
 			send(res, 201, newSession());
 		}
@@ -191,7 +191,7 @@ function routeSetup(req, res, url, value) {
 			send(res, 409, { detail: 'Account: Already exists' });
 		} else if (setupCompletedAt !== null && !credentialed) {
 			send(res, 401, {
-				detail: 'This installation was set up before accounts existed. Enter the API key.'
+				detail: 'Existing installation. Enter the API key.'
 			});
 		} else {
 			const problem = accountProblem(req.body?.username, req.body?.password ?? '');
@@ -225,7 +225,7 @@ function routeSetup(req, res, url, value) {
 	}
 	if (path === '/api/account' && (req.method === 'GET' || req.method === 'PUT')) {
 		if (account === null) {
-			send(res, 404, { detail: 'No account exists.' });
+			send(res, 404, { detail: 'No account' });
 			return true;
 		}
 		if (req.method === 'PUT') {
@@ -240,10 +240,10 @@ function routeSetup(req, res, url, value) {
 		return true;
 	}
 	if (path === '/api/account/password' && req.method === 'PUT') {
-		if (account === null) return (send(res, 404, { detail: 'No account exists.' }), true);
+		if (account === null) return (send(res, 404, { detail: 'No account' }), true);
 		const { current_password: current, new_password: next } = req.body ?? {};
 		if (current !== account.password) {
-			send(res, 401, { detail: 'Invalid current password.' });
+			send(res, 401, { detail: 'Current password: Invalid' });
 			return true;
 		}
 		const problem = accountProblem(account.username, next);
@@ -1338,7 +1338,7 @@ function textRunState(movieId) {
 			state: 'rerun_required',
 			run_id: pending.run_id,
 			sorted_with: sortedWith,
-			reason: 'The run was made by an earlier version. Rerun required.'
+			reason: 'The run was made by an earlier version'
 		};
 	return { state: 'stale', run_id: pending.run_id, sorted_with: sortedWith, reason: null };
 }
@@ -1695,7 +1695,7 @@ function answerConnection(res, path, status, body) {
 /** The typed values, checked as the real API checks them; an error message, or null. */
 function connectionRefusal(body, needsKey) {
 	if (body?.kind === 'radarr' && !/^https?:\/\/[^\s/@]+/.test(body.address ?? ''))
-		return 'Address must start with http:// or https://.';
+		return 'Address: Must start with http:// or https://';
 	if (needsKey && !body?.api_key) return 'Enter the key';
 	return null;
 }
@@ -1818,7 +1818,7 @@ function folderAnswer() {
 		pairs,
 		movie_roots: environment ? ENV_ROOTS : [],
 		roots,
-		radarr_note: folders.radarr ? null : 'Radarr did not answer. Showing the saved folders only.',
+		radarr_note: folders.radarr ? null : 'Radarr did not answer. Showing saved folders only.',
 		unreported: page.filter((pair) => !RADARR_ROOTS.some((r) => isUnder(r.radarr, pair.radarr))),
 		ignored,
 		example: { radarr: EXAMPLE_MOVIE, local: example },
@@ -1836,10 +1836,10 @@ function routeFolders(req, res, path, method, query) {
 		}));
 		for (const [index, pair] of pairs.entries()) {
 			const refuse = (reason) =>
-				send(res, 422, { detail: `Row ${index + 1}: Folder in Marquee ${reason}` });
-			if (!pair.local.startsWith('/')) return refuse('is not an absolute path.');
-			if (environment && !insideRoots(pair.local)) return refuse('is outside MOVIE_ROOTS.');
-			if (!(pair.local in FOLDER_TREE)) return refuse('does not exist on this machine.');
+				send(res, 422, { detail: `Row ${index + 1}: Folder in Marquee: ${reason}` });
+			if (!pair.local.startsWith('/')) return refuse('Must start with /');
+			if (environment && !insideRoots(pair.local)) return refuse('Outside MOVIE_ROOTS');
+			if (!(pair.local in FOLDER_TREE)) return refuse('Not found on this machine');
 		}
 		if (environment) {
 			// A mapping that says what the environment already says is not stored.
@@ -1864,7 +1864,7 @@ function routeFolders(req, res, path, method, query) {
 			return send(res, 200, {
 				proposals: [],
 				complete: true,
-				note: 'Radarr did not answer. Showing the saved folders only.'
+				note: 'Radarr did not answer. Showing saved folders only.'
 			});
 		const open = folderAnswer().roots.filter((root) => root.state !== 'found');
 		return send(res, 200, {

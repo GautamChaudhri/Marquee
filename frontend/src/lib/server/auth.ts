@@ -158,7 +158,7 @@ export async function createAccount(
 		// The account's own refusals carry their reason as text; a body the schema refused
 		// (a value longer than any can be) carries a list.
 		const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-		const message = typeof body?.detail === 'string' ? body.detail : 'Account: refused.';
+		const message = typeof body?.detail === 'string' ? body.detail : 'Account: Refused';
 		return { ok: false, reason: 'refused', message };
 	}
 	await response.body?.cancel();

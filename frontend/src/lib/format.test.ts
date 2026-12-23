@@ -91,7 +91,7 @@ describe('formatting', () => {
 		'Mr. Nobody has no TMDB ID',
 		'Mamma Mia! has no TMDB ID',
 		'2010 has no TMDB ID',
-		'The library has not been synced yet.'
+		'Library not synced yet'
 	])('keeps “%s” as the API wrote it', (text) => {
 		expect(phrase(text)).toBe(text);
 	});

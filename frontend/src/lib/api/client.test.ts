@@ -71,7 +71,7 @@ describe('a 401', () => {
 		const refusal = (detail: string) => Response.json({ detail }, { status: 401 });
 		await middleware.onResponse!({
 			request: change,
-			response: refusal('Invalid current password.')
+			response: refusal('Current password: Invalid')
 		} as never);
 		expect(go).not.toHaveBeenCalled();
 		// The session itself refused, on the same route: sign in again.
@@ -81,7 +81,7 @@ describe('a 401', () => {
 		const other = new Request('http://localhost:3000/api/account', { method: 'PUT' });
 		await middleware.onResponse!({
 			request: other,
-			response: refusal('Invalid current password.')
+			response: refusal('Current password: Invalid')
 		} as never);
 		expect(go).toHaveBeenCalledTimes(2);
 	});

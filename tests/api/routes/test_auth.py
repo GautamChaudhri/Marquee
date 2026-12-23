@@ -102,7 +102,7 @@ async def test_a_wrong_password_signs_nothing_in_and_counts(
         for attempt in range(10):
             wrong = await client.post("/api/auth/sessions", json=wrongs[attempt % 2])
             assert wrong.status_code == 401
-            assert wrong.json() == {"detail": "Invalid username or password."}
+            assert wrong.json() == {"detail": "Invalid username or password"}
             # Not the request's credential: no challenge to present another.
             assert "www-authenticate" not in wrong.headers
         assert len(keys) == 1

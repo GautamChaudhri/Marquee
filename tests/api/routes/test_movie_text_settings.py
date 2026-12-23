@@ -233,10 +233,11 @@ async def test_a_run_made_before_resorts_needs_a_rerun_and_the_save_still_stands
     ).json()
     assert body["result"] == "rerun_required" and body["profile_id"] == textless
     assert body["run"]["state"] == "rerun_required"
-    assert body["run"]["reason"] == "The run was made by an earlier version. Rerun required."
+    assert body["run"]["reason"] == "The run was made by an earlier version"
     assert await _jobs(db_engine) == []
     refused = await signed_in.post(f"/api/runs/{ids['run']}/resort")
-    assert refused.status_code == 409 and "made by an earlier version" in refused.json()["detail"]
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "The run was made by an earlier version. Rerun required."
 
 
 async def test_a_run_of_the_movie_queued_means_a_rerun(

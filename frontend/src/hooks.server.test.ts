@@ -365,9 +365,7 @@ describe('the hooks', () => {
 	it('names the address that works when a form or a change comes from another', async () => {
 		const elsewhere = { origin: 'http://192.0.2.200:3000' };
 		const change = await run('/api/sync', { method: 'POST', headers: elsewhere }, VALID);
-		const words =
-			"Request refused: it did not come from Marquee's address, http://localhost:3000 " +
-			'(MARQUEE_WEB_ORIGIN).';
+		const words = 'Request refused. Open Marquee at http://localhost:3000 (MARQUEE_WEB_ORIGIN).';
 		expect(await change.response?.json()).toEqual({ detail: words });
 		const plain = await run('/signin', { method: 'POST', headers: elsewhere });
 		expect(await plain.response?.text()).toBe(words);

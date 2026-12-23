@@ -553,7 +553,7 @@ export function ignoredProblem(text: string): string | null {
 		const entry = item.trim();
 		if (entry === '') continue;
 		const host = entry.startsWith('*.') ? entry.slice(2) : entry;
-		const problem = host === '' ? 'Host name required after *.' : hostProblem(host);
+		const problem = host === '' ? 'Host name required after *' : hostProblem(host);
 		if (problem !== null) return `${entry}: ${problem}`;
 	}
 	return null;

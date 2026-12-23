@@ -44,7 +44,7 @@ describe('the account form', () => {
 			message: 'Confirm password: Does not match'
 		});
 		expect(changeProblem('now', 'a long password', 'a long password')).toBeNull();
-		expect(changeRefused(401, 'Invalid current password.').field).toBe('current');
+		expect(changeRefused(401, 'Current password: Invalid').field).toBe('current');
 		expect(changeRefused(422, 'Password: 8 characters minimum').field).toBe('next');
 		expect(changeRefused(429, 'Too many attempts.').field).toBe('form');
 		expect(changeRefused(0, 'Web server unreachable.').field).toBe('form');

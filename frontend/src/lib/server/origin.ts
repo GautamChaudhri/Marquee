@@ -18,7 +18,7 @@ export function isSameOrigin(request: Request, url: URL): boolean {
 /** The refusal of a change that did not come from this site's own pages. Most often the page
  *  itself was opened at another address, so it names the one that works. */
 export function wrongOrigin(url: URL): string {
-	return `Request refused: it did not come from Marquee's address, ${url.origin} (MARQUEE_WEB_ORIGIN).`;
+	return `Request refused. Open Marquee at ${url.origin} (MARQUEE_WEB_ORIGIN).`;
 }
 
 /** The refusal of a form a page sent through `use:enhance` (sign-in, setup), in the shape

@@ -78,7 +78,7 @@ export const actions: Actions = {
 				return refused(409, 'Account: Already exists', username, { exists: true });
 			case 'proof':
 				signInFailures.fail(client, Date.now());
-				return refused(401, typedKey ? 'Invalid API key.' : 'API key: Required', username, {
+				return refused(401, typedKey ? 'API key: Invalid' : 'API key: Required', username, {
 					keyNeeded: true
 				});
 			case 'limited':

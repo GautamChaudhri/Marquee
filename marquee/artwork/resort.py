@@ -59,7 +59,8 @@ class ResortState:
     sorted_with: str | None = None
     """The name of the profile the run is sorted with."""
     reason: str | None = None
-    """Why it cannot be re-sorted, with ``rerun_required``."""
+    """Why it cannot be re-sorted, with ``rerun_required``: a phrase, for a line that says
+    "Rerun required" itself."""
 
 
 @dataclass
@@ -103,7 +104,16 @@ def is_current(run: PosterRun, policy: text_profiles.TextPolicy) -> bool:
 
 
 async def rerun_reason(session: AsyncSession, run: PosterRun, *, being_run: bool) -> str | None:
-    """Why ``run`` cannot be re-sorted from its record, or None when it can."""
+    """Why ``run`` cannot be re-sorted from its record, as a phrase; None when it can."""
+    refused = await _refusal(session, run, being_run=being_run)
+    return refused.reason if isinstance(refused, engine.RerunRequiredError) else refused
+
+
+async def _refusal(
+    session: AsyncSession, run: PosterRun, *, being_run: bool
+) -> str | engine.RerunRequiredError | None:
+    """What stops a re-sort of ``run``: the engine's error when only a rerun helps, else why
+    as a phrase; None when nothing does."""
     if run.masked or run.state != RUN_COMPLETED:
         return "Only a completed run can be re-sorted"
     if being_run:
@@ -113,17 +123,17 @@ async def rerun_reason(session: AsyncSession, run: PosterRun, *, being_run: bool
     ):
         return ANSWERED
     if run.text_policy is None:
-        return engine.EARLIER_VERSION
+        return engine.RerunRequiredError(engine.EARLIER_VERSION)
     folder = runs.run_dir(run.run_folder)
     if not (folder / engine.RESORT_RECORD).is_file():
-        return engine.EARLIER_VERSION
+        return engine.RerunRequiredError(engine.EARLIER_VERSION)
     if run.scorer_name == "residual":
         record = await asyncio.to_thread(_read_record, folder)
-        if isinstance(record, str):
+        if isinstance(record, engine.RerunRequiredError):
             return record
         name = (record.get("scorer") or {}).get("residual_file")
         if not name or not (settings.residuals_dir / str(name)).is_file():
-            return engine.CORRECTION_GONE
+            return engine.RerunRequiredError(engine.CORRECTION_GONE)
     return None
 
 
@@ -143,11 +153,11 @@ async def state_of(
     return ResortState("rerun_required", run.id, sorted_with, reason)
 
 
-def _read_record(folder: Path) -> dict[str, Any] | str:
+def _read_record(folder: Path) -> dict[str, Any] | engine.RerunRequiredError:
     try:
         return engine.read_record(folder / engine.RESORT_RECORD)
     except engine.RerunRequiredError as exc:
-        return str(exc)
+        return exc
 
 
 def _extras(policy: text_profiles.TextPolicy) -> dict[str, Any]:
@@ -192,9 +202,9 @@ async def resort_run(
     :class:`ResortRefusedError` with the reason when it cannot. It commits."""
     await session.execute(select(func.pg_advisory_xact_lock(runs.WRITE_LOCK_CLASS, run.movie_id)))
     await session.refresh(run)
-    reason = await rerun_reason(session, run, being_run=being_run)
-    if reason is not None:
-        raise ResortRefusedError(reason)
+    refused = await _refusal(session, run, being_run=being_run)
+    if refused is not None:
+        raise ResortRefusedError(str(refused))
     rows = {
         row.source_file: row
         for row in await session.scalars(select(RunCandidate).where(RunCandidate.run_id == run.id))

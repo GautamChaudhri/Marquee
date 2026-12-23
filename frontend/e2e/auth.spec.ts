@@ -234,6 +234,8 @@ test('the sign-in form opened at another address names the one that works', asyn
 	await page.getByLabel('Username').fill(E2E_USERNAME);
 	await page.getByLabel('Password').fill(E2E_PASSWORD);
 	await page.getByRole('button', { name: 'Sign in' }).click();
-	await expect(page.getByRole('alert')).toContainText(`Marquee's address, ${APP_URL}`);
+	await expect(page.getByRole('alert')).toHaveText(
+		`Request refused. Open Marquee at ${APP_URL} (MARQUEE_WEB_ORIGIN).`
+	);
 	await expect(page.getByLabel('Password')).toBeVisible();
 });

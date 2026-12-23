@@ -122,7 +122,7 @@ async function scriptRequest(
 	if (presented.value === null) {
 		return wrong(
 			Response.json(
-				{ detail: 'Invalid credential.' },
+				{ detail: 'Invalid credential' },
 				{ status: 401, headers: { 'www-authenticate': 'Bearer' } }
 			)
 		);

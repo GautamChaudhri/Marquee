@@ -118,7 +118,7 @@ async def test_a_refused_pair_saves_nothing_and_names_its_row(
         },
     )
     assert response.status_code == 422
-    assert response.json()["detail"] == "Row 2: Folder in Marquee does not exist on this machine."
+    assert response.json()["detail"] == "Row 2: Folder in Marquee: Not found on this machine"
     assert await _stored(db_engine) is None
 
 
@@ -128,14 +128,14 @@ async def test_a_folder_that_is_not_the_library_is_refused(
     wrong = tmp_path / "wrong"
     wrong.mkdir()
     for local, reason in [
-        ("/etc", "is a system folder."),
-        (str(wrong), "holds none of Radarr's root folders (4K)."),
+        ("/etc", "System folder not allowed"),
+        (str(wrong), "No Radarr root folders found (4K)"),
     ]:
         response = await client.put(
             "/api/library-folders", json={"pairs": [{"radarr": "/data/movies", "local": local}]}
         )
         assert response.status_code == 422
-        assert response.json()["detail"] == f"Row 1: Folder in Marquee {reason}"
+        assert response.json()["detail"] == f"Row 1: Folder in Marquee: {reason}"
     assert await _stored(db_engine) is None
 
 
@@ -178,7 +178,7 @@ async def test_under_the_environment_the_page_saves_mappings_inside_it(
         json={"pairs": [{"radarr": "/data/movies/4K", "local": str(outside)}]},
     )
     assert refused.status_code == 422
-    assert refused.json()["detail"] == "Row 1: Folder in Marquee is outside MOVIE_ROOTS."
+    assert refused.json()["detail"] == "Row 1: Folder in Marquee: Outside MOVIE_ROOTS"
 
     saved = await client.put(
         "/api/library-folders",
@@ -244,13 +244,13 @@ async def test_a_mapping_left_outside_movie_roots_is_listed_as_not_used(
 async def test_detect_without_radarr_says_why(
     client: AsyncClient, data: Path, radarr: dict
 ) -> None:
-    radarr.update(roots=None, note="Radarr is not set. Showing the saved folders only.")
+    radarr.update(roots=None, note="Radarr is not set. Showing saved folders only.")
     response = await client.post("/api/library-folders/detect")
     assert response.status_code == 200
     assert response.json() == {
         "proposals": [],
         "complete": True,
-        "note": "Radarr is not set. Showing the saved folders only.",
+        "note": "Radarr is not set. Showing saved folders only.",
     }
 
 

@@ -272,7 +272,7 @@ async def test_a_folder_that_holds_none_of_the_root_folders_is_refused(
         return None
 
     assert await refused(("/data/movies", wrong)) == (
-        "Row 1: Folder in Marquee holds none of Radarr's root folders (4K, 1080p)."
+        "Row 1: Folder in Marquee: No Radarr root folders found (4K, 1080p)"
     )
     # One of the two is there: the library is this one, and the card says what is missing.
     assert await refused(("/data/movies", right)) is None
@@ -293,7 +293,7 @@ async def test_a_folder_that_holds_none_of_the_root_folders_is_refused(
 async def test_without_radarr_the_report_has_the_pairs_and_a_note(
     db_session: AsyncSession, tmp_path: Path, data: Path, radarr_roots: dict[str, object]
 ) -> None:
-    radarr_roots.update(roots=None, note="Radarr did not answer. Showing the saved folders only.")
+    radarr_roots.update(roots=None, note="Radarr did not answer. Showing saved folders only.")
     found = await folder_report.report(db_session)
     assert (found.roots, found.radarr_note) == (None, radarr_roots["note"])
     assert found.folders.source == "none" and found.example is None

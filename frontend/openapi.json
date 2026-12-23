@@ -15102,7 +15102,8 @@
                 "type": "null"
               }
             ],
-            "title": "Reason"
+            "title": "Reason",
+            "description": "Why it cannot be re-sorted, as a phrase without \"Rerun required\""
           }
         },
         "type": "object",

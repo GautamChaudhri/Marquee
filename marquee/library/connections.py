@@ -129,24 +129,24 @@ def normalize_address(text: str) -> str:
     """
     value = text.strip()
     if not value:
-        raise AddressError("Enter an address.")
+        raise AddressError("Address: Required")
     if len(value) > ADDRESS_MAX:
-        raise AddressError("Address is too long.")
+        raise AddressError("Address: Too long")
     if any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise AddressError("Address contains spaces or control characters.")
+        raise AddressError("Address: Spaces and control characters not allowed")
     try:
         parts = urlsplit(value)
         port = parts.port
     except ValueError as exc:
-        raise AddressError("Invalid URL.") from exc
+        raise AddressError("Address: Invalid") from exc
     if parts.scheme not in {"http", "https"}:
-        raise AddressError("Address must start with http:// or https://.")
+        raise AddressError("Address: Must start with http:// or https://")
     if not parts.hostname:
-        raise AddressError("Address has no host.")
+        raise AddressError("Address: Host required")
     if parts.username is not None or parts.password is not None:
-        raise AddressError("Address cannot contain credentials.")
+        raise AddressError("Address: Must not contain a user name or password")
     if parts.query or parts.fragment:
-        raise AddressError("Address cannot contain a query or fragment.")
+        raise AddressError("Address: Query and fragment not allowed")
     netloc = parts.hostname if port is None else f"{parts.hostname}:{port}"
     if ":" in parts.hostname:  # an IPv6 literal keeps its brackets
         netloc = f"[{parts.hostname}]" + ("" if port is None else f":{port}")
@@ -186,16 +186,16 @@ def check_reuse(stored: str | None, typed: str | None) -> None:
 def check_name(kind: str, text: str | None) -> str:
     name = (text or "").strip() or DEFAULT_NAMES[kind]
     if len(name) > NAME_MAX:
-        raise ConnectionDetailsError(f"Name exceeds {NAME_MAX} characters.")
+        raise ConnectionDetailsError(f"Name: {NAME_MAX} characters maximum")
     return name
 
 
 def check_secret(text: str) -> str:
     value = text.strip()
     if not value:
-        raise ConnectionDetailsError("Enter the key.")
+        raise ConnectionDetailsError("Key: Required")
     if len(value) > SECRET_MAX or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ConnectionDetailsError("Invalid key.")
+        raise ConnectionDetailsError("Key: Invalid")
     remember_secret(value)
     return value
 

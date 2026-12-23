@@ -36,7 +36,7 @@ export function signInUrl(location: { pathname: string; search: string }): strin
 
 /** A 401 that refuses what was typed, not the session: a wrong current password when the
  *  password is changed. The page says so; the browser stays where it is. */
-const WRONG_CURRENT_PASSWORD = 'Invalid current password.';
+const WRONG_CURRENT_PASSWORD = 'Current password: Invalid';
 
 async function refusesTypedPassword(
 	request: Request | undefined,

@@ -68,6 +68,11 @@ def test_a_public_host_is_not_local(host: str) -> None:
     assert not http_proxy.is_local(host)
 
 
+def test_an_ignored_wildcard_needs_a_name() -> None:
+    with pytest.raises(ValueError, match=r"^\*\.: Host name required after \*$"):
+        http_proxy.check_ignored("radarr.example.com, *.")
+
+
 def test_an_ignored_entry_names_a_host_or_the_names_under_one() -> None:
     ignored = ("radarr.example.com", "*.corp.example")
     assert http_proxy.is_ignored(ignored, "RADARR.example.com.")

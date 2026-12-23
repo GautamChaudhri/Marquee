@@ -222,11 +222,11 @@ describe('under the environment', () => {
 			{ radarr: '/radarr-side/movies/4K', local: '/lib/Movies/UHD' },
 			{ radarr: '/radarr-side/tv', local: '/elsewhere' }
 		];
-		expect(refusalOf('Row 2: Folder in Marquee is outside MOVIE_ROOTS.', sent)).toEqual({
+		expect(refusalOf('Row 2: Folder in Marquee: Outside MOVIE_ROOTS', sent)).toEqual({
 			radarr: '/radarr-side/tv',
-			reason: 'Folder in Marquee is outside MOVIE_ROOTS.'
+			reason: 'Folder in Marquee: Outside MOVIE_ROOTS'
 		});
-		expect(refusalOf('Row 3: Folder in Radarr appears twice.', sent)).toBeNull();
+		expect(refusalOf('Row 3: Folder in Radarr: Already listed', sent)).toBeNull();
 		expect(refusalOf('At most 50 library folders can be saved.', sent)).toBeNull();
 	});
 });

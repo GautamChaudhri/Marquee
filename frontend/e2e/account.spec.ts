@@ -89,7 +89,7 @@ test('an installation set up before accounts shows the account step only, and as
 	await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible();
 	await page.getByLabel('API key').fill('not-the-key');
 	await fillAccount(page, 'owner', 'a long password');
-	await expect(page.getByRole('alert')).toHaveText('Invalid API key.');
+	await expect(page.getByRole('alert')).toHaveText('API key: Invalid');
 	await page.getByLabel('API key').fill(E2E_API_KEY);
 	await fillAccount(page, 'owner', 'a long password');
 	// Set up already: straight to the library, signed in.
@@ -143,8 +143,8 @@ test('the account card renames the account and changes the password', async ({ p
 	await card.getByTestId('account-confirm').fill('the next password');
 	await card.getByTestId('account-password-save').click();
 	// Refused here, on the page: a wrong current password is not a lost session.
-	await expect(card.getByTestId('account-password-error')).toHaveText('Invalid current password.');
-	await refused(current, 'Invalid current password.');
+	await expect(card.getByTestId('account-password-error')).toHaveText('Current password: Invalid');
+	await refused(current, 'Current password: Invalid');
 	await expect(page).toHaveURL(/\/settings/);
 
 	// A failure that is about no field is said once, beside none of them.

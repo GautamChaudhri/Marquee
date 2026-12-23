@@ -33,7 +33,7 @@ from marquee.library import account, api_access
 router = APIRouter(prefix="/setup", tags=["setup"])
 
 ACCOUNT_EXISTS = "Account: Already exists"
-KEY_NEEDED = "This installation was set up before accounts existed. Enter the API key."
+KEY_NEEDED = "Existing installation. Enter the API key."
 MISSING_WORDS = {
     "account": "account",
     "radarr": "Radarr connection",

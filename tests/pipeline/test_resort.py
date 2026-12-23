@@ -187,8 +187,10 @@ def test_a_title_box_other_than_the_measured_one_requires_a_rerun(fake_run, tmp_
 def test_no_record_means_a_rerun(tmp_path):
     with pytest.raises(
         engine.RerunRequiredError, match="^The run was made by an earlier version. Rerun required.$"
-    ):
+    ) as missing:
         engine.read_record(tmp_path / engine.RESORT_RECORD)
+    # Alone, for a line that says "Rerun required" itself.
+    assert missing.value.reason == "The run was made by an earlier version"
     (tmp_path / engine.RESORT_RECORD).write_bytes(b"not gzip")
     with pytest.raises(engine.RerunRequiredError, match="^Run record unreadable. Rerun required."):
         engine.read_record(tmp_path / engine.RESORT_RECORD)

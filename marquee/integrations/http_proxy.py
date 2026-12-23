@@ -108,7 +108,7 @@ def check_ignored(value: str) -> str:
         if not entry:
             continue
         host = entry[2:] if entry.startswith("*.") else entry
-        problem = _host_problem(host) if host else "Host name required after *."
+        problem = _host_problem(host) if host else "Host name required after *"
         if problem is not None:
             raise ValueError(f"{entry}: {problem}")
         if entry not in kept:
