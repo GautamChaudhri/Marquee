@@ -55,8 +55,8 @@
 	let shownError = $state<string | null>(null);
 	let busy = $state(false);
 	let rules = $state<ProfileRules | null>(null);
-	/** What failed, and why, as the popup says it. */
-	let failure = $state<string | null>(null);
+	/** What failed, and why, as the popup says it; `retry` where it can be asked for again. */
+	let failure = $state<{ message: string; retry?: () => void } | null>(null);
 	/** What to do once unsaved changes are discarded. */
 	let pending = $state<(() => void) | null>(null);
 	let deleting = $state(false);
@@ -111,10 +111,18 @@
 	});
 
 	/** After the active profile changed: ask whether to apply it to movies awaiting review,
-	 *  when there are any it would change. */
+	 *  when there are any it would change. The change itself is made: only the count may fail. */
 	async function askApply() {
+		busy = true;
+		failure = null;
 		const result = await call(api.GET('/api/review/text-profile'));
-		if (result.ok && result.data.count > 0) applying = result.data;
+		busy = false;
+		if (!result.ok) {
+			failure = {
+				message: `Failed to load movies awaiting review: ${result.message}`,
+				retry: () => void askApply()
+			};
+		} else if (result.data.count > 0) applying = result.data;
 	}
 
 	async function apply() {
@@ -178,7 +186,7 @@
 				await tick();
 				refuseName('Name: Already in use');
 			} else {
-				failure = `Not saved: ${result.message}`;
+				failure = { message: `Not saved: ${result.message}` };
 			}
 			return;
 		}
@@ -187,7 +195,7 @@
 		show(result.data);
 		toast('Saved', 'good');
 		if (activeRules) await askApply();
-		busy = false;
+		else busy = false;
 	}
 
 	async function activate() {
@@ -201,7 +209,7 @@
 		);
 		if (!result.ok) {
 			busy = false;
-			failure = `Not activated: ${result.message}`;
+			failure = { message: `Not activated: ${result.message}` };
 			return;
 		}
 		onList(result.data);
@@ -209,9 +217,8 @@
 		if (now) {
 			show(now);
 			toast(`Active text profile: ${now.name}`, 'good');
-			await askApply();
 		}
-		busy = false;
+		await askApply();
 	}
 
 	async function remove() {
@@ -229,7 +236,7 @@
 		busy = false;
 		deleting = false;
 		if (!result.ok) {
-			failure = `Not deleted: ${result.message}`;
+			failure = { message: `Not deleted: ${result.message}` };
 			return;
 		}
 		const left = withoutProfile(profiles, id);
@@ -250,7 +257,8 @@
 		onclick: () => leave(() => startNew(newDraft())),
 		testid: 'new-profile'
 	}}
-	{failure}
+	failure={failure?.message}
+	onRetry={failure?.retry}
 	{busy}
 >
 	{#snippet list()}

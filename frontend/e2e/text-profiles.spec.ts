@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { answers } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, namesInSight, receivedBodies, resetBackend, signIn } from './helpers';
 
@@ -283,6 +284,62 @@ test('Text profile: each failure says what failed', async ({ page }) => {
 	await ask.getByRole('button', { name: 'Delete' }).click();
 	await expect(failure).toHaveText(`Not deleted: ${why}`);
 	await expect(popup.getByTestId('profile-item-custom-4')).toBeVisible();
+});
+
+test('Text profile: movies awaiting review that cannot be counted are said, and asked for again', async ({
+	page
+}) => {
+	await resetBackend();
+	const popup = await openFromReview(page);
+	const failure = popup.getByTestId('popup-failure');
+	const again = failure.getByRole('button', { name: 'Try again' });
+	const said = /^Failed to load movies awaiting review: The fake failed this request on purpose/;
+	const question = page.getByRole('dialog', { name: 'Apply to movies awaiting review' });
+	const count = '/api/review/text-profile';
+
+	// "Set as active" itself succeeded, and says so.
+	await popup.getByTestId('profile-item-textless').click();
+	await failNext(count, 500, 'GET');
+	await popup.getByTestId('activate-profile').click();
+	await expect(failure).toHaveText(said);
+	await expect(page.getByText('Active text profile: Textless')).toBeVisible();
+	await expect(popup.getByTestId('profile-item-textless')).toContainText('Active');
+	await expect(question).toHaveCount(0);
+
+	// Asked again and refused again, then answered: the question comes.
+	await failNext(count, 500, 'GET');
+	const second = page.waitForResponse(`**${count}`);
+	await again.click();
+	expect((await second).status()).toBe(500);
+	await expect(failure).toHaveText(said);
+	await again.click();
+	await expect(question).toBeVisible();
+	await expect(failure).toHaveCount(0);
+	await question.getByRole('button', { name: 'New runs only' }).click();
+
+	// So it is after a save of the active profile's rules. With nothing to apply it to, "Try
+	// again" ends there. Any other failure offers none.
+	await popup.getByTestId('new-profile').click();
+	await popup.getByTestId('profile-name').fill('Studio');
+	await popup.getByTestId('save-profile').click();
+	await popup.getByTestId('activate-profile').click();
+	await question.getByRole('button', { name: 'New runs only' }).click();
+	await popup.getByTestId('rule-tagline-seg-optional').check({ force: true });
+	await failNext(count, 500, 'GET');
+	await popup.getByTestId('save-profile').click();
+	await expect(failure).toHaveText(said);
+	await expect(page.getByText('Saved', { exact: true }).last()).toBeVisible();
+	await expect(popup.getByTestId('cancel-profiles')).toHaveText('Close');
+	await answers(page, `**${count}`, (body) => (body.count = 0));
+	await again.click();
+	await expect(failure).toHaveCount(0);
+	await expect(question).toHaveCount(0);
+	await popup.getByTestId('new-profile').click();
+	await popup.getByTestId('profile-name').fill('Rating');
+	await failNext('/api/text-profiles', 500);
+	await popup.getByTestId('save-profile').click();
+	await expect(failure).toHaveText('Not saved: The fake failed this request on purpose');
+	await expect(again).toHaveCount(0);
 });
 
 test('Text profile: the way out names itself, Delete stands apart, and Save waits for a change', async ({
