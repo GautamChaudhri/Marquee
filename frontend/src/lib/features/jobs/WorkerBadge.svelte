@@ -20,7 +20,7 @@
 	<StatusDot inline quiet tone={view.tone} label={line.label} testid="worker-badge-dot" />
 	<span class="label" aria-hidden="true">{line.label}</span>
 	{#if line.detail}
-		<span class="sep" aria-hidden="true">·</span>
+		<span class="sep detail" aria-hidden="true">·</span>
 		<span class="detail" aria-hidden="true">{line.detail}</span>
 	{/if}
 	{#if view.issues > 0}
@@ -46,6 +46,7 @@
 		min-width: 0;
 	}
 	.badge:hover {
+		border-color: var(--faint);
 		color: var(--text);
 	}
 	.detail,
@@ -54,6 +55,12 @@
 	}
 	.issues {
 		color: var(--warn-copy);
+	}
+	/* No room for the counts beside the title: the tooltip and the name read aloud keep them. */
+	@media (max-width: 1000px) {
+		.detail {
+			display: none;
+		}
 	}
 	@media (max-width: 720px) {
 		.label,

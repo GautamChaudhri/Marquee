@@ -52,6 +52,7 @@
 		z-index: var(--z-bar);
 	}
 	.title {
+		min-width: 0;
 		font-weight: 600;
 		font-size: var(--fs-card);
 		line-height: 1.2;
@@ -63,7 +64,8 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-8);
-		min-width: 0;
+		/* The title gives way, never what stands here. */
+		flex: none;
 	}
 	form {
 		margin: 0;
