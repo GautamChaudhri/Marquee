@@ -66,6 +66,7 @@ from marquee.db.models import (
     Movie,
 )
 from marquee.db.models.deployment import ACTION_DEPLOY, ACTION_RECOVER
+from marquee.db.models.run import RUN_UNRANKED
 from marquee.fs.boundary import (
     ClassifiedPath,
     FilesystemBoundary,
@@ -464,6 +465,9 @@ class Write:
     initiated_by: str
     job_id: int | None
     run_id: int | None = None
+    run_type: str | None = None
+    """How the run a deploy came from was made, recorded on the deployments row, which
+    outlives the run; ``None`` for a restore and a recovery."""
     candidate_id: int | None = None
     source_file: str | None = None
     restores_deployment_id: int | None = None
@@ -674,6 +678,9 @@ async def write_poster(
             and row_sha == new_sha
             and newest.action == write.action
             and newest.restores_deployment_id == write.restores_deployment_id
+            # The same bytes chosen in a run of the other type: no file is written, but the
+            # record says how the poster came to be chosen now.
+            and (newest.run_type == RUN_UNRANKED) == (write.run_type == RUN_UNRANKED)
         ):
             await asyncio.to_thread(
                 _sync_deployed_backup, movie.id, write.new, row.origin if row is not None else None
@@ -830,6 +837,7 @@ async def _record(
         action=write.action,
         initiated_by=write.initiated_by,
         run_id=write.run_id,
+        run_type=write.run_type,
         candidate_id=write.candidate_id,
         source_file=write.source_file,
         provider=write.source.provider if write.source is not None else None,

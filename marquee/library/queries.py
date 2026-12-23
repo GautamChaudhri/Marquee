@@ -18,12 +18,14 @@ from sqlalchemy.sql.elements import ColumnElement
 from marquee.db.models import (
     ARTWORK_POSTER,
     Artwork,
+    Deployment,
     Movie,
     MovieTextSettings,
     PosterRun,
     PreferenceEvent,
 )
-from marquee.db.models.run import RUN_COMPLETED, in_product_loop
+from marquee.db.models.deployment import ACTION_DEPLOY
+from marquee.db.models.run import RUN_COMPLETED, RUN_UNRANKED, in_product_loop
 from marquee.db.models.taste import ACTION_REVOKE
 
 MovieSort = Literal["title", "year", "added"]
@@ -40,6 +42,8 @@ class MovieWithPoster:
     """The movie is in the Review list (:func:`awaiting_review`, less the movies being run)."""
     own_text: bool = False
     """The movie has text settings of its own: an override profile or additional text."""
+    poster_unranked: bool = False
+    """The poster in the folder was chosen in an unranked run (:func:`_poster_unranked`)."""
 
 
 @dataclass(frozen=True)
@@ -140,9 +144,29 @@ def _own_text() -> ColumnElement[bool]:
     return exists(select(MovieTextSettings.movie_id).where(MovieTextSettings.movie_id == Movie.id))
 
 
+def _poster_unranked() -> ColumnElement[bool]:
+    """The one definition of "the poster in the folder is unranked": the movie's newest deploy
+    that wrote the bytes its poster row (joined as ``Artwork``) describes came from an unranked
+    run. A restore or a recovery has no run of its own, so the poster it puts back is what it
+    was when it was deployed."""
+    newest = (
+        select(Deployment.run_type)
+        .where(
+            Deployment.movie_id == Movie.id,
+            Deployment.action == ACTION_DEPLOY,
+            Deployment.new_sha256 == Artwork.sha256,
+        )
+        .order_by(Deployment.id.desc())
+        .limit(1)
+        .correlate(Movie, Artwork)
+        .scalar_subquery()
+    )
+    return func.coalesce(newest == RUN_UNRANKED, False)
+
+
 def _with_poster(
     being_run: Collection[int] = (),
-) -> Select[tuple[Movie, Artwork, int | None, bool, bool]]:
+) -> Select[tuple[Movie, Artwork, int | None, bool, bool, bool]]:
     latest_run = (
         select(func.max(PosterRun.id))
         .where(PosterRun.movie_id == Movie.id, in_product_loop())
@@ -154,6 +178,7 @@ def _with_poster(
         latest_run.label("latest_run_id"),
         awaiting_review(being_run).label("awaiting_review"),
         _own_text().label("own_text"),
+        _poster_unranked().label("poster_unranked"),
     ).outerjoin(Artwork, _poster_join())
 
 
@@ -205,8 +230,8 @@ async def list_movies(
     return MoviePage(
         total=total or 0,
         items=[
-            MovieWithPoster(movie, poster, latest, bool(waiting), bool(own))
-            for movie, poster, latest, waiting, own in rows
+            MovieWithPoster(movie, poster, latest, bool(waiting), bool(own), bool(unranked))
+            for movie, poster, latest, waiting, own, unranked in rows
         ],
     )
 
@@ -220,7 +245,9 @@ async def get_movie(
             _with_poster(being_run).where(Movie.id == movie_id, Movie.is_present.is_(True))
         )
     ).first()
-    return MovieWithPoster(row[0], row[1], row[2], bool(row[3]), bool(row[4])) if row else None
+    if row is None:
+        return None
+    return MovieWithPoster(row[0], row[1], row[2], bool(row[3]), bool(row[4]), bool(row[5]))
 
 
 async def posters_of(session: AsyncSession, movie_ids: Collection[int]) -> dict[int, Artwork]:

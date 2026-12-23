@@ -384,6 +384,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                     initiated_by=initiated_by,
                     job_id=ctx.job_id,
                     run_id=run.id,
+                    run_type=run.run_type,
                     candidate_id=candidate.id,
                     source_file=candidate.source_file,
                 ),

@@ -542,3 +542,75 @@ async def test_the_original_is_fetched_through_the_proxy_with_its_certificate_ch
         await deploy.fetch_original(_tmdb("x.jpg"), proxy=proxy)
     assert fake_proxy.targets == ["image.tmdb.org:443"]
     assert tls_site.requests == []
+
+
+# ── A poster chosen in an unranked run ────────────────────────────────────
+
+
+async def _badge(sessions: async_sessionmaker[AsyncSession], movie: Movie) -> bool:
+    from marquee.library import queries
+
+    async with sessions() as session:
+        one = await queries.get_movie(session, movie.id)
+        page = await queries.list_movies(session)
+    assert one is not None
+    assert [item.poster_unranked for item in page.items] == [one.poster_unranked]
+    return one.poster_unranked
+
+
+def _restore(movie: Movie, data: bytes | None, of: int | None, origin: str) -> deploy.Write:
+    return _deploy(
+        movie,
+        data,
+        action="restore",
+        new_origin=origin,
+        restores_deployment_id=of,
+        source_file=None,
+    )
+
+
+@pytest.mark.db
+async def test_the_poster_is_unranked_while_the_bytes_of_an_unranked_choice_are_in_place(
+    library: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    poster = library / "poster.jpg"
+    poster.write_bytes(OLD)
+    movie = await _movie(sessions)
+    await _library_row(sessions, movie, poster)
+    assert await _badge(sessions, movie) is False
+
+    chosen = await deploy.write_poster(sessions, _deploy(movie, run_type="unranked"))
+    assert await _badge(sessions, movie) is True
+
+    # The poster it replaced is put back, then the unranked choice again.
+    back = await deploy.write_poster(
+        sessions, _restore(movie, OLD, chosen.deployment_id, "library")
+    )
+    assert poster.read_bytes() == OLD and await _badge(sessions, movie) is False
+    await deploy.write_poster(sessions, _restore(movie, NEW, back.deployment_id, "marquee"))
+    assert poster.read_bytes() == NEW and await _badge(sessions, movie) is True
+
+    ranked = jpeg(colour=(9, 90, 200))
+    await deploy.write_poster(sessions, _deploy(movie, ranked, run_type="ranked"))
+    assert await _badge(sessions, movie) is False
+    types = [row.run_type for row in (await _state(sessions))[1]]
+    assert types == ["unranked", None, None, "ranked"]
+
+
+@pytest.mark.db
+async def test_the_same_bytes_chosen_in_the_other_type_of_run_are_recorded_not_written(
+    library: Path, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    movie = await _movie(sessions)
+    first = await deploy.write_poster(sessions, _deploy(movie, run_type="ranked"))
+    written = (library / "poster.jpg").stat().st_mtime_ns
+
+    again = await deploy.write_poster(sessions, _deploy(movie, run_type="unranked"))
+    assert again.deployment_id != first.deployment_id
+    assert (library / "poster.jpg").stat().st_mtime_ns == written
+    assert await _badge(sessions, movie) is True
+    third = await deploy.write_poster(sessions, _deploy(movie, run_type="unranked"))
+    assert third.outcome == "already_deployed" and third.deployment_id == again.deployment_id
+
+    await deploy.write_poster(sessions, _deploy(movie, run_type="ranked"))
+    assert await _badge(sessions, movie) is False

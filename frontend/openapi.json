@@ -11577,6 +11577,11 @@
             "title": "Poster Origin",
             "description": "Who put the poster there; null when there is none"
           },
+          "poster_unranked": {
+            "type": "boolean",
+            "title": "Poster Unranked",
+            "description": "The poster in the folder was chosen in an unranked run: it was not checked or ranked"
+          },
           "latest_run_id": {
             "anyOf": [
               {
@@ -11619,6 +11624,7 @@
           "tagline",
           "poster",
           "poster_origin",
+          "poster_unranked",
           "latest_run_id",
           "awaiting_review"
         ],

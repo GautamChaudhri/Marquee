@@ -67,6 +67,10 @@ class MovieItem(BaseModel):
     poster_origin: Literal["library", "marquee"] | None = Field(
         description="Who put the poster there; null when there is none"
     )
+    poster_unranked: bool = Field(
+        description="The poster in the folder was chosen in an unranked run: it was not checked "
+        "or ranked"
+    )
     latest_run_id: int | None = Field(description="The movie's newest run, if it has one")
     awaiting_review: bool = Field(
         description="The movie is in the Review list: its newest completed run has no "
@@ -100,6 +104,7 @@ class MovieItem(BaseModel):
             tagline=movie.tagline,
             poster=poster,
             poster_origin=artwork.origin if artwork is not None else None,  # type: ignore[arg-type]
+            poster_unranked=row.poster_unranked,
             latest_run_id=row.latest_run_id,
             awaiting_review=row.awaiting_review,
             has_text_settings=row.own_text,
