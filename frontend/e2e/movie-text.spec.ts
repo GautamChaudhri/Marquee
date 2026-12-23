@@ -421,7 +421,7 @@ test('Movie text: a failed save and a failed re-sort each say which', async ({ p
 	await resetBackend();
 	const popup = await openOnRun(page);
 	const failure = popup.getByTestId('popup-failure');
-	const why = 'The fake failed this request on purpose.';
+	const why = 'The fake failed this request on purpose';
 	await popup.getByTestId('profile-item-textless').click();
 	await failNext('/api/movies/5/text-settings', 500, 'PUT');
 	await popup.getByTestId('save').click();

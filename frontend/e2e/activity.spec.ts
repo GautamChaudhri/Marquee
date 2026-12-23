@@ -14,8 +14,8 @@ test('the worker’s four states and Unreachable, each a word in its colour', as
 	await resetBackend({ issues: 'none' });
 	await page.goto('/activity');
 	await expect(state).toHaveText('Standby');
-	await expect(pill('info')).toHaveCount(1);
-	await expect(page.getByTestId('worker-gpu')).toHaveText('GPU: Asleep');
+	await expect(pill('good')).toHaveCount(1);
+	await expect(page.getByTestId('worker-gpu')).toHaveText('GPU models: Not loaded');
 	await expect(page.getByTestId('issue')).toHaveCount(0);
 
 	await resetBackend();
@@ -30,21 +30,23 @@ test('the worker’s four states and Unreachable, each a word in its colour', as
 	await resetBackend({ batch: 'running', hold: true, gpu: 'loaded' });
 	await page.reload();
 	await expect(state).toHaveText('Running');
-	await expect(pill('good')).toHaveCount(1);
-	// An issue does not hide that something runs: it stays green, the count beside it.
+	await expect(pill('info')).toHaveCount(1);
+	await expect(page.getByTestId('worker-counts')).toHaveText('Running: 1 · Queued: 48');
+	// An issue does not hide that something runs: it stays blue, the count beside it.
 	await expect(page.getByTestId('worker-issues')).toHaveText('Issues: 1');
-	await expect(page.getByTestId('worker-gpu')).toHaveText('GPU: Loaded');
+	await expect(page.getByTestId('worker-gpu')).toHaveText('GPU models: Loaded');
 	const active = page.getByTestId('active-job');
 	await expect(active).toContainText('Run · Film 13 (1963) · Reading text');
 	await expect(active).toContainText('Batch: Rerun all · 13 of 60');
-	await expect(active).toContainText(/Elapsed: \d+ min \d+ s · Remaining: about \d+/);
+	await expect(active).toContainText(/Elapsed: \d+ min( \d+ s)? · Remaining: ~\d+ min/);
 
 	await resetBackend({ worker: 'offline' });
 	await page.reload();
 	await expect(state).toHaveText('Offline');
 	await expect(pill('bad')).toHaveCount(1);
-	await expect(page.getByTestId('worker-offline')).toContainText('No worker is connected.');
-	await expect(page.getByTestId('worker-offline')).toContainText('Queued: 1');
+	// The pill says it; beside it only what waits.
+	await expect(page.getByTestId('worker-offline')).toHaveText('Queued: 1');
+	await expect(page.getByTestId('worker-panel')).not.toContainText('No worker');
 	await expect(page.getByTestId('worker-gpu')).toHaveCount(0);
 
 	await resetBackend({ worker: 'down' });
@@ -59,7 +61,7 @@ test('the badge on another page says the state, the jobs, and the issues', async
 	const badge = page.getByTestId('worker-badge');
 	await expect(badge).toHaveAttribute(
 		'title',
-		'Worker: Running · Active: 1 · Queued: 48 · Issues: 1'
+		'Worker: Running · Running: 1 · Queued: 48 · Issues: 1'
 	);
 	await expect(badge).toContainText('Worker: Running');
 	await expect(badge).toContainText('Issues: 1');
@@ -68,7 +70,7 @@ test('the badge on another page says the state, the jobs, and the issues', async
 	// Offline is red whatever is open; the issues are still counted.
 	await expect(badge).toHaveAttribute(
 		'title',
-		'Worker: Offline · Active: 0 · Queued: 1 · Issues: 1'
+		'Worker: Offline · Running: 0 · Queued: 1 · Issues: 1'
 	);
 	await expect(badge.getByTestId('worker-badge-dot')).toHaveClass(/bad/);
 });
@@ -79,17 +81,17 @@ test('issues offer their buttons; Dismiss and Retry clear a failed job', async (
 	const issues = page.getByTestId('issue');
 	await expect(issues).toHaveCount(4);
 	await expect(issues.nth(0)).toContainText('Radarr: Unreachable');
-	await expect(issues.nth(0).getByRole('link', { name: 'Open connections' })).toHaveAttribute(
+	await expect(issues.nth(0).getByRole('link', { name: 'Connections settings' })).toHaveAttribute(
 		'href',
 		'/settings?tab=connections'
 	);
-	await expect(issues.nth(1)).toContainText('Health check: Failed: 2');
-	await expect(issues.nth(1).getByRole('link', { name: 'Open health check' })).toHaveAttribute(
+	await expect(issues.nth(1)).toContainText('Health check: Failed · Checks: 2');
+	await expect(issues.nth(1).getByRole('link', { name: 'System settings' })).toHaveAttribute(
 		'href',
 		'/settings?tab=system'
 	);
 	await expect(issues.nth(2)).toContainText(/Database backup: Overdue · Newest: \w+ \d+/);
-	await expect(issues.nth(2).getByRole('link', { name: 'Open backups' })).toHaveAttribute(
+	await expect(issues.nth(2).getByRole('link', { name: 'Backups settings' })).toHaveAttribute(
 		'href',
 		'/settings?tab=backups'
 	);
@@ -98,9 +100,9 @@ test('issues offer their buttons; Dismiss and Retry clear a failed job', async (
 	await failed.getByRole('button', { name: 'Dismiss' }).click();
 	await expect(issues).toHaveCount(3);
 	// The row no longer offers it, and the detail says when.
-	const row = page.getByTestId('job-row').filter({ hasText: '#31' });
+	const row = page.getByTestId('job-row').and(page.locator('[data-job="31"]'));
 	await expect(row.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
-	await row.getByRole('link', { name: '#31' }).click();
+	await row.getByRole('link', { name: 'Job 31' }).click();
 	await expect(page.getByTestId('job-dismissed')).toBeVisible();
 
 	// Retry clears the dismissal; the job then runs and succeeds.
@@ -121,13 +123,13 @@ test('Retry from an issue queues the job again', async ({ page }) => {
 test('the list: days, columns, results, and a movie’s poster and link', async ({ page }) => {
 	await page.goto('/activity');
 	await expect(page.getByTestId('jobs').locator('thead th')).toHaveText([
-		'Open',
+		'Expand',
 		'Job',
-		'What',
+		'Description',
 		'State',
 		'Result',
 		'Started',
-		'Duration'
+		'Run time'
 	]);
 	await expect(page.getByTestId('day').locator('tr.day')).toHaveText(['Today']);
 	const rows = page.getByTestId('job-row');
@@ -141,7 +143,7 @@ test('the list: days, columns, results, and a movie’s poster and link', async 
 	await expect(rows.nth(1).getByRole('button', { name: 'Dismiss' })).toBeVisible();
 	await expect(rows.nth(2)).toContainText('Ranked: 3 of 12');
 	// Moon has no poster: a placeholder stands in.
-	await expect(page.getByTestId('activity-tiles')).toContainText(/Typical run\s*18 s/);
+	await expect(page.getByTestId('activity-tiles')).toContainText(/Typical run time\s*18 s/);
 	await expect(page.getByTestId('up-next')).toHaveAttribute('href', '/settings?tab=automation');
 	await expect(page.getByTestId('up-next-library_sync')).toContainText('Library sync');
 });
@@ -191,8 +193,8 @@ test('a batch opens its movies oldest first, loads more in order, and stays curr
 }) => {
 	await resetBackend({ batch: 'running' });
 	await page.goto('/activity');
-	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all · 60 movies' });
-	await expect(batch).toContainText(/\d+ done · \d+ running · \d+ queued/);
+	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all · Movies: 60' });
+	await expect(batch).toContainText(/Succeeded: \d+ · Running: \d+ · Queued: \d+/);
 	await expect(batch.getByTestId('batch-bar')).toHaveAttribute('aria-label', /Succeeded: \d+/);
 	const toggle = batch.getByTestId('batch-toggle');
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -204,7 +206,7 @@ test('a batch opens its movies oldest first, loads more in order, and stays curr
 	await expect(kids.first()).toContainText('Heat (1995)');
 	await expect(kids.first()).toContainText(/succeeded/i);
 	await expect(kids.nth(49)).toContainText('Film 50 (2000)');
-	await page.getByRole('button', { name: /Load more · 50 of 60/ }).click();
+	await page.getByRole('button', { name: 'Load more · Shown: 50 of 60' }).click();
 	await expect(kids).toHaveCount(60);
 	const ids = async () =>
 		await kids.evaluateAll((rows) => rows.map((row) => Number(row.getAttribute('data-job'))));
@@ -217,7 +219,7 @@ test('a batch opens its movies oldest first, loads more in order, and stays curr
 	// The running child moves on; its row and the batch's counts follow, in place.
 	const film13 = kids.filter({ hasText: 'Film 13 (1963)' });
 	await expect(film13).toContainText(/succeeded/i, { timeout: 10_000 });
-	await expect(batch).toContainText(/1[3-9] done/, { timeout: 10_000 });
+	await expect(batch).toContainText(/Succeeded: 1[3-9]/, { timeout: 10_000 });
 	expect(await ids()).toEqual(loaded);
 	// The list's refresh reads every loaded page again: still sixty rows, in the same order.
 	await page.waitForTimeout(16_000);
@@ -249,8 +251,8 @@ test('a run’s detail shows its stages and links; a batch’s, its buttons', as
 	await page.goto('/activity?job=30');
 	const detail = page.getByTestId('job-detail');
 	await expect(detail.getByTestId('job-headline')).toHaveText('Ranked: 3 of 12');
-	await expect(detail).toContainText('Waited');
-	await expect(detail).toContainText('Duration');
+	await expect(detail).toContainText('Wait time');
+	await expect(detail).toContainText('Run time');
 	const stages = detail.getByTestId('stage-bar');
 	await expect(stages.locator('.stage-name')).toHaveText([
 		'Download',
@@ -266,8 +268,8 @@ test('a run’s detail shows its stages and links; a batch’s, its buttons', as
 	await expect(detail.getByTestId('open-review')).toHaveAttribute('href', '/review/11');
 
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
-	await batch.getByRole('link', { name: /^#\d+$/ }).click();
-	await expect(detail.getByTestId('detail-batch')).toContainText('59 of 60 succeeded · Failed: 1');
+	await batch.getByRole('link', { name: /^Job \d+$/ }).click();
+	await expect(detail.getByTestId('detail-batch')).toContainText('Succeeded: 59 of 60 · Failed: 1');
 	await detail.getByRole('button', { name: 'Retry failed' }).click();
 	await expect(page.getByText('Retried: 1 of 1')).toBeVisible();
 });
@@ -278,11 +280,11 @@ test('a running batch is cancelled after a confirmation that counts what stops',
 	await resetBackend({ batch: 'running', hold: true });
 	await page.goto('/activity');
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
-	await batch.getByRole('link', { name: /^#\d+$/ }).click();
+	await batch.getByRole('link', { name: /^Job \d+$/ }).click();
 	const detail = page.getByTestId('job-detail');
 	await detail.getByRole('button', { name: 'Cancel batch' }).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Jobs stopped: 48');
+	await expect(dialog).toContainText('Jobs to cancel: 48');
 	await dialog.getByRole('button', { name: 'Cancel batch' }).click();
 	await expect(detail).toContainText('Canceled');
 	await releaseJobs();
@@ -293,7 +295,7 @@ test('a blind evaluation’s batch is named and opens its results', async ({ pag
 	await page.goto('/activity');
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Blind evaluation 3' });
 	await expect(batch).toBeVisible();
-	await batch.getByRole('link', { name: /^#\d+$/ }).click();
+	await batch.getByRole('link', { name: /^Job \d+$/ }).click();
 	await expect(page.getByTestId('open-results')).toHaveAttribute('href', '/taste/evaluations/3');
 });
 
@@ -303,7 +305,7 @@ test('Activity updates by itself as a job moves on', async ({ page }) => {
 	const queued = await page.request.post('/api/sync', { headers: { origin: APP_URL } });
 	expect(queued.status()).toBe(202);
 	const id = (await queued.json()).id as number;
-	const row = page.getByTestId('job-row').filter({ hasText: `#${id}` });
+	const row = page.getByTestId('job-row').and(page.locator(`[data-job="${id}"]`));
 	await expect(row).toBeVisible({ timeout: 10_000 });
 	await expect(row).toContainText(/succeeded/i, { timeout: 10_000 });
 });
@@ -313,10 +315,10 @@ test('a queued job is cancelled from its detail', async ({ page }) => {
 	await page
 		.getByTestId('job-row')
 		.filter({ hasText: 'Arrival' })
-		.getByRole('link', { name: /^#\d+$/ })
+		.getByRole('link', { name: /^Job \d+$/ })
 		.click();
 	const detail = page.getByTestId('job-detail');
-	await expect(detail.getByTestId('job-events')).toContainText('queued');
+	await expect(detail.getByTestId('job-events')).toContainText('Queued');
 	await expect(detail.getByTestId('job-movie')).toHaveAttribute('href', '/movies/3');
 	await detail.getByRole('button', { name: 'Cancel' }).click();
 	await expect(detail).toContainText('Canceled');
@@ -334,9 +336,17 @@ test('at 390 px the page wraps and nothing scrolls sideways', async ({ page }) =
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
-	// The failed row's Dismiss moves to the detail on a narrow screen.
+	// A row keeps its state and its action on its first line, at the top right.
 	const failed = page.getByTestId('job-row').filter({ hasText: 'Radarr answered 503' });
-	await expect(failed.getByRole('button', { name: 'Dismiss' })).toBeHidden();
+	const [state, action, words] = await Promise.all(
+		[
+			failed.locator('.badge'),
+			failed.getByRole('button', { name: 'Dismiss: Job 31' }),
+			failed.locator('.result')
+		].map(async (part) => (await part.boundingBox())!)
+	);
+	expect(Math.abs(state.y + state.height / 2 - action.y - action.height / 2)).toBeLessThan(2);
+	expect(words.y).toBeGreaterThan(action.y + action.height - 1);
 });
 
 test('the badge, the panel, the strip, and the rows always tell the same moment', async ({
@@ -358,11 +368,11 @@ test('the badge, the panel, the strip, and the rows always tell the same moment'
 				const title =
 					document.querySelector('[data-testid="worker-badge"]')?.getAttribute('title') ?? '';
 				const mismatched: string[] = [];
-				for (const link of document.querySelectorAll('[data-testid="active-job"] a.what')) {
+				for (const link of document.querySelectorAll('[data-testid="active-job"] a')) {
 					const id = new URL((link as HTMLAnchorElement).href).searchParams.get('job');
 					const row = document.querySelector(`[data-testid="child-row"][data-job="${id}"]`);
 					const state = row?.querySelector('.badge')?.textContent?.trim();
-					if (row && state !== 'running') mismatched.push(`${id}: ${state}`);
+					if (row && state !== 'Running') mismatched.push(`${id}: ${state}`);
 				}
 				return { panel, badge: title.replace(/^Worker: (\w+).*$/, '$1'), mismatched };
 			})
@@ -382,16 +392,16 @@ test('a running batch’s parts add up to its movies', async ({ page }) => {
 	await resetBackend({ batch: 'running', hold: true });
 	await page.goto('/activity');
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
-	await expect(batch).toContainText('12 done · 1 running · 47 queued');
+	await expect(batch).toContainText('Succeeded: 12 · Running: 1 · Queued: 47');
 	await batch.getByTestId('batch-toggle').click();
 	await page
 		.getByTestId('child-row')
 		.filter({ hasText: 'Film 20 (1970)' })
-		.getByRole('link', { name: /^#\d+$/ })
+		.getByRole('link', { name: /^Job \d+$/ })
 		.click();
 	await page.getByTestId('job-detail').getByRole('button', { name: 'Cancel' }).click();
 	// The cancelled movie is counted once, as cancelled: 12 + 1 + 46 + 1 = 60.
-	await expect(batch).toContainText('12 done · 1 running · 46 queued · 1 canceled', {
+	await expect(batch).toContainText('Succeeded: 12 · Running: 1 · Queued: 46 · Canceled: 1', {
 		timeout: 10_000
 	});
 	await releaseJobs();
@@ -404,16 +414,16 @@ test('a finished batch’s panel and state follow a retried movie', async ({ pag
 	const issue = page.getByTestId('issue').filter({ hasText: 'Heat (1995)' });
 	await expect(issue.locator('.text')).toHaveText(/^Run · Heat \(1995\): Failed · Job \d+$/);
 	const batch = page.getByTestId('job-row').filter({ hasText: 'Rerun all' });
-	await batch.getByRole('link', { name: /^#\d+$/ }).click();
+	await batch.getByRole('link', { name: /^Job \d+$/ }).click();
 	const detail = page.getByTestId('job-detail');
-	await expect(detail.getByTestId('detail-batch')).toContainText('59 of 60 succeeded · Failed: 1');
+	await expect(detail.getByTestId('detail-batch')).toContainText('Succeeded: 59 of 60 · Failed: 1');
 	await detail.getByRole('button', { name: 'Retry failed' }).click();
 	// Once the movie succeeds, the finished batch is worked out again: every movie has
 	// succeeded, so the batch reads Succeeded, in its row and in the open detail.
-	await expect(detail.getByTestId('detail-batch')).toContainText('60 of 60 succeeded', {
+	await expect(detail.getByTestId('detail-batch')).toContainText('Succeeded: 60 of 60', {
 		timeout: 10_000
 	});
-	await expect(detail.locator('header .badge')).toHaveText('succeeded');
-	await expect(batch).toContainText('60 of 60 succeeded');
-	await expect(batch.locator('.state .badge')).toHaveText('succeeded');
+	await expect(detail.locator('.head .badge')).toHaveText('Succeeded');
+	await expect(batch).toContainText('Succeeded: 60 of 60');
+	await expect(batch.locator('.state .badge')).toHaveText('Succeeded');
 });

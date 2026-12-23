@@ -95,7 +95,8 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	await expect(film05.getByRole('link', { name: /^Review Film 05/ })).toHaveCount(0);
 	// How many wait is the side menu's number, said once on this screen.
 	await expect(page.getByRole('navigation', { name: 'Main' })).toContainText('4');
-	await expect(page.getByText(/Awaiting review/)).toHaveCount(0);
+	// On the page: the menu says how many there are.
+	await expect(page.getByRole('main').getByText(/Awaiting review/)).toHaveCount(0);
 	await expect(page.getByText('Each answer trains the taste profile.')).toHaveCount(0);
 
 	await film05.getByRole('link', { name: 'Review', exact: true }).click();
@@ -109,7 +110,7 @@ test('the list says when it fails to load, and Try again loads it', async ({ pag
 	await failNext('/api/review', 500, 'GET');
 	await page.reload();
 	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
-	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose');
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('review-row')).toHaveCount(4);
 	await expect(failed).toHaveCount(0);
@@ -298,8 +299,7 @@ test('the panel shows one card per design, the pick marked', async ({ page }) =>
 	// A yellow dot counts the variants, on the designs that have more than one.
 	const dots = page.getByTestId('order-list').getByTestId('variant-count');
 	await expect(dots).toHaveCount(3);
-	await expect(cards.first().getByTestId('variant-count')).toHaveText('2 variants');
-	await expect(cards.first().getByTestId('variant-count').locator('span').first()).toHaveText('2');
+	await expect(cards.first().getByTestId('variant-count')).toHaveText('Variants: 2');
 	await expect(card(page, 's5').getByTestId('variant-count')).toHaveCount(0);
 	// A design never downloaded cannot be disliked.
 	const never = card(page, 's4');
@@ -387,7 +387,7 @@ test('Use this poster on the top pick asks before replacing the owner’s poster
 
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Answer 1 recorded · Top pick kept');
-	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
+	await expect(result.getByTestId('deploy-job')).toContainText('Succeeded', { timeout: 10_000 });
 	// The movie already has a liked poster, so keeping the top pick changes no exemplar.
 	await expect(result).not.toContainText('Taste rebuild');
 	await expect(result).toContainText('No profile changes');
@@ -411,10 +411,13 @@ test('Use this poster on another design sends that design, and always writes it'
 	await expect(page.getByTestId('design-dialog')).toHaveCount(0);
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Other poster chosen');
-	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(result.getByTestId('rebuild-job')).toContainText(/^Taste rebuild: Done · Job \d+/, {
-		timeout: 10_000
-	});
+	await expect(result.getByTestId('deploy-job')).toContainText('Succeeded', { timeout: 10_000 });
+	await expect(result.getByTestId('rebuild-job')).toContainText(
+		/^Taste rebuild: Succeeded · Job \d+/,
+		{
+			timeout: 10_000
+		}
+	);
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Added');
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Removed');
 	expect(await lastBody()).toEqual({
@@ -1185,7 +1188,7 @@ test('with every design disliked the ranking says how to go on', async ({ page }
 });
 
 test('an undo or a next run that fails says so where it was pressed', async ({ page }) => {
-	const why = 'The fake failed this request on purpose.';
+	const why = 'The fake failed this request on purpose';
 	await page.goto('/review/12');
 	await usePreviewed(page);
 	await confirmReplace(page);
@@ -1219,7 +1222,7 @@ test('a run that fails to load says so and offers another try', async ({ page })
 	await failNext('/api/runs/12', 500, 'GET');
 	await page.reload();
 	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
-	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose');
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('preview-caption')).toHaveText('Preview: Top pick');
 	await expect(failed).toHaveCount(0);

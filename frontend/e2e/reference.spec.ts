@@ -101,7 +101,7 @@ test('A row of the navigation is as tall with a count as without', async ({ page
 	for (const width of [1440, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		const links = page.getByRole('navigation').getByRole('listitem').getByRole('link');
-		await expect(links.filter({ hasText: 'waiting' })).toHaveCount(1);
+		await expect(links.filter({ hasText: 'Awaiting review: ' })).toHaveCount(1);
 		const heights = await links.evaluateAll((all) =>
 			all.map((link) => Math.round(link.getBoundingClientRect().height))
 		);
@@ -226,7 +226,7 @@ for (const theme of ['dark', 'light'] as const) {
 			// The first of that name is a Button's variant, further up.
 			await page.getByRole('button', { name: tone, exact: true }).last().click();
 		}
-		await expect(page.getByRole('button', { name: 'Dismiss' })).toHaveCount(3);
+		await expect(page.getByRole('button', { name: 'Close message' })).toHaveCount(3);
 		expect(await violations(page), 'toasts').toEqual([]);
 	});
 }

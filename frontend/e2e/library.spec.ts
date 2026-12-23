@@ -86,10 +86,10 @@ test('Sync now says what happened and links to Activity', async ({ page }) => {
 	await page.getByRole('button', { name: 'Sync now' }).click();
 	const note = page.getByTestId('sync-note');
 	await expect(note).toContainText(/Sync: .+ · Job \d+/);
-	await expect(note).toContainText('Done', { timeout: 10_000 });
+	await expect(note).toContainText('Succeeded', { timeout: 10_000 });
 	// The state is said once, and the toast says it the same way.
-	await expect(note).toHaveText(/^Sync: Done · Job \d+\s*View in Activity$/);
-	await expect(page.getByText('Sync: Done', { exact: true })).toBeVisible();
+	await expect(note).toHaveText(/^Sync: Succeeded · Job \d+\s*View in Activity$/);
+	await expect(page.getByText('Sync: Succeeded', { exact: true })).toBeVisible();
 	const link = note.getByRole('link', { name: 'View in Activity' });
 	// It follows other words on its line, so it is underlined at rest.
 	await expect(link).toHaveCSS('text-decoration-line', 'underline');
@@ -131,8 +131,8 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 	await expect(page.getByText('No runs', { exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
 	await expect(page.getByTestId('run-job')).toContainText(/Run: .+ · Job \d+/);
-	await expect(page.getByTestId('run-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(page.getByText('Run: Done', { exact: true })).toBeVisible();
+	await expect(page.getByTestId('run-job')).toContainText('Succeeded', { timeout: 10_000 });
+	await expect(page.getByText('Run: Succeeded', { exact: true })).toBeVisible();
 	await expect(
 		page.getByTestId('run-job').getByRole('link', { name: 'View in Activity' })
 	).toBeVisible();
@@ -148,7 +148,7 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 	await page.goto('/movies/4');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
 	await expect(page.getByTestId('run-note')).toHaveText(
-		'Not queued: Movie 4 (Moon) has no TMDB details yet; sync it first.'
+		'Not queued: Movie 4 (Moon) has no TMDB details yet; sync it first'
 	);
 	await expect(page.getByText('No poster').first()).toBeVisible();
 	// No poster: the frame says it, and no caption repeats it.
@@ -173,8 +173,8 @@ test('a restore asks first, then follows its job', async ({ page }) => {
 	await buttons.last().click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
 	await expect(page.getByTestId('restore-job')).toContainText(/Restore: .+ · Job \d+/);
-	await expect(page.getByTestId('restore-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(page.getByText('Restore: Done', { exact: true })).toBeVisible();
+	await expect(page.getByTestId('restore-job')).toContainText('Succeeded', { timeout: 10_000 });
+	await expect(page.getByText('Restore: Succeeded', { exact: true })).toBeVisible();
 });
 
 test('the caption says who chose the poster', async ({ page }) => {
@@ -256,7 +256,7 @@ test('Run missing counts the movies, queues their runs, and follows the batch', 
 		'title',
 		'Scope: Movies with no poster and no run queued, running, or awaiting review'
 	);
-	await expect(button).toHaveText(/Run missing\s*3/);
+	await expect(button).toHaveText(/Run missing\s*Movies: 3$/);
 	await expect(button).toBeEnabled();
 
 	await button.click();
@@ -281,7 +281,7 @@ test('Run missing counts the movies, queues their runs, and follows the batch', 
 	await expect(button).toHaveText('Run missing');
 	const note = page.getByTestId('runs-note');
 	await expect(note).toContainText(/Runs: .+ · Job \d+/);
-	await expect(note).toContainText('Done', { timeout: 15_000 });
+	await expect(note).toContainText('Succeeded', { timeout: 15_000 });
 	await note.getByRole('link', { name: 'View in Activity' }).click();
 	await expect(page).toHaveURL(/\/activity\?job=\d+$/);
 });
@@ -298,7 +298,7 @@ test('a library that fails to load says so, and tries again', async ({ page }) =
 	await failNext('/api/movies', 500, 'GET');
 	await page.reload();
 	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load:' });
-	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose');
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('movie-tile')).toHaveCount(48);
 	await expect(failed).toHaveCount(0);
@@ -313,7 +313,7 @@ test('Sync now spins until its sync job ends', async ({ page }) => {
 	await expect(button).toBeDisabled();
 	await expect(button).toHaveAttribute('aria-busy', 'true');
 	await releaseJobs();
-	await expect(page.getByTestId('sync-note')).toContainText('Done', { timeout: 10_000 });
+	await expect(page.getByTestId('sync-note')).toContainText('Succeeded', { timeout: 10_000 });
 	await expect(button).toBeEnabled();
 	await expect(button).not.toHaveAttribute('aria-busy');
 });
@@ -435,9 +435,9 @@ test('a refused run says so once, under the toolbar', async ({ page }) => {
 	await page.getByTestId('run-selected').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Run', exact: true }).click();
 	await expect(page.getByTestId('runs-note')).toHaveText(
-		'Not queued: The fake failed this request on purpose.'
+		'Not queued: The fake failed this request on purpose'
 	);
-	await expect(page.getByText('The fake failed this request on purpose.')).toHaveCount(1);
+	await expect(page.getByText('The fake failed this request on purpose')).toHaveCount(1);
 });
 
 test('at 390 px the filters fill the width in two columns', async ({ page }) => {
@@ -470,8 +470,8 @@ test('a restore that takes a poster away is red, and its failure is said once in
 		route.fulfill({ status: 409, json: { detail: 'the poster is gone' } })
 	);
 	await remove.click();
-	await expect(page.getByTestId('restore-note')).toHaveText('Not restored: The poster is gone.');
-	await expect(page.getByText('The poster is gone.')).toHaveCount(1);
+	await expect(page.getByTestId('restore-note')).toHaveText('Not restored: The poster is gone');
+	await expect(page.getByText('The poster is gone')).toHaveCount(1);
 	await expect(page.getByTestId('restore-job')).toHaveCount(0);
 
 	// Heat has a poster now, which a restore overwrites.
@@ -486,12 +486,12 @@ test('a movie that fails to load says so, and tries again', async ({ page }) => 
 	await failNext('/api/movies/1', 500, 'GET');
 	await page.goto('/movies/1');
 	const failed = page.getByRole('alert');
-	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose.');
+	await expect(failed).toContainText('Failed to load: The fake failed this request on purpose');
 	await failed.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByRole('heading', { name: 'Heat', level: 1 })).toBeVisible();
 });
 
-const WHY = 'The fake failed this request on purpose.';
+const WHY = 'The fake failed this request on purpose';
 
 /** Follow a held batch, then queue movies whose runs are all queued already (or have the
  *  request refused): what the second request did shows beside the first batch. */
@@ -520,7 +520,7 @@ test('why nothing was queued goes when the batch beside it ends', async ({ page 
 		'Runs queued: 0 · Reason: Every movie is already queued or running'
 	);
 	await releaseJobs();
-	await expect(page.getByTestId('runs-note')).toContainText('Runs: Done', { timeout: 15_000 });
+	await expect(page.getByTestId('runs-note')).toContainText('Runs: Succeeded', { timeout: 15_000 });
 	await expect(message).toHaveCount(0);
 });
 
@@ -528,7 +528,7 @@ test('a refused batch still says so after the batch beside it ends', async ({ pa
 	const message = await secondBatch(page, true);
 	await expect(message).toHaveText(`Not queued: ${WHY}`);
 	await releaseJobs();
-	await expect(page.getByTestId('runs-note')).toContainText('Runs: Done', { timeout: 15_000 });
+	await expect(page.getByTestId('runs-note')).toContainText('Runs: Succeeded', { timeout: 15_000 });
 	await expect(message).toHaveText(`Not queued: ${WHY}`);
 });
 
@@ -589,7 +589,7 @@ test('a job that cannot be read says so until it is read again', async ({ page }
 	const one = /\/api\/jobs\/\d+$/;
 	await page.route(one, (route) => route.fulfill({ status: 500, json: { detail: 'no answer' } }));
 	for (const { job, note } of cases) {
-		await expect(note).toHaveText('Failed to load: No answer.');
+		await expect(note).toHaveText('Failed to load: No answer');
 		// The line and its note stand apart, beside each other or one under the other.
 		const line = (await job.boundingBox())!;
 		const said = (await note.boundingBox())!;

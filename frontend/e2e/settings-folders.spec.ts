@@ -123,7 +123,7 @@ test('Library folders: a refused folder names its row and nothing is saved', asy
 	await rows.nth(1).getByTestId('folder-input').fill('/media/movies/8K');
 	await card.getByTestId('save').click();
 	await expect(card.getByTestId('folders-error')).toHaveText(
-		'Row 1: Folder in Marquee does not exist on this machine.'
+		'Row 1: Folder in Marquee does not exist on this machine'
 	);
 	await expect(card.getByTestId('save-state')).toHaveText('Unsaved changes');
 	await card.getByTestId('revert').click();
@@ -177,11 +177,11 @@ test('Library folders: under the environment a mapping is edited, reset, and sav
 	await card.getByTestId('folders-ignored-remove').click();
 	await card.getByTestId('save').click();
 	await expect(rows.nth(0).getByTestId('folder-refusal')).toHaveText(
-		'Folder in Marquee is outside MOVIE_ROOTS.'
+		'Folder in Marquee is outside MOVIE_ROOTS'
 	);
 	await expect(rows.nth(0).getByTestId('folder-input')).toHaveAttribute('aria-invalid', 'true');
 	await expect(rows.nth(0).getByTestId('folder-input')).toHaveAccessibleDescription(
-		/Folder in Marquee is outside MOVIE_ROOTS\.$/
+		/Folder in Marquee is outside MOVIE_ROOTS$/
 	);
 	await expect(card.getByTestId('folders-error')).toHaveCount(0);
 	await expect(card.getByTestId('save-state')).toHaveText('Unsaved changes');

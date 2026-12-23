@@ -102,3 +102,32 @@ export async function answers(
 		await route.fulfill({ response, json, status: status ?? response.status() });
 	});
 }
+
+/** Hold the next GET of `url` until the returned function is called, which waits for the page to
+ *  have the answer; `change` may alter it on the way. Later ones pass. */
+export async function holdNext(
+	page: Page,
+	url: string,
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	change: (body: any) => void = () => {}
+) {
+	let go = () => {};
+	const held = new Promise<void>((resolve) => (go = resolve));
+	let done = () => {};
+	const answered = new Promise<void>((resolve) => (done = resolve));
+	let first = true;
+	await page.route(url, async (route) => {
+		if (route.request().method() !== 'GET' || !first) return route.fallback();
+		first = false;
+		const response = await route.fetch();
+		const json = await response.json();
+		change(json);
+		await held;
+		await route.fulfill({ response, json });
+		done();
+	});
+	return async () => {
+		go();
+		await answered;
+	};
+}

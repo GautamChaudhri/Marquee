@@ -7,7 +7,7 @@ import { failNext, resetBackend, signIn } from './helpers';
 // come to. Where the fake backend never answers that way, its answer is changed on the way to
 // the page.
 
-const REFUSED = 'The fake failed this request on purpose.';
+const REFUSED = 'The fake failed this request on purpose';
 
 async function start(page: Page, options: Parameters<typeof resetBackend>[0] = {}) {
 	await resetBackend(options);

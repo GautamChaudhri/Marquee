@@ -102,7 +102,7 @@ test("Interface: Auto follows the system's colours from the first paint", async 
 
 	await page.goto('/');
 	expect(await firstTheme(page)).toBe('dark');
-	await expect(page.getByTestId('theme-toggle')).toHaveAccessibleName('Use the light theme');
+	await expect(page.getByTestId('theme-toggle')).toHaveAccessibleName('Switch to light theme');
 });
 
 test("The top bar's theme button saves the theme, and the Interface card follows", async ({
@@ -118,7 +118,7 @@ test("The top bar's theme button saves the theme, and the Interface card follows
 	await expect(card.getByTestId('theme-light')).toBeChecked();
 	await expect(page.getByTestId('save')).toBeDisabled();
 	expect((await receivedBodies('/api/settings')).at(-1)).toEqual({ theme: 'light' });
-	await expect(page.getByTestId('theme-toggle')).toHaveAccessibleName('Use the dark theme');
+	await expect(page.getByTestId('theme-toggle')).toHaveAccessibleName('Switch to dark theme');
 	expect(await sentTag(page, '/')).toContain('data-theme="light"');
 
 	// A save the API refuses keeps the colours and says so.

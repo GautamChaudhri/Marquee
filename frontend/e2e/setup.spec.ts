@@ -61,7 +61,7 @@ test('setup walks from Welcome to the library', async ({ page }) => {
 	await expect(page.getByTestId('setup-open')).toBeDisabled();
 	await expect(page.getByTestId('setup-note')).toHaveText('Missing: Library sync');
 	await page.getByTestId('setup-sync').click();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await expect(page.getByTestId('setup-movies')).toHaveText(/^\d+$/);
 	await expect(page.getByTestId('setup-posters')).toHaveText(/^\d+$/);
 	await expect(page.getByTestId('api-key-card')).toBeVisible();
@@ -222,7 +222,7 @@ test('the first taste profile is built from the library posters once the sync is
 	await expect(panel.getByTestId('setup-seed')).toHaveCount(0);
 
 	await page.getByTestId('setup-sync').click();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await expect(panel.getByTestId('setup-seed-count')).toHaveText(/^\d+$/);
 	const count = Number(await panel.getByTestId('setup-seed-count').textContent());
 	await panel.getByTestId('setup-seed').click();
@@ -241,11 +241,31 @@ test('the first taste profile is built from the library posters once the sync is
 	await expect(page.getByTestId('setup-open')).toBeEnabled();
 });
 
+test('a refused sync or build says so once, and can be asked again', async ({ page }) => {
+	const why = 'Not queued: The fake failed this request on purpose';
+	await resetBackend({ setup: 'incomplete' });
+	await signedInAtSync(page);
+	await failNext('/api/sync', 409);
+	await page.getByTestId('setup-sync').click();
+	await expect(page.getByTestId('setup-sync-note')).toHaveText(why);
+	expect(await page.getByText(why).count()).toBe(1);
+	await page.getByTestId('setup-sync').click();
+	await expect(page.getByTestId('setup-sync-note')).toHaveCount(0);
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
+
+	await failNext('/api/taste/seed', 409);
+	await page.getByTestId('setup-seed').click();
+	await expect(page.getByTestId('setup-seed-refused')).toHaveText(why);
+	expect(await page.getByText(why).count()).toBe(1);
+	await page.getByTestId('setup-seed').click();
+	await expect(page.getByTestId('setup-seed-refused')).toHaveCount(0);
+});
+
 test('a reload while the profile is being built follows the same job', async ({ page }) => {
 	await resetBackend({ setup: 'incomplete' });
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await page.getByTestId('setup-seed').click();
 	await expect(page.getByTestId('setup-profile')).not.toHaveText('Not built');
 	await page.reload();
@@ -279,7 +299,7 @@ test('"Try again" after a failed load follows the sync already under way', async
 	await page.getByRole('button', { name: 'Try again' }).click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Queued');
 	await releaseJobs();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await expect(page.getByTestId('setup-open')).toBeEnabled();
 });
 
@@ -289,7 +309,7 @@ test('"Try again" after a failed load follows the taste profile already being bu
 	await resetBackend({ setup: 'incomplete' });
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await holdJobs();
 	await queue('/api/taste/seed');
 	await failNext('/api/taste/seed/preview', 500, 'GET');
@@ -329,7 +349,7 @@ test('with no poster in the library the reason is shown, and setup still finishe
 	await resetBackend({ setup: 'incomplete', posters: 'none' });
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
-	await expect(page.getByTestId('setup-sync-state')).toHaveText('Done', { timeout: 15_000 });
+	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 	await expect(page.getByTestId('setup-seed-note')).toContainText(
 		'the last sync found none named poster.'
 	);

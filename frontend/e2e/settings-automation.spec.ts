@@ -83,7 +83,7 @@ test('Automation: leaving the tab with edits not saved asks first', async ({ pag
 	expect(await receivedBodies('/api/settings')).toEqual([]);
 });
 
-test('Automation: "Run now" lives on Poster restoration and Retention, and follows each job to its end', async ({
+test('Automation: "Run now" lives on Missing poster recovery and Retention, and follows each job to its end', async ({
 	page
 }) => {
 	await resetBackend({ hold: true });
@@ -93,16 +93,18 @@ test('Automation: "Run now" lives on Poster restoration and Retention, and follo
 	await expect(page.getByTestId('schedule-library_sync-run')).toHaveCount(0);
 	await expect(page.getByTestId('schedule-db_backup-run')).toHaveCount(0);
 
-	// Poster restoration runs directly without a destructive dialog and preserves its due time.
+	// Missing poster recovery runs directly without a destructive dialog and preserves its due time.
 	const beforeRecovery = await page.getByTestId('schedule-poster_recovery-next').textContent();
 	await expect(page.getByTestId('schedule-poster_recovery-interval')).toHaveValue('24');
 	await page.getByTestId('schedule-poster_recovery-run').click();
 	await expect(page.getByTestId('schedule-poster_recovery-run')).toBeDisabled();
-	await expect(page.getByTestId('schedule-poster_recovery-last')).toContainText('queued');
+	await expect(page.getByTestId('schedule-poster_recovery-last')).toHaveText('Last: Queued');
 	await releaseJobs();
-	await expect(page.getByText('Poster restoration: Done')).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByText('Missing poster recovery: Succeeded')).toBeVisible({
+		timeout: 10_000
+	});
 	await expect(page.getByTestId('schedule-poster_recovery-run')).toBeEnabled();
-	await expect(page.getByTestId('schedule-poster_recovery-last')).toContainText('succeeded');
+	await expect(page.getByTestId('schedule-poster_recovery-last')).toContainText('Succeeded');
 	await expect(page.getByTestId('schedule-poster_recovery-next')).toHaveText(beforeRecovery ?? '');
 
 	await resetBackend({ hold: true });
@@ -118,11 +120,11 @@ test('Automation: "Run now" lives on Poster restoration and Retention, and follo
 		.getByRole('button', { name: 'Run now' })
 		.click();
 	await expect(page.getByTestId('schedule-retention-run')).toBeDisabled();
-	await expect(page.getByTestId('schedule-retention-last')).toContainText('queued');
+	await expect(page.getByTestId('schedule-retention-last')).toHaveText('Last: Queued');
 	await releaseJobs();
-	await expect(page.getByText('Retention: Done')).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByText('Retention: Succeeded')).toBeVisible({ timeout: 10_000 });
 	await expect(page.getByTestId('schedule-retention-run')).toBeEnabled();
-	await expect(page.getByTestId('schedule-retention-last')).toContainText('succeeded');
+	await expect(page.getByTestId('schedule-retention-last')).toContainText('Succeeded');
 	// "Run now" does not move the schedule.
 	await expect(page.getByTestId('schedule-retention-next')).toHaveText(before ?? '');
 });

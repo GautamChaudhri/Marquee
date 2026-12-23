@@ -239,7 +239,8 @@ test('while the confirmation is busy, Escape does not close it', async ({ page }
 	await panel.getByRole('button', { name: 'Run blind evaluation', exact: true }).click();
 	const confirm = page.getByRole('dialog', { name: 'Run blind evaluation?' });
 	await confirm.getByRole('button', { name: 'Run blind evaluation' }).click();
-	await expect(confirm).toContainText('Working…');
+	// The button keeps its name while it works.
+	await expect(confirm.getByRole('button', { name: 'Run blind evaluation' })).toBeDisabled();
 	await page.keyboard.press('Escape');
 	await expect(confirm).toBeVisible();
 	release();

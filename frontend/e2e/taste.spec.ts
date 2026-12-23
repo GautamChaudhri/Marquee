@@ -392,12 +392,14 @@ test('Rebuild profile follows its job to the end', async ({ page }) => {
 		page.getByTestId('rebuild-job').getByRole('link', { name: 'View in Activity' })
 	).toBeVisible();
 	await releaseJobs();
-	await expect(page.getByText(/^Taste rebuild: Done · Job \d+$/)).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByText(/^Taste rebuild: Succeeded · Job \d+$/)).toBeVisible({
+		timeout: 10_000
+	});
 	await expect(page.getByTestId('rebuild-job')).toHaveCount(0);
 	await expect(page.getByTestId('taste-status')).toContainText('Up to date');
 	// Asked again: it follows that job to its end too, and says nothing about one before.
 	await page.getByRole('button', { name: 'Rebuild profile', exact: true }).click();
-	await expect(page.getByText(/^Taste rebuild: Done · Job \d+$/).last()).toBeVisible({
+	await expect(page.getByText(/^Taste rebuild: Succeeded · Job \d+$/).last()).toBeVisible({
 		timeout: 10_000
 	});
 	await expect(page.getByText('Rebuild already')).toHaveCount(0);

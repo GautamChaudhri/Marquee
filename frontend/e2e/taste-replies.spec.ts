@@ -1,40 +1,11 @@
 import type { Page } from '@playwright/test';
-import { answers, holdPosts } from './checks';
+import { answers, holdNext, holdPosts } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
 
 // Requests and their answers on Taste, the taste map, and a blind evaluation: nothing is asked
 // twice, an answer that comes after the page has moved on is left out, and a message about a
 // failure goes once what it was about is gone.
-
-/** Hold the next GET of `url` until the returned function is called, which waits for the page to
- *  have the answer; `change` may alter it on the way. Later ones pass. */
-async function holdNext(
-	page: Page,
-	url: string,
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	change: (body: any) => void = () => {}
-) {
-	let go = () => {};
-	const held = new Promise<void>((resolve) => (go = resolve));
-	let done = () => {};
-	const answered = new Promise<void>((resolve) => (done = resolve));
-	let first = true;
-	await page.route(url, async (route) => {
-		if (route.request().method() !== 'GET' || !first) return route.fallback();
-		first = false;
-		const response = await route.fetch();
-		const json = await response.json();
-		change(json);
-		await held;
-		await route.fulfill({ response, json });
-		done();
-	});
-	return async () => {
-		go();
-		await answered;
-	};
-}
 
 /** Release a held POST after the page has left, and see nothing follow the job it queued. */
 async function leftOut(page: Page, release: () => void, url: string) {
@@ -89,7 +60,7 @@ test('an evaluation answered after the page is left is not followed', async ({ p
 	await page.getByRole('button', { name: 'Run blind evaluation' }).click();
 	const ask = page.getByRole('dialog', { name: 'Run blind evaluation?' });
 	await ask.getByRole('button', { name: 'Run blind evaluation' }).click();
-	await expect(ask).toContainText('Working…');
+	await expect(ask.getByRole('button', { name: 'Run blind evaluation' })).toBeDisabled();
 	// The confirmation covers the page while it waits; the browser's own Back does not wait.
 	await page.goBack();
 	await expect(page).toHaveURL('/taste/map');
@@ -243,7 +214,7 @@ test('what failed is said until it is asked again', async ({ page }) => {
 	await failNext('/api/taste/rebuild', 503);
 	await rebuild.click();
 	const note = page.getByTestId('rebuild-note');
-	await expect(note).toHaveText('Not queued: The fake failed this request on purpose.');
+	await expect(note).toHaveText('Not queued: The fake failed this request on purpose');
 	await rebuild.click();
 	await expect(note).toHaveCount(0);
 	await expect(page.getByTestId('rebuild-job')).toBeVisible();
@@ -254,7 +225,7 @@ test('what failed is said until it is asked again', async ({ page }) => {
 	await card.getByRole('button', { name: 'Run blind evaluation' }).click();
 	await ask.getByRole('button', { name: 'Run blind evaluation' }).click();
 	const failed = page.getByTestId('evaluation-note');
-	await expect(failed).toHaveText('Not queued: The fake failed this request on purpose.');
+	await expect(failed).toHaveText('Not queued: The fake failed this request on purpose');
 	await card.getByRole('button', { name: 'Run blind evaluation' }).click();
 	await expect(ask).toBeVisible();
 	await expect(failed).toHaveCount(0);
@@ -274,7 +245,7 @@ test('a job that cannot be read says so until it can', async ({ page }) => {
 	await page.goto('/taste');
 	await page.getByRole('button', { name: 'Rebuild profile' }).click();
 	const note = page.getByTestId('rebuild-note');
-	await expect(note).toHaveText('Failed to load: No answer.');
+	await expect(note).toHaveText('Failed to load: No answer');
 	down = false;
 	await expect(note).toHaveCount(0, { timeout: 15_000 });
 	await expect(page.getByTestId('rebuild-job')).toBeVisible();
@@ -293,7 +264,7 @@ test('the map says once why a build was refused, where it was asked', async ({ p
 	const note = page.getByTestId('map-note');
 	await expect(note).toHaveCount(1);
 	await expect(popup.getByTestId('map-note')).toHaveText(
-		'Not queued: The fake failed this request on purpose.'
+		'Not queued: The fake failed this request on purpose'
 	);
 	const release = await holdPosts(page, '**/api/taste/map');
 	await popup.getByRole('button', { name: 'Rebuild map' }).click();

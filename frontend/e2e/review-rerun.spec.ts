@@ -72,7 +72,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await expect(badge).toContainText('Worker: Attention');
 	await expect(badge).toHaveAttribute(
 		'title',
-		'Worker: Attention · Active: 0 · Queued: 1 · Issues: 1'
+		'Worker: Attention · Running: 0 · Queued: 1 · Issues: 1'
 	);
 	await atTopRight(page, 'rerun-all', '[data-testid="review-toolbar"]');
 
@@ -145,7 +145,7 @@ test('a Rerun all the API refuses keeps the dialog open with the reason', async 
 	const dialog = page.getByRole('dialog', { name: 'Rerun all 4 movies?' });
 	await dialog.getByRole('button', { name: 'Rerun all' }).click();
 	await expect(dialog.getByRole('alert')).toContainText(
-		'Not queued: The fake failed this request on purpose.'
+		'Not queued: The fake failed this request on purpose'
 	);
 	await expect(page.getByTestId('review-row')).toHaveCount(4);
 	await expect(page.getByTestId('being-run')).toHaveCount(0);
@@ -208,7 +208,7 @@ test('a Rerun the API refuses stays on the page with the reason', async ({ page 
 	await failNext('/api/movies/5/run', 409);
 	await page.getByTestId('rerun-movie').click();
 	await expect(page.getByRole('alert').filter({ hasText: 'Not queued:' })).toContainText(
-		'Not queued: The fake failed this request on purpose.'
+		'Not queued: The fake failed this request on purpose'
 	);
 	expect(new URL(page.url()).pathname).toBe('/review/12');
 	await expect(page.getByTestId('rerun-movie')).toBeEnabled();

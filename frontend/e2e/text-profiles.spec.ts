@@ -247,7 +247,7 @@ test('Text profile: each failure says what failed', async ({ page }) => {
 	await resetBackend();
 	const popup = await openFromReview(page);
 	const failure = popup.getByTestId('popup-failure');
-	const why = 'The fake failed this request on purpose.';
+	const why = 'The fake failed this request on purpose';
 
 	await popup.getByTestId('new-profile').click();
 	await popup.getByTestId('profile-name').fill('Studio');
