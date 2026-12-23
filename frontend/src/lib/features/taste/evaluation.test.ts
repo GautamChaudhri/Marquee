@@ -96,9 +96,9 @@ function result(values: Partial<EvaluationResult>): EvaluationResult {
 }
 
 describe('the scorer', () => {
-	it('is named with a capital first letter, whichever ranked the runs', () => {
+	it('is named in plain words, whichever ranked the runs', () => {
 		expect(scorerName(evaluation())).toBe('Weighted');
-		expect(scorerName(evaluation({ scorer: 'residual' }))).toBe('Residual');
+		expect(scorerName(evaluation({ scorer: 'residual' }))).toBe('Learned correction');
 	});
 });
 

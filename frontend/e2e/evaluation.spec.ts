@@ -1,3 +1,4 @@
+import { answers, fits } from './checks';
 import { expect, test } from './fixtures';
 import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -125,6 +126,33 @@ test('a cancelled or failed evaluation is never the headline, and stays reachabl
 		/Canceled · Movies not evaluated: \d+/
 	);
 });
+
+for (const width of [1440, 390]) {
+	test(`an evaluation ranked with the learned correction says so in both places, at ${width} px`, async ({
+		page
+	}) => {
+		await resetBackend({ evaluations: 'finished' });
+		await answers(page, /\/api\/taste$/, (taste) => {
+			taste.evaluation.latest.scorer = 'residual';
+		});
+		await answers(page, /\/api\/taste\/evaluations\/2$/, (item) => {
+			item.scorer = 'residual';
+		});
+		await page.setViewportSize({ width, height: 844 });
+		await page.goto('/taste');
+		await page.getByTestId('evaluation-card').getByRole('button', { name: 'Details' }).click();
+		const dialog = page.getByTestId('evaluation-dialog');
+		await expect(dialog.getByRole('heading', { level: 2 })).toHaveText(
+			/^Placement of your posters\s*Evaluation 2 · \w{3} \d+ · Scorer: Learned correction$/
+		);
+		await fits(page, dialog);
+		await dialog.getByRole('link', { name: /^All \d+ results$/ }).click();
+		await expect(page.getByTestId('evaluation-facts')).toHaveText(
+			/^.+ [AP]M · Movies: 4 · Scorer: Learned correction · Profile: 670b7c070000$/
+		);
+		await fits(page, page.locator('main'));
+	});
+}
 
 test('the results page lists every poster, filters, and opens a blind run', async ({ page }) => {
 	await resetBackend({ evaluations: 'finished' });

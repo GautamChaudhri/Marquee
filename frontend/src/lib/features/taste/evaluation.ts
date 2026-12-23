@@ -13,9 +13,14 @@ export function progressLine(item: Evaluation): string {
 	return `Movies: ${done} of ${item.queued}${running ? ` · Running: ${running}` : ''}`;
 }
 
-/** The scorer an evaluation's runs were ranked with, as a name: "Weighted" or "Residual". */
+const SCORERS: Record<Evaluation['scorer'], string> = {
+	weighted: 'Weighted',
+	residual: 'Learned correction'
+};
+
+/** The scorer an evaluation's runs were ranked with, in the app's own words. */
 export function scorerName(item: Pick<Evaluation, 'scorer'>): string {
-	return item.scorer.charAt(0).toUpperCase() + item.scorer.slice(1);
+	return SCORERS[item.scorer];
 }
 
 /** Why an evaluation stopped short, when it did. */
