@@ -51,6 +51,7 @@ from marquee.db.models.taste import (
     STATE_REVOKED,
     STATE_SUPERSEDED,
 )
+from marquee.logging import PlainMessageError
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ KEPT_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 _KEPT = re.compile(r"[0-9a-f]{64}\.(png|jpg|jpeg|webp)")
 
 
-class ExemplarError(Exception):
+class ExemplarError(PlainMessageError):
     """An exemplar's image is missing, cannot be kept, or is not the bytes its record names."""
 
 
@@ -77,13 +78,13 @@ def kept_name(sha256: str, suffix: str) -> str:
     """The kept image's name: its hash and its original suffix."""
     name = f"{sha256}{suffix.lower()}"
     if not _KEPT.fullmatch(name):
-        raise ExemplarError(f"no kept name for hash {sha256!r} and suffix {suffix!r}")
+        raise ExemplarError(f"Training poster file not usable ({name})")
     return name
 
 
 def kept_path(file_name: str, store: Path | None = None) -> Path:
     if not _KEPT.fullmatch(file_name):
-        raise ExemplarError(f"{file_name!r} is not a kept image's name")
+        raise ExemplarError(f"Training poster file not usable ({file_name})")
     return (store or settings.exemplars_dir) / file_name
 
 
@@ -95,13 +96,15 @@ def read_kept(file_name: str, sha256: str, store: Path | None = None) -> bytes:
     path = kept_path(file_name, store)
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise ExemplarError(f"kept image {file_name} is not a regular file")
+            raise ExemplarError(f"Training poster file not usable ({file_name})")
         data = path.read_bytes()
     except FileNotFoundError as exc:
-        raise ExemplarError(f"kept image {file_name} is missing") from exc
+        raise ExemplarError(f"Training poster file missing ({file_name})") from exc
     actual = sha256_of(data)
     if actual != sha256 or not file_name.startswith(sha256):
-        raise ExemplarError(f"kept image {file_name} holds bytes with hash {actual}")
+        raise ExemplarError(
+            f"Training poster file changed since it was recorded ({file_name})", f"hash {actual}"
+        )
     return data
 
 
@@ -137,12 +140,12 @@ def keep_file(path: Path, expected_sha256: str, store: Path | None = None) -> st
     """Keep a copy of ``path``, which must hold the bytes whose hash is ``expected_sha256``."""
     try:
         if not stat.S_ISREG(os.lstat(path).st_mode):
-            raise ExemplarError(f"{path.name} is not a regular file")
+            raise ExemplarError(f"Training poster file not usable ({path.name})")
         data = path.read_bytes()
     except FileNotFoundError as exc:
-        raise ExemplarError(f"{path.name} is missing") from exc
+        raise ExemplarError(f"Training poster file missing ({path.name})") from exc
     if sha256_of(data) != expected_sha256:
-        raise ExemplarError(f"{path.name} no longer holds the bytes its record names")
+        raise ExemplarError(f"Training poster file changed since it was recorded ({path.name})")
     return keep(data, path.suffix, store)
 
 

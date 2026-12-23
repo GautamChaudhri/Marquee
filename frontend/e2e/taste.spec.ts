@@ -165,7 +165,7 @@ test('each popup has one way in, and Escape gives focus back', async ({ page }) 
 		await expect(d.getByTestId('head-tip')).toBeVisible();
 		await expect(d.getByTestId('residual-state')).toHaveText('Not in use');
 		await expect(d.getByTestId('residual-why')).toHaveText(
-			'It has not been trained yet; a rebuild trains it.'
+			'Not trained yet · Next training: Next rebuild'
 		);
 		await expect(d.getByTestId('last-training')).toHaveCount(0);
 		await expect(d.getByTestId('residual')).toContainText(/Movies with answers:?\s*0 of 25/);
@@ -481,7 +481,7 @@ test('Remove from training says why when it is refused, and nothing changes', as
 	await dialog.getByTestId('stop-learning').click();
 	await confirm.getByRole('button', { name: 'Remove from training' }).click();
 	await expect(dialog.getByTestId('poster-detail')).toContainText(
-		'Not removed: Marquee learns from 59 liked posters and needs at least 59 to rebuild its taste profile'
+		'Not removed: At least 59 liked training posters are required, and there are 59'
 	);
 	await expect(dialog.getByTestId('poster-status')).toHaveText('In use');
 	await expect(dialog.getByTestId('chip-active')).toHaveText(/^In use\s*59$/);

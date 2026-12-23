@@ -186,7 +186,7 @@ function residual(values: Partial<Residual> = {}): Residual {
 		trained: false,
 		scorer: 'auto',
 		in_use: false,
-		why: 'the last training changed nothing (too little feedback yet)',
+		why: 'Last training: No change (Too few answers)',
 		active: null,
 		last_training: {
 			id: 1,
@@ -204,7 +204,7 @@ function residual(values: Partial<Residual> = {}): Residual {
 
 const ACTIVE: Partial<Residual> = {
 	in_use: true,
-	why: 'it was trained for the active taste profile',
+	why: 'Trained for the taste profile in use',
 	trained: true,
 	missing: { subjects: 0, pairs: 0 },
 	active: {
@@ -240,34 +240,28 @@ describe('the residual', () => {
 		});
 	});
 
-	it('gives the API’s reason as one sentence, and never the engine’s code', () => {
-		expect(residualWhy(residual())).toBe(
-			'The last training changed nothing (too little feedback yet).'
+	it('gives the API’s reason as it is, and never the engine’s code', () => {
+		expect(residualWhy(residual())).toBe('Last training: No change (Too few answers)');
+		expect(residualWhy(residual({ scorer: 'weighted', why: 'Off in Settings, Engine' }))).toBe(
+			'Off in Settings, Engine'
 		);
-		expect(
-			residualWhy(residual({ scorer: 'weighted', why: 'SCORER is weighted, which turns it off' }))
-		).toBe('SCORER is weighted, which turns it off.');
 		const text = residualWhy(
 			residual({
-				why:
-					'the last training changed nothing (it did not beat the baseline on movies held back ' +
-					'for checking)'
+				why: 'Last training: No change (No better than the ranking weights on held-out movies)'
 			})
 		)!;
 		expect(text).not.toContain('_');
-		expect(text.split('changed nothing').length - 1).toBe(1);
+		expect(text.split('No change').length - 1).toBe(1);
 	});
 
 	it('leaves the reason out when the training in use is the last one', () => {
 		expect(residualWhy(residual(ACTIVE))).toBeNull();
 		const newer = residual({
 			...ACTIVE,
-			why: 'the last training changed nothing (it was not better than the one in use)',
+			why: 'Last training: No change (No better than the one in use)',
 			last_training: { ...ACTIVE.last_training!, id: 5, outcome: 'no_change' }
 		});
-		expect(residualWhy(newer)).toBe(
-			'The last training changed nothing (it was not better than the one in use).'
-		);
+		expect(residualWhy(newer)).toBe('Last training: No change (No better than the one in use)');
 	});
 
 	it('gives the held-out agreement without and with it, and what it leans on', () => {

@@ -397,7 +397,7 @@ async def test_an_exemplar_missing_from_the_profile_is_a_failure_not_a_guess(
     _kept_profile(["Ran (1985).png"], [_vec(1)])
     _cache(_sha("pick.jpg"), _vec(1))
     row = await evaluation.record_run(db_session, ids["evaluation"], ids["movie"], ids["run"])
-    assert row.outcome == "failed" and "not in the profile" in (row.reason or "")
+    assert row.outcome == "failed" and "not in the taste profile used" in (row.reason or "")
 
 
 @pytest.mark.db
@@ -415,7 +415,7 @@ async def test_a_run_against_another_profile_is_a_failure(
     await db_session.commit()
     row = await evaluation.record_run(db_session, ids["evaluation"], ids["movie"], ids["run"])
     assert row.outcome == "failed"
-    assert row.reason == "the taste profile changed while the evaluation ran"
+    assert row.reason == "Taste profile changed during the evaluation"
     assert row.run_id == ids["run"] and row.rank is None
 
 

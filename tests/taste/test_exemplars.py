@@ -34,9 +34,9 @@ def test_a_kept_image_is_checked_by_its_hash(tmp_path: Path) -> None:
     name = exemplars.keep(b"poster", ".png", tmp_path)
     digest = exemplars.sha256_of(b"poster")
     (tmp_path / name).write_bytes(b"other")
-    with pytest.raises(exemplars.ExemplarError, match="holds bytes with hash"):
+    with pytest.raises(exemplars.ExemplarError, match="changed since it was recorded"):
         exemplars.read_kept(name, digest, tmp_path)
-    with pytest.raises(exemplars.ExemplarError, match="holds bytes with hash"):
+    with pytest.raises(exemplars.ExemplarError, match="changed since it was recorded"):
         exemplars.keep(b"poster", ".png", tmp_path)  # never overwritten
     (tmp_path / name).unlink()
     with pytest.raises(exemplars.ExemplarError, match="missing"):
@@ -57,7 +57,7 @@ def test_keep_file_needs_the_bytes_its_record_names(tmp_path: Path) -> None:
     source.write_bytes(b"poster")
     store = tmp_path / "store"
     assert exemplars.keep_file(source, exemplars.sha256_of(b"poster"), store).endswith(".jpg")
-    with pytest.raises(exemplars.ExemplarError, match="no longer holds"):
+    with pytest.raises(exemplars.ExemplarError, match="changed since it was recorded"):
         exemplars.keep_file(source, "0" * 64, store)
     with pytest.raises(exemplars.ExemplarError, match="missing"):
         exemplars.keep_file(tmp_path / "gone.jpg", "0" * 64, store)

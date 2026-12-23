@@ -385,12 +385,13 @@ def _weights(row: ResidualTraining) -> dict[str, float] | None:
     }
 
 
+NEXT_TRAINING = "Next training: Next rebuild"
 REASON_WORDS = {
-    "insufficient_evidence": "too little feedback yet",
-    "no_held_out_improvement": ("it did not beat the baseline on movies held back for checking"),
-    "active_residual_regression": "it was not better than the one in use",
-    "insufficient_held_out_subjects": "too few movies to hold some back for checking",
-    "no_common_features": "the answers share no feature it could learn from",
+    "insufficient_evidence": "Too few answers",
+    "no_held_out_improvement": "No better than the ranking weights on held-out movies",
+    "active_residual_regression": "No better than the one in use",
+    "insufficient_held_out_subjects": "Too few movies to hold some out",
+    "no_common_features": "No common pattern in the answers",
 }
 """The engine's reasons for changing nothing, in plain words. The API's ``reason`` keeps the
 engine's identifier; ``why`` uses these."""
@@ -398,13 +399,11 @@ engine's identifier; ``why`` uses these."""
 
 def _last_said(last: ResidualTraining) -> str:
     if last.outcome == "activate":  # and it is no longer the active one
-        return "the last one trained was for an earlier taste profile"
+        return "Last training: For an earlier taste profile"
     if last.outcome == "failed":
-        return "the last training failed"
-    return (
-        "the last training changed nothing "
-        f"({REASON_WORDS.get(last.reason or '', 'no reason recorded')})"
-    )
+        return "Last training: Failed"
+    reason = REASON_WORDS.get(last.reason or "", "Reason not recorded")
+    return f"Last training: No change ({reason})"
 
 
 def _why(
@@ -415,7 +414,7 @@ def _why(
     bound: bool,
     same_weights: bool = True,
 ) -> tuple[bool, str]:
-    """Whether runs use the residual, and why, in one plain sentence. The last training's
+    """Whether runs use the residual, and why, in one plain phrase. The last training's
     outcome is part of it only when that training is not the active artifact's own, so the
     page says each fact once."""
     news = (
@@ -424,17 +423,17 @@ def _why(
         else None
     )
     if scorer == "weighted":
-        why = "the learned correction is off (SCORER is weighted)"
-        return False, f"{why}; {news}" if news else why
+        why = "Off in Settings, Engine"
+        return False, f"{why} · {news}" if news else why
     if current is None:
-        return False, news or "it has not been trained yet; a rebuild trains it"
+        return False, news or f"Not trained yet · {NEXT_TRAINING}"
     if not bound:
-        why = "it was trained for another taste profile"
-        return False, f"{why}; {news}" if news else why
+        why = "Trained for another taste profile"
+        return False, f"{why} · {news}" if news else why
     if not same_weights:
-        why = "the ranking weights changed since it was trained; the next rebuild trains it again"
-        return False, f"{why}; {news}" if news else why
-    return True, news or "it was trained for the active taste profile"
+        why = f"Ranking weights changed since training · {NEXT_TRAINING}"
+        return False, f"{why} · {news}" if news else why
+    return True, news or "Trained for the taste profile in use"
 
 
 @dataclass(frozen=True)

@@ -357,10 +357,14 @@ async def test_feedback_goes_to_the_latest_completed_run_only(db_session: AsyncS
     old = await _run(db_session, movie_id, folder_name="00000001-old")
     new = await _run(db_session, movie_id, folder_name="00000002-new")
     await _run(db_session, movie_id, state="failed", folder_name="00000003-failed")
-    with pytest.raises(feedback.FeedbackRefusedError, match="not the latest completed run"):
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match=r"is not the latest run of .*\. Answer run \d+\.$"
+    ):
         await feedback.record(db_session, run_id=old["run"], action="approval", idempotency_key="k")
     running = await _run(db_session, movie_id, state="running", folder_name="00000004-running")
-    with pytest.raises(feedback.FeedbackRefusedError, match="is running"):
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match="is not complete, so it cannot be answered"
+    ):
         await feedback.record(
             db_session, run_id=running["run"], action="approval", idempotency_key="k"
         )
@@ -380,14 +384,18 @@ async def test_feedback_goes_to_the_latest_completed_run_only(db_session: AsyncS
 @pytest.mark.parametrize(
     ("action", "args", "message"),
     [
-        ("override", {}, "an override names a candidate"),
-        ("override", {"candidate_id": "never.jpg"}, "has no downloaded file"),
-        ("reject", {"hated": ["never.jpg"]}, "has no downloaded file"),
-        ("rank", {"order": []}, "an order of at least one"),
-        ("rank", {"order": ["r1.jpg", "r1.jpg"]}, "names a candidate twice"),
-        ("rank", {"order": ["r1.jpg"], "hated": ["r1.jpg"]}, "both in the order and hated"),
+        ("override", {}, "No poster chosen"),
+        ("override", {"candidate_id": "never.jpg"}, "File not downloaded"),
+        ("reject", {"hated": ["never.jpg"]}, "File not downloaded"),
+        ("rank", {"order": []}, "Rank at least one poster"),
+        ("rank", {"order": ["r1.jpg", "r1.jpg"]}, "The same poster is listed twice"),
+        ("rank", {"order": ["r1.jpg"], "hated": ["r1.jpg"]}, "both ranked and disliked"),
         ("approval", {"hated": ["r2.jpg"]}, "takes no order"),
-        ("rank", {"order": ["r3.jpg"], "shown": ["r1.jpg", "r2.jpg"]}, "not among those shown"),
+        (
+            "rank",
+            {"order": ["r3.jpg"], "shown": ["r1.jpg", "r2.jpg"]},
+            "Poster not among those shown",
+        ),
         ("hate", {}, "unknown action"),
     ],
 )
@@ -462,9 +470,9 @@ async def test_revoke_undoes_the_exemplars_and_brings_back_the_replaced_one(
     again = await feedback.revoke(db_session, event_id=ranked.event.id)
     assert again.replayed and again.event is undone.event
     assert [r.id for r in again.changes.ended] == [r.id for r in undone.changes.ended]
-    with pytest.raises(feedback.FeedbackRefusedError, match="already revoked by event"):
+    with pytest.raises(feedback.FeedbackRefusedError, match="is already undone"):
         await feedback.revoke(db_session, event_id=ranked.event.id, idempotency_key="other")
-    with pytest.raises(feedback.FeedbackRefusedError, match="is a revoke"):
+    with pytest.raises(feedback.FeedbackRefusedError, match="is an undo and cannot be undone"):
         await feedback.revoke(db_session, event_id=undone.event.id)
     with pytest.raises(feedback.UnknownEventError):
         await feedback.revoke(db_session, event_id=999)
@@ -664,7 +672,9 @@ async def test_a_masked_run_is_never_the_run_feedback_goes_to(db_session: AsyncS
     await _masked(db_session, masked["run"])
 
     assert await feedback.latest_completed_run_id(db_session, movie_id) == normal["run"]
-    with pytest.raises(feedback.FeedbackRefusedError, match="masked run of a blind evaluation"):
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match="is a blind run. Answer the latest run of"
+    ):
         await feedback.record(
             db_session, run_id=masked["run"], action="approval", idempotency_key="m1"
         )
@@ -749,7 +759,9 @@ async def test_a_residual_ranked_run_without_its_weighted_scores_is_refused(
     assert run is not None
     run.scorer_name = "residual"
     await db_session.flush()
-    with pytest.raises(feedback.FeedbackRefusedError, match="weighted score"):
+    with pytest.raises(
+        feedback.FeedbackRefusedError, match="Run record incomplete. Run the movie again."
+    ):
         await feedback.record(db_session, run_id=ids["run"], action="approval", idempotency_key="x")
 
 
@@ -845,10 +857,10 @@ async def test_removal_refusals(db_session: AsyncSession, few_liked: None) -> No
     movie_id = await _movie(db_session)
     seed = await _seed_positive(db_session, movie_id)
     await _other_positive(db_session)
-    with pytest.raises(feedback.UnknownExemplarError, match="no exemplar 999"):
+    with pytest.raises(feedback.UnknownExemplarError, match="Training poster not found"):
         await feedback.remove(db_session, exemplar_id=999, idempotency_key="a")
     await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="b")
-    with pytest.raises(feedback.FeedbackRefusedError, match="is removed; only a poster"):
+    with pytest.raises(feedback.FeedbackRefusedError, match="is no longer a training poster"):
         await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="c")
     with pytest.raises(feedback.FeedbackRefusedError, match="idempotency key"):
         await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="")
@@ -870,7 +882,7 @@ async def test_a_removal_may_not_leave_fewer_liked_posters_than_a_rebuild_needs(
     await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="one")
     with pytest.raises(
         feedback.FeedbackRefusedError,
-        match="learns from 2 liked posters and needs at least 2 to rebuild",
+        match="At least 2 liked training posters are required, and there are 2",
     ):
         await feedback.remove(db_session, exemplar_id=other.id, idempotency_key="two")
     assert other.state == "active"
@@ -915,9 +927,9 @@ async def test_undoing_a_removal_restores_the_active_set_and_revision(
     assert undone.revision_after == before and undone.revision_changed
     replayed = await feedback.revoke(db_session, event_id=removed.event.id)
     assert replayed.replayed and [r.id for r in replayed.changes.reactivated] == [seed.id]
-    with pytest.raises(feedback.FeedbackRefusedError, match="is a revoke"):
+    with pytest.raises(feedback.FeedbackRefusedError, match="is an undo and cannot be undone"):
         await feedback.revoke(db_session, event_id=undone.event.id)
-    with pytest.raises(feedback.FeedbackRefusedError, match="already revoked"):
+    with pytest.raises(feedback.FeedbackRefusedError, match="is already undone"):
         await feedback.revoke(db_session, event_id=removed.event.id, idempotency_key="other")
     # Removing it again after the undo is a new event.
     again = await feedback.remove(db_session, exemplar_id=seed.id, idempotency_key="rm2")

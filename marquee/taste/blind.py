@@ -48,6 +48,7 @@ from pathlib import Path
 import numpy as np
 
 from marquee.config import settings
+from marquee.logging import PlainMessageError
 from marquee.ml.artifact_codec import decode_unicode_list, save_npz_atomic
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,10 @@ KEPT_AS_IS = ("model_name", "dino_model_name", "calib_feature_names")
 KNOWN = frozenset((*POSITIVE_ROWS, *NEGATIVE_ROWS, CALIBRATION_VALUES, CENTROID, *KEPT_AS_IS))
 
 
-class MaskError(ValueError):
+UNREADABLE = "Taste profile unreadable. Rebuild it on the Taste page."
+
+
+class MaskError(PlainMessageError, ValueError):
     """The profile cannot be masked as asked; the message says why."""
 
 
@@ -94,16 +98,16 @@ def blind_profile_path(profile_sha256: str, movie_id: int) -> Path:
     """Where a masked run of ``movie_id`` against the profile ``profile_sha256`` keeps its
     derived profile while it runs."""
     if len(profile_sha256) != 64 or any(c not in "0123456789abcdef" for c in profile_sha256):
-        raise MaskError(f"{profile_sha256!r} is not a profile's SHA-256")
+        raise MaskError(UNREADABLE, f"{profile_sha256!r} is not a profile's SHA-256")
     if movie_id < 1:
-        raise MaskError(f"{movie_id} is not a movie id")
+        raise MaskError(UNREADABLE, f"{movie_id} is not a movie id")
     return settings.blind_profiles_dir / f"{profile_sha256}-{movie_id}.npz"
 
 
 def _keep_mask(names: list[str], dropped: set[str], what: str) -> np.ndarray:
     unknown = sorted(dropped - set(names))
     if unknown:
-        raise MaskError(f"the profile has no {what} named {unknown[0]!r}")
+        raise MaskError(UNREADABLE, f"the profile has no {what} named {unknown[0]!r}")
     return np.asarray([name not in dropped for name in names], dtype=bool)
 
 
@@ -128,22 +132,24 @@ def mask_profile(
         arrays = {key: data[key] for key in data.files}
     unknown = sorted(set(arrays) - KNOWN)
     if unknown:
-        raise MaskError(f"the profile holds arrays the mask does not know: {unknown}")
+        raise MaskError(UNREADABLE, f"the profile holds arrays the mask does not know: {unknown}")
 
     names = decode_unicode_list(arrays["poster_names"])
     keep = _keep_mask(names, drop_positive, "positive")
     if not keep.any():
-        raise MaskError("masking would leave the profile without a positive exemplar")
+        raise MaskError("No other liked training poster, so a blind run is not possible")
     out: dict[str, np.ndarray] = {}
     for key in POSITIVE_ROWS:
         if key in arrays:
             if arrays[key].shape[:1] != (len(names),):
-                raise MaskError(f"{key} does not hold one row per positive")
+                raise MaskError(UNREADABLE, f"{key} does not hold one row per positive")
             out[key] = arrays[key][keep]
     if CALIBRATION_VALUES in arrays:
         values = arrays[CALIBRATION_VALUES]
         if values.ndim != 2 or values.shape[1] != len(names):
-            raise MaskError(f"{CALIBRATION_VALUES} does not hold one column per positive")
+            raise MaskError(
+                UNREADABLE, f"{CALIBRATION_VALUES} does not hold one column per positive"
+            )
         out[CALIBRATION_VALUES] = values[:, keep]
 
     negative_names = (
@@ -155,7 +161,7 @@ def mask_profile(
         if key not in arrays:
             continue
         if arrays[key].shape[:1] != (len(negative_names),):
-            raise MaskError(f"{key} does not hold one row per negative")
+            raise MaskError(UNREADABLE, f"{key} does not hold one row per negative")
         if negatives_left:
             out[key] = arrays[key][keep_negative]
         # With none left the arrays go, as the trainer writes a profile without negatives.

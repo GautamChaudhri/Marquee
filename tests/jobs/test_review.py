@@ -268,7 +268,9 @@ async def test_a_refused_removal_writes_nothing(
     jobs = await _count(sessions, Job)
     (made,) = picked.outcome.changes.created
     async with sessions() as session:
-        with pytest.raises(feedback.FeedbackRefusedError, match="needs at least 50"):
+        with pytest.raises(
+            feedback.FeedbackRefusedError, match="At least 50 liked training posters are required"
+        ):
             await review.remove(session, exemplar_id=made.id, idempotency_key="rm")
     assert await _count(sessions, PreferenceEvent) == 1
     assert await _count(sessions, Job) == jobs

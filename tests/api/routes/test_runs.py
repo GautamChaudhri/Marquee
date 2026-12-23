@@ -802,7 +802,7 @@ async def test_a_masked_run_is_listed_when_asked_read_only_and_never_deployed_fr
         headers=headers,
         json={"action": "approval", "idempotency_key": "masked-1", "deploy": False},
     )
-    assert answer.status_code == 409 and "masked run" in answer.json()["detail"]
+    assert answer.status_code == 409 and "is a blind run" in answer.json()["detail"]
 
 
 # ── The needs-poster scope ────────────────────────────────────────────────

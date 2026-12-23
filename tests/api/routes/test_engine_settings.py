@@ -262,7 +262,8 @@ async def test_the_estimate_needs_a_ranked_hand_pick_still_kept(
 ) -> None:
     await _evaluation(db_engine, None)
     response = await client.post("/api/settings/engine/estimate", json={"weights": DEFAULT_WEIGHTS})
-    assert response.status_code == 409 and "no ranked hand pick" in response.json()["detail"]
+    assert response.status_code == 409
+    assert "has no usable results. Run a new one." in response.json()["detail"]
 
 
 async def test_the_estimate_scores_the_evaluation_again(

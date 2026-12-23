@@ -378,7 +378,10 @@ def test_the_derived_profile_is_deleted_when_the_run_fails(
 @pytest.mark.parametrize(
     ("mask", "message"),
     [
-        ({"positives": ["Nope (2000).png"], "negatives": []}, "cannot be masked"),
+        (
+            {"positives": ["Nope (2000).png"], "negatives": []},
+            "Taste profile unreadable. Rebuild it on the Taste page.",
+        ),
         ({"positives": [], "negatives": []}, "at least one positive"),
         ({"positives": "x"}, "positives and negatives"),
     ],
@@ -400,7 +403,9 @@ def test_a_masked_run_needs_the_kept_copy_of_the_active_profile(
 ) -> None:
     active = _kept_profile(monkeypatch, tmp_path)
     wrong = {**active, "sha256": "f" * 64, "file_name": f"{'f' * 64}.npz"}
-    with pytest.raises(PermanentJobError, match="missing or does not hold its own bytes"):
+    with pytest.raises(
+        PermanentJobError, match="stored copy of the taste profile is missing or damaged"
+    ):
         gpu.poster_run(
             _run_payload(profile=wrong, mask={"positives": ["Heat (1995).png"], "negatives": []}),
             threading.Event(),

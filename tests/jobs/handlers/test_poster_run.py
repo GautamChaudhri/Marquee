@@ -784,7 +784,9 @@ async def test_a_movie_without_an_active_positive_cannot_be_masked(
 ) -> None:
     movie_id = await _movie(sessions)
     job_id = await _masked_job(sessions, 42)
-    with pytest.raises(PermanentJobError, match="no active positive exemplar"):
+    with pytest.raises(
+        PermanentJobError, match="has no liked training poster, so a blind run is not possible"
+    ):
         await handler.masked_run(_context(job_id, {"movie_id": movie_id}, _fake_child([])))
     async with sessions() as session:
         assert await runs.run_for_job(session, job_id) is None

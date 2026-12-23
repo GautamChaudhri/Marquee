@@ -61,7 +61,7 @@ from marquee.db.models.evaluation import (
     OUTCOME_NOT_OFFERED,
     OUTCOME_RANKED,
 )
-from marquee.db.models.run import RUN_COMPLETED
+from marquee.db.models.run import RUN_CANCELLED, RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE, STATE_ACTIVE
 from marquee.taste import rebuild
 
@@ -70,7 +70,11 @@ logger = logging.getLogger(__name__)
 MATCHED_BY_FILE = "file"
 MATCHED_BY_COSINE = "cosine"
 SOURCES = ("seed", "feedback")
-PROFILE_CHANGED = "the taste profile changed while the evaluation ran"
+PROFILE_CHANGED = "Taste profile changed during the evaluation"
+
+
+def _state_reason(state: str) -> str:
+    return f"Run: {'Canceled' if state == RUN_CANCELLED else state.capitalize()}"
 
 
 class EvaluationError(Exception):
@@ -469,7 +473,7 @@ async def record_run(
         raise EvaluationError(f"evaluation {evaluation_id} does not exist")
     exemplar = await _active_positive(session, movie_id)
     if run.state != RUN_COMPLETED:
-        found = Outcome(outcome=OUTCOME_FAILED, reason=run.error or f"the run is {run.state}")
+        found = Outcome(outcome=OUTCOME_FAILED, reason=run.error or _state_reason(run.state))
         return await _store(session, evaluation_id, movie_id, exemplar, run_id, found)
     if run.profile_sha256 != row.profile_sha256:
         # A rebuild published while the evaluation ran (a review answered meanwhile queues
@@ -477,7 +481,7 @@ async def record_run(
         found = Outcome(outcome=OUTCOME_FAILED, reason=PROFILE_CHANGED)
         return await _store(session, evaluation_id, movie_id, exemplar, run_id, found)
     if exemplar is None:
-        found = Outcome(outcome=OUTCOME_FAILED, reason="the movie has no active positive exemplar")
+        found = Outcome(outcome=OUTCOME_FAILED, reason="No liked training poster for this movie")
         return await _store(session, evaluation_id, movie_id, exemplar, run_id, found)
     candidates = [Candidate.of(row) for row in await runs.candidates_of(session, run_id)]
     vector, embeddings, duplicates = await asyncio.to_thread(_gather, run, exemplar, candidates)
@@ -492,7 +496,7 @@ async def record_run(
     if vector is None and found.matched_by != MATCHED_BY_FILE:
         result = Outcome(
             outcome=OUTCOME_FAILED,
-            reason="the exemplar is not in the profile the run was masked from",
+            reason="Training poster not in the taste profile used",
         )
     else:
         result = outcome_of(found, candidates)

@@ -131,8 +131,7 @@ async def mask_of(session: AsyncSession, movie: Movie) -> dict[str, list[str]]:
     negatives = sorted({row.file_name for row in rows if row.polarity != POLARITY_POSITIVE})
     if not positives:
         raise PermanentJobError(
-            f"movie {movie.id} ({movie.title}) has no active positive exemplar, so a masked "
-            "run has nothing to leave out"
+            f"{movie.title} has no liked training poster, so a blind run is not possible"
         )
     return {"positives": [name for name in positives if name], "negatives": negatives}
 
@@ -308,7 +307,7 @@ async def _run(
         mask = await mask_of(session, movie) if masked else None
         profile, residual = await identities(session)
         if masked and profile is None:
-            raise PermanentJobError("there is no active taste profile to mask")
+            raise PermanentJobError("No taste profile exists")
         token = await _tmdb_token(session)
         run = await runs.start(session, job_id=ctx.job_id, movie=movie, masked=masked)
         run_id, folder, title = run.id, run.run_folder, movie.title
@@ -561,14 +560,12 @@ async def enqueue_evaluation(
     await require_profile()
     await session.execute(select(func.pg_advisory_xact_lock(EVALUATION_LOCK)))
     if (other := await evaluation.running(session)) is not None:
-        raise EvaluationRefusedError(f"evaluation {other.id} is still running")
+        raise EvaluationRefusedError(f"Blind evaluation {other.id} is still running")
     profile = await rebuild.active_profile(session)
     if profile is None:
-        raise EvaluationRefusedError("there is no active taste profile")
+        raise EvaluationRefusedError("No taste profile exists")
     if profile.revision != await exemplars.revision(session):
-        raise EvaluationRefusedError(
-            "the taste profile is not built from the active exemplars yet; rebuild it first"
-        )
+        raise EvaluationRefusedError("The taste profile is out of date. Rebuild it first.")
     wanted = list(dict.fromkeys(movie_ids)) if movie_ids is not None else None
     found = await evaluation.evaluable_movie_ids(session, wanted, limit=limit)
     if wanted is not None:

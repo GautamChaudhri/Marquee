@@ -59,6 +59,7 @@ from marquee.db.models.taste import (
     POLARITY_POSITIVE,
     STATE_ACTIVE,
 )
+from marquee.logging import PlainMessageError
 from marquee.taste import exemplars, rebuild
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ FEEDBACK_ACTIONS = (ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK, ACTION_REJECT
 DEPLOYING = frozenset({ACTION_APPROVAL, ACTION_OVERRIDE, ACTION_RANK})
 
 
-class FeedbackError(Exception):
+class FeedbackError(PlainMessageError):
     """Feedback cannot be recorded as asked; the message says why."""
 
 
@@ -112,7 +113,7 @@ class Outcome:
 def check_key(key: str) -> str:
     if not isinstance(key, str) or not 1 <= len(key) <= MAX_IDEMPOTENCY_KEY:
         raise FeedbackRefusedError(
-            f"an idempotency key is 1 to {MAX_IDEMPOTENCY_KEY} characters long"
+            "Invalid request", f"an idempotency key is 1 to {MAX_IDEMPOTENCY_KEY} characters long"
         )
     return key
 
@@ -158,7 +159,7 @@ def _archive_rows(folder: Path) -> dict[str, dict[str, Any]]:
         rows = payload["diagnostic_ledger"]["candidates"]
         return {str(row["orig_filename"]): row for row in rows if isinstance(row, dict)}
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise FeedbackRefusedError(f"the run's archive cannot be read: {exc}") from exc
+        raise FeedbackRefusedError("Run record unreadable") from exc
 
 
 def _finite(value: Any) -> dict[str, float]:
@@ -192,10 +193,8 @@ def baseline_of(archived: dict[str, dict[str, Any]]) -> dict[str, tuple[int, flo
             continue
         value = (row.get("contributions") or {}).get(BASELINE_SCORE)
         if isinstance(value, bool) or not isinstance(value, int | float) or value != value:
-            raise FeedbackRefusedError(
-                f"the run's archive does not hold the weighted score of {name}; the residual "
-                "ranked it, so its baseline cannot be recorded"
-            )
+            # The residual ranked the run, and its baseline cannot be recorded without this.
+            raise FeedbackRefusedError("Run record incomplete. Run the movie again.")
         scores[name], ranks[name] = float(value), int(rank)
     order = sorted(scores, key=lambda name: (-scores[name], ranks[name], name))
     return {name: (position, scores[name]) for position, name in enumerate(order, 1)}
@@ -236,10 +235,10 @@ def _creator(meta: dict[str, Any] | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _ids(value: list[int] | None, what: str) -> list[int]:
+def _ids(value: list[int] | None) -> list[int]:
     ids = list(value or [])
     if len(set(ids)) != len(ids):
-        raise FeedbackRefusedError(f"{what} names a candidate twice")
+        raise FeedbackRefusedError("The same poster is listed twice")
     return ids
 
 
@@ -276,60 +275,60 @@ async def record(
     if (existing := await event_by_key(session, idempotency_key)) is not None:
         return await replay(session, existing)
     if action not in FEEDBACK_ACTIONS:
-        raise FeedbackRefusedError(f"unknown action {action!r}; one of {FEEDBACK_ACTIONS}")
+        raise FeedbackRefusedError("Invalid request", f"unknown action {action!r}")
     run = await session.get(PosterRun, run_id)
     if run is None:
-        raise UnknownRunError(f"no run {run_id}")
+        raise UnknownRunError(f"Run {run_id} not found")
     movie = await exemplars.lock_movie(session, run.movie_id)
     assert movie is not None
     if run.masked:
         raise FeedbackRefusedError(
-            f"run {run.id} is a masked run of a blind evaluation; feedback goes to the "
-            f"latest run of {movie.title}"
+            f"Run {run.id} is a blind run. Answer the latest run of {movie.title}."
         )
     if run.state != RUN_COMPLETED:
-        raise FeedbackRefusedError(f"run {run.id} is {run.state}; feedback goes to a completed run")
+        raise FeedbackRefusedError(f"Run {run.id} is not complete, so it cannot be answered")
     latest = await latest_completed_run_id(session, movie.id)
     if latest != run.id:
         raise FeedbackRefusedError(
-            f"run {run.id} is not the latest completed run of {movie.title}; feedback goes to "
-            f"run {latest}"
+            f"Run {run.id} is not the latest run of {movie.title}. Answer run {latest}."
         )
 
     candidates = await runs.candidates_of(session, run.id)
     by_id = {row.id: row for row in candidates}
     order_ids, hated_ids, shown_ids = (
-        _ids(order, "order"),
-        _ids(hated, "hated"),
-        _ids(shown, "shown"),
+        _ids(order),
+        _ids(hated),
+        _ids(shown),
     )
     named = order_ids + hated_ids + shown_ids + ([candidate_id] if candidate_id is not None else [])
     unknown = [n for n in named if n not in by_id]
     if unknown:
-        raise UnknownCandidateError(f"candidate {unknown[0]} is not one of run {run.id}'s")
+        raise UnknownCandidateError(f"Poster not in run {run.id}")
     pick = next((row for row in candidates if row.is_pick), None)
 
     chosen: RunCandidate | None = None
     if action == ACTION_OVERRIDE:
         if candidate_id is None:
-            raise FeedbackRefusedError("an override names a candidate")
+            raise FeedbackRefusedError("No poster chosen")
         chosen = by_id[candidate_id]
         if pick is not None and chosen.id == pick.id:
             action = ACTION_APPROVAL  # an override that names the pick is an approval
     if action == ACTION_APPROVAL:
         if pick is None:
-            raise FeedbackRefusedError(f"run {run.id} has no pick to approve")
+            raise FeedbackRefusedError(f"Run {run.id} has no top pick to approve")
         chosen = pick
     elif action == ACTION_RANK:
         if not order_ids:
-            raise FeedbackRefusedError("a rank needs an order of at least one candidate")
+            raise FeedbackRefusedError("Rank at least one poster")
         if set(order_ids) & set(hated_ids):
-            raise FeedbackRefusedError("a candidate cannot be both in the order and hated")
+            raise FeedbackRefusedError("A poster cannot be both ranked and disliked")
         chosen = by_id[order_ids[0]]
     elif action == ACTION_REJECT:
         chosen = None
     if action not in (ACTION_RANK, ACTION_REJECT) and (order_ids or hated_ids):
-        raise FeedbackRefusedError(f"an {action} takes no order and no hated candidates")
+        raise FeedbackRefusedError(
+            "Invalid request", f"an {action} takes no order and no hated candidates"
+        )
 
     # What was shown: as given, else every ranked candidate; what the owner acted on must be
     # among it.
@@ -337,13 +336,15 @@ async def record(
     if shown_ids:
         missing = [n for n in acted if n not in shown_ids]
         if missing:
-            raise FeedbackRefusedError(f"candidate {missing[0]} was not among those shown")
+            raise FeedbackRefusedError("Poster not among those shown")
         shown_rows = [by_id[n] for n in shown_ids]
     else:
         shown_rows = [row for row in candidates if row.rank is not None]
         shown_rows += [by_id[n] for n in dict.fromkeys(acted) if by_id[n] not in shown_rows]
     if len(shown_rows) > MAX_EXPOSED:
-        raise FeedbackRefusedError(f"an event keeps at most {MAX_EXPOSED} shown candidates")
+        raise FeedbackRefusedError(
+            "Invalid request", f"an event keeps at most {MAX_EXPOSED} shown candidates"
+        )
     if action == ACTION_REJECT and not hated_ids:
         hated_ids = [row.id for row in shown_rows if row.sha256 is not None]
     folder = runs.run_dir(run.run_folder)
@@ -351,8 +352,7 @@ async def record(
         row = by_id[n]
         if row.sha256 is None or not await asyncio.to_thread((folder / row.source_file).is_file):
             raise FeedbackRefusedError(
-                f"candidate {row.id} ({row.source_file}) has no downloaded file; it cannot be "
-                "chosen or hated"
+                "File not downloaded, so the poster cannot be chosen or disliked"
             )
 
     archived = await asyncio.to_thread(_archive_rows, folder)
@@ -458,15 +458,15 @@ async def revoke(
         return await replay(session, existing)
     target = await session.get(PreferenceEvent, event_id)
     if target is None:
-        raise UnknownEventError(f"no event {event_id}")
+        raise UnknownEventError(f"Answer {event_id} not found")
     await exemplars.lock_movie(session, target.movie_id)
     if target.action == ACTION_REVOKE:
-        raise FeedbackRefusedError(f"event {event_id} is a revoke; it cannot be revoked")
+        raise FeedbackRefusedError(f"Answer {event_id} is an undo and cannot be undone")
     earlier = await session.scalar(
         select(PreferenceEvent.id).where(PreferenceEvent.revokes_event_id == event_id)
     )
     if earlier is not None:
-        raise FeedbackRefusedError(f"event {event_id} was already revoked by event {earlier}")
+        raise FeedbackRefusedError(f"Answer {event_id} is already undone")
     now = datetime.now(UTC)
     revision_before = await exemplars.revision(session)
     changes = exemplars.Changes()
@@ -513,22 +513,18 @@ async def remove(session: AsyncSession, *, exemplar_id: int, idempotency_key: st
         return await replay(session, existing)
     row = await session.get(Exemplar, exemplar_id)
     if row is None:
-        raise UnknownExemplarError(f"no exemplar {exemplar_id}")
+        raise UnknownExemplarError("Training poster not found")
     movie = await exemplars.lock_movie(session, row.movie_id)
     assert movie is not None
     await session.refresh(row)  # another act on the movie may have ended it meanwhile
     if row.state != STATE_ACTIVE:
-        raise FeedbackRefusedError(
-            f"exemplar {row.id} of {movie.title} is {row.state}; only a poster Marquee is "
-            "learning from now can be removed"
-        )
+        raise FeedbackRefusedError(f"The poster of {movie.title} is no longer a training poster")
     if row.polarity == POLARITY_POSITIVE:
         minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
         liked = await active_positive_count(session)
         if liked - 1 < minimum:
             raise FeedbackRefusedError(
-                f"Marquee learns from {liked} liked posters and needs at least {minimum} to "
-                f"rebuild its taste profile, so it cannot stop learning from {movie.title}'s"
+                f"At least {minimum} liked training posters are required, and there are {liked}"
             )
     now = datetime.now(UTC)
     revision_before = await exemplars.revision(session)

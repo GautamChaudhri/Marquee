@@ -146,7 +146,7 @@ def test_an_unknown_name_is_an_error(tmp_path: Path) -> None:
 def test_masking_every_positive_is_refused(tmp_path: Path) -> None:
     source, derived = tmp_path / "profile.npz", tmp_path / "derived.npz"
     _write(source)
-    with pytest.raises(blind.MaskError, match="without a positive"):
+    with pytest.raises(blind.MaskError, match="No other liked training poster"):
         blind.mask_profile(source, derived, positives=POSITIVES)
     assert not derived.exists()
 

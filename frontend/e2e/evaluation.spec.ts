@@ -320,7 +320,7 @@ test('a training that changed nothing says why once, in plain words', async ({ p
 	await page.getByTestId('card-learning').click();
 	await expect(page.getByTestId('residual-state')).toHaveText('Not in use');
 	await expect(page.getByTestId('residual-why')).toHaveText(
-		'The last training changed nothing (it did not beat the baseline on movies held back for checking).'
+		'Last training: No change (No better than the ranking weights on held-out movies)'
 	);
 	const text = (await page.getByTestId('residual').innerText()).replaceAll('\n', ' ');
 	expect(text).toMatch(/Last training: 2 · \w{3} \d+/);

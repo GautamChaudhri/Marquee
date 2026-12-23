@@ -2621,7 +2621,7 @@ function residualState(how) {
 		trained: false,
 		scorer: 'auto',
 		in_use: false,
-		why: 'it has not been trained yet; a rebuild trains it',
+		why: 'Not trained yet · Next training: Next rebuild',
 		active: null,
 		last_training: null,
 		missing: { subjects: 25, pairs: 200 }
@@ -2633,9 +2633,7 @@ function residualState(how) {
 			pairs: 840,
 			missing: { subjects: 0, pairs: 0 },
 			trained: true,
-			why:
-				'the last training changed nothing (it did not beat the baseline on movies held ' +
-				'back for checking)',
+			why: 'Last training: No change (No better than the ranking weights on held-out movies)',
 			last_training: {
 				id: 2,
 				at: iso(NOW - 600_000),
@@ -2653,7 +2651,7 @@ function residualState(how) {
 		pairs: 840,
 		trained: true,
 		in_use: true,
-		why: 'it was trained for the active taste profile',
+		why: 'Trained for the taste profile in use',
 		active: {
 			id: 4,
 			trained_at: iso(NOW - 600_000),
@@ -2879,7 +2877,9 @@ function recordFeedback(run, body) {
 	if (latestCompleted(movie.id) !== run.id)
 		return {
 			status: 409,
-			body: { detail: `run ${run.id} is not the movie's latest completed run` }
+			body: {
+				detail: `Run ${run.id} is not the latest run of ${movie.title}. Answer run ${latestCompleted(movie.id)}.`
+			}
 		};
 	const byId = new Map(run.candidates.map((c) => [c.id, c]));
 	const pick = run.candidates.find((c) => c.is_pick);
@@ -2898,7 +2898,7 @@ function recordFeedback(run, body) {
 		if (!c.sha256)
 			return {
 				status: 409,
-				body: { detail: `candidate ${c.id} has no downloaded file; it cannot be chosen or hated` }
+				body: { detail: 'File not downloaded, so the poster cannot be chosen or disliked' }
 			};
 	}
 	const event = {
@@ -3002,7 +3002,7 @@ function removeExemplar(row, body) {
 		return {
 			status: 409,
 			body: {
-				detail: `exemplar ${row.id} of ${row.title} is ${row.state}; only a poster Marquee is learning from now can be removed`
+				detail: `The poster of ${row.title} is no longer a training poster`
 			}
 		};
 	if (row.polarity === 'positive') {
@@ -3013,7 +3013,7 @@ function removeExemplar(row, body) {
 			return {
 				status: 409,
 				body: {
-					detail: `Marquee learns from ${liked} liked posters and needs at least ${state.minLiked} to rebuild its taste profile, so it cannot stop learning from ${row.title}'s`
+					detail: `At least ${state.minLiked} liked training posters are required, and there are ${liked}`
 				}
 			};
 	}
@@ -3046,11 +3046,11 @@ function revokeFeedback(event) {
 	const key = `revoke:${event.id}`;
 	if (state.keys[key]) return { status: 200, body: state.keys[key] };
 	if (event.action === 'revoke')
-		return { status: 409, body: { detail: `event ${event.id} is a revoke; it cannot be revoked` } };
+		return { status: 409, body: { detail: `Answer ${event.id} is an undo and cannot be undone` } };
 	if (event.revoked_by !== null)
 		return {
 			status: 409,
-			body: { detail: `event ${event.id} was already revoked by event ${event.revoked_by}` }
+			body: { detail: `Answer ${event.id} is already undone` }
 		};
 	const revoke = {
 		...event,
@@ -3826,7 +3826,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/feedback\/(\d+)\/revoke$/)) && method === 'POST') {
 		const event = state.feedback.find((e) => e.id === Number(m[1]));
-		if (!event) return send(res, 404, { detail: 'no such event' });
+		if (!event) return send(res, 404, { detail: `Answer ${m[1]} not found` });
 		const result = revokeFeedback(event);
 		return send(res, result.status, result.body);
 	}
@@ -3851,7 +3851,8 @@ function route(req, res, url) {
 	}
 	if (path === '/api/taste/evaluations' && method === 'POST') {
 		const running = state.evaluations.map(publicEvaluation).find((e) => e.state === 'running');
-		if (running) return send(res, 409, { detail: `evaluation ${running.id} is still running` });
+		if (running)
+			return send(res, 409, { detail: `Blind evaluation ${running.id} is still running` });
 		const id = Math.max(0, ...state.evaluations.map((e) => e.id)) + 1;
 		const batch = addJob(state, 'batch', { evaluation_id: id, movies: 4 }, { state: 'running' });
 		state.evaluationResults[id] = [];
@@ -3872,7 +3873,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/taste\/evaluations\/(\d+)(\/results)?$/)) && method === 'GET') {
 		const row = state.evaluations.find((e) => e.id === Number(m[1]));
-		if (!row) return send(res, 404, { detail: 'no such evaluation' });
+		if (!row) return send(res, 404, { detail: 'Blind evaluation not found' });
 		if (!m[2]) return send(res, 200, publicEvaluation(row));
 		let items = [...(state.evaluationResults[row.id] ?? [])].sort((a, b) =>
 			a.title.localeCompare(b.title)
@@ -3901,7 +3902,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/taste\/exemplars\/(\d+)\/remove$/)) && method === 'POST') {
 		const row = exemplarOf(Number(m[1]));
-		if (!row) return send(res, 404, { detail: `no exemplar ${m[1]}` });
+		if (!row) return send(res, 404, { detail: 'Training poster not found' });
 		const result = removeExemplar(row, req.body ?? {});
 		return send(res, result.status, result.body);
 	}

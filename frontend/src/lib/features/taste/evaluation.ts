@@ -103,15 +103,12 @@ export function residualBadge(residual: Residual): {
 		: { label: 'Not in use', tone: 'neutral' };
 }
 
-/** The API's `why` as one sentence, or null where it adds nothing: in use, and the last
- *  training is the one in use. */
+/** The API's `why` as it is, or null where it adds nothing: in use, and the last training is
+ *  the one in use. */
 export function residualWhy(residual: Residual): string | null {
 	const last = residual.last_training;
 	if (residual.in_use && residual.active && (!last || last.id === residual.active.id)) return null;
-	const why = residual.why.trim();
-	if (!why) return null;
-	const sentence = `${why[0]!.toUpperCase()}${why.slice(1)}`;
-	return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+	return residual.why.trim() || null;
 }
 
 /** Held-out agreement without and with the residual, in percent, when the active artifact

@@ -199,7 +199,7 @@ async def post_feedback(
 async def get_feedback(session: Session, run_id: int) -> EventList:
     """A run's events, and the revokes of them, oldest first."""
     if await runs.get_run(session, run_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     revoked = await feedback.revoked_ids(session)
     events = await feedback.events_of_run(session, run_id)
     return EventList(items=[EventItem.build(e, revoked.get(e.id)) for e in events])
@@ -379,7 +379,9 @@ async def get_evaluation(session: Session, evaluation_id: int) -> EvaluationItem
     """One blind evaluation and its summary."""
     row = await session.get(Evaluation, evaluation_id)
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such evaluation")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Blind evaluation not found"
+        )
     return await _evaluation_item(session, row)
 
 
@@ -397,7 +399,9 @@ async def evaluation_results(
     """One page of an evaluation's results, by title: for each movie, where the owner's
     poster landed, with the images to show."""
     if await session.get(Evaluation, evaluation_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such evaluation")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Blind evaluation not found"
+        )
     total, rows = await evaluation.results_page(
         session, evaluation_id, outcome=outcome, source=source, page=page, page_size=page_size
     )
@@ -632,7 +636,9 @@ async def get_exemplar_image(
     """An exemplar's kept image, with its hash as the ETag, or a JPEG thumbnail of it."""
     row = await session.get(Exemplar, exemplar_id)
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such exemplar")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Training poster not found"
+        )
     try:
         if width is None:
             return await asyncio.to_thread(_kept_image, row.file_name, row.sha256, if_none_match)

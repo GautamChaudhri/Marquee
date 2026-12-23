@@ -200,8 +200,7 @@ async def test_feedback_refusals(
     )
     assert refused.status_code == 409
     assert refused.json()["detail"] == (
-        f"run {ids['run']} is not the latest completed run of Alpha; feedback goes to run "
-        f"{newer.id}"
+        f"Run {ids['run']} is not the latest run of Alpha. Answer run {newer.id}."
     )
 
 
@@ -233,7 +232,7 @@ async def test_revoke(
     other = await client.post(
         f"/api/feedback/{event_id}/revoke", headers=headers, json={"idempotency_key": "x"}
     )
-    assert other.status_code == 409 and "already revoked" in other.json()["detail"]
+    assert other.status_code == 409 and "is already undone" in other.json()["detail"]
     assert (
         await client.post(f"/api/feedback/{revoke_id}/revoke", headers=headers)
     ).status_code == 409
@@ -296,7 +295,9 @@ async def test_stop_learning_from_an_exemplar_and_undo_it(
     assert [e["action"] for e in run_events["items"]] == ["approval"]
 
     refused = await client.post(url, headers=headers, json={"idempotency_key": "rm-2"})
-    assert refused.status_code == 409 and "is removed" in refused.json()["detail"]
+    assert (
+        refused.status_code == 409 and "is no longer a training poster" in refused.json()["detail"]
+    )
     alpha_exemplar = (
         await client.get(f"/api/taste/exemplars?movie_id={alpha['movie']}", headers=headers)
     ).json()["items"][0]["id"]
@@ -306,7 +307,10 @@ async def test_stop_learning_from_an_exemplar_and_undo_it(
         json={"idempotency_key": "rm-3"},
     )
     assert too_few.status_code == 409
-    assert "learns from 1 liked posters and needs at least 1" in too_few.json()["detail"]
+    assert (
+        "At least 1 liked training posters are required, and there are 1"
+        in too_few.json()["detail"]
+    )
     missing = await client.post(
         "/api/taste/exemplars/999/remove", headers=headers, json={"idempotency_key": "rm-4"}
     )
@@ -338,7 +342,7 @@ async def test_taste_status_and_rebuild(
         "trained": False,
         "scorer": "auto",
         "in_use": False,
-        "why": "it has not been trained yet; a rebuild trains it",
+        "why": "Not trained yet · Next training: Next rebuild",
         "active": None,
         "last_training": None,
         "missing": {"subjects": 25, "pairs": 200},
@@ -777,11 +781,11 @@ async def test_an_evaluation_is_queued_once_and_refused_with_reasons(
     client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
 ) -> None:
     none = await client.post("/api/taste/evaluations", headers=headers)
-    assert none.status_code == 409 and "no active taste profile" in none.json()["detail"]
+    assert none.status_code == 409 and "No taste profile exists" in none.json()["detail"]
     first = await _evaluable(db_session, 1)
     second = await _evaluable(db_session, 2, profile=False)  # the profile lacks its exemplar
     due = await client.post("/api/taste/evaluations", headers=headers)
-    assert due.status_code == 409 and "rebuild it first" in due.json()["detail"]
+    assert due.status_code == 409 and "Rebuild it first." in due.json()["detail"]
     await _evaluable(db_session, 3)  # a profile of every active exemplar now
 
     unknown = await client.post(
@@ -1248,7 +1252,7 @@ async def test_an_evaluation_records_the_scorer_its_runs_will_use(
     await db_session.refresh(row)
     assert row.residual_id is None
     state = await residuals.state(db_session)
-    assert state["in_use"] is False and "ranking weights changed" in state["why"]
+    assert state["in_use"] is False and "Ranking weights changed since training" in state["why"]
     assert await residuals.ranking(db_session) is None
 
 

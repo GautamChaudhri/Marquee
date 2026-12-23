@@ -320,18 +320,18 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
             from marquee.taste import blind, rebuild
 
             if active is None:
-                raise PermanentJobError("a masked run needs the active profile")
+                raise PermanentJobError("No taste profile exists")
             source = rebuild.profile_copy(active["file_name"])
             if not source.is_file() or _file_sha256(source) != active["sha256"]:
                 raise PermanentJobError(
-                    f"the kept copy of the active profile {active['sha256'][:12]} is missing "
-                    "or does not hold its own bytes"
+                    "The stored copy of the taste profile is missing or damaged. "
+                    "Rebuild the taste profile."
                 )
             blind_path = blind.blind_profile_path(active["sha256"], movie_id)
             try:
                 blind.mask_profile(source, blind_path, positives=mask[0], negatives=mask[1])
             except blind.MaskError as exc:
-                raise PermanentJobError(f"the active profile cannot be masked: {exc}") from exc
+                raise PermanentJobError(str(exc)) from exc
             extractor = FeatureExtractor(
                 personalization_mode="personalized",
                 taste_store=NumpyTasteStore(

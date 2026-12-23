@@ -222,9 +222,7 @@ async def newest(session: AsyncSession) -> Loaded:
                 found.missing,
             )
     if not found.movies:
-        raise EstimateError(
-            f"Blind evaluation {row.id} has no ranked hand pick whose run is still kept"
-        )
+        raise EstimateError(f"Blind evaluation {row.id} has no usable results. Run a new one.")
     return found
 
 

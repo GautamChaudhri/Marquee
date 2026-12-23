@@ -963,7 +963,7 @@ def test_review_commands(
     assert run("review", "list")[1].splitlines()[-1] == "0 run(s) wait for a review"
 
     code, out, err = run("review", "pick", str(ids["run"]), "--candidate", "999")
-    assert code == 1 and "candidate 999 is not one of run" in err
+    assert code == 1 and "Poster not in run" in err
     code, out, err = run("review", "approve", "999")
     assert code == 1 and "no run 999" in err
 
@@ -980,8 +980,7 @@ def test_review_commands(
     assert "profile   none registered" in out
     assert "agreement blind runs: 0 reviewed" in out
     assert (
-        "residual  not in use: it has not been trained yet; a rebuild trains it (scorer: auto)"
-        in out
+        "residual  not in use: Not trained yet · Next training: Next rebuild (scorer: auto)" in out
     )
     assert "the events give 0 pair(s) over 0 movie(s); it needs 200 over 25" in out
     assert "missing: 25 movie(s) and 200 pair(s) of feedback" in out
@@ -1174,7 +1173,7 @@ def test_taste_evaluate_evaluation_and_residual_commands(
         "marquee taste evaluation: no evaluation yet (`marquee taste evaluate`)\n",
     )
     code, _, err = run("taste", "evaluate")
-    assert code == 1 and "no active taste profile" in err
+    assert code == 1 and "No taste profile exists" in err
     code, _, err = run("taste", "residual", "train")
     assert code == 1 and "no active taste profile" in err
 
