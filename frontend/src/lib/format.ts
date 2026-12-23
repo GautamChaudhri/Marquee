@@ -141,6 +141,15 @@ export function formatDay(
 	return formatDate(date, prefs, { year: date.getFullYear() !== now.getFullYear() });
 }
 
+/** A calendar month given as "YYYY-MM": "Nov 2026", or as it is where dates are written year
+ *  first. */
+export function formatMonth(month: string, prefs: FormatPrefs = formatPrefs()): string {
+	const value = new Date(`${month}-01T12:00:00Z`);
+	if (Number.isNaN(value.getTime())) return '—';
+	if (prefs.date === 'ymd') return month;
+	return value.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', year: 'numeric' });
+}
+
 /** A calendar day given as "YYYY-MM-DD" (no time zone of its own), short like
  *  :func:`formatDay`; with `year`, always with its year. */
 export function formatDayKey(

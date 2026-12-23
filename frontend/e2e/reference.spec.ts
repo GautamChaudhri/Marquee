@@ -126,7 +126,7 @@ test('Badges, cards, tables, and links are drawn as the standard says', async ({
 		}, value);
 
 	// A colour token's badge has the tones' strengths, and keeps its fill when filled.
-	const toned = page.locator('.badge.token:not(.filled)').filter({ hasText: 'Gated' });
+	const toned = page.locator('.badge.token:not(.filled)').filter({ hasText: 'Rejected' });
 	await expect(toned).toHaveCSS(
 		'background-color',
 		await colour('color-mix(in srgb, var(--land-gated) 12%, var(--panel))')

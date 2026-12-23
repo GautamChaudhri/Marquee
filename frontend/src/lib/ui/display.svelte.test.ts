@@ -42,6 +42,17 @@ describe('Card and its parts', () => {
 		expect(screen.getByText('Connected').closest('.facts')).not.toBeNull();
 	});
 
+	it("says the engine's term under its title, and only when it has one", () => {
+		const { unmount } = render(CardHead, { title: 'Training posters', term: 'exemplars' });
+		const head = screen.getByRole('heading', { level: 2 });
+		expect(head.querySelector('.term')).toHaveTextContent('exemplars');
+		expect(head.closest('.head')).toHaveClass('termed');
+		unmount();
+		render(CardHead, { title: 'Taste map' });
+		expect(screen.getByRole('heading', { name: 'Taste map' }).querySelector('.term')).toBeNull();
+		expect(screen.getByRole('heading').closest('.head')).not.toHaveClass('termed');
+	});
+
 	it('has a third column in a row only when something is there', () => {
 		render(Row, { label: 'Version', testid: 'plain', children: words('7.0.3') });
 		render(Row, {

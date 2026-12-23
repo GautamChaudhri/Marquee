@@ -463,6 +463,12 @@
 
 		<section aria-labelledby="ref-layout">
 			<GroupHeading id="ref-layout" title="Layout" />
+			<Card>
+				<CardHead as="h3" title="CardHead with a term" term="engine term">
+					{#snippet actions()}<Button variant="link">Details</Button>{/snippet}
+				</CardHead>
+				<Row label="Link action">Ends where the content does</Row>
+			</Card>
 			<Card labelledby="ref-card">
 				<CardHead as="h3" id="ref-card" title="Card, CardHead, Row, and CardFoot">
 					<Status tone="good" label="Connected" />
@@ -620,7 +626,7 @@
 					<div class="set">
 						<Badge token="--land-top">Top pick</Badge>
 						<Badge token="--land-lower">Lower</Badge>
-						<Badge token="--land-gated">Gated</Badge>
+						<Badge token="--land-gated">Rejected</Badge>
 						{#each ['top', 'top3', 'top5', 'lower', 'gated', 'none', 'failed'] as key (key)}
 							<Badge token="--land-{key}" filled>{key}</Badge>
 						{/each}

@@ -8,6 +8,7 @@ import {
 	formatPrefs,
 	formatDuration,
 	formatEstimate,
+	formatMonth,
 	formatScore,
 	formatWhen
 } from './format';
@@ -59,6 +60,13 @@ describe('formatting', () => {
 			'14 Dec 2026'
 		);
 		expect(formatDayKey('2026-12-14', { date: 'ymd', time: '12' })).toBe('2026-12-14');
+	});
+
+	it('months, given as "YYYY-MM"', () => {
+		expect(formatMonth('2026-11', { date: 'mdy', time: '12' })).toBe('Nov 2026');
+		expect(formatMonth('2026-01', { date: 'dmy', time: '12' })).toBe('Jan 2026');
+		expect(formatMonth('2026-11', { date: 'ymd', time: '12' })).toBe('2026-11');
+		expect(formatMonth('soon')).toBe('—');
 	});
 
 	it('durations and estimates', () => {

@@ -2,15 +2,18 @@
 	import type { Snippet } from 'svelte';
 
 	/** A card's first line: its title, then a status or a fact (`children`), then its actions
-	 *  at the right end. */
+	 *  at the right end. `term` is the engine's word for the title, smaller beneath it, as a
+	 *  LabelTerm sets it. */
 	let {
 		title,
+		term = null,
 		id,
 		as = 'h2',
 		actions,
 		children
 	}: {
 		title: string;
+		term?: string | null;
 		/** For the card's `labelledby`. */
 		id?: string;
 		as?: 'h2' | 'h3' | 'h4';
@@ -19,8 +22,10 @@
 	} = $props();
 </script>
 
-<div class="head">
-	<svelte:element this={as} class="title" {id}>{title}</svelte:element>
+<div class="head" class:termed={term}>
+	<svelte:element this={as} class="title" {id}
+		>{title}{#if term}<span class="term">{term}</span>{/if}</svelte:element
+	>
 	{#if children}<div class="facts">{@render children()}</div>{/if}
 	{#if actions}<div class="actions">{@render actions()}</div>{/if}
 </div>
@@ -41,6 +46,21 @@
 		font-weight: 600;
 		line-height: 1.3;
 	}
+	/* The title stands where it does without a term, with the term under it. */
+	.termed {
+		align-items: flex-start;
+	}
+	.termed .title {
+		padding-top: var(--space-6);
+	}
+	.term {
+		display: block;
+		margin-top: 3px;
+		color: var(--faint);
+		font-size: var(--fs-label);
+		font-weight: 400;
+		line-height: 1.2;
+	}
 	.facts {
 		display: flex;
 		flex-wrap: wrap;
@@ -57,5 +77,9 @@
 		justify-content: flex-end;
 		gap: var(--space-8);
 		margin-left: auto;
+	}
+	/* A quiet action's words end where the card's content does, not its invisible edge. */
+	.actions > :global(.link:last-child) {
+		margin-right: -11px;
 	}
 </style>
