@@ -641,7 +641,10 @@ test('the poster in the folder and the previewed one are the same height at ever
 
 test('a masked run shows the preview and both tabs, read-only', async ({ page }) => {
 	await page.goto('/review/20');
-	await expect(page.getByTestId('read-only')).toHaveText('Read-only: Blind evaluation run');
+	// The link comes with a second answer, so the whole line is what to wait for.
+	await expect(page.getByTestId('read-only')).toHaveText(
+		'Read-only: Blind evaluation run Latest run: 11'
+	);
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Preview: Top pick');
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
