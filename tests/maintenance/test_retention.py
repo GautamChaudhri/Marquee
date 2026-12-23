@@ -20,6 +20,7 @@ from marquee.db.models import Deployment, Job, JobEvent, JobSchedule, Movie, Pos
 from marquee.db.models.evaluation import Evaluation, EvaluationResult
 from marquee.db.models.residual import ResidualTraining
 from marquee.db.models.taste import PreferenceEvent, TasteProfile
+from marquee.logging import detail_of
 from marquee.maintenance import retention
 
 pytestmark = pytest.mark.db
@@ -182,12 +183,20 @@ def test_it_refuses_when_the_data_folder_and_a_movie_root_overlap(tmp_path: Path
     (library / "data").mkdir(parents=True)
     with pytest.raises(
         retention.RetentionRefusedError, match="data folder is inside a library folder"
-    ):
+    ) as inside:
         retention.check_folders(library / "data", [library])
+    # The page names no folder; the log does.
+    assert str(library) not in str(inside.value)
+    assert detail_of(inside.value).endswith(f"inside the library folder {library}")
     with pytest.raises(
         retention.RetentionRefusedError, match="library folder is inside the data folder"
-    ):
+    ) as around:
         retention.check_folders(tmp_path, [library])
+    assert str(library) in detail_of(around.value)
+    with pytest.raises(retention.RetentionRefusedError, match="^Data folder unreadable") as gone:
+        retention.check_folders(tmp_path / "gone", [library])
+    assert str(tmp_path / "gone") in detail_of(gone.value)
+    assert "No such file" in detail_of(gone.value)
     with pytest.raises(
         retention.RetentionRefusedError, match="data folder is inside a library folder"
     ):

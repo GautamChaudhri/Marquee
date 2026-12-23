@@ -14,6 +14,7 @@ from marquee.jobs.handlers import maintenance as maintenance_handler
 from marquee.jobs.handlers.maintenance import DB_BACKUP, db_backup
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
 from marquee.library import app_settings
+from marquee.logging import detail_of
 from marquee.maintenance import dumps
 
 NOON = datetime(2026, 11, 26, 12, 0, 0, tzinfo=UTC)
@@ -176,14 +177,15 @@ async def test_a_refused_retention_is_permanent(monkeypatch: pytest.MonkeyPatch)
     from marquee.maintenance import retention
 
     async def refuses(session: Any, **_: Any) -> retention.Report:
-        raise retention.RetentionRefusedError("the data folder is inside the movie root /m")
+        raise retention.RetentionRefusedError("The data folder is inside it", "the library is /m")
 
     monkeypatch.setattr(retention, "run", refuses)
     monkeypatch.setattr(maintenance, "create_engine", lambda: _FakeEngine())
     monkeypatch.setattr(maintenance, "create_session_factory", lambda engine: _FakeSessions)
 
-    with pytest.raises(PermanentJobError, match="inside the movie root"):
+    with pytest.raises(PermanentJobError, match="^The data folder is inside it$") as refused:
         await maintenance.retention_pass(_context())
+    assert detail_of(refused.value) == "the library is /m"
 
 
 class _FakeEngine:

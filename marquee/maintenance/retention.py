@@ -93,6 +93,7 @@ from marquee.db.models.run import RUN_ACTIVE, in_product_loop
 from marquee.db.models.taste import PROFILE_SOURCE_SEED, PreferenceEvent, TasteProfile
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 from marquee.library import app_settings, library_folders
+from marquee.logging import PlainMessageError
 
 logger = logging.getLogger(__name__)
 
@@ -125,10 +126,8 @@ _JOB_FILE = re.compile(r"\.?(\d+)(?:\.jpg|\.json)(?:\.part)?")
 _ROOT = "data"
 
 
-class RetentionRefusedError(Exception):
+class RetentionRefusedError(PlainMessageError):
     """Retention will not run; nothing was deleted. The message says why."""
-
-    plain_message = True
 
 
 @dataclass(frozen=True)
@@ -187,18 +186,20 @@ def check_folders(data_dir: Path, movie_roots: Iterable[Path]) -> Path:
     try:
         data = data_dir.resolve(strict=True)
     except OSError as exc:
-        raise RetentionRefusedError("Data folder unreadable") from exc
+        raise RetentionRefusedError("Data folder unreadable", f"{data_dir}: {exc}") from exc
     for root in movie_roots:
         movie_root = root.resolve()
         if data == movie_root or data.is_relative_to(movie_root):
             raise RetentionRefusedError(
                 "The data folder is inside a library folder, so retention does not run. "
-                "Move one of them."
+                "Move one of them.",
+                f"the data folder {data} is inside the library folder {movie_root}",
             )
         if movie_root.is_relative_to(data):
             raise RetentionRefusedError(
                 "A library folder is inside the data folder, so retention does not run. "
-                "Move one of them."
+                "Move one of them.",
+                f"the library folder {movie_root} is inside the data folder {data}",
             )
     return data
 

@@ -54,7 +54,7 @@ from marquee.db.models.run import RUN_COMPLETED
 from marquee.fs.paths import PathMappingError
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import queue
-from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobError, JobKind, PermanentJobError
 from marquee.jobs.store import FRESH
 from marquee.library import app_settings, library_folders, proxy_settings
 
@@ -80,7 +80,7 @@ POLICY_PICK_ONLY = "The deploy policy deploys only the top pick"
 def _int(payload: dict[str, Any], name: str) -> int:
     value = payload.get(name)
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise PermanentJobError("Invalid job data")
+        raise JobDataError(f"{name} is {value!r}, not a positive whole number")
     return value
 
 
@@ -324,7 +324,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
     movie_id = _int(ctx.payload, "movie_id")
     initiated_by = ctx.payload.get("initiated_by")
     if initiated_by not in INITIATORS:
-        raise PermanentJobError("Invalid job data")
+        raise JobDataError(f"initiated_by is {initiated_by!r}, not one of {sorted(INITIATORS)}")
     event_id = ctx.payload.get("event_id")
     engine = create_engine()
     sessions = create_session_factory(engine)
@@ -336,7 +336,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                 raise PermanentJobError(str(exc)) from exc
             await session.commit()
         if movie.id != movie_id:
-            raise PermanentJobError("Invalid job data")
+            raise JobDataError(f"candidate {candidate_id} is of movie {movie.id}, not {movie_id}")
 
         async def still_wanted(session: AsyncSession) -> None:
             await _stop_if_undone(session, movie.id, event_id)
@@ -419,7 +419,7 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
             name = await deploy.current_name(session, movie)
             await session.commit()
         if movie.id != movie_id:
-            raise PermanentJobError("Invalid job data")
+            raise JobDataError(f"deployment {deployment_id} is of movie {movie.id}, not {movie_id}")
         base = {"movie_id": movie.id, "restores_deployment_id": deployment_id}
         if own is not None:
             result = deploy.recorded(own, "already_recorded", "this job already made its write")

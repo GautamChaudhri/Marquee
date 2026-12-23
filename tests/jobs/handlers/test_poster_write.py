@@ -522,13 +522,13 @@ async def test_payloads_and_refusals(
     library: Path, sessions: async_sessionmaker[AsyncSession], fetched: list[str]
 ) -> None:
     ids = await _setup(sessions, library, owners_poster=False)
-    with pytest.raises(PermanentJobError, match="Invalid job data"):
+    with pytest.raises(PermanentJobError, match="Invalid job data\ncandidate_id is None"):
         await handler.poster_deploy(_ctx(1, {"movie_id": 1, "initiated_by": "owner"}))
-    with pytest.raises(PermanentJobError, match="Invalid job data"):
+    with pytest.raises(PermanentJobError, match="Invalid job data\ninitiated_by is None"):
         await handler.poster_deploy(
             _ctx(1, {"candidate_id": ids["pick"], "movie_id": ids["movie"]})
         )
-    with pytest.raises(PermanentJobError, match="Invalid job data"):
+    with pytest.raises(PermanentJobError, match="Invalid job data\ncandidate .*, not 999$"):
         await handler.poster_deploy(
             _ctx(1, {"candidate_id": ids["pick"], "movie_id": 999, "initiated_by": "owner"})
         )
