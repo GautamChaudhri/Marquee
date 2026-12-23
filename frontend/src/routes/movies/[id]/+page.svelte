@@ -437,7 +437,8 @@
 		font-size: var(--fs-control);
 		color: var(--muted);
 	}
-	@media (max-width: 720px) {
+	/* Beside the navigation too: a 320 px poster would leave the facts no room to be read. */
+	@media (max-width: 1000px) {
 		.about {
 			grid-template-columns: minmax(0, 1fr);
 			gap: var(--space-16);
