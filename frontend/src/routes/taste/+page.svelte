@@ -414,7 +414,7 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
-		gap: var(--space-12) 44px;
+		gap: var(--space-12) var(--space-24);
 	}
 	.figure {
 		display: flex;
