@@ -356,7 +356,7 @@ async def test_a_finished_job_cannot_be_cancelled(session: AsyncSession) -> None
     job = await _running(session)
     await queue.succeed(session, job.id, None)
 
-    with pytest.raises(queue.JobStateError, match="is succeeded"):
+    with pytest.raises(queue.JobStateError, match="Succeeded. Only a queued or running job"):
         await queue.request_cancel(session, job.id)
     with pytest.raises(queue.JobNotFoundError):
         await queue.request_cancel(session, 999_999)
@@ -389,7 +389,7 @@ async def test_retry_of_a_cancelled_job(session: AsyncSession) -> None:
 async def test_retry_refuses_an_active_job(session: AsyncSession) -> None:
     job = await _running(session)
 
-    with pytest.raises(queue.JobStateError, match="only a failed or cancelled job"):
+    with pytest.raises(queue.JobStateError, match="Only a failed or canceled job"):
         await queue.retry(session, job.id)
     with pytest.raises(queue.JobNotFoundError):
         await queue.retry(session, 999_999)
@@ -400,7 +400,7 @@ async def test_retry_refuses_when_another_job_holds_the_key(session: AsyncSessio
     await queue.request_cancel(session, first.id)
     await queue.enqueue(session, SINGLE)
 
-    with pytest.raises(queue.JobStateError, match="another job with its key"):
+    with pytest.raises(queue.JobStateError, match="The same job is already queued or running"):
         await queue.retry(session, first.id)
 
 
@@ -480,7 +480,7 @@ async def test_dismiss_refuses_a_job_that_is_not_failed_or_does_not_exist(
     session: AsyncSession,
 ) -> None:
     job, _ = await queue.enqueue(session, NET, {})
-    with pytest.raises(queue.JobStateError, match="only a failed job can be dismissed"):
+    with pytest.raises(queue.JobStateError, match="Only a failed job can be dismissed"):
         await queue.dismiss(session, job.id)
     with pytest.raises(queue.JobNotFoundError):
         await queue.dismiss(session, job.id + 100)

@@ -77,7 +77,7 @@ TMDB_CONCURRENCY = 5
 # A root folder on a network share that does not answer within this long counts as missing.
 ROOT_FOLDER_TIMEOUT_S = 30.0
 _HASH_CHUNK = 1024 * 1024
-_CANCELLED = "library sync cancelled"
+_CANCELLED = "Canceled"
 
 
 class SyncError(Exception):
@@ -699,7 +699,7 @@ async def sync_library(
     async with session_factory() as session:
         locked = await session.scalar(select(func.pg_try_advisory_xact_lock(SYNC_LOCK_KEY)))
         if not locked:
-            raise SyncAlreadyRunningError("another sync is running")
+            raise SyncAlreadyRunningError("Another library sync is running")
         listed = await _upsert_movies(session, raw_movies, mapper, now, report)
         raise_if_cancelled(cancel, _CANCELLED)
         await _sync_posters(session, listed, listing, mapper, boundary, now, report, cancel)

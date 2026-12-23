@@ -13,8 +13,6 @@ class JobCancelledError(Exception):
     """Raised by synchronous domain code when cooperative cancellation is requested."""
 
 
-def raise_if_cancelled(
-    signal: CancellationSignal | None, message: str = "operation cancelled"
-) -> None:
+def raise_if_cancelled(signal: CancellationSignal | None, message: str = "Canceled") -> None:
     if signal is not None and signal.is_set():
         raise JobCancelledError(message)

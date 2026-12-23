@@ -1022,7 +1022,7 @@ def run_sync_stages(
 
     def check_cancelled() -> None:
         if should_cancel is not None and should_cancel():
-            raise JobCancelledError("poster pipeline cancelled")
+            raise JobCancelledError("Canceled")
 
     outcome = SyncOutcome()
     gate = PosterGate()

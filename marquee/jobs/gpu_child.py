@@ -68,15 +68,22 @@ class GpuJobError(JobError):
 def describe_error(exc: BaseException) -> str:
     """One line: the message of a :class:`JobError`, or of an error whose class says its
     message is written for the page (``plain_message``); the system's own words for a file
-    it refused, without the file's path; else the type and first line."""
+    it refused, without the file's path; else that the error was not expected, with its
+    first line. The log has the type and the traceback."""
     if isinstance(exc, JobError) or getattr(exc, "plain_message", False):
         text = str(exc)
     elif isinstance(exc, OSError) and exc.filename is not None and exc.strerror:
         text = exc.strerror
     else:
         lines = str(exc).strip().splitlines()
-        text = f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__
+        text = f"Unexpected error ({lines[0]})" if lines else "Unexpected error"
     return text[:500]
+
+
+def describe_for_log(exc: BaseException) -> str:
+    """One line for a log: the error's type and first line."""
+    lines = str(exc).strip().splitlines()
+    return (f"{type(exc).__name__}: {lines[0]}" if lines else type(exc).__name__)[:500]
 
 
 def _exit_description(code: int | None) -> str:
@@ -220,7 +227,7 @@ class GpuChild:
         self._process.join(5)
         code = self._process.exitcode
         self.kill()
-        error = GpuProcessDiedError(f"the GPU process died ({_exit_description(code)})")
+        error = GpuProcessDiedError(f"The GPU process died ({_exit_description(code)})")
         logger.warning("GPU | %s", error)
         return error
 
@@ -366,7 +373,7 @@ def _run_one(function: str, payload: dict[str, Any], cancel: Any, progress: Prog
         result = _resolve(function)(payload, cancel, progress)
         json.dumps(result, allow_nan=False)
     except JobCancelledError as exc:
-        return ("cancelled", str(exc) or "cancelled")
+        return ("cancelled", str(exc) or "Canceled")
     except Exception as exc:  # noqa: BLE001 - the boundary: report it to the worker
         logger.exception("GPU | %s failed", function)
         return ("error", describe_error(exc), isinstance(exc, PermanentJobError))

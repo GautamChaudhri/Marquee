@@ -76,6 +76,8 @@ logger = logging.getLogger(__name__)
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff"}
 _YEAR_SUFFIX = re.compile(r"\s*\(\d{4}\)\s*$")
 _HASH_ARRAY_KEY = "poster_sha256s"
+READING_POSTERS = "Reading training posters"
+MEASURING_POSTERS = "Measuring posters"
 ProgressCallback = Callable[[dict], None]
 
 
@@ -137,7 +139,7 @@ def extract_embeddings(
     def flush() -> None:
         if not batch:
             return
-        raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+        raise_if_cancelled(cancel_event)
         for vector in encoder.encode_batch(batch):
             embeddings.append(vector)
         kept.extend(batch_paths)
@@ -146,6 +148,7 @@ def extract_embeddings(
             stage=stage or f"embedding {label}",
             processed=len(kept),
             total=len(paths),
+            message=READING_POSTERS,
         )
         batch.clear()
         batch_paths.clear()
@@ -158,7 +161,7 @@ def extract_embeddings(
     )
     # The bar is for a terminal: without one it would fill the log with its redraws.
     for path in tqdm(paths, desc=f"Embedding {label}", unit="poster", disable=None):
-        raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+        raise_if_cancelled(cancel_event)
         try:
             with Image.open(path) as image:
                 batch.append(image.convert("RGB"))
@@ -198,7 +201,7 @@ def measure_exemplar_features(
     values (corrupt image, no title found, detector unavailable).
     """
     rows: list[dict[str, float]] = []
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
 
     started = time.perf_counter()
     logger.info("Taste calibration starting for %d exemplars", len(paths))
@@ -207,7 +210,7 @@ def measure_exemplar_features(
         from marquee.pipeline import ocr_filter as ocr_filter_module  # noqa: PLC0415
 
     aesthetic_scores = aesthetic.score_batch(clip_embeddings)
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
 
     total = len(paths)
     _emit_progress(
@@ -216,13 +219,13 @@ def measure_exemplar_features(
         substage="starting",
         processed=0,
         total=total,
-        message=f"Starting calibration for {total} exemplars.",
+        message=MEASURING_POSTERS,
     )
     ocr_logged = False
     for index, path in enumerate(
         tqdm(paths, desc="Measuring features", unit="poster", disable=None)
     ):
-        raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+        raise_if_cancelled(cancel_event)
         display_index = index + 1
         features: dict[str, float] = {"aesthetic": float(aesthetic_scores[index])}
         item_label = path.name
@@ -235,7 +238,7 @@ def measure_exemplar_features(
                 current_item=item_label,
                 processed=index,
                 total=total,
-                message=f"Measuring zero-shot axes for {item_label}.",
+                message=MEASURING_POSTERS,
             )
             features.update(axes.scores(clip_embeddings[index]))
 
@@ -247,7 +250,7 @@ def measure_exemplar_features(
                 current_item=item_label,
                 processed=index,
                 total=total,
-                message=f"Measuring CV features for {item_label}.",
+                message=MEASURING_POSTERS,
             )
             image_bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if image_bgr is None:
@@ -265,7 +268,7 @@ def measure_exemplar_features(
                     current_item=item_label,
                     processed=index,
                     total=total,
-                    message=f"Detecting faces for {item_label}.",
+                    message=MEASURING_POSTERS,
                 )
                 boxes = face_detector.detect(standardized)
                 features.update(face_geometry(boxes, standardized.shape[1], standardized.shape[0]))
@@ -278,7 +281,7 @@ def measure_exemplar_features(
                     current_item=item_label,
                     processed=index,
                     total=total,
-                    message=f"Detecting people for {item_label}.",
+                    message=MEASURING_POSTERS,
                 )
                 features.update(person_detector.person_features(standardized))
         except Exception as exc:
@@ -296,7 +299,7 @@ def measure_exemplar_features(
                     current_item=item_label,
                     processed=index,
                     total=total,
-                    message=f"Measuring OCR title geometry for {item_label}.",
+                    message=MEASURING_POSTERS,
                 )
                 title = title_from_filename(path)
                 text_filter = ocr_filter_module.PosterTextFilter(title)
@@ -321,7 +324,7 @@ def measure_exemplar_features(
             current_item=item_label,
             processed=display_index,
             total=total,
-            message=f"Calibrated {display_index}/{total}: {item_label}.",
+            message=MEASURING_POSTERS,
         )
 
     feature_names = sorted({name for row in rows for name in row})
@@ -521,17 +524,17 @@ def _run_build(args) -> Path:
     started = time.perf_counter()
     progress_callback = getattr(args, "progress_callback", None)
     cancel_event = getattr(args, "cancel_event", None)
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
     _emit_progress(
         progress_callback,
         stage="starting",
         processed=0,
         total=0,
-        message="Starting taste profile rebuild.",
+        message="Starting",
     )
     logger.info("Taste profile rebuild starting")
     encoder = CLIPImageEncoder(args.model)
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
 
     path_to_kind: dict[Path, str] = {}
     paths = []
@@ -558,7 +561,7 @@ def _run_build(args) -> Path:
         cancel_event=cancel_event,
     )
     positive_weights = _frozen_weights(kept_paths, getattr(args, "positive_weights", None))
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
     logger.info("Taste profile CLIP embeddings complete: %d exemplars", len(kept_paths))
 
     neg_embeddings: np.ndarray | None = None
@@ -581,7 +584,7 @@ def _run_build(args) -> Path:
     dino_self_knn: np.ndarray | None = None
     dino_model_name: str | None = None
     dino_encoder = DinoImageEncoder()
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
     if args.skip_dino:
         logger.info("TASTE | DINOv2 skipped (--skip-dino)")
     elif not dino_encoder.available:
@@ -644,7 +647,7 @@ def _run_build(args) -> Path:
         progress_callback=progress_callback,
         cancel_event=cancel_event,
     )
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
 
     # ── Save ─────────────────────────────────────────────────────────
     _emit_progress(
@@ -653,7 +656,7 @@ def _run_build(args) -> Path:
         substage="profile",
         processed=len(kept_paths),
         total=len(kept_paths),
-        message="Saving rebuilt taste profile.",
+        message="Saving the taste profile",
     )
     # Identity wins over the subdirectory when the caller supplied it, so a poster
     # stays attributable to its series and season number after the build. -1 is the
@@ -694,7 +697,7 @@ def _run_build(args) -> Path:
         if neg_dino is not None:
             payload["neg_dino_embeddings"] = neg_dino
     save_npz_atomic(args.output, payload)
-    raise_if_cancelled(cancel_event, "taste profile rebuild cancelled")
+    raise_if_cancelled(cancel_event)
     negatives = 0 if neg_embeddings is None else len(neg_embeddings)
     logger.info(
         "TASTE | saved %d exemplars (+%d negatives, dino=%s, %d calibration features) to %s",
@@ -723,6 +726,6 @@ def _run_build(args) -> Path:
         current_item=None,
         processed=len(kept_paths),
         total=len(kept_paths),
-        message=f"Taste profile rebuild completed in {elapsed:.1f}s.",
+        message="Completed",
     )
     return Path(args.output)

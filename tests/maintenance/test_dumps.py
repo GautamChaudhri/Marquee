@@ -182,13 +182,15 @@ def test_the_kinds_are_named_apart(tools: FakeTools) -> None:
 def test_a_dump_pg_restore_cannot_read_is_not_kept(tools: FakeTools) -> None:
     tools.fail("pg_restore", "pg_restore: error: input file is too short\n")
 
-    with pytest.raises(dumps.DumpError, match="is not a dump pg_restore can read"):
+    with pytest.raises(dumps.DumpError, match="^Backup .* unreadable$"):
         dumps.make_dump("scheduled", now=NOON)
 
     assert _files(settings.db_backups_dir) == []
 
 
-def test_a_failed_dump_says_why_without_the_password_and_leaves_nothing(tools: FakeTools) -> None:
+def test_a_failed_dump_says_why_without_the_password_and_leaves_nothing(
+    tools: FakeTools, caplog: pytest.LogCaptureFixture
+) -> None:
     tools.fail(
         "pg_dump",
         'pg_dump: error: connection to server at "db.example" (10.0.0.9), port 5432 failed: '
@@ -199,11 +201,13 @@ def test_a_failed_dump_says_why_without_the_password_and_leaves_nothing(tools: F
     with pytest.raises(dumps.DumpError) as raised:
         dumps.make_dump("scheduled", now=NOON)
 
-    message = str(raised.value)
-    assert message.startswith("pg_dump failed (exit 1) on marquee@db.example:")
-    assert "password authentication failed" in message
-    assert SECRET not in message
-    assert "postgresql://***@db.example" in message
+    assert str(raised.value) == "pg_dump failed (exit 1)"
+    # The log has what the tool said and where, without the password.
+    logged = caplog.text
+    assert "pg_dump on marquee@db.example:" in logged
+    assert "password authentication failed" in logged
+    assert SECRET not in logged
+    assert "postgresql://***@db.example" in logged
     assert _files(settings.db_backups_dir) == []
 
 
@@ -213,10 +217,7 @@ def test_missing_or_old_tools_are_named_in_plain_words(
     tools.set("pg_restore", version="17.4")
     with pytest.raises(dumps.DumpToolsError) as raised:
         dumps.make_dump("scheduled", now=NOON)
-    assert str(raised.value) == (
-        "pg_restore is version 17 and the database server is version 19; the client tools "
-        "must be the server's version or newer"
-    )
+    assert str(raised.value) == ("pg_restore 17 is older than the database server (19)")
 
     (tools.folder / "psql").unlink()
     monkeypatch.setenv("PATH", str(tools.folder))
@@ -243,7 +244,7 @@ def test_a_cancelled_dump_stops_and_leaves_nothing(tools: FakeTools) -> None:
     cancel = threading.Event()
     threading.Timer(0.5, cancel.set).start()
 
-    with pytest.raises(JobCancelledError, match="pg_dump stopped"):
+    with pytest.raises(JobCancelledError, match="^Canceled$"):
         dumps.make_dump("scheduled", now=NOON, cancel=cancel)
 
     assert _files(settings.db_backups_dir) == []
@@ -395,7 +396,7 @@ def test_an_empty_database_is_restored_without_a_pre_restore_dump(
     [
         ("no --yes", "add --yes to go ahead"),
         ("not a file", "is not a file"),
-        ("not a dump", "is not a dump pg_restore can read"),
+        ("not a dump", ".dump unreadable"),
         ("a newer revision", "holds schema revision 0099, which this version of Marquee"),
         ("a worker", "a worker is running"),
         ("another connection", "2 other connection(s) are open to the database"),

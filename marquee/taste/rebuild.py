@@ -310,11 +310,10 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
             )
     minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
     if not positives and not profile_exists():
-        raise TooFewPostersError("no liked poster to build a profile from")
+        raise TooFewPostersError("No liked posters")
     if len(positives) < minimum and profile_exists():
         raise TooFewPostersError(
-            f"liked posters: {len(positives)} of the {minimum} a rebuild needs; "
-            "the current profile stays"
+            f"Liked posters: {len(positives)} of {minimum} required · Current profile kept"
         )
     return BuildPlan(
         revision=exemplars.revision_of(rows),

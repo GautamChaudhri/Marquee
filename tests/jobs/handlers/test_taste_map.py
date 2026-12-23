@@ -135,7 +135,7 @@ async def test_the_map_is_built_in_its_own_process_and_a_second_run_changes_noth
     stamp = map_file.map_path(sha).stat().st_mtime_ns
 
     again = await handler.taste_map(_context({"profile_sha256": sha}))
-    assert again["skipped"] == "up to date"
+    assert again["skipped"] == "Up to date"
     assert map_file.map_path(sha).stat().st_mtime_ns == stamp
 
 
@@ -170,14 +170,15 @@ async def test_a_map_of_another_profile_than_the_active_one_is_superseded(
 ) -> None:
     sha = await _active(sessions)
     result = await handler.taste_map(_context({"profile_sha256": "c" * 64}))
-    assert result["skipped"] == "superseded" and result["active_sha256"] == sha
+    assert result["skipped"] == "Replaced by a newer taste profile"
+    assert result["active_sha256"] == sha
     assert not map_file.map_path("c" * 64).exists()
 
 
 async def test_too_few_posters_build_nothing(sessions: async_sessionmaker[AsyncSession]) -> None:
     sha = await _active(sessions, rows=4)
     result = await handler.taste_map(_context({"profile_sha256": sha}))
-    assert result["skipped"] == "too few posters"
+    assert result["skipped"] == "Too few posters"
     _no_file_left(sha)
 
 

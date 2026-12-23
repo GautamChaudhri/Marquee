@@ -107,9 +107,7 @@ test('a rebuild with too few posters keeps its reason on the page', async ({ pag
 	await page.goto('/taste');
 	await page.getByRole('button', { name: 'Rebuild profile', exact: true }).click();
 	await expect(
-		page.getByText(
-			'Not rebuilt: Liked posters: 12 of the 50 a rebuild needs; the current profile stays'
-		)
+		page.getByText('Not rebuilt: Liked posters: 12 of 50 required · Current profile kept')
 	).toBeVisible({ timeout: 10_000 });
 	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/);
 });

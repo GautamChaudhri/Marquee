@@ -180,11 +180,17 @@ async def _answer(
 def test_it_refuses_when_the_data_folder_and_a_movie_root_overlap(tmp_path: Path) -> None:
     library = tmp_path / "movies"
     (library / "data").mkdir(parents=True)
-    with pytest.raises(retention.RetentionRefusedError, match="inside the movie root"):
+    with pytest.raises(
+        retention.RetentionRefusedError, match="data folder is inside a library folder"
+    ):
         retention.check_folders(library / "data", [library])
-    with pytest.raises(retention.RetentionRefusedError, match="is inside the data folder"):
+    with pytest.raises(
+        retention.RetentionRefusedError, match="library folder is inside the data folder"
+    ):
         retention.check_folders(tmp_path, [library])
-    with pytest.raises(retention.RetentionRefusedError, match="inside the movie root"):
+    with pytest.raises(
+        retention.RetentionRefusedError, match="data folder is inside a library folder"
+    ):
         retention.check_folders(library, [library])
     assert retention.check_folders(library / "data", [tmp_path / "other"]) == library / "data"
 

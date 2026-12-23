@@ -124,7 +124,7 @@ async def test_missing_tools_are_permanent_and_other_failures_retry(
     with pytest.raises(PermanentJobError, match="pg_dump is not installed"):
         await db_backup(_context())
 
-    _fake_dump(monkeypatch, dumps.DumpError("pg_dump failed (exit 1) on marquee@db:5432/m: x"))
+    _fake_dump(monkeypatch, dumps.DumpError("pg_dump failed (exit 1)"))
     with pytest.raises(JobError, match="pg_dump failed") as raised:
         await db_backup(_context())
     assert not isinstance(raised.value, PermanentJobError)

@@ -1263,7 +1263,7 @@ kind and payload) while that job is still queued, which is returned instead; req
 movie are queued one at a time under a transaction-level advisory lock. A deploy that feedback
 asks for carries its event's id, so each act of feedback names its own deploy. When a write
 job starts, first attempt or retry, and another write job of the same movie wins over it, it
-succeeds with `skipped: superseded by job N` and writes nothing, unless it already wrote its
+succeeds with `skipped: Replaced by job N` and writes nothing, unless it already wrote its
 row (it is done) or kept an intent (it may have renamed its file into place, so it records
 that write first and the winner writes over it). Two write jobs still never run at once: the
 class allows one.

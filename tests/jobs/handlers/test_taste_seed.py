@@ -215,7 +215,7 @@ async def test_a_seed_reads_the_library_stages_builds_and_imports(
 
     # Run again: the records are its own import, so there is nothing left to do.
     again = await handler.taste_seed(_context(await _job(sessions), None))
-    assert again["skipped"] == "already imported"
+    assert again["skipped"] == "Taste profile already built"
     assert (again["exemplars"], again["profile_id"]) == (2, profile.id)
     assert len(trainer_calls) == 1
 

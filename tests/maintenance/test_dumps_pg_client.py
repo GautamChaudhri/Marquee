@@ -93,7 +93,10 @@ def test_a_dump_holds_its_table_of_contents_once(database: str, tools: dumps.Too
 
 
 def test_a_database_that_does_not_answer_fails_clearly_without_the_password(
-    database: str, tools: dumps.Tools, monkeypatch: pytest.MonkeyPatch
+    database: str,
+    tools: dumps.Tools,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     secret = settings.POSTGRES_PASSWORD.get_secret_value()  # type: ignore[union-attr]
     # pg_dump itself cannot connect (nothing listens there); the state was read before.
@@ -104,10 +107,11 @@ def test_a_database_that_does_not_answer_fails_clearly_without_the_password(
     with pytest.raises(dumps.DumpError) as raised:
         dumps.make_dump("scheduled")
 
-    message = str(raised.value)
-    assert message.startswith("pg_dump failed (exit 1) on ")
-    assert "port 1 failed" in message or "Connection refused" in message
-    assert secret not in message
+    assert str(raised.value) == "pg_dump failed (exit 1)"
+    # The log has what the tool said, without the password.
+    logged = caplog.text
+    assert "port 1 failed" in logged or "Connection refused" in logged
+    assert secret not in logged
     assert dumps.list_dumps() == []
     assert not any(settings.db_backups_dir.iterdir())
 

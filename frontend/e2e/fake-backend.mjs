@@ -566,7 +566,12 @@ function initialState() {
 			{ stage: 'output', seconds: 0.3, survivors: 3 }
 		]
 	};
-	addJob(state, 'library_sync', {}, { state: 'failed', auto: false, error: 'Radarr answered 503' });
+	addJob(
+		state,
+		'library_sync',
+		{},
+		{ state: 'failed', auto: false, error: 'Radarr answered HTTP 503' }
+	);
 	addJob(state, 'poster_run', { movie_id: 3 }, { state: 'queued', auto: false });
 	return state;
 }
@@ -3282,6 +3287,15 @@ function systemInfo() {
 	};
 }
 
+/** A job's state in words, as the API writes it in a refusal. */
+const JOB_STATE_WORDS = {
+	queued: 'Queued',
+	running: 'Running',
+	succeeded: 'Succeeded',
+	failed: 'Failed',
+	cancelled: 'Canceled'
+};
+
 function addEvent(state, jobId, type, message = null) {
 	state.events.push({
 		id: state.nextEvent++,
@@ -3488,7 +3502,7 @@ setInterval(() => {
 			continue;
 		if (next === parent.state && parent.result === null) continue;
 		Object.assign(parent, { state: next, result, updated_at: new Date().toISOString() });
-		addEvent(state, parent.id, next, 'worked out again after a retried child');
+		addEvent(state, parent.id, next, 'Updated after a retry');
 	}
 	// A batch of runs finishes with its last child.
 	for (const parent of state.jobs) {
@@ -4004,7 +4018,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/jobs\/(\d+)(\/events|\/cancel|\/retry|\/dismiss)?$/))) {
 		const job = state.jobs.find((j) => j.id === Number(m[1]));
-		if (!job) return send(res, 404, { detail: 'job not found' });
+		if (!job) return send(res, 404, { detail: 'Job not found' });
 		const now = new Date().toISOString();
 		if (!m[2] && method === 'GET') return send(res, 200, publicJob(job));
 		if (m[2] === '/events' && method === 'GET') {
@@ -4013,7 +4027,7 @@ function route(req, res, url) {
 		if (m[2] === '/dismiss' && method === 'POST') {
 			if (job.state !== 'failed')
 				return send(res, 409, {
-					detail: `job ${job.id} is ${job.state}; only a failed job can be dismissed`
+					detail: `Job ${job.id}: ${JOB_STATE_WORDS[job.state]}. Only a failed job can be dismissed.`
 				});
 			if (!job.dismissed_at) {
 				Object.assign(job, { dismissed_at: now, updated_at: now });
@@ -4042,7 +4056,7 @@ function route(req, res, url) {
 		if (m[2] === '/cancel' && method === 'POST') {
 			if (job.state !== 'queued')
 				return send(res, 409, {
-					detail: `job ${job.id} is ${job.state}; only a queued or running job`
+					detail: `Job ${job.id}: ${JOB_STATE_WORDS[job.state]}. Only a queued or running job can be canceled.`
 				});
 			Object.assign(job, { state: 'cancelled', finished_at: now, updated_at: now });
 			addEvent(state, job.id, 'cancelled');
@@ -4051,7 +4065,7 @@ function route(req, res, url) {
 		if (m[2] === '/retry' && method === 'POST') {
 			if (!['failed', 'cancelled'].includes(job.state))
 				return send(res, 409, {
-					detail: `job ${job.id} is ${job.state}; only a failed or cancelled job`
+					detail: `Job ${job.id}: ${JOB_STATE_WORDS[job.state]}. Only a failed or canceled job can be retried.`
 				});
 			Object.assign(job, {
 				state: 'queued',
@@ -4114,8 +4128,7 @@ createServer((req, res) => {
 			state.exemplars = [];
 		}
 		if (url.searchParams.get('rebuildSkipped') === '1')
-			state.rebuildSkipped =
-				'liked posters: 12 of the 50 a rebuild needs; the current profile stays';
+			state.rebuildSkipped = 'Liked posters: 12 of 50 required · Current profile kept';
 		if (url.searchParams.get('noYear') === '1') state.movies.find((m) => m.id === 6).year = null;
 		// Films 40 to 39 + N lose their posters: with no run, they need one.
 		for (let n = 0; n < Number(url.searchParams.get('needsPoster') ?? 0); n += 1) {

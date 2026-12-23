@@ -63,7 +63,7 @@ from marquee.library import app_settings, library_folders, poster_name
 logger = logging.getLogger(__name__)
 
 ROOT_FOLDER_TIMEOUT_S = 30.0
-_CANCELLED = "poster recovery cancelled"
+_CANCELLED = "Canceled"
 _SINGLE_MOVIE_WRITES = ("poster_deploy", "poster_restore")
 
 MovieOutcome = Literal[

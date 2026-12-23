@@ -559,7 +559,7 @@ async def test_a_child_failure_fails_the_run_and_keeps_its_folder(
     async with sessions() as session:
         run = await runs.run_for_job(session, job_id)
     assert run is not None and run.state == "failed"
-    assert run.error == "RuntimeError: TMDB: 503 Service Unavailable"
+    assert run.error == "Unexpected error (TMDB: 503 Service Unavailable)"
     assert (settings.runs_dir / run.run_folder).is_dir()
 
 

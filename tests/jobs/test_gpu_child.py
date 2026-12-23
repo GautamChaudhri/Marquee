@@ -25,6 +25,7 @@ from marquee.jobs.gpu_child import (
     GpuProcessDiedError,
     child_log_levels,
     describe_error,
+    describe_for_log,
 )
 from marquee.jobs.registry import PermanentJobError
 
@@ -141,19 +142,19 @@ async def test_cancel_reaches_the_function_and_the_child_lives_on(child: GpuChil
 async def test_errors_come_back_as_one_line(child: GpuChild) -> None:
     with pytest.raises(GpuJobError) as failed:
         await _run(child, "fail")
-    assert str(failed.value) == "ValueError: bad value"
+    assert str(failed.value) == "Unexpected error (bad value)"
 
     with pytest.raises(PermanentJobError, match="retrying cannot help"):
         await _run(child, "fail_permanently")
 
-    with pytest.raises(GpuJobError, match="ValueError: Out of range float"):
+    with pytest.raises(GpuJobError, match=r"Unexpected error \(Out of range float"):
         await _run(child, "not_json")
 
     assert child.alive
 
 
 async def test_a_child_that_exits_mid_job_fails_it(child: GpuChild) -> None:
-    with pytest.raises(GpuProcessDiedError, match=r"the GPU process died \(exit code 3\)"):
+    with pytest.raises(GpuProcessDiedError, match=r"The GPU process died \(exit code 3\)"):
         await _run(child, "exit_now", {"code": 3})
 
     assert not child.alive
@@ -258,9 +259,10 @@ def test_a_dead_worker_takes_its_child_and_grandchildren_with_it(fakes_on_path: 
 
 
 def test_describe_error() -> None:
-    assert describe_error(ValueError("bad\nmore")) == "ValueError: bad"
-    assert describe_error(RuntimeError()) == "RuntimeError"
-    assert describe_error(GpuProcessDiedError("the GPU process died")) == "the GPU process died"
+    assert describe_error(ValueError("bad\nmore")) == "Unexpected error (bad)"
+    assert describe_error(RuntimeError()) == "Unexpected error"
+    assert describe_for_log(ValueError("bad\nmore")) == "ValueError: bad"
+    assert describe_error(GpuProcessDiedError("The GPU process died")) == "The GPU process died"
     assert len(describe_error(ValueError("x" * 2000))) == 500
     # A file the system refused: its words, never the path inside the container.
     refused = OSError(errno.EROFS, "Read-only file system", "/media/movies/Heat (1995)/.part")

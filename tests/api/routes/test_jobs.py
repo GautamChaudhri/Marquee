@@ -167,7 +167,9 @@ async def test_cancel_and_retry_answer_409_where_they_should(
 
     retry_queued = await client.post(f"/api/jobs/{job_id}/retry", headers=headers)
     assert retry_queued.status_code == 409
-    assert "only a failed or cancelled job" in retry_queued.json()["detail"]
+    assert retry_queued.json()["detail"] == (
+        f"Job {job_id}: Queued. Only a failed or canceled job can be retried."
+    )
 
     cancelled = await client.post(f"/api/jobs/{job_id}/cancel", headers=headers)
     assert (cancelled.status_code, cancelled.json()["state"]) == (200, "cancelled")

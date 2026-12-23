@@ -134,10 +134,7 @@ def missing_guard(
     policy writes only into a folder with no poster, or over the file it deployed itself."""
     if current is None or policy_owns(row, newest, current.sha256):
         return None
-    return (
-        "DEPLOY_POLICY is missing and the poster in the folder is not Marquee's to replace: "
-        "the policy did not put it there"
-    )
+    return "Current poster kept (not deployed by the policy)"
 
 
 def _staged_path(job_id: int) -> Path:
@@ -257,7 +254,7 @@ async def _superseded(
     await asyncio.to_thread(_forget, job_id)
     return {
         "movie_id": movie.id,
-        "skipped": f"superseded by job {newer}",
+        "skipped": f"Replaced by job {newer}",
         "superseded_by": newer,
     }
 
@@ -271,7 +268,7 @@ def _forget(job_id: int) -> None:
 
 # ── A choice that was undone ──────────────────────────────────────────────
 
-UNDONE = "The choice was undone; nothing was written."
+UNDONE = "Answer undone · Nothing deployed"
 
 
 async def _lock_writes(session: AsyncSession, movie_id: int) -> None:
@@ -359,7 +356,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
             if policy == "off":
                 return {
                     "skipped": True,
-                    "note": "the deploy policy is off now",
+                    "note": "Deploy policy: Off",
                     "movie_id": movie.id,
                 }
             guard = missing_guard if policy == "missing" else None

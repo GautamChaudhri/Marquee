@@ -274,7 +274,7 @@ async def test_a_failure_is_retried_later_then_succeeds(
 
     waiting = await _job(sessions, job_id)
     assert (waiting.state, waiting.attempt) == ("queued", 1)
-    assert waiting.error == "RuntimeError: the first try fails"
+    assert waiting.error == "Unexpected error (the first try fails)"
     async with sessions() as session:
         await session.execute(update(Job).where(Job.id == job_id).values(run_after=func.now()))
         await session.commit()
@@ -305,7 +305,7 @@ async def test_a_job_that_runs_too_long_times_out(
     await _drain(database_url)
 
     job = await _job(sessions, job_id)
-    assert (job.state, job.error) == ("failed", "timed out after 0.5 s")
+    assert (job.state, job.error) == ("failed", "Timed out after 0.5 s")
 
 
 async def test_a_permanent_error_fails_at_once(
@@ -330,7 +330,7 @@ async def test_the_stored_error_is_one_line_without_secrets(
     await _drain(database_url)
 
     job = await _job(sessions, job_id)
-    assert job.error == "RuntimeError: cannot connect: password *** refused"
+    assert job.error == "Unexpected error (cannot connect: password *** refused)"
 
 
 async def test_an_unknown_kind_fails_for_good(
@@ -863,7 +863,7 @@ async def test_the_gpu_row_follows_the_child_through_start_idle_stop_and_death(
             before = (await session.get(WorkerGpu, 1)).changed_at  # type: ignore[union-attr]
         died = await _enqueue(sessions, GPU_EXIT, {"code": 3})
         job = await _wait_for(sessions, died, "failed")
-        assert "the GPU process died" in (job.error or "")
+        assert "The GPU process died" in (job.error or "")
         await _gpu_becomes(sessions, False)
         async with sessions() as session:
             after = (await session.get(WorkerGpu, 1)).changed_at  # type: ignore[union-attr]

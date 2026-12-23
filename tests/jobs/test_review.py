@@ -365,9 +365,7 @@ async def test_an_owners_pick_beats_a_policy_deploy_queued_after_it(
     async with sessions() as session:
         done = await session.get(Job, policy.id)
         written = list(await session.scalars(select(Deployment)))
-    assert (
-        done is not None and done.result["skipped"] == f"superseded by job {owners.deploy_job.id}"
-    )
+    assert done is not None and done.result["skipped"] == f"Replaced by job {owners.deploy_job.id}"
     assert [(row.candidate_id, row.initiated_by) for row in written] == [(ids["r2"], "owner")]
 
 
@@ -406,7 +404,7 @@ async def test_two_picks_while_nothing_runs_deploy_the_second(
         written = list(await session.scalars(select(Deployment)))
     assert older is not None and newer is not None
     assert (older.state, newer.state) == ("succeeded", "succeeded")
-    assert older.result["skipped"] == f"superseded by job {newer.id}"
+    assert older.result["skipped"] == f"Replaced by job {newer.id}"
     assert newer.result["outcome"] == "written"
     assert [row.candidate_id for row in written] == [ids["r3"]]
     async with sessions() as session:

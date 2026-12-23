@@ -139,7 +139,7 @@ test('the list: days, columns, results, and a movie’s poster and link', async 
 		'href',
 		'/movies/3'
 	);
-	await expect(rows.nth(1)).toContainText('Radarr answered 503 · Attempt: 1 of 3');
+	await expect(rows.nth(1)).toContainText('Radarr answered HTTP 503 · Attempt: 1 of 3');
 	await expect(rows.nth(1).getByRole('button', { name: 'Dismiss' })).toBeVisible();
 	await expect(rows.nth(2)).toContainText('Ranked: 3 of 12');
 	// Moon has no poster: a placeholder stands in.
@@ -337,7 +337,7 @@ test('at 390 px the page wraps and nothing scrolls sideways', async ({ page }) =
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
 	// A row keeps its state and its action on its first line, at the top right.
-	const failed = page.getByTestId('job-row').filter({ hasText: 'Radarr answered 503' });
+	const failed = page.getByTestId('job-row').filter({ hasText: 'Radarr answered HTTP 503' });
 	const [state, action, words] = await Promise.all(
 		[
 			failed.locator('.badge'),

@@ -46,7 +46,7 @@ from marquee.db.models.taste import POLARITY_POSITIVE
 from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import batch, queue
-from marquee.jobs.gpu_child import describe_error
+from marquee.jobs.gpu_child import describe_error, describe_for_log
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
 from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
 from marquee.library import (
@@ -180,7 +180,7 @@ async def _drop_stage_folders(run_id: int, folder: str) -> None:
     try:
         removed = await asyncio.to_thread(runs.remove_stage_folders, folder)
     except Exception as exc:
-        logger.warning("RUN | %d: stage folders stay: %s", run_id, describe_error(exc))
+        logger.warning("RUN | %d: stage folders stay: %s", run_id, describe_for_log(exc))
         return
     if removed:
         logger.info("RUN | %d: stage folders removed: %s", run_id, ", ".join(removed))
@@ -222,7 +222,7 @@ async def _large_copies(
             folder, sources, source_cache=source_cache(run_id), proxy=proxy
         )
     except Exception as exc:
-        logger.warning("RUN | %d: no large copies: %s", run_id, describe_error(exc))
+        logger.warning("RUN | %d: no large copies: %s", run_id, describe_for_log(exc))
         return {"saved": 0, "failed": len(ranked)}
     for source_file, reason in copies.failed.items():
         logger.warning("RUN | %d: no large copy of %s: %s", run_id, source_file, reason)

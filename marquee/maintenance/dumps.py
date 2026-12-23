@@ -117,6 +117,8 @@ END $$;
 class DumpError(Exception):
     """A dump or a restore cannot be done; the message says why and holds no secret."""
 
+    plain_message = True
+
 
 class DumpToolsError(DumpError):
     """The PostgreSQL client tools are missing, or older than the server."""
@@ -176,25 +178,20 @@ def find_tools(server_major: int | None = None) -> Tools:
     """``pg_dump``, ``pg_restore``, and ``psql``, each the server's major version or newer."""
     paths: dict[str, Path] = {}
     majors: dict[str, int] = {}
-    needed = f"version {server_major} or newer" if server_major else "the server's version"
     for name in TOOLS:
         found = shutil.which(name)
         if found is None:
             raise DumpToolsError(
-                f"{name} is not installed; database backups need the PostgreSQL client tools, "
-                f"{needed} (the Marquee image carries them)"
+                f"{name} is not installed. Database backups need the PostgreSQL client tools."
             )
         major = tool_major(Path(found))
         if major is None:
-            raise DumpToolsError(f"{name} does not say which version it is")
+            raise DumpToolsError(f"{name} version unknown")
         paths[name], majors[name] = Path(found), major
     oldest = min(majors.values())
     if server_major is not None and oldest < server_major:
         name = min(majors, key=majors.__getitem__)
-        raise DumpToolsError(
-            f"{name} is version {oldest} and the database server is version {server_major}; "
-            "the client tools must be the server's version or newer"
-        )
+        raise DumpToolsError(f"{name} {oldest} is older than the database server ({server_major})")
     return Tools(paths=paths, major=oldest)
 
 
@@ -215,9 +212,8 @@ def _connect() -> psycopg.Connection:
             autocommit=True,
         )
     except psycopg.Error as exc:
-        raise DumpError(
-            f"the database {_target()} cannot be reached: {_tail(str(exc), 2)}"
-        ) from None
+        logger.error("BACKUP | %s cannot be reached: %s", _target(), _tail(str(exc), 2))
+        raise DumpError("Database unreachable") from None
 
 
 def database_state() -> DatabaseState:
@@ -289,7 +285,7 @@ def _start(
             args, stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, env=_environment()
         )
     except OSError as exc:
-        raise DumpToolsError(f"{Path(args[0]).name} cannot be started: {exc.strerror}") from None
+        raise DumpToolsError(f"{Path(args[0]).name} could not start ({exc.strerror})") from None
 
 
 def _wait(
@@ -305,11 +301,11 @@ def _wait(
         if cancel is not None and cancel.is_set():
             process.terminate()
             process.wait(10)
-            raise_if_cancelled(cancel, f"{name} stopped: the job was cancelled")
+            raise_if_cancelled(cancel)
         if time.monotonic() > deadline:
             process.kill()
             process.wait(10)
-            raise DumpError(f"{name} did not finish within {timeout_s:.0f} s")
+            raise DumpError(f"{name} timed out after {timeout_s:.0f} s")
         time.sleep(0.05)
     output, errors = readers.join()
     return process.returncode, output, errors
@@ -431,7 +427,10 @@ def check_dump(path: Path, tools: Tools) -> None:
         [tools["pg_restore"], "--list", str(path)], timeout_s=CHECK_TIMEOUT_S
     )
     if code != 0 or not listing.strip():
-        raise DumpError(f"{path.name} is not a dump pg_restore can read: {errors or 'no listing'}")
+        logger.error(
+            "BACKUP | %s: pg_restore cannot read it: %s", path.name, errors or "no listing"
+        )
+        raise DumpError(f"Backup {path.name} unreadable")
 
 
 def dump_revision(path: Path, tools: Tools) -> str | None:
@@ -441,7 +440,8 @@ def dump_revision(path: Path, tools: Tools) -> str | None:
         timeout_s=CHECK_TIMEOUT_S,
     )
     if code != 0:
-        raise DumpError(f"{path.name}: the schema revision cannot be read: {errors}")
+        logger.error("BACKUP | %s: the schema revision cannot be read: %s", path.name, errors)
+        raise DumpError(f"Backup {path.name} unreadable")
     lines = script.decode("utf-8", "replace").splitlines()
     for index, line in enumerate(lines):
         if line.startswith("COPY public.alembic_version") and index + 1 < len(lines):
@@ -484,7 +484,7 @@ def make_dump(
     boundary = _boundary(base)
     name = dump_name(kind, now or datetime.now(UTC), state.revision)
     if (base / name).exists():
-        raise DumpError(f"a dump named {name} already exists; try again in a second")
+        raise DumpError(f"A backup named {name} already exists. Try again.")
     staged, fd = boundary.temporary_root_file(_ROOT, prefix=_TEMPORARY_PREFIX)
     # The file exists now, private to this user; pg_dump opens it by name. Handed the open
     # file as its standard output instead, pg_dump appends a second table of contents to the
@@ -499,7 +499,8 @@ def make_dump(
             cancel=cancel,
         )
         if code != 0:
-            raise DumpError(f"pg_dump failed (exit {code}) on {_target()}: {_tail(errors)}")
+            logger.error("BACKUP | pg_dump on %s: %s", _target(), _tail(errors))
+            raise DumpError(f"pg_dump failed (exit {code})")
         _sync(staged_path)
         check_dump(staged_path, tools)
         os.chmod(staged_path, 0o600)

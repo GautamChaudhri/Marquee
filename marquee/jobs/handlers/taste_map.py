@@ -117,7 +117,7 @@ async def run_build(ctx: JobContext, request: map_file.BuildRequest) -> dict[str
                 message = receiver.recv() if receiver.poll() else None
                 break
             if ctx.cancel.is_set():
-                raise JobCancelledError("the taste map build was cancelled")
+                raise JobCancelledError("Canceled")
             await asyncio.sleep(POLL_S)
         if message is None:
             await asyncio.to_thread(process.join, JOIN_S)
@@ -153,19 +153,23 @@ async def taste_map(ctx: JobContext) -> dict[str, Any]:
     if active is None:
         raise PermanentJobError("there is no active taste profile to map")
     if active.sha256 != sha:
-        return {**base, "skipped": "superseded", "active_sha256": active.sha256}
+        return {
+            **base,
+            "skipped": "Replaced by a newer taste profile",
+            "active_sha256": active.sha256,
+        }
     model = pipeline_settings.AI_MODEL
     target = map_file.map_path(sha)
     if not fresh and await asyncio.to_thread(map_file.read, target, model_name=model):
-        return {**base, "skipped": "up to date"}
+        return {**base, "skipped": "Up to date"}
     if active.positives + active.negatives < MIN_ROWS:
-        return {**base, "skipped": "too few posters"}
+        return {**base, "skipped": "Too few posters"}
 
     source = await asyncio.to_thread(profile_source, active)
     previous = (
         None if fresh else await asyncio.to_thread(map_file.newest_other, sha, model_name=model)
     )
-    ctx.progress(None, None, "laying out the posters")
+    ctx.progress(None, None, "Laying out the posters")
     facts = await run_build(
         ctx,
         map_file.BuildRequest(

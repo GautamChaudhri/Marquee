@@ -128,6 +128,8 @@ _ROOT = "data"
 class RetentionRefusedError(Exception):
     """Retention will not run; nothing was deleted. The message says why."""
 
+    plain_message = True
+
 
 @dataclass(frozen=True)
 class Item:
@@ -185,18 +187,18 @@ def check_folders(data_dir: Path, movie_roots: Iterable[Path]) -> Path:
     try:
         data = data_dir.resolve(strict=True)
     except OSError as exc:
-        raise RetentionRefusedError(f"the data folder {data_dir} cannot be read") from exc
+        raise RetentionRefusedError("Data folder unreadable") from exc
     for root in movie_roots:
         movie_root = root.resolve()
         if data == movie_root or data.is_relative_to(movie_root):
             raise RetentionRefusedError(
-                f"the data folder {data} is inside the movie root {movie_root}; retention "
-                "deletes nothing while the library could be in reach"
+                "The data folder is inside a library folder, so retention does not run. "
+                "Move one of them."
             )
         if movie_root.is_relative_to(data):
             raise RetentionRefusedError(
-                f"the movie root {movie_root} is inside the data folder {data}; retention "
-                "deletes nothing while the library could be in reach"
+                "A library folder is inside the data folder, so retention does not run. "
+                "Move one of them."
             )
     return data
 

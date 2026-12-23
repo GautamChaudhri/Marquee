@@ -148,7 +148,7 @@ async def test_cancelling_a_batch_of_queued_children_finishes_it_at_once(
 
     assert cancelled.state == "cancelled"
     assert cancelled.result == {"total": 2, "succeeded": 0, "failed": 0, "cancelled": 2}
-    with pytest.raises(queue.JobStateError, match="is cancelled"):
+    with pytest.raises(queue.JobStateError, match="Canceled. Only"):
         await queue.request_cancel(session, parent.id)
 
 

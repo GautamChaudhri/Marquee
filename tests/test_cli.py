@@ -519,7 +519,7 @@ def test_jobs_commands_end_to_end(
     assert run("jobs", "show", "999") == (1, "", "marquee jobs show: no job 999\n")
     code, _, err = run("jobs", "retry", "1")
     assert code == 1
-    assert "job 1 is queued; only a failed or cancelled job can be retried" in err
+    assert "Job 1: Queued. Only a failed or canceled job can be retried." in err
 
 
 # ── marquee run ───────────────────────────────────────────────────────────

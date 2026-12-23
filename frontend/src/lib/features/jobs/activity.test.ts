@@ -259,11 +259,11 @@ describe('results', () => {
 	});
 
 	it('says what a job that stepped aside skipped', () => {
-		expect(ok('poster_deploy', { skipped: 'superseded by job 9' })).toBe(
-			'Skipped: Superseded by job 9'
+		expect(ok('poster_deploy', { skipped: 'Replaced by job 9' })).toBe(
+			'Skipped: Replaced by job 9'
 		);
-		expect(ok('poster_deploy', { skipped: true, note: 'the deploy policy is off now' })).toBe(
-			'Skipped: The deploy policy is off now'
+		expect(ok('poster_deploy', { skipped: true, note: 'Deploy policy: Off' })).toBe(
+			'Skipped: Deploy policy: Off'
 		);
 		// A sync names its reason in a field of its own.
 		expect(
@@ -308,7 +308,7 @@ describe('a run’s stages', () => {
 			activeLine(
 				job({
 					kind: 'taste_map',
-					progress: { current: null, total: null, message: 'laying out the posters' }
+					progress: { current: null, total: null, message: 'Laying out the posters' }
 				})
 			)
 		).toBe('Taste map · Laying out the posters');

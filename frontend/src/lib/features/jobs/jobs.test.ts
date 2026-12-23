@@ -49,12 +49,12 @@ describe('jobs', () => {
 			'Succeeded'
 		);
 		expect(
-			describeJob({ ...base, state: 'succeeded', result: { skipped: 'superseded by job 9' } })
-		).toBe('Succeeded · Skipped: Superseded by job 9');
+			describeJob({ ...base, state: 'succeeded', result: { skipped: 'Replaced by job 9' } })
+		).toBe('Succeeded · Skipped: Replaced by job 9');
 		expect(describeJob({ ...base, state: 'succeeded', result: { skipped: false } })).toBe(
 			'Succeeded'
 		);
-		expect(describeJob({ ...base, state: 'failed', error: 'timed out after 600 s' })).toBe(
+		expect(describeJob({ ...base, state: 'failed', error: 'Timed out after 600 s' })).toBe(
 			'Failed · Timed out after 600 s'
 		);
 		expect(describeJob({ ...base, state: 'cancelled' })).toBe('Canceled');
@@ -74,8 +74,8 @@ describe('jobs', () => {
 			})
 		).toBe('3 of 10 · Reading text');
 		expect(
-			detailHeadline({ ...base, state: 'succeeded', result: { skipped: 'superseded by job 9' } })
-		).toBe('Skipped: Superseded by job 9');
+			detailHeadline({ ...base, state: 'succeeded', result: { skipped: 'Replaced by job 9' } })
+		).toBe('Skipped: Replaced by job 9');
 	});
 
 	it('name a run’s stage plainly, and give any other progress its own words', () => {
@@ -84,7 +84,7 @@ describe('jobs', () => {
 		expect(at('sha256 start')).toBe('Duplicates');
 		// Reading the posters' text is the one stage that also reports how far it is.
 		expect(at('ocr progress')).toBe('Reading text');
-		expect(at('laying out the posters')).toBe('Laying out the posters');
+		expect(at('Laying out the posters')).toBe('Laying out the posters');
 		expect(at('Reading library posters')).toBe('Reading library posters');
 		expect(progressStage(null)).toBe('');
 	});

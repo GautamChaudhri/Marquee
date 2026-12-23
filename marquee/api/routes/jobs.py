@@ -138,7 +138,7 @@ async def job_summary(
 async def get_job(session: Session, job_id: int) -> JobItem:
     job = await queries.get_job(session, job_id)
     if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="job not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     return await job_item(session, job)
 
 
@@ -146,7 +146,7 @@ async def get_job(session: Session, job_id: int) -> JobItem:
 async def get_job_events(session: Session, job_id: int) -> JobEventList:
     """One job's events, oldest first."""
     if await queries.get_job(session, job_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="job not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     events = await queries.job_events(session, job_id)
     return JobEventList(items=[JobEventItem.model_validate(event) for event in events])
 

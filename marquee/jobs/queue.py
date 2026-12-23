@@ -39,7 +39,15 @@ from marquee.library import notifications
 
 BACKOFF_BASE_S = 30
 BACKOFF_CAP_S = 600
-ORPHANED = "the worker stopped while the job was running"
+ORPHANED = "The worker stopped while the job was running"
+STATE_WORDS = {
+    "queued": "Queued",
+    "running": "Running",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "cancelled": "Canceled",
+}
+"""A job's state in the page's words."""
 
 
 def backoff_seconds(attempt: int) -> int:
@@ -59,8 +67,8 @@ async def _missing_or_state(session: AsyncSession, job_id: int, wanted: str) -> 
     state = await session.scalar(select(Job.state).where(Job.id == job_id))
     await session.commit()
     if state is None:
-        raise JobNotFoundError(f"no job {job_id}")
-    return JobStateError(f"job {job_id} is {state}; {wanted}")
+        raise JobNotFoundError("Job not found")
+    return JobStateError(f"Job {job_id}: {STATE_WORDS[state]}. {wanted}")
 
 
 async def _finished(session: AsyncSession, job: Job) -> None:
@@ -113,7 +121,7 @@ async def add_job(
         )
         if existing is not None:
             return existing, False
-    raise JobStateError(f"could not queue a {kind.name} job under the key {key!r}")
+    raise JobStateError("Queue conflict. Try again.")
 
 
 async def enqueue(
@@ -254,7 +262,7 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
     if job is not None:
         await session.commit()
         return job
-    if await cancel_queued(session, job_id, "cancelled before it started"):
+    if await cancel_queued(session, job_id, "Canceled before start"):
         await session.commit()
         job = await session.get(Job, job_id, populate_existing=True)
         assert job is not None
@@ -278,7 +286,7 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
     if job is not None:
         await session.commit()
         return job
-    raise await _missing_or_state(session, job_id, "only a queued or running job can be cancelled")
+    raise await _missing_or_state(session, job_id, "Only a queued or running job can be canceled.")
 
 
 async def cancel_queued(session: AsyncSession, job_id: int, message: str) -> bool:
@@ -325,12 +333,10 @@ async def retry(session: AsyncSession, job_id: int) -> Job:
         )
     except IntegrityError:
         await session.rollback()
-        raise JobStateError(
-            f"job {job_id} cannot be retried: another job with its key is queued or running"
-        ) from None
+        raise JobStateError("The same job is already queued or running") from None
     if job is None:
         raise await _missing_or_state(
-            session, job_id, "only a failed or cancelled job can be retried"
+            session, job_id, "Only a failed or canceled job can be retried."
         )
     await add_event(session, job_id, "retried")
     await notify(session, f"new {job_id}")
@@ -355,7 +361,7 @@ async def dismiss(session: AsyncSession, job_id: int) -> Job:
         if found is not None and found.state == "failed":
             await session.commit()
             return found
-        raise await _missing_or_state(session, job_id, "only a failed job can be dismissed")
+        raise await _missing_or_state(session, job_id, "Only a failed job can be dismissed.")
     await add_event(session, job_id, "dismissed")
     await session.commit()
     return job
@@ -453,9 +459,9 @@ async def requeue(session: AsyncSession, job_ids: Sequence[int]) -> list[Job]:
     ).all()
     for job in jobs:
         if job.state == "queued":
-            await add_event(session, job.id, "requeued", "the worker stopped; not counted")
+            await add_event(session, job.id, "requeued", "Worker stopped · Attempt not counted")
         else:
-            await add_event(session, job.id, "cancelled", "the worker stopped")
+            await add_event(session, job.id, "cancelled", "Worker stopped")
             await _finished(session, job)
     await session.commit()
     return list(jobs)

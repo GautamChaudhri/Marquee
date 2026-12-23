@@ -65,7 +65,7 @@ from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Job
 from marquee.jobs import queue, schedules
-from marquee.jobs.gpu_child import GpuChild, describe_error
+from marquee.jobs.gpu_child import GpuChild, describe_error, describe_for_log
 from marquee.jobs.registry import (
     JobContext,
     JobError,
@@ -288,7 +288,7 @@ class Worker:
             async with self._sessions() as session:
                 await queue.record_gpu_state(session, up)
         except (SQLAlchemyError, OSError) as exc:
-            logger.warning("GPU | state not recorded: %s", scrub(describe_error(exc)))
+            logger.warning("GPU | state not recorded: %s", scrub(describe_for_log(exc)))
 
     async def _listen(self, conn: psycopg.AsyncConnection) -> None:
         assert self._wake is not None
@@ -313,7 +313,7 @@ class Worker:
                 await self._pass_cancels()
                 await self._stop_idle_gpu()
             except (SQLAlchemyError, OSError) as exc:
-                logger.warning("WORKER | database unavailable: %s", scrub(describe_error(exc)))
+                logger.warning("WORKER | database unavailable: %s", scrub(describe_for_log(exc)))
             else:
                 if self._drain and not busy and not claimed and not self._running:
                     return
@@ -375,7 +375,7 @@ class Worker:
             async with self._sessions() as session:
                 await processor.record_detection(session, self._detections)
         except (SQLAlchemyError, OSError) as exc:
-            logger.warning("WORKER | processor detection not recorded: %s", describe_error(exc))
+            logger.warning("WORKER | processor detection not recorded: %s", describe_for_log(exc))
 
     async def _job_backend(self, kind: JobKind) -> str:
         """The backend a GPU job runs on: the Processor setting, read now, against what this
@@ -402,7 +402,7 @@ class Worker:
         try:
             level = await self._setting("log_level")
         except (SQLAlchemyError, OSError) as exc:
-            logger.warning("WORKER | log level not read: %s", scrub(describe_error(exc)))
+            logger.warning("WORKER | log level not read: %s", scrub(describe_for_log(exc)))
             return
         set_level(level)
         self.gpu.log_level = level
@@ -440,7 +440,7 @@ class Worker:
                 else await self._setting("gpu_child_max_rss_mb")
             )
         except (SQLAlchemyError, OSError) as exc:
-            logger.warning("GPU | memory limit not read: %s", scrub(describe_error(exc)))
+            logger.warning("GPU | memory limit not read: %s", scrub(describe_for_log(exc)))
             return
         if limit_mb <= 0:
             return
@@ -485,10 +485,10 @@ class Worker:
                 outcome = ("fail", describe_error(exc), False)
             else:
                 entry.cancel.set()
-                outcome = ("fail", f"timed out after {kind.timeout_s:g} s", False)  # type: ignore[union-attr]
+                outcome = ("fail", f"Timed out after {kind.timeout_s:g} s", False)  # type: ignore[union-attr]
         except JobCancelledError as exc:
             requeue = entry.stopping and not entry.asked_to_cancel
-            outcome = ("requeue",) if requeue else ("cancelled", str(exc) or "cancelled")
+            outcome = ("requeue",) if requeue else ("cancelled", str(exc) or "Canceled")
         except PermanentJobError as exc:
             outcome = ("fail", describe_error(exc), True)
         except Exception as exc:  # noqa: BLE001 - the boundary: any failure fails the attempt
@@ -500,7 +500,7 @@ class Worker:
             await self._record(job, outcome, time.monotonic() - started)
         except (SQLAlchemyError, OSError) as exc:
             # The row stays running; the next worker start recovers it as an orphan.
-            logger.error("JOB | %d outcome not recorded: %s", job.id, scrub(describe_error(exc)))
+            logger.error("JOB | %d outcome not recorded: %s", job.id, scrub(describe_for_log(exc)))
         finally:
             try:
                 if kind is not None and kind.job_class == "gpu":
@@ -564,7 +564,7 @@ class Worker:
             async with self._sessions() as session:
                 await queue.record_progress(session, job_id, current, total, message)
         except (SQLAlchemyError, OSError, ValueError) as exc:
-            logger.warning("JOB | %d progress not recorded: %s", job_id, describe_error(exc))
+            logger.warning("JOB | %d progress not recorded: %s", job_id, describe_for_log(exc))
 
     async def _shutdown(self) -> None:
         running = list(self._running.values())

@@ -152,7 +152,7 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
         marker = await asyncio.to_thread(rebuild.read_marker, build_dir)
         if revision != current:
             await asyncio.to_thread(_remove, build_dir)
-            return {**base, "skipped": "superseded", "current_revision": current}
+            return {**base, "skipped": "Replaced by a newer rebuild", "current_revision": current}
         if (
             active is not None
             and active.revision == current
@@ -187,7 +187,7 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
             else:
                 return {
                     **base,
-                    "skipped": "up to date",
+                    "skipped": "Up to date",
                     "profile_id": active.id,
                     "sha256": active.sha256,
                 }

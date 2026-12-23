@@ -71,7 +71,7 @@ def health_check(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
     choice = payload.get("processor", AUTO)
     if choice not in PROCESSOR_CHOICES:
         raise PermanentJobError(f"the payload's processor is not one of {PROCESSOR_CHOICES}")
-    progress(None, None, "checking")
+    progress(None, None, "Checking")
     return {"results": run_gpu_checks(choice), "pid": os.getpid()}
 
 
@@ -438,7 +438,7 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
 
             def on_read(_movie: Any) -> None:
                 nonlocal read
-                raise_if_cancelled(cancel, "the taste seed was cancelled")
+                raise_if_cancelled(cancel)
                 read += 1
                 progress(read, total, seed.PROGRESS_READING)
 

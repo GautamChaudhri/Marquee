@@ -62,7 +62,7 @@ async def _already_imported(session: AsyncSession, paths: seed.SeedPaths) -> dic
     if not report.already:
         return None
     return {
-        "skipped": "already imported",
+        "skipped": "Taste profile already built",
         "exemplars": report.entries,
         "profile_id": report.profile_id,
         "sha256": report.profile_sha256,

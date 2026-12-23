@@ -268,11 +268,11 @@ async def test_the_policy_deploys_only_the_pick_and_checks_the_policy_again(
 
     monkeypatch.setattr(settings, "DEPLOY_POLICY", "off")
     off = await _deploy(sessions, ids, by="policy")
-    assert off["skipped"] is True and "off" in off["note"]
+    assert off["skipped"] is True and off["note"] == "Deploy policy: Off"
 
     monkeypatch.setattr(settings, "DEPLOY_POLICY", "missing")
     owners = await _deploy(sessions, ids, by="policy")
-    assert owners["skipped"] is True and "not Marquee's" in owners["note"]
+    assert owners["skipped"] is True and "not deployed by the policy" in owners["note"]
     assert (library / "poster.jpg").read_bytes() == OWNERS
     assert await _deployment_count(sessions) == 0
 
@@ -608,7 +608,7 @@ async def test_an_older_write_retried_after_a_newer_one_succeeded_writes_nothing
 
     result = await _run_write(older)  # its retry, after the newer one succeeded
 
-    assert result["skipped"] == f"superseded by job {newer.id}"
+    assert result["skipped"] == f"Replaced by job {newer.id}"
     assert result["superseded_by"] == newer.id
     assert (library / "poster.jpg").read_bytes() == PICK
     assert fetched == ["pick.jpg"]
@@ -706,7 +706,7 @@ async def test_an_owners_pick_queued_before_a_policy_deploy_is_written_and_kept(
     # Then the policy's, which must not write over the owner's choice.
     result = await _run_write(policy)
 
-    assert result["skipped"] == f"superseded by job {owners.id}"
+    assert result["skipped"] == f"Replaced by job {owners.id}"
     assert (library / "poster.jpg").read_bytes() == OTHER
     assert fetched == ["other.jpg"]
     assert await _deployment_count(sessions) == 1
@@ -723,7 +723,7 @@ async def test_an_owners_pick_queued_after_a_policy_deploy_wins(
     policy = await _queued_policy(sessions, ids)
     owners = await _queued_write(sessions, ids, "other")
 
-    assert (await _run_write(policy))["skipped"] == f"superseded by job {owners.id}"
+    assert (await _run_write(policy))["skipped"] == f"Replaced by job {owners.id}"
     assert (await _run_write(owners))["outcome"] == "written"
     assert (library / "poster.jpg").read_bytes() == OTHER
     assert fetched == ["other.jpg"]
@@ -736,7 +736,7 @@ async def test_of_two_owners_requests_the_newer_wins(
     older = await _queued_write(sessions, ids, "other")
     newer = await _queued_write(sessions, ids, "pick")
 
-    assert (await _run_write(older))["skipped"] == f"superseded by job {newer.id}"
+    assert (await _run_write(older))["skipped"] == f"Replaced by job {newer.id}"
     assert (await _run_write(newer))["outcome"] == "written"
     assert (library / "poster.jpg").read_bytes() == PICK
 
@@ -755,9 +755,9 @@ async def test_a_retried_policy_deploy_steps_aside_for_an_owners_waiting_write(
     owners = await _queued_write(sessions, ids, "other")  # queued, waiting for a retry
     policy = await _queued_policy(sessions, ids)
 
-    assert (await _run_write(policy))["skipped"] == f"superseded by job {owners.id}"
+    assert (await _run_write(policy))["skipped"] == f"Replaced by job {owners.id}"
     await _set_state(sessions, owners.id, "running")
-    assert (await _run_write(policy))["skipped"] == f"superseded by job {owners.id}"
+    assert (await _run_write(policy))["skipped"] == f"Replaced by job {owners.id}"
     await _set_state(sessions, owners.id, "failed")
     # With the owner's write failed for good, the policy's retry goes ahead.
     assert (await _run_write(policy))["outcome"] == "written"
@@ -767,7 +767,7 @@ async def test_a_retried_policy_deploy_steps_aside_for_an_owners_waiting_write(
         deployment = await session.scalar(select(Deployment.id))
         restore, _ = await handler.enqueue_restore(session, deployment)
     again = await _queued_policy(sessions, ids)
-    assert (await _run_write(again))["skipped"] == f"superseded by job {restore.id}"
+    assert (await _run_write(again))["skipped"] == f"Replaced by job {restore.id}"
 
 
 async def test_a_policy_deploy_queued_after_the_owners_write_finished_still_deploys(
@@ -792,7 +792,7 @@ async def test_a_policy_deploy_queued_after_the_owners_write_finished_still_depl
     # A policy deploy queued before the owner's write finished, retried later, steps aside.
     late = await _queued_policy(sessions, ids)
     await _created_ago(sessions, late.id, 120)
-    assert (await _run_write(late))["skipped"] == f"superseded by job {owners.id}"
+    assert (await _run_write(late))["skipped"] == f"Replaced by job {owners.id}"
 
 
 @pytest.mark.parametrize(
@@ -949,7 +949,9 @@ async def test_missing_replaces_only_what_the_policy_itself_deployed(
         assert written["outcome"] == "written"
         assert poster.read_bytes() == LATER
     else:
-        assert written["skipped"] is True and "not Marquee's to replace" in written["note"]
+        assert written["skipped"] is True and (
+            written["note"] == "Current poster kept (not deployed by the policy)"
+        )
         assert (poster.read_bytes() if poster.exists() else None) == before
         assert before is not None
 
@@ -1020,13 +1022,13 @@ async def test_a_saved_policy_wins_at_write_time(
         await app_settings.save(session, {"deploy_policy": "off"})
 
     off = await _deploy(sessions, ids, by="policy")
-    assert off["skipped"] is True and "off" in off["note"]
+    assert off["skipped"] is True and off["note"] == "Deploy policy: Off"
     assert (library / "poster.jpg").read_bytes() == OWNERS
 
     async with sessions() as session:
         await app_settings.save(session, {"deploy_policy": "missing"})
     owners = await _deploy(sessions, ids, by="policy")
-    assert owners["skipped"] is True and "not Marquee's" in owners["note"]
+    assert owners["skipped"] is True and "not deployed by the policy" in owners["note"]
     assert await _deployment_count(sessions) == 0
 
 

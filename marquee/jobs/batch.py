@@ -201,9 +201,7 @@ async def _settle_again(session: AsyncSession, parent_id: int, parent: Any) -> s
         update(Job).where(Job.id == parent_id).values(state=state, result=result),
         execution_options={"synchronize_session": False},
     )
-    await add_event(
-        session, parent_id, state, message="worked out again after a retried child", data=result
-    )
+    await add_event(session, parent_id, state, message="Updated after a retry", data=result)
     return state
 
 
@@ -248,8 +246,7 @@ async def cancel_batch(session: AsyncSession, parent_id: int) -> Job | None:
         )
     ).all()
     events = [
-        {"job_id": job_id, "type": "cancelled", "message": "its batch was cancelled"}
-        for job_id in cancelled
+        {"job_id": job_id, "type": "cancelled", "message": "Batch canceled"} for job_id in cancelled
     ] + [{"job_id": job_id, "type": "cancel_requested"} for job_id in asked]
     if events:
         await session.execute(insert(JobEvent), events)

@@ -761,7 +761,7 @@ async def test_a_sync_started_meanwhile_is_refused(
 ) -> None:
     async with db_engine.connect() as holder:
         await holder.execute(text("select pg_advisory_lock(:key)"), {"key": sync.SYNC_LOCK_KEY})
-        with pytest.raises(SyncAlreadyRunningError, match="another sync is running"):
+        with pytest.raises(SyncAlreadyRunningError, match="^Another library sync is running$"):
             await run(FakeRadarr([_radarr_movie()]))
         await holder.execute(text("select pg_advisory_unlock(:key)"), {"key": sync.SYNC_LOCK_KEY})
     assert await _movies(factory) == []

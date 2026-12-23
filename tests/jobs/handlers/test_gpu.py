@@ -693,7 +693,7 @@ def test_the_health_check_runs_the_cuda_checks_in_the_child(
         {"processor": "cpu"}, threading.Event(), lambda *args: progress.append(args)
     )
     assert result["results"] == rows
-    assert progress == [(None, None, "checking")]
+    assert progress == [(None, None, "Checking")]
     assert judged == ["cpu"]
     # A queued job from before the Processor setting judges against auto.
     gpu.health_check({}, threading.Event(), lambda *args: None)

@@ -228,7 +228,7 @@ async def test_a_rebuild_stages_builds_and_publishes(
     again = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": ids["revision"], "force": False}, None)
     )
-    assert again["skipped"] == "up to date" and again["profile_id"] == active.id
+    assert again["skipped"] == "Up to date" and again["profile_id"] == active.id
 
 
 async def test_a_superseded_revision_is_skipped(sessions: async_sessionmaker[AsyncSession]) -> None:
@@ -236,7 +236,7 @@ async def test_a_superseded_revision_is_skipped(sessions: async_sessionmaker[Asy
     result = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": "f" * 64, "force": True}, None)
     )
-    assert result["skipped"] == "superseded"
+    assert result["skipped"] == "Replaced by a newer rebuild"
 
 
 async def test_force_builds_even_when_up_to_date(
@@ -296,7 +296,7 @@ async def test_too_few_positives_are_skipped_and_the_profile_stays(
     # An ordinary answer, not a failure: the job succeeds and says why nothing was built.
     assert result == {
         "revision": ids["revision"],
-        "skipped": "liked posters: 3 of the 4 a rebuild needs; the current profile stays",
+        "skipped": "Liked posters: 3 of 4 required · Current profile kept",
     }
     assert rebuild.file_sha256(_scratch) == seed.sha256
 
@@ -321,7 +321,7 @@ async def test_with_no_profile_and_no_poster_a_rebuild_says_so(
     result = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": ids["revision"]}, None)
     )
-    assert result["skipped"] == "no liked poster to build a profile from"
+    assert result["skipped"] == "No liked posters"
 
 
 async def test_a_profile_file_that_went_missing_is_put_back_from_its_copy(
@@ -474,7 +474,7 @@ async def test_a_skipped_rebuild_trains_nothing(
     result = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": "f" * 64, "force": False}, None)
     )
-    assert result["skipped"] == "superseded" and "residual" not in result
+    assert result["skipped"] == "Replaced by a newer rebuild" and "residual" not in result
     assert "taste_map" not in result
     async with sessions() as session:
         assert await session.scalar(select(ResidualTraining)) is None
