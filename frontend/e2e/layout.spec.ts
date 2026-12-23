@@ -148,3 +148,33 @@ test('beside the navigation on a small tablet every Settings tab still fits', as
 		expect(key.width, `${width} px`).toBeGreaterThan(200);
 	}
 });
+
+test('a row in Setup keeps its two columns where the page has the room', async ({ page }) => {
+	await resetBackend({ setup: 'incomplete' });
+	await signIn(page, '/setup');
+	const row = page.locator('.row', { has: page.getByText('Deploy policy', { exact: true }) });
+	const places = async () => {
+		const label = (await row.locator('.label').boundingBox())!;
+		const value = (await row.locator('.value').boundingBox())!;
+		return value.x >= label.x + label.width && value.y < label.y + label.height
+			? 'beside'
+			: 'below';
+	};
+	for (const [width, place] of [
+		[1440, 'beside'],
+		[1000, 'beside'],
+		[800, 'beside'],
+		[721, 'beside'],
+		[720, 'below'],
+		[390, 'below']
+	] as const) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto('/setup?step=posters');
+		await expect(row).toBeVisible();
+		expect(await places(), `${width} px`).toBe(place);
+		expect(await overflowsSideways(page), `${width} px`).toBe(false);
+	}
+	// The window's width is followed while the page is open.
+	await page.setViewportSize({ width: 800, height: 900 });
+	await expect.poll(places).toBe('beside');
+});

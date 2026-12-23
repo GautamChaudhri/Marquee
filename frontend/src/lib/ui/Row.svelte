@@ -146,30 +146,28 @@
 	.error {
 		color: var(--bad);
 	}
-	/* 1000 px, not 720: with the navigation beside it a card is as narrow there as on a phone. */
-	@media (max-width: 1000px) {
-		.row:not(.compact) {
-			grid-template-columns: minmax(0, 1fr);
-			padding: 10px 0;
-		}
-		.row:not(.compact) .end {
-			justify-content: flex-start;
-		}
-		.bare .value {
-			display: none;
-		}
-		.compact {
-			grid-template-columns: auto minmax(0, 1fr);
-		}
-		.compact.ended {
-			grid-template-columns: auto minmax(0, 1fr) auto;
-		}
-		.compact .value {
-			text-align: end;
-		}
-		/* No value: the end takes its column. */
-		.compact.bare .end {
-			grid-column: 2 / -1;
-		}
+	/* The layout says when (routes/+layout.svelte): it knows if the navigation is beside. */
+	:global([data-rows='stacked']) .row:not(.compact) {
+		grid-template-columns: minmax(0, 1fr);
+		padding: 10px 0;
+	}
+	:global([data-rows='stacked']) .row:not(.compact) .end {
+		justify-content: flex-start;
+	}
+	:global([data-rows='stacked']) .bare .value {
+		display: none;
+	}
+	:global([data-rows='stacked']) .compact {
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+	:global([data-rows='stacked']) .compact.ended {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+	:global([data-rows='stacked']) .compact .value {
+		text-align: end;
+	}
+	/* No value: the end takes its column. */
+	:global([data-rows='stacked']) .compact.bare .end {
+		grid-column: 2 / -1;
 	}
 </style>

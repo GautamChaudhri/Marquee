@@ -165,14 +165,12 @@
 		outline-offset: 2px;
 	}
 	/* Where a row's parts stack (Row.svelte). */
-	@media (max-width: 1000px) {
-		.stack {
-			display: flex;
-			flex-direction: column;
-			border-radius: var(--radius);
-		}
-		.stack .option {
-			justify-content: flex-start;
-		}
+	:global([data-rows='stacked']) .stack {
+		display: flex;
+		flex-direction: column;
+		border-radius: var(--radius);
+	}
+	:global([data-rows='stacked']) .stack .option {
+		justify-content: flex-start;
 	}
 </style>

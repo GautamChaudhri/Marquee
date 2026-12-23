@@ -3,6 +3,7 @@
 	import '#lib/ui/controls.css';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import WorkerBadge from '#lib/features/jobs/WorkerBadge.svelte';
 	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
@@ -33,6 +34,14 @@
 	};
 
 	const bare = $derived(standsAlone(page.route.id));
+
+	/** Whether a card's rows stack (Row, Segmented): on a phone, and up to 1000 px where the
+	 *  navigation beside the page leaves a card as narrow as on one. A page without it (setup)
+	 *  has the room from 721 px. The window alone does not tell the two apart, and a card cannot
+	 *  be a size container, since popups and toasts inside it are placed by the window. */
+	const phone = new MediaQuery('max-width: 720px');
+	const tablet = new MediaQuery('max-width: 1000px');
+	const rows = $derived(phone.current || (tablet.current && !bare) ? 'stacked' : undefined);
 	// The General tab's developer mode card says what the banner says; once is enough.
 	const onGeneral = $derived(
 		page.route.id === '/settings' && tabFromParam(page.url.searchParams.get('tab')) === 'general'
@@ -91,9 +100,9 @@
 <svelte:window onkeydowncapture={pressOnce} />
 
 {#if bare}
-	{@render children()}
+	<div class="alone" data-rows={rows}>{@render children()}</div>
 {:else}
-	<div class="app">
+	<div class="app" data-rows={rows}>
 		<aside><Nav items={nav} /></aside>
 		<div class="main">
 			<TopBar title={TITLES[route] ?? 'Marquee'}>
@@ -110,6 +119,10 @@
 <Toasts />
 
 <style>
+	/* Only carries the mark: the page inside is laid out as if it were not there. */
+	.alone {
+		display: contents;
+	}
 	.app {
 		min-height: 100dvh;
 		display: grid;
