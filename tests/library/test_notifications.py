@@ -775,7 +775,7 @@ async def test_key_unreadable_connection_notification_uses_specific_label(
 
 
 async def test_a_message_and_mediux_s_check_go_through_the_proxy(
-    fake_proxy: Any, plain_site: Any
+    fake_proxy: Any, plain_site: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     from marquee.integrations.http_proxy import ProxySettings
 
@@ -788,4 +788,5 @@ async def test_a_message_and_mediux_s_check_go_through_the_proxy(
     # Mediux is not among the proxy's routes, so it refuses the tunnel.
     status, detail = await notifications.check_mediux(proxy)
     assert (status, detail) == ("unreachable", "No answer from Mediux")
+    assert "the Mediux test failed: ProxyError" in caplog.text
     assert fake_proxy.targets == ["http://hooks.example.com/in", "api.mediux.io:443"]

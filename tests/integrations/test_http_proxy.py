@@ -195,6 +195,12 @@ def test_a_failure_is_named_by_its_kind_only(error: Exception, says: str) -> Non
     assert says in http_proxy.failure_text(error)
 
 
+def test_the_log_names_a_failure_the_page_does_not(caplog: pytest.LogCaptureFixture) -> None:
+    assert http_proxy.failure_text(OSError("with a password")) == "Unexpected error"
+    assert "PROXY | the proxy test failed: OSError" in caplog.text
+    assert "password" not in caplog.text
+
+
 # ── Through a real proxy: each promise the downloads make ─────────────────
 
 

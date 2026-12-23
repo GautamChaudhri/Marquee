@@ -207,6 +207,25 @@ async def test_tmdb_outcomes(transport: Any, status: str) -> None:
     assert outcome.status == status
 
 
+async def test_the_log_names_the_error_behind_no_answer(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    down = httpx.ConnectError(f"refused {TMDB_TOKEN}")
+    radarr = await connections.try_radarr(
+        ADDRESS, RADARR_KEY, transport=_radarr(fail=httpx.ConnectError(f"refused {RADARR_KEY}"))
+    )
+    tmdb = await connections.try_tmdb(TMDB_TOKEN, transport=_tmdb(fail=down))
+    fanart = await connections.try_fanart("project-key", transport=_tmdb(fail=down))
+    assert [radarr.detail, tmdb.detail, fanart.detail] == [
+        "No answer at this address",
+        "No answer from TMDB",
+        "No answer from fanart.tv",
+    ]
+    for name in ("Radarr", "TMDB", "fanart.tv"):
+        assert f"the {name} test failed: ConnectError: refused ***" in caplog.text
+    assert TMDB_TOKEN not in caplog.text and RADARR_KEY not in caplog.text
+
+
 async def test_tmdb_is_asked_once_with_the_bearer_token() -> None:
     seen: list[httpx.Request] = []
     await connections.try_tmdb(TMDB_TOKEN, transport=_tmdb(seen=seen))

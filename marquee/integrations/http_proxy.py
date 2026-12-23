@@ -28,12 +28,15 @@ What a proxy changes about the promises the downloads make, and what it does not
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import ssl
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 PROXY_KINDS = ("http", "https")
 TEST_URL = "https://api.themoviedb.org/3/configuration"
@@ -317,6 +320,7 @@ def failure_text(exc: Exception) -> str:
         return "The proxy could not be reached"
     if isinstance(exc, httpx.RemoteProtocolError):
         return "The proxy answered in a way that is not HTTP"
+    logger.warning("PROXY | the proxy test failed: %s", type(exc).__name__)
     return "Unexpected error"
 
 

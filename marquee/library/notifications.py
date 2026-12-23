@@ -843,7 +843,8 @@ async def check_mediux(proxy: ProxySettings | None = None) -> tuple[str, str | N
         await client.config()
     except httpx.TimeoutException:
         return STATUS_UNREACHABLE, "No answer from Mediux within 5 s"
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        connections.log_failure("Mediux", exc)
         return STATUS_UNREACHABLE, "No answer from Mediux"
     except SourceFailedError as exc:
         return "error", str(exc)[:200]

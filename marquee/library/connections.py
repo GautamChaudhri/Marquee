@@ -263,6 +263,15 @@ async def _checked_folders(root_folders: Any, mapper: PathMapper | None) -> list
         return [{"path": path, "state": FOLDER_NOT_READABLE} for path in paths]
 
 
+def log_failure(name: str, exc: BaseException) -> None:
+    """Log what a failed test does not say on the page: the error's type and words, or those
+    of the network error behind a client's own."""
+    behind = exc.__cause__ or exc.__context__
+    cause = behind if isinstance(behind, httpx.HTTPError) else exc
+    text = f"{type(cause).__name__}: {cause}"
+    logger.warning("CONNECTIONS | the %s test failed: %s", name, _scrub(text))
+
+
 def radarr_failure(exc: BaseException) -> Outcome:
     """The outcome a failed request to Radarr means."""
     if isinstance(exc, ArrAuthenticationError):
@@ -283,14 +292,14 @@ def radarr_failure(exc: BaseException) -> Outcome:
         text = str(exc)
         if "timed out" in text:
             return Outcome(STATUS_UNREACHABLE, NO_ANSWER_IN_TIME)
+        log_failure("Radarr", exc)
         return Outcome(STATUS_UNREACHABLE, "No answer at this address")
     if isinstance(exc, httpx.HTTPError):
+        log_failure("Radarr", exc)
         return Outcome(STATUS_UNREACHABLE, "No answer at this address")
     if isinstance(exc, ValueError):
         return Outcome(STATUS_ERROR, "Unexpected response (not Radarr)")
-    logger.warning(
-        "CONNECTIONS | the Radarr test failed: %s", _scrub(f"{type(exc).__name__}: {exc}")
-    )
+    log_failure("Radarr", exc)
     return Outcome(STATUS_ERROR, "Unexpected error")
 
 
@@ -372,7 +381,8 @@ async def try_tmdb(
             )
     except httpx.TimeoutException:
         return Outcome(STATUS_UNREACHABLE, "No answer from TMDB within 5 s")
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        log_failure("TMDB", exc)
         return Outcome(STATUS_UNREACHABLE, "No answer from TMDB")
     if response.status_code in (401, 403):
         return Outcome(STATUS_KEY_REFUSED, f"TMDB refused the token (HTTP {response.status_code})")
@@ -408,7 +418,8 @@ async def try_fanart(
         return Outcome(STATUS_KEY_REFUSED, _scrub(str(exc)))
     except httpx.TimeoutException:
         return Outcome(STATUS_UNREACHABLE, "No answer from fanart.tv within 5 s")
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        log_failure("fanart.tv", exc)
         return Outcome(STATUS_UNREACHABLE, "No answer from fanart.tv")
     except SourceFailedError as exc:
         return Outcome(STATUS_ERROR, _scrub(str(exc)))
