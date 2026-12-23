@@ -131,7 +131,7 @@ test.describe('the taste map in 3D', () => {
 		const swayButton = page.getByRole('button', { name: 'Rotation: On' });
 		await expect(swayButton).toBeVisible();
 		await expect(swayButton).not.toHaveAttribute('aria-pressed');
-		await expect(swayButton).toHaveAccessibleDescription('Rotates the 3D view slowly while idle');
+		await expect(swayButton).toHaveAccessibleDescription('Slow rotation while idle');
 		await swaying(page);
 
 		await swayButton.click();
