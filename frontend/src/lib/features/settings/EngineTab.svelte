@@ -336,6 +336,7 @@
 								<input
 									id="weight-{row.key}"
 									type="range"
+									style:--at={form.weights[row.key] / WEIGHT_MAX}
 									min="0"
 									max={WEIGHT_MAX}
 									step={WEIGHT_STEP}
@@ -500,8 +501,48 @@
 	.weight input {
 		display: block;
 		width: 100%;
+		height: 16px;
 		margin: 0;
-		accent-color: var(--gold);
+		appearance: none;
+		background: none;
+		cursor: pointer;
+	}
+	/* Drawn here, because the browser's own slider has a near-black track in the light theme.
+	   The two engines need a rule each: a list with a part one of them does not know is
+	   dropped whole. The gold ends under the middle of the handle. */
+	.weight input::-webkit-slider-runnable-track {
+		height: 4px;
+		border-radius: var(--radius-pill);
+		background: linear-gradient(
+			to right,
+			var(--gold) calc(8px + (100% - 16px) * var(--at)),
+			var(--line2) 0
+		);
+	}
+	.weight input::-moz-range-track {
+		height: 4px;
+		border-radius: var(--radius-pill);
+		background: linear-gradient(
+			to right,
+			var(--gold) calc(8px + (100% - 16px) * var(--at)),
+			var(--line2) 0
+		);
+	}
+	.weight input::-webkit-slider-thumb {
+		width: 16px;
+		height: 16px;
+		margin-top: -6px;
+		appearance: none;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: var(--gold);
+	}
+	.weight input::-moz-range-thumb {
+		width: 16px;
+		height: 16px;
+		border: 0;
+		border-radius: var(--radius-pill);
+		background: var(--gold);
 	}
 	.weight input:focus-visible {
 		outline-offset: 3px;

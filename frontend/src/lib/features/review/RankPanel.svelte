@@ -428,6 +428,10 @@
 		border: 1px dashed transparent;
 		border-radius: var(--radius);
 	}
+	/* Its border is not seen, so its cards stand under the heading's first letter. */
+	.zone:not(.hated) {
+		margin-inline: calc(-1px - var(--space-6));
+	}
 	/* Dashed, because cards are dropped here: it must be seen while it is empty. */
 	.zone.hated {
 		border-color: var(--line2);
@@ -446,6 +450,9 @@
 		.zone {
 			gap: var(--space-8);
 			padding: var(--space-4);
+		}
+		.zone:not(.hated) {
+			margin-inline: calc(-1px - var(--space-4));
 		}
 	}
 </style>

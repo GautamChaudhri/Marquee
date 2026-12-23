@@ -74,7 +74,9 @@
 
 	{@render always?.()}
 	{#if editing}
-		<ConnectionEditor {quietSave} {connection} bind:dirty {onSaved} onClose={close} />
+		<div class="editor">
+			<ConnectionEditor {quietSave} {connection} bind:dirty {onSaved} onClose={close} />
+		</div>
 	{:else}
 		{#if connection.detail && !checking}
 			<div data-testid="{kind}-detail">
@@ -102,6 +104,10 @@
 </Card>
 
 <style>
+	/* The form's first row has no line of its own. */
+	.editor {
+		border-top: 1px solid var(--line);
+	}
 	.warn {
 		color: var(--warn-copy);
 	}

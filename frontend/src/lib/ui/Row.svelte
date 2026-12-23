@@ -8,7 +8,8 @@
 	 *  TextField, a Select, or a Switch inside is named by the label and takes the note and the
 	 *  error; a second one needs a name of its own (`aria-label`). `for` gives the first one an id, or
 	 *  points the label at another control of that id; `labelId` names the label for a group of
-	 *  its own (a Segmented). On a narrow screen the parts stack; `compact` keeps a figure and its one
+	 *  its own (a Segmented). The parts stack where a card is narrow: on a phone, and
+	 *  beside the navigation on a small tablet; `compact` keeps a figure and its one
 	 *  action beside the label there. */
 	let {
 		label,
@@ -145,7 +146,8 @@
 	.error {
 		color: var(--bad);
 	}
-	@media (max-width: 720px) {
+	/* 1000 px, not 720: with the navigation beside it a card is as narrow there as on a phone. */
+	@media (max-width: 1000px) {
 		.row:not(.compact) {
 			grid-template-columns: minmax(0, 1fr);
 			padding: 10px 0;

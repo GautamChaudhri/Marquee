@@ -123,3 +123,28 @@ for (const width of [390, 1440]) {
 		}
 	});
 }
+
+test('beside the navigation on a small tablet every Settings tab still fits', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	for (const width of [740, 900]) {
+		await page.setViewportSize({ width, height: 900 });
+		for (const tab of [
+			'general',
+			'connections',
+			'automation',
+			'engine',
+			'notifications',
+			'backups',
+			'system'
+		]) {
+			await page.goto(`/settings?tab=${tab}`);
+			await expect(page.locator('main .card').last()).toBeVisible();
+			expect(await overflowsSideways(page), `${tab} at ${width} px`).toBe(false);
+		}
+		// A value and its buttons do not squeeze each other: the key can be read.
+		await page.goto('/settings?tab=general');
+		const key = (await page.getByTestId('api-key-value').boundingBox())!;
+		expect(key.width, `${width} px`).toBeGreaterThan(200);
+	}
+});

@@ -164,7 +164,8 @@
 		outline: 2px solid var(--focus-ring);
 		outline-offset: 2px;
 	}
-	@media (max-width: 720px) {
+	/* Where a row's parts stack (Row.svelte). */
+	@media (max-width: 1000px) {
 		.stack {
 			display: flex;
 			flex-direction: column;

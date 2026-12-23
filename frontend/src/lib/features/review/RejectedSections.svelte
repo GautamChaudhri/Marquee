@@ -110,8 +110,9 @@
 	}
 	.grid {
 		list-style: none;
-		margin: 0;
-		/* Room for the ring of the first and the last poster. */
+		/* Room for the ring of the first and the last poster, which stand under the heading's
+		   first letter all the same. */
+		margin: 0 calc(-1 * var(--space-4));
 		padding: var(--space-4);
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
