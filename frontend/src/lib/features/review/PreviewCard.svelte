@@ -151,10 +151,6 @@
 			</figure>
 		</div>
 
-		{#if actions}
-			<div class="actions" data-testid="preview-actions">{@render actions()}</div>
-		{/if}
-
 		<div class="details">
 			<p class="sr-only" aria-live="polite" data-testid="preview-announce">
 				{candidate ? `${caption}${candidate.reason ? ` · ${candidate.reason}` : ''}` : ''}
@@ -167,6 +163,7 @@
 				<SourceLine
 					provider={candidate.provider}
 					creator={candidate.creator}
+					wrap
 					testid="preview-source"
 				/>
 			{/if}
@@ -178,13 +175,17 @@
 				/>
 			{:else if candidate && !evidence}
 				<Notice tone="loading" message="Loading…" />
-			{:else if evidence}
+			{:else if candidate && evidence}
 				<EvidenceList {evidence} {onShow} />
 				{#if boxesOf(evidence).length > 0}
 					<Switch bind:checked={boxesOn} label="Show text boxes" testid="boxes-toggle" />
 				{/if}
 			{/if}
 		</div>
+
+		{#if actions}
+			<div class="actions" data-testid="preview-actions">{@render actions()}</div>
+		{/if}
 	</div>
 </section>
 
@@ -300,6 +301,8 @@
 		}
 		.card.acts {
 			grid-template-areas: 'posters' 'actions' 'details';
+			/* The keyboard goes the way the card is seen, where the browser can. */
+			reading-flow: grid-rows;
 		}
 		.posters {
 			gap: 10px;

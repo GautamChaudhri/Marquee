@@ -21,7 +21,12 @@
 		<span class="label">Score:</span>
 		{formatScore(candidate.final_score)}
 	</p>
-	<SourceLine provider={candidate.provider} creator={candidate.creator} testid={sourceTestid} />
+	<SourceLine
+		provider={candidate.provider}
+		creator={candidate.creator}
+		wrap
+		testid={sourceTestid}
+	/>
 	<ScoreBar parts={candidate.score_parts} large />
 	<ScoreBreakdown parts={candidate.score_parts} />
 </div>

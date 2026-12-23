@@ -191,3 +191,148 @@ test('a design is moved to the disliked by keyboard', async ({ page }) => {
 	await expect(said).toHaveText('Design 2: Dropped');
 	await expect(page.getByTestId('ranking-line')).toHaveText('Disliked: 1');
 });
+
+test('with Ctrl, Meta, or Alt held a key is not a shortcut', async ({ page }) => {
+	for (const held of ['Control', 'Meta', 'Alt'])
+		for (const key of ['Shift+?', 'n', 'p', 'ArrowDown', 'Enter', 'Space'])
+			await page.keyboard.press(`${held}+${key}`);
+	await page.keyboard.press('Control+ArrowRight');
+	await expect(legend(page)).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(caption(page)).toHaveText('Preview: Top pick');
+	await expect(page).toHaveURL(/\/review\/12$/);
+	await page.keyboard.press('?');
+	await expect(legend(page)).toBeVisible();
+});
+
+/** Press a key and keep it down: every call after the first is a repeat. */
+async function hold(page: Page, key: string, repeats: number) {
+	for (let i = 0; i <= repeats; i++) await page.keyboard.down(key);
+}
+
+test('a key held down counts once, but the arrows keep going', async ({ page }) => {
+	await hold(page, '?', 3);
+	await page.keyboard.up('?');
+	await expect(legend(page)).toBeVisible();
+
+	await hold(page, 'ArrowRight', 2);
+	await page.keyboard.up('ArrowRight');
+	await expect(caption(page)).toHaveText('Preview: #4');
+
+	await hold(page, 'n', 1);
+	await expect(page).toHaveURL(/\/review\/13$/);
+	await expect(caption(page)).toHaveText('Preview: Top pick');
+	await page.keyboard.down('n');
+	await page.keyboard.down('n');
+	await page.keyboard.up('n');
+	// A fresh press goes on from 13, which a repeat did not leave.
+	await expect(page).toHaveURL(/\/review\/13$/);
+});
+
+for (const focused of [false, true]) {
+	test(`Enter held down sends one answer${focused ? ', from the button too' : ''}`, async ({
+		page
+	}) => {
+		// No poster in the folder: "Use this poster" asks nothing first.
+		await resetBackend({ noPoster: true });
+		await page.reload();
+		// The movie is read (its name is the title), and it has no poster.
+		await expect(page.getByRole('heading', { name: 'Film 05', level: 1 })).toBeVisible();
+		await expect(page.getByTestId('preview-deployed')).toHaveCount(0);
+		if (focused) await page.getByTestId('use-poster').focus();
+		await hold(page, 'Enter', 2);
+		await expect(page.getByTestId('answer-result')).toBeVisible();
+		await expect(page.getByTestId('use-poster')).toBeEnabled();
+		await hold(page, 'Enter', 2);
+		await page.keyboard.up('Enter');
+		await expect(page.getByTestId('use-poster')).toBeEnabled();
+		expect(await receivedBodies('/api/runs/12/feedback')).toHaveLength(1);
+	});
+}
+
+test('Enter held down on "Use this poster" does not confirm what it opened', async ({ page }) => {
+	await page.getByTestId('use-poster').focus();
+	await hold(page, 'Enter', 0);
+	const dialog = page.getByRole('dialog', { name: 'Replace your poster?' });
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: 'Use this poster' }).focus();
+	await hold(page, 'Enter', 3);
+	await page.keyboard.up('Enter');
+	await expect(dialog).toBeVisible();
+	expect(await receivedBodies('/api/runs/12/feedback')).toEqual([]);
+});
+
+test('Enter does nothing on a read-only run, or while an answer is being sent', async ({
+	page
+}) => {
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/runs/12/feedback', async (route) => {
+		if (route.request().method() === 'POST') await held;
+		await route.continue();
+	});
+	await page.keyboard.press('Enter');
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Use this poster' }).click();
+	await expect(page.getByTestId('use-poster')).toBeDisabled();
+	await page.keyboard.press('Enter');
+	await expect(dialog).toHaveCount(0);
+	release();
+	await expect(page.getByTestId('answer-result')).toBeVisible();
+	expect(await receivedBodies('/api/runs/12/feedback')).toHaveLength(1);
+
+	await page.goto('/review/20');
+	await expect(page.getByTestId('read-only')).toBeVisible();
+	await expect(caption(page)).toHaveText('Preview: Top pick');
+	await page.keyboard.press('Enter');
+	// The other keys still work there, so Enter was read and passed over.
+	await page.keyboard.press('?');
+	await expect(legend(page)).toBeVisible();
+	await expect(dialog).toHaveCount(0);
+	expect(await receivedBodies('/api/runs/20/feedback')).toEqual([]);
+});
+
+test('the shortcuts are off in the large view and in the text settings', async ({ page }) => {
+	await page.keyboard.press('Space');
+	const large = page.getByTestId('lightbox');
+	await expect(large).toBeVisible();
+	for (const key of ['?', 'n', 'p']) await page.keyboard.press(key);
+	await expect(large).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(large).toHaveCount(0);
+
+	await page.getByTestId('movie-text-button').click();
+	const text = page.getByTestId('movie-text');
+	await expect(text).toBeVisible();
+	for (const key of ['?', 'n', 'p', 'ArrowRight']) await page.keyboard.press(key);
+	await expect(text).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(text).toHaveCount(0);
+	await expect(legend(page)).toHaveCount(0);
+	await expect(caption(page)).toHaveText('Preview: Top pick');
+	await expect(page).toHaveURL(/\/review\/12$/);
+});
+
+test('Tab goes through the preview the way it is seen', async ({ page }) => {
+	const show = page.getByTestId('boxes-toggle');
+	const use = page.getByTestId('use-poster');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(show).toBeVisible();
+	await page.getByTestId('preview-zoom').focus();
+	await page.keyboard.press('Tab');
+	await expect(show).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(use).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(page.getByTestId('see-variants')).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(page.getByRole('button', { name: 'Dislike all' })).toBeFocused();
+
+	// On a phone the buttons stand before the words.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.getByTestId('preview-zoom').focus();
+	await page.keyboard.press('Tab');
+	await expect(use).toBeFocused();
+	for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+	await expect(show).toBeFocused();
+});
