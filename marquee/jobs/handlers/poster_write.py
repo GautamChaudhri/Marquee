@@ -71,6 +71,8 @@ time (the two-key advisory lock space, apart from the worker's and the sync's ke
 class WriteRefusedError(ValueError):
     """A deploy or restore cannot be queued; the message says why."""
 
+    plain_message = True
+
 
 POLICY_PICK_ONLY = "The deploy policy deploys only the top pick"
 

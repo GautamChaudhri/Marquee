@@ -40,6 +40,8 @@ def retry_after_seconds(response: httpx.Response, now: datetime | None = None) -
 class TooManyRequestsError(httpx.HTTPStatusError):
     """The source kept answering 429 after waiting as it asked."""
 
+    plain_message = True
+
 
 async def get(
     client: httpx.AsyncClient,

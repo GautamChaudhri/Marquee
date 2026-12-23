@@ -59,6 +59,11 @@ GpuRunner = Callable[[str, dict[str, Any]], Awaitable[Any]]
 """``await runner("module:function", payload)``: run a function in the GPU child."""
 
 
+def timed_out(timeout_s: float) -> str:
+    """What a job that ran past its time limit says."""
+    return f"Timed out after {timeout_s:g} s"
+
+
 @dataclass(frozen=True)
 class JobContext:
     """What a handler gets: its job, its payload, a cancel signal, and a progress function.
@@ -71,6 +76,8 @@ class JobContext:
     cancel: CancellationSignal
     progress: ProgressFn
     gpu_runner: GpuRunner | None = None
+    timeout_s: float | None = None
+    """The job's time limit, for a handler that records why it was stopped."""
 
     async def gpu(self, function: str, payload: dict[str, Any]) -> Any:
         """Run ``function(payload, cancel, progress)`` in the GPU child and return its result.

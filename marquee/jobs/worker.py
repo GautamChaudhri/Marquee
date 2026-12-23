@@ -74,6 +74,7 @@ from marquee.jobs.registry import (
     Registry,
     default_registry,
     free_classes,
+    timed_out,
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
 from marquee.library import app_settings, notifications, processor
@@ -112,7 +113,7 @@ def scrub(text: str) -> str:
 def _log_detail(job: Job, exc: JobError) -> None:
     """What a job's error leaves out of its message, in the log."""
     if detail := detail_of(exc):
-        logger.error("JOB | %d %s: %s (%s)", job.id, job.kind, exc, scrub(detail))
+        logger.error("JOB | %d %s: %s", job.id, job.kind, scrub(f"{exc} ({detail})"))
 
 
 class _Progress:
@@ -474,7 +475,9 @@ class Worker:
         try:
             if kind is None:
                 raise PermanentJobError("Unknown job type", f"no kind {job.kind!r} is registered")
-            context = JobContext(job.id, dict(job.payload), entry.cancel, progress)
+            context = JobContext(
+                job.id, dict(job.payload), entry.cancel, progress, timeout_s=kind.timeout_s
+            )
             backend = await self._job_backend(kind) if kind.job_class == "gpu" else None
             if kind.job_class == "gpu" and kind.handler is not None:
                 context = replace(context, gpu_runner=self._gpu_runner(context, backend))
@@ -488,10 +491,11 @@ class Worker:
             raise
         except TimeoutError as exc:
             if not timeout.expired():
+                logger.error("JOB | %d %s: %s", job.id, job.kind, scrub(describe_for_log(exc)))
                 outcome = ("fail", describe_error(exc), False)
             else:
                 entry.cancel.set()
-                outcome = ("fail", f"Timed out after {kind.timeout_s:g} s", False)  # type: ignore[union-attr]
+                outcome = ("fail", timed_out(kind.timeout_s), False)  # type: ignore[union-attr]
         except JobCancelledError as exc:
             requeue = entry.stopping and not entry.asked_to_cancel
             outcome = ("requeue",) if requeue else ("cancelled", str(exc) or "Canceled")

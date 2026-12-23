@@ -71,6 +71,14 @@ async def leaks_secret(ctx: JobContext) -> None:
     raise RuntimeError(f"cannot connect: password {SECRET} refused\nsecond line")
 
 
+async def leaks_in_message(ctx: JobContext) -> None:
+    raise PermanentJobError(f"refused {SECRET}", f"asked with {SECRET}")
+
+
+async def times_out_inside(ctx: JobContext) -> None:
+    raise TimeoutError(f"no answer to {SECRET}")
+
+
 async def permanent(ctx: JobContext) -> None:
     raise PermanentJobError("no point retrying", "the file is at /data/x")
 
@@ -105,6 +113,8 @@ SLOW = JobKind("slow", "network", handler=slow, timeout_s=0.5)
 UNTIL_CANCELLED = JobKind("until_cancelled", "network", handler=until_cancelled, max_attempts=2)
 IGNORES_CANCEL = JobKind("ignores_cancel", "network", handler=ignores_cancel)
 LEAKS = JobKind("leaks", "network", handler=leaks_secret)
+LEAKS_IN_MESSAGE = JobKind("leaks_in_message", "network", handler=leaks_in_message)
+TIMES_OUT_INSIDE = JobKind("times_out_inside", "network", handler=times_out_inside)
 PERMANENT = JobKind("permanent", "network", handler=permanent, max_attempts=3)
 NOT_JSON = JobKind("not_json", "network", handler=not_json)
 CHATTY = JobKind("chatty", "network", handler=chatty)
@@ -146,6 +156,8 @@ KINDS = {
         IGNORES_CANCEL,
         LEAKS,
         PERMANENT,
+        LEAKS_IN_MESSAGE,
+        TIMES_OUT_INSIDE,
         NOT_JSON,
         CHATTY,
         CHATTY_THREAD,
@@ -335,6 +347,31 @@ async def test_the_stored_error_is_one_line_without_secrets(
 
     job = await _job(sessions, job_id)
     assert job.error == "Unexpected error (cannot connect: password *** refused)"
+
+
+@pytest.mark.parametrize(
+    ("kind", "logged"),
+    [
+        (LEAKS_IN_MESSAGE, "refused *** (asked with ***)"),
+        # A timeout of the handler's own, not the job's limit: the log names it.
+        (TIMES_OUT_INSIDE, "TimeoutError: no answer to ***"),
+    ],
+)
+async def test_the_log_gives_the_cause_without_secrets(
+    database_url: str,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kind: JobKind,
+    logged: str,
+) -> None:
+    monkeypatch.setattr(settings, "POSTGRES_PASSWORD", SecretStr(SECRET))
+    await _enqueue(sessions, kind)
+
+    await _drain(database_url)
+
+    assert logged in caplog.text
+    assert SECRET not in caplog.text
 
 
 async def test_an_unknown_kind_fails_for_good(

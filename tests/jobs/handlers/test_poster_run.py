@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -723,6 +724,51 @@ async def test_a_masked_run_leaves_out_the_movies_exemplars_and_is_recorded_as_o
             select(func.count()).select_from(Job).where(Job.kind == "poster_deploy")
         )
     assert writes == 0  # the deploy policy never acts on a masked run
+
+
+@pytest.mark.parametrize(
+    ("ending", "signal", "reason"),
+    [
+        ("cancelled", True, "Canceled"),  # canceled on the page
+        ("stopped", True, "Canceled"),  # the worker gave up waiting for it to stop
+        ("limit", False, "Timed out after 0.2 s"),  # the job's time limit
+    ],
+)
+async def test_an_evaluation_records_why_a_blind_run_ended(
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+    signal: bool,
+    reason: str,
+) -> None:
+    movie_id = await _movie(sessions)
+    await _taste(sessions, movie_id)
+    job_id = await _masked_job(sessions, 47)
+    async with sessions() as session:
+        job = await session.get(Job, job_id)
+        assert job is not None
+        job.cancel_requested = ending == "cancelled"
+        await session.commit()
+    recorded: list[str] = []
+
+    async def record_failure(*_: Any, reason: str, **__: Any) -> None:
+        recorded.append(reason)
+
+    monkeypatch.setattr(handler.evaluation, "record_failure", record_failure)
+
+    async def child(function: str, payload: dict) -> None:
+        if ending == "cancelled":
+            raise JobCancelledError("Canceled")
+        raise asyncio.CancelledError
+
+    context = replace(
+        _context(job_id, {"movie_id": movie_id, "evaluation_id": 5}, child), timeout_s=0.2
+    )
+    if signal:
+        context.cancel.set()
+    with pytest.raises((JobCancelledError, asyncio.CancelledError)):
+        await handler.masked_run(context)
+    assert recorded == [reason]
 
 
 async def test_a_normal_run_hands_the_child_no_mask(

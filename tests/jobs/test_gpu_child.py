@@ -14,11 +14,13 @@ from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psutil
 import pytest
 
 from marquee.artwork.deploy import DeployError
 from marquee.cancellation import JobCancelledError
+from marquee.integrations.sources.http import TooManyRequestsError
 from marquee.jobs.gpu_child import (
     GpuChild,
     GpuJobError,
@@ -27,7 +29,12 @@ from marquee.jobs.gpu_child import (
     describe_error,
     describe_for_log,
 )
+from marquee.jobs.handlers.poster_run import EvaluationRefusedError, NoTasteProfileError
+from marquee.jobs.handlers.poster_write import WriteRefusedError
 from marquee.jobs.registry import PermanentJobError
+from marquee.jobs.store import JobStateError
+from marquee.library import notifications
+from marquee.library.connections import NotSetError, UnreadableError
 
 FAKES = Path(__file__).resolve().parent
 
@@ -260,7 +267,10 @@ def test_a_dead_worker_takes_its_child_and_grandchildren_with_it(fakes_on_path: 
 
 def test_describe_error() -> None:
     assert describe_error(ValueError("bad\nmore")) == "Unexpected error (bad)"
-    assert describe_error(RuntimeError()) == "Unexpected error"
+    # One that says nothing is named by its class.
+    assert describe_error(RuntimeError()) == "Unexpected error (RuntimeError)"
+    assert describe_error(JobCancelledError("Canceled")) == "Canceled"
+    assert describe_error(JobCancelledError()) == "Canceled"
     assert describe_for_log(ValueError("bad\nmore")) == "ValueError: bad"
     assert describe_error(GpuProcessDiedError("The GPU process died")) == "The GPU process died"
     assert len(describe_error(ValueError("x" * 2000))) == 500
@@ -269,6 +279,33 @@ def test_describe_error() -> None:
     assert describe_error(refused) == "Read-only file system"
     # An error whose message is written for the page is given as it is.
     assert describe_error(DeployError("The folder is read-only.")) == "The folder is read-only."
+
+
+IMAGE_REQUEST = httpx.Request("GET", "https://image.example/a.jpg")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TooManyRequestsError(
+            "Rate limited (HTTP 429)", request=IMAGE_REQUEST, response=httpx.Response(429)
+        ),
+        UnreadableError("Radarr API key unreadable. Enter it again in Settings, Connections."),
+        NotSetError("Radarr is not set. Enter its details in Settings, Connections."),
+        NoTasteProfileError(),
+        EvaluationRefusedError("No movie can be evaluated"),
+        WriteRefusedError("The deploy policy deploys only the top pick"),
+        JobStateError("Queue conflict. Try again."),
+    ],
+)
+def test_an_error_written_for_the_page_is_not_called_unexpected(error: Exception) -> None:
+    assert describe_error(error) == str(error)
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout(""), httpx.ConnectTimeout(""), TimeoutError()])
+def test_a_timeout_with_no_text_is_still_named_one(error: Exception) -> None:
+    assert describe_error(error) == f"Unexpected error ({type(error).__name__})"
+    assert notifications.reason_of(describe_error(error)) == "Timed out"
 
 
 @pytest.mark.parametrize(

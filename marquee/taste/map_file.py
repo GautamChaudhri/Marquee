@@ -361,7 +361,7 @@ def build_in_child(conn: Connection, request: BuildRequest) -> None:
         conn.send(("error", str(exc)[:500], True, detail_of(exc)[:500]))
     except Exception as exc:  # the process's boundary: say what failed, then exit
         lines = str(exc).strip().splitlines()
-        message = f"Unexpected error ({lines[0]})" if lines else "Unexpected error"
+        message = f"Unexpected error ({lines[0] if lines else type(exc).__name__})"
         conn.send(("error", message[:500], False, type(exc).__name__))
     finally:
         conn.close()

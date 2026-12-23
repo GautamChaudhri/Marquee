@@ -66,17 +66,20 @@ class GpuJobError(JobError):
 
 
 def describe_error(exc: BaseException) -> str:
-    """One line: the message of a :class:`JobError`, or of an error whose class says its
-    message is written for the page (``plain_message``); the system's own words for a file
-    it refused, without the file's path; else that the error was not expected, with its
-    first line. The log has the type and the traceback."""
-    if isinstance(exc, JobError) or getattr(exc, "plain_message", False):
+    """One line: the message of a :class:`JobError`, of a cancel, or of an error whose class
+    says its message is written for the page (``plain_message``); the system's own words for
+    a file it refused, without the file's path; else that the error was not expected, with
+    its first line, or its class when it says nothing. The log has the type and the
+    traceback."""
+    if isinstance(exc, JobCancelledError):
+        text = str(exc) or "Canceled"
+    elif isinstance(exc, JobError) or getattr(exc, "plain_message", False):
         text = str(exc)
     elif isinstance(exc, OSError) and exc.filename is not None and exc.strerror:
         text = exc.strerror
     else:
         lines = str(exc).strip().splitlines()
-        text = f"Unexpected error ({lines[0]})" if lines else "Unexpected error"
+        text = f"Unexpected error ({lines[0] if lines else type(exc).__name__})"
     return text[:500]
 
 

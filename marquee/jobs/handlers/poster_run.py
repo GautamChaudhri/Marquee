@@ -48,7 +48,13 @@ from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error, describe_for_log
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
-from marquee.jobs.registry import JobContext, JobDataError, JobKind, PermanentJobError
+from marquee.jobs.registry import (
+    JobContext,
+    JobDataError,
+    JobKind,
+    PermanentJobError,
+    timed_out,
+)
 from marquee.library import (
     app_settings,
     connections,
@@ -401,6 +407,17 @@ async def _is_requeue(sessions: async_sessionmaker[AsyncSession], ctx: JobContex
         return not await _cancel_was_asked(session, ctx.job_id)
 
 
+def _why_it_ended(ctx: JobContext, exc: BaseException) -> str:
+    """What an evaluation records for a blind run that did not finish."""
+    if isinstance(exc, asyncio.CancelledError):
+        # The worker sets the cancel signal before it gives up on a job it was asked to stop.
+        # Without the signal, the job's time ran out.
+        if ctx.timeout_s is not None and not ctx.cancel.is_set():
+            return timed_out(ctx.timeout_s)
+        return "Canceled"
+    return describe_error(exc)
+
+
 async def masked_run(ctx: JobContext) -> dict[str, Any]:
     """A masked run of one movie, and its evaluation's result when it belongs to one."""
     movie_id = movie_id_of(ctx.payload)
@@ -422,7 +439,7 @@ async def masked_run(ctx: JobContext) -> dict[str, Any]:
                             evaluation_id,
                             movie_id,
                             run_id=run.id if run is not None else None,
-                            reason=describe_error(exc),
+                            reason=_why_it_ended(ctx, exc),
                         )
             raise
         run_id = result["run_id"]
@@ -458,6 +475,8 @@ POSTER_RUN_MASKED = JobKind(
 
 class NoTasteProfileError(Exception):
     """No run may be queued: there is no taste profile to rank posters with."""
+
+    plain_message = True
 
     def __init__(self) -> None:
         super().__init__(rebuild.NO_PROFILE)
@@ -535,6 +554,8 @@ EVALUATION_LOCK = int.from_bytes(b"mqev", "big")
 
 class EvaluationRefusedError(Exception):
     """An evaluation cannot be queued now; the message says why."""
+
+    plain_message = True
 
 
 class EvaluationMoviesError(EvaluationRefusedError):

@@ -30,6 +30,8 @@ class JobNotFoundError(LookupError):
 class JobStateError(Exception):
     """The job's state does not allow what was asked; the message says why."""
 
+    plain_message = True
+
 
 class NotJsonError(PlainMessageError, ValueError):
     """A job's payload or result cannot be stored."""
