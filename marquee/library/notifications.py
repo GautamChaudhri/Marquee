@@ -99,7 +99,7 @@ FALLBACK_REASON = "See the Activity page"
 
 REASONS: tuple[tuple[str, str], ...] = (
     (r"worker stopped while the job was running", "The worker stopped while it ran"),
-    (r"gpu process died|sigkill|signal 9", "The GPU process stopped"),
+    (r"gpu process died", "The GPU process stopped"),
     (r"out of memory", "Out of memory"),
     (r"no tmdb details", "No TMDB details yet. Sync the library."),
     (r"tmdb is not set", "TMDB is not set"),
@@ -126,7 +126,7 @@ REASONS: tuple[tuple[str, str], ...] = (
     (r"no permission to write", "Marquee has no permission to write to the movie folder"),
     (r"permission denied", "Permission denied"),
     (
-        r"unsupported image|unreadable image|image unreadable|not an image",
+        r"unsupported image format|unreadable image|image unreadable|not an image",
         "The poster file is not a valid image",
     ),
     (

@@ -121,6 +121,7 @@ def test_a_reason_never_copies_the_error() -> None:
         # A bare number is not a status code.
         ("TMDB candidate 550123 has no image", "See the Activity page"),
         ("TMDB answered HTTP 404", "See the Activity page"),
+        ("TMDB rejected the request for movie 401", "See the Activity page"),
         ("Radarr movie 4013: nothing", "See the Activity page"),
         ("TMDB is not set. Enter its token in Settings, Connections.", "TMDB is not set"),
         (
@@ -162,6 +163,160 @@ def test_a_reason_never_copies_the_error() -> None:
     ],
 )
 def test_reasons_are_specific(error: str, reason: str) -> None:
+    assert notifications.reason_of(error) == reason
+
+
+JOB_ERRORS: dict[str, tuple[str, ...]] = {
+    "The worker stopped while it ran": ("The worker stopped while the job was running",),
+    "The GPU process stopped": (
+        "The GPU process died (signal 9, SIGKILL)",
+        "The GPU process died (exit code 1)",
+    ),
+    "No TMDB details yet. Sync the library.": (
+        "Heat has no TMDB details yet. Sync the library first.",
+    ),
+    "TMDB is not set": ("TMDB is not set. Enter its token in Settings, Connections.",),
+    "TMDB token unreadable": ("TMDB token unreadable. Enter it again in Settings, Connections.",),
+    "TMDB refused the token": ("TMDB refused the token. Check it in Settings, Connections.",),
+    "TMDB did not answer": (
+        "TMDB unreachable",
+        "TMDB request timed out",
+        "TMDB answered HTTP 500",
+    ),
+    "Radarr refused the API key": ("Radarr refused the API key (HTTP 401)",),
+    "Radarr did not answer": (
+        "Radarr unreachable at http://radarr.example:7878",
+        "Radarr request timed out",
+        "Radarr answered HTTP 502",
+    ),
+    "No taste profile": ("No taste profile exists",),
+    "The movie folder is read-only": (
+        "The folder of Heat is read-only, so its poster cannot be deployed",
+    ),
+    "Marquee has no permission to write to the movie folder": (
+        "Marquee has no permission to write to the folder of Heat",
+    ),
+    "The poster file is not a valid image": (
+        "Unsupported image format (PNG)",
+        "The source sent an unreadable image",
+        "Image unreadable",
+        "Not an image (text/html)",
+    ),
+    "Poster location refused": (
+        "The movie folder of Heat is outside the library folders",
+        "poster.jpg of Heat is a symbolic link and was not changed",
+        "poster.jpg is not a regular file and was not changed",
+    ),
+    "Movie folder not found": (
+        "The movie folder of Heat is missing",
+        "Heat has no movie folder",
+        "Heat has no movie file, so it has no folder for a poster",
+        "The poster of Heat cannot be named (no movie file)",
+        "No library folder covers /data/movies/Heat (1995). Check the library folders in "
+        "Settings, Connections.",
+    ),
+    "The library share did not answer": (
+        "The library share did not answer within 30 s. Check that it is mounted.",
+        "The poster of Heat could not be deployed (input/output error)",
+    ),
+    "Database backup failed": (
+        "pg_dump is not installed. Database backups need the PostgreSQL client tools.",
+        "pg_dump version unknown",
+        "pg_dump 15 is older than the database server (18)",
+        "pg_dump could not start (No such file or directory)",
+        "pg_dump timed out after 3600 s",
+        "pg_dump failed (exit 1)",
+    ),
+    "Timed out": ("Timed out after 1800 s", "Unexpected error (ReadTimeout)"),
+    notifications.FALLBACK_REASON: (
+        # A size the source sent is a good image Marquee cannot use.
+        "Unsupported image size (300 × 450 px). Each side must be 500 to 10000 px.",
+        "Image too large (9000 × 13500 px)",
+        "File too large (62 MB · Limit: 50 MB)",
+        "The poster of Heat cannot be named (file name too long)",
+        "The poster of Heat could not be deployed (device or resource busy)",
+        "The poster of Heat was not saved correctly. The previous poster was restored.",
+        "poster.jpg is already in place, but the backup of the previous poster is missing. "
+        "Nothing was recorded.",
+        "poster.jpg of Heat was removed before it was recorded",
+        "Deployment 4 wrote poster.jpg, and the poster file name is now Heat.jpg, so it "
+        "cannot be restored",
+        "Deployment 4 has no backup",
+        "Deployment not found",
+        "Backup missing",
+        "Backup damaged",
+        "Backup unreadable",
+        "Movie not found",
+        "Poster not found",
+        "File not downloaded",
+        "Run 7 is a blind run. Its posters cannot be deployed.",
+        "Run 7 is not complete. Its posters cannot be deployed.",
+        "The deploy policy deploys only the top pick",
+        "Heat is no longer in Radarr",
+        "Heat has no TMDB ID",
+        "Heat has no liked training poster, so a blind run is not possible",
+        "Not found on TMDB",
+        "TMDB answered HTTP 429",
+        "Radarr is not set. Enter its details in Settings, Connections.",
+        "Radarr API key unreadable. Enter it again in Settings, Connections.",
+        "Radarr answered HTTP 404",
+        "Unexpected answer from Radarr",
+        "No poster could be downloaded",
+        "Run record unreadable",
+        "Run result incomplete",
+        "Run 7 already finished",
+        "Database unreachable",
+        "Backup marquee.dump unreadable",
+        "A backup named marquee.dump already exists. Try again.",
+        "Data folder unreadable",
+        "The data folder is inside a library folder, so retention does not run. Move one of them.",
+        "A library folder is inside the data folder, so retention does not run. Move one of them.",
+        "Data folder not writable",
+        "No library poster could be read",
+        "No posters named poster.jpg found in the movie folders. Set the poster file name in "
+        "Settings, Automation, then sync the library.",
+        "A library poster became unreadable during the build. Build the profile again.",
+        "A library poster changed during the build. Build the profile again.",
+        "No prepared posters. Build the profile again.",
+        "Prepared posters do not match their record. Build the profile again.",
+        "The taste profile could not be saved. Problems: 2 (listed in the log)",
+        "Two training posters share one file name (Heat and Ran)",
+        "The taste profile was not saved correctly. The previous profile is kept.",
+        "The built profile does not match the training posters. The current profile is kept.",
+        "Training posters folder missing",
+        "No training poster could be read",
+        "Some training posters are unreadable. Replace or remove them, then rebuild.",
+        "Taste profile missing. Build it on the Taste page.",
+        "Taste profile incomplete. Rebuild it on the Taste page.",
+        "The taste profile was made with another model. Rebuild it on the Taste page.",
+        "Model file missing (CLIP). Restart the Marquee container.",
+        "Aesthetic model in an unsupported format",
+        "Learned correction from an earlier version is unreadable. Rebuild the taste profile "
+        "to train it again.",
+        "The text reader cannot use the GPU",
+        "The text reader could not start",
+        "The text reader stopped unexpectedly",
+        "NVIDIA GPU is chosen but not usable (No NVIDIA GPU found)",
+        "Taste profile file missing. Rebuild the taste profile.",
+        "The taste map process died (exit code 1)",
+        "The taste map process died (signal 9, SIGKILL)",
+        "The taste map file could not be read",
+        "The taste profile changed. Rebuild the map.",
+        "Taste profile not valid. Rebuild it.",
+        "Invalid job data",
+        "Unknown job type",
+        "GPU self-test failed",
+        "Unexpected error (KeyError)",
+    ),
+}
+"""Every error a job may end with, as the code writes it, under the reason a message gives."""
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [(error, reason) for reason, errors in JOB_ERRORS.items() for error in errors],
+)
+def test_every_job_error_has_its_reason(error: str, reason: str) -> None:
     assert notifications.reason_of(error) == reason
 
 
