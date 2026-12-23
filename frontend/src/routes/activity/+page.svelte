@@ -419,6 +419,10 @@
 		};
 	});
 
+	/** The page is gone: an answer that comes now has nothing left to say it on. */
+	let left = false;
+	onMount(() => () => (left = true));
+
 	// ── Acts ─────────────────────────────────────────────────────────────
 
 	async function afterChange(job: Job) {
@@ -435,23 +439,24 @@
 	}
 
 	async function retry(job: Job) {
-		if (!(await mayRetry(job))) return null;
+		if (!(await mayRetry(job))) return;
 		const result = await call(
 			api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
 		);
+		if (left) return;
 		if (!result.ok) {
 			toast(`Not queued: ${result.message}`, 'bad');
-			return null;
+			return;
 		}
 		toast(`Job ${result.data.id}: Queued`, 'good');
 		await afterChange(result.data);
-		return result.data;
 	}
 
 	async function dismiss(job: Job) {
 		const result = await call(
 			api.POST('/api/jobs/{job_id}/dismiss', { params: { path: { job_id: job.id } } })
 		);
+		if (left) return;
 		if (!result.ok) {
 			toast(`Not dismissed: ${result.message}`, 'bad');
 			return;
@@ -464,6 +469,7 @@
 		const result = await call(
 			api.POST('/api/jobs/{job_id}/cancel', { params: { path: { job_id: job.id } } })
 		);
+		if (left) return;
 		if (!result.ok) {
 			toast(`Not canceled: ${result.message}`, 'bad');
 			return;
@@ -483,6 +489,7 @@
 					}
 				})
 			);
+			if (left) return;
 			if (!result.ok) {
 				toast(`Not queued: ${result.message}`, 'bad');
 				return;
@@ -499,6 +506,7 @@
 			);
 			if (result.ok) queued += 1;
 		}
+		if (left) return;
 		toast(`Retried: ${queued} of ${failed.length}`, queued === failed.length ? 'good' : 'bad');
 		await readJob(batch.id);
 		await Promise.all([readWorker(), readSummary()]);

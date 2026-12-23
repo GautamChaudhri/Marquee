@@ -289,6 +289,21 @@ test.describe('what is asked of a job', () => {
 		await expect(page.getByTestId('open-review')).toHaveText('View in Review');
 	});
 
+	test('an answer that comes after the page is left says nothing on the next one', async ({
+		page
+	}) => {
+		const release = await holdPosts(page, '**/api/jobs/31/dismiss');
+		await page.goto('/activity');
+		await row(page, 31).getByRole('button', { name: 'Dismiss: Job 31' }).click();
+		await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click();
+		await expect(page.getByTestId('library-grid')).toBeVisible();
+		const reply = page.waitForResponse('**/api/jobs/31/dismiss');
+		release();
+		expect((await reply).ok()).toBe(true);
+		await page.waitForTimeout(500);
+		expect(await page.locator('.toast').count()).toBe(0);
+	});
+
 	test('a search typed just before leaving does not pull the page back', async ({ page }) => {
 		await page.goto('/activity');
 		await page.getByTestId('job-search').fill('heat');
