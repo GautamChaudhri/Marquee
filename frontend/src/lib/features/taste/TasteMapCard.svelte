@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { TasteMap } from '#lib/api/types.ts';
 	import Card from '#lib/ui/Card.svelte';
@@ -8,7 +7,9 @@
 
 	/** The taste map's place on the Taste page: a link to /taste/map in every state, with a
 	 *  small still picture of the real 2D layout once the map exists, and a placeholder
-	 *  drawing before. */
+	 *  drawing before. `version` changes when the profile may have (a build, a rebuild). */
+	let { version }: { version: number } = $props();
+
 	const PLACEHOLDER: [number, number][] = [
 		[40, 30],
 		[52, 40],
@@ -30,9 +31,13 @@
 
 	let map = $state<TasteMap | null>(null);
 
-	onMount(async () => {
+	async function load(asked: number) {
 		const result = await call(api.GET('/api/taste/map'));
-		if (result.ok) map = result.data;
+		if (asked === version && result.ok) map = result.data;
+	}
+
+	$effect(() => {
+		void load(version);
 	});
 
 	const ready = $derived(map?.state === 'ready' && map.points.length > 0);

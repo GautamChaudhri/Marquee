@@ -92,8 +92,8 @@ export class AnswerFeed {
 		const result = await call(
 			api.POST('/api/feedback/{event_id}/revoke', { params: { path: { event_id: item.id } } })
 		);
-		this.busy = null;
 		if (!result.ok) {
+			this.busy = null;
 			this.undoError = result.message;
 			return;
 		}
@@ -103,7 +103,9 @@ export class AnswerFeed {
 			canRestore: item.action !== 'reject' && item.action !== 'remove'
 		};
 		this.forget(item.movie_id);
+		// The rows say the answer still stands until they are read again.
 		await this.reload();
+		this.busy = null;
 		onChanged();
 	}
 

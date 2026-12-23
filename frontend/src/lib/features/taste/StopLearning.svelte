@@ -28,6 +28,7 @@
 	let done = $state<{ result: FeedbackResult; status: number } | null>(null);
 	let rebuild = $state<Job | null>(null);
 	let outcome = $state<HTMLElement>();
+	let failure = $state<HTMLElement>();
 	// One key per confirmation, so a second press of the same one is the same removal.
 	let key = randomUuid();
 
@@ -51,6 +52,9 @@
 		asking = false;
 		if (!result.ok) {
 			error = result.message;
+			// The button stands at the end of a list or a panel that scrolls.
+			await tick();
+			failure?.scrollIntoView({ block: 'nearest' });
 			return;
 		}
 		key = randomUuid();
@@ -62,6 +66,11 @@
 	}
 </script>
 
+{#if error}
+	<div class="failure" bind:this={failure}>
+		<Notice tone="bad" message="Not removed: {error}" />
+	</div>
+{/if}
 {#if done}
 	<div class="result" role="status" tabindex="-1" bind:this={outcome} data-testid="removed-result">
 		<p>{removedLine(done.result.event, done.status)}</p>
@@ -77,9 +86,6 @@
 		>Remove from training</Button
 	>
 {/if}
-{#if error}
-	<Notice tone="bad" message="Not removed: {error}" />
-{/if}
 
 <ConfirmDialog
 	open={asking}
@@ -93,6 +99,9 @@
 />
 
 <style>
+	.failure {
+		margin-bottom: var(--space-12);
+	}
 	.result {
 		display: flex;
 		flex-direction: column;

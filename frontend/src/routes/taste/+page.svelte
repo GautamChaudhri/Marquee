@@ -7,7 +7,12 @@
 	import AnswerRows from '#lib/features/taste/AnswerRows.svelte';
 	import AnswersDialog from '#lib/features/taste/AnswersDialog.svelte';
 	import BuildProfile from '#lib/features/taste/BuildProfile.svelte';
-	import { changeSince, duration, percentOf, stateLine } from '#lib/features/taste/evaluation.ts';
+	import {
+		changeSince,
+		evaluationConfirmation,
+		percentOf,
+		stateLine
+	} from '#lib/features/taste/evaluation.ts';
 	import EvaluationDialog from '#lib/features/taste/EvaluationDialog.svelte';
 	import { EvaluationRun } from '#lib/features/taste/evaluationRun.svelte.ts';
 	import LearningDialog from '#lib/features/taste/LearningDialog.svelte';
@@ -159,7 +164,6 @@
 	const ready = $derived(status?.profile_ready ?? false);
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
-	const movies = $derived(liked);
 </script>
 
 <svelte:window onkeydowncapture={pressOnce} />
@@ -254,14 +258,16 @@
 						<Notice plain message="No blind evaluations" />
 					{/if}
 					<div class="run">
-						<Button busy={run.busy} disabled={run.current !== null} onclick={() => void run.ask()}
-							>Run blind evaluation</Button
+						<Button
+							busy={run.busy}
+							disabled={run.current !== null}
+							onclick={(e) => void run.ask(e.currentTarget)}>Run blind evaluation</Button
 						>
 						{#if run.note}<Note tone="bad" live testid="evaluation-note">{run.note}</Note>{/if}
 					</div>
 				</div>
 			</Card>
-			<TasteMapCard />
+			<TasteMapCard {version} />
 		</div>
 
 		<Card pad="even" labelledby="taste-posters" testid="posters-section">
@@ -354,8 +360,7 @@
 	<ConfirmDialog
 		open={run.confirming}
 		title="Run blind evaluation?"
-		message={`Movies: ${movies} · Estimated time: ${duration(movies)}. Candidates are downloaded again. ` +
-			'Posters, answers, and the taste profile are not changed.'}
+		message={evaluationConfirmation(liked)}
 		confirmLabel="Run blind evaluation"
 		busy={run.busy}
 		onConfirm={() => run.start()}

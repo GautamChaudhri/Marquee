@@ -12,9 +12,13 @@ onRefusal((code) => {
 });
 
 /** When the answer cannot be read the run is let through: the API decides. */
-export async function mayRun(): Promise<boolean> {
+export async function profileReady(): Promise<boolean> {
 	const result = await call(api.GET('/api/taste'));
-	if (!result.ok || result.data.profile_ready) return true;
+	return !result.ok || result.data.profile_ready;
+}
+
+export async function mayRun(): Promise<boolean> {
+	if (await profileReady()) return true;
 	noTasteProfile.set(true);
 	return false;
 }

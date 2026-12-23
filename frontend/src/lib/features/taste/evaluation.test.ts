@@ -5,6 +5,7 @@ import {
 	chosenLine,
 	duration,
 	gateLabel,
+	evaluationConfirmation,
 	gateRows,
 	notCharted,
 	outcomeBadge,
@@ -358,6 +359,32 @@ describe('where the posters landed', () => {
 		expect(
 			gateRows({ 'ocr: no_title': 1, 'final: format_blocklist': 1 }).map((r) => r.label)
 		).toEqual(['Format badge', 'No title found']);
+	});
+
+	it('adds up the reasons that read the same', () => {
+		const rows = gateRows({
+			'dedup: dedup_sha256': 2,
+			'dedup: dedup_phash': 1,
+			'ocr: ocr_error': 1,
+			'ocr: ?': 1,
+			'?: ?': 1
+		});
+		expect(rows).toEqual([
+			{ label: 'Duplicate', term: 'dedup_sha256, dedup_phash', count: 3 },
+			{ label: 'Reason not recorded', term: null, count: 2 },
+			{ label: 'Processing failed', term: 'ocr_error', count: 1 }
+		]);
+		// One reason at two stages names its term once.
+		expect(gateRows({ 'ocr: no_text': 1, 'final: no_text': 1 })).toEqual([
+			{ label: 'No text found', term: 'no_text', count: 2 }
+		]);
+	});
+
+	it('asks before an evaluation with its size, when that is known', () => {
+		expect(evaluationConfirmation(147)).toMatch(
+			/^Movies: 147 · Estimated time: [^.]+\. Candidates are downloaded again\. Posters, answers, and the taste profile are not changed\.$/
+		);
+		expect(evaluationConfirmation(0)).toMatch(/^Candidates are downloaded again\./);
 	});
 
 	it('draws the trend from evaluations that succeeded, oldest first', () => {

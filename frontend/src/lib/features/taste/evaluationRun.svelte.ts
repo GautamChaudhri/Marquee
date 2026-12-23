@@ -1,10 +1,11 @@
 /** The blind evaluation running now: started from the page or its popup, followed to its end
  *  by its batch job, and read again for its progress on every step. One per page, shared by
  *  the status row's button, the outcome card, and the Evaluation popup. */
+import { tick } from 'svelte';
 import { api, call } from '#lib/api/client.ts';
 import type { Evaluation, Job } from '#lib/api/types.ts';
 import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
-import { mayRun } from '#lib/stores/tasteProfile.ts';
+import { noTasteProfile, profileReady } from '#lib/stores/tasteProfile.ts';
 import { toast } from '#lib/stores/toast.ts';
 
 export class EvaluationRun {
@@ -76,14 +77,20 @@ export class EvaluationRun {
 		);
 	}
 
-	/** Ask before starting, once a run may start at all. */
-	async ask() {
+	/** Ask before starting, once a run may start at all. `button` is what asked: it cannot be
+	 *  pressed meanwhile, which costs it the focus, so it has it again before a popup opens and
+	 *  the popup gives it back there. */
+	async ask(button: HTMLElement) {
 		if (this.busy) return;
 		this.busy = true;
 		this.note = null;
-		const allowed = await mayRun();
+		const ready = await profileReady();
+		if (this.#gone) return;
 		this.busy = false;
-		if (allowed) this.confirming = true;
+		await tick();
+		if (document.activeElement === document.body) button.focus();
+		if (ready) this.confirming = true;
+		else noTasteProfile.set(true);
 	}
 
 	async start() {

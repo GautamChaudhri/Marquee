@@ -213,7 +213,10 @@
 	}
 
 	function onFindKey(e: KeyboardEvent) {
-		if (e.key === 'Escape') findOpen = false;
+		if (e.key !== 'Escape' || !findOpen) return;
+		findOpen = false;
+		// A row that had the focus is gone with the list.
+		findField?.focus();
 	}
 
 	function toggle(index: number, add: boolean) {

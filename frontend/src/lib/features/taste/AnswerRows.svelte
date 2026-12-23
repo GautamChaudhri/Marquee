@@ -35,11 +35,14 @@
 		return `Answer ${item.id}${n > 0 ? ` · Disliked: ${n}` : ''}`;
 	}
 
-	async function undo(item: FeedbackListItem) {
+	async function undo(item: FeedbackListItem, button: HTMLElement) {
 		await feed.undo(item, onChanged);
 		await tick();
-		// The answer's Undo is gone, and the focus with it: it goes to the line that says so.
-		if (document.activeElement === document.body) note?.focus();
+		if (document.activeElement !== document.body) return;
+		// The focus went with the button: to the line that says it is undone, or, when it
+		// is not, back to the button.
+		if (feed.undoError) button.focus();
+		else note?.focus();
 	}
 </script>
 
@@ -85,7 +88,7 @@
 						size="sm"
 						busy={feed.busy === item.id}
 						disabled={feed.busy !== null}
-						onclick={() => undo(item)}>Undo</Button
+						onclick={(e) => undo(item, e.currentTarget)}>Undo</Button
 					>
 				{/if}
 			</span>

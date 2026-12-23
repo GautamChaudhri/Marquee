@@ -8,7 +8,7 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { EngineEstimate, EngineSettingsInfo, EngineValues } from '#lib/api/types.ts';
 	import { EvaluationRun } from '#lib/features/taste/evaluationRun.svelte.ts';
-	import { duration } from '#lib/features/taste/evaluation.ts';
+	import { duration, evaluationConfirmation } from '#lib/features/taste/evaluation.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -431,9 +431,7 @@
 <ConfirmDialog
 	open={run.confirming}
 	title="Run blind evaluation?"
-	message={evaluationMovies > 0
-		? `Movies: ${evaluationMovies} · Estimated time: ${duration(evaluationMovies)} · Candidates are downloaded again. Posters, answers, and the taste profile are not changed.`
-		: 'Candidates are downloaded again. Posters, answers, and the taste profile are not changed.'}
+	message={evaluationConfirmation(evaluationMovies)}
 	confirmLabel="Run blind evaluation"
 	busy={run.busy}
 	onConfirm={() => run.start()}

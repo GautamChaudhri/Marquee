@@ -270,20 +270,24 @@ export function gateLabel(reason: string): string {
 
 /** Why a gate removed the owner's posters, most frequent first. A key is "stage: reason";
  *  a reason this page knows gets a plain label with the engine's reason as its term, any
- *  other key shows as it is. */
+ *  other key shows as it is. Reasons that read the same are one row, their terms side by side. */
 export function gateRows(
 	gatedBy: Record<string, number>
 ): { label: string; term: string | null; count: number }[] {
-	return Object.entries(gatedBy)
-		.map(([key, count]) => {
-			const rest = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
-			const code = rest.includes(':') ? rest.slice(0, rest.indexOf(':')).trim() : rest;
-			// The tally writes a missing reason as "?".
-			if (code === '?') return { label: NO_REASON, term: null, count };
-			const plain = GATE_REASONS[code];
-			return plain ? { label: plain, term: code, count } : { label: key, term: null, count };
-		})
-		.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+	const rows = new Map<string, { label: string; term: string | null; count: number }>();
+	for (const [key, count] of Object.entries(gatedBy)) {
+		const rest = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
+		const code = rest.includes(':') ? rest.slice(0, rest.indexOf(':')).trim() : rest;
+		const plain = GATE_REASONS[code];
+		// The tally writes a missing reason as "?".
+		const label = code === '?' ? NO_REASON : (plain ?? key);
+		const row = rows.get(label) ?? { label, term: null, count: 0 };
+		row.count += count;
+		const terms = row.term?.split(', ') ?? [];
+		if (plain && !terms.includes(code)) row.term = [...terms, code].join(', ');
+		rows.set(label, row);
+	}
+	return [...rows.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
 export interface TrendPoint {
@@ -320,4 +324,10 @@ export function notCharted(items: readonly Evaluation[]): { id: number; text: st
 			id: item.id,
 			text: `Evaluation ${item.id} (${item.state === 'cancelled' ? 'Canceled' : 'Failed'})`
 		}));
+}
+
+/** What a blind evaluation of this many movies asks before it starts. */
+export function evaluationConfirmation(movies: number): string {
+	const size = movies > 0 ? `Movies: ${movies} · Estimated time: ${duration(movies)}. ` : '';
+	return `${size}Candidates are downloaded again. Posters, answers, and the taste profile are not changed.`;
 }
