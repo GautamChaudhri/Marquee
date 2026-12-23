@@ -191,6 +191,7 @@ describe('a stored key is reused only at its own address', () => {
 
 describe('the Automation and Backups tabs', () => {
 	const stored: AppSettings = {
+		run_type: 'ranked',
 		deploy_policy: 'off',
 		run_new_movies: false,
 		poster_file_name: 'poster',
@@ -460,6 +461,7 @@ describe("Radarr's certificate validation", () => {
 
 describe('the outbound proxy', () => {
 	const off = {
+		run_type: 'ranked',
 		deploy_policy: 'off',
 		run_new_movies: false,
 		poster_file_name: 'poster',
