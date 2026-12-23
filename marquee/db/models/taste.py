@@ -22,11 +22,15 @@ from sqlalchemy import (
     Index,
     Integer,
     Text,
+    and_,
+    exists,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, aliased, mapped_column
+from sqlalchemy.sql.elements import ColumnElement
 
 from marquee.db.base import Base
 from marquee.db.models.artwork import SUBJECT_MOVIE
@@ -39,6 +43,10 @@ ACTION_REJECT = "reject"
 ACTION_REVOKE = "revoke"
 ACTION_REMOVE = "remove"
 """The owner stopped learning from one exemplar; no run, nothing shown."""
+ACTION_SELECT = "select"
+"""The owner chose a poster of an unranked run."""
+ACTION_DISMISS = "dismiss"
+"""The owner wants no poster of an unranked run."""
 ACTIONS = (
     ACTION_APPROVAL,
     ACTION_OVERRIDE,
@@ -46,8 +54,14 @@ ACTIONS = (
     ACTION_REJECT,
     ACTION_REVOKE,
     ACTION_REMOVE,
+    ACTION_SELECT,
+    ACTION_DISMISS,
 )
 """The names ``marquee.ml.residual.build_residual_pairs`` reads are the first three."""
+UNRANKED_ACTIONS = (ACTION_SELECT, ACTION_DISMISS)
+"""The answers of an unranked run. Nothing was ranked, so they say nothing about taste: they
+make, change, and end no exemplar, and every reader of the events that learns or counts
+leaves them out, with the revokes of them (:func:`about_taste`)."""
 
 POLARITY_POSITIVE = "positive"
 POLARITY_NEGATIVE = "negative"
@@ -141,6 +155,21 @@ class PreferenceEvent(Base):
 
     def __repr__(self) -> str:
         return f"<PreferenceEvent id={self.id} movie_id={self.movie_id} action={self.action!r}>"
+
+
+def about_taste() -> ColumnElement[bool]:
+    """The events that say something about taste: every one but an unranked run's answers and
+    the revokes of them."""
+    revoked = aliased(PreferenceEvent)
+    return and_(
+        PreferenceEvent.action.not_in(UNRANKED_ACTIONS),
+        ~exists(
+            select(revoked.id).where(
+                revoked.id == PreferenceEvent.revokes_event_id,
+                revoked.action.in_(UNRANKED_ACTIONS),
+            )
+        ),
+    )
 
 
 class Exemplar(Base):

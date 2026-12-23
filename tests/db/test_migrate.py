@@ -92,7 +92,7 @@ def test_the_migration_applies_to_an_empty_database(empty_database_url: str) -> 
 
     after = migrate.upgrade(url=empty_database_url)
     assert after.at_head
-    assert after.current == migrate.head_revision() == "0023"
+    assert after.current == migrate.head_revision() == "0024"
     assert _tables(empty_database_url) == {
         "alembic_version",
         "movies",
@@ -174,7 +174,7 @@ def test_the_exemplar_endings_migration_keeps_ended_rows_and_downgrades(
                 ),
                 {"sha": SHA, "name": f"{SHA}.png"},
             )
-        assert migrate.upgrade(url=empty_database_url).current == "0023"
+        assert migrate.upgrade(url=empty_database_url).current == "0024"
         with engine.connect() as conn:
             row = conn.execute(text("select ended_by_event_id, updated_at from exemplars")).one()
         assert row.ended_by_event_id is None and row.updated_at is not None
@@ -225,7 +225,7 @@ def test_the_runs_migration_refuses_to_forget_a_marquee_poster(empty_database_ur
     with pytest.raises(IntegrityError):
         migrate.downgrade("0002", url=empty_database_url)
     # The whole downgrade is one transaction: nothing was undone.
-    assert migrate.status(url=empty_database_url).current == "0023"
+    assert migrate.status(url=empty_database_url).current == "0024"
     assert _tables(empty_database_url) >= TASTE_TABLES
 
 
@@ -384,6 +384,8 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
         "ck_poster_runs_state",
         "ck_poster_runs_run_folder",
         "ck_poster_runs_profile_sha256",
+        "ck_poster_runs_run_type",
+        "ck_poster_runs_masked_ranked",
     }
     assert _check_constraints(database_url, "run_candidates") == {
         "ck_run_candidates_sha256",
@@ -405,6 +407,7 @@ def test_check_constraints_are_in_the_database(database_url: str) -> None:
         "ck_deployments_restores",
         "ck_deployments_provider",
         "ck_deployments_provider_meta",
+        "ck_deployments_run_type",
     }
     assert _check_definition(database_url, "ck_artwork_origin") == (
         "CHECK ((origin = ANY (ARRAY['library'::text, 'marquee'::text])))"
@@ -577,7 +580,7 @@ def test_the_poster_name_migration_keeps_poster_for_an_installation_with_movies(
             )
     finally:
         engine.dispose()
-    assert migrate.upgrade(url=empty_database_url).current == "0023"
+    assert migrate.upgrade(url=empty_database_url).current == "0024"
     assert _poster_file_name(empty_database_url) == "poster"
 
 
@@ -599,7 +602,7 @@ def test_the_poster_name_migration_leaves_a_saved_value_alone(empty_database_url
 
 
 def test_the_next_revision_is_numbered_after_the_newest() -> None:
-    assert migrate._next_revision_id() == "0024"
+    assert migrate._next_revision_id() == "0025"
 
 
 def test_the_poster_recovery_migration_widens_deployment_action_and_downgrades(
@@ -717,7 +720,7 @@ def test_the_account_migration_marks_an_installation_with_movies_set_up(
             )
     finally:
         engine.dispose()
-    assert migrate.upgrade(url=empty_database_url).current == "0023"
+    assert migrate.upgrade(url=empty_database_url).current == "0024"
     completed = _setup_completed_at(empty_database_url)
     assert isinstance(completed, str)
     assert datetime.fromisoformat(completed).utcoffset() == timedelta(0)
@@ -1389,7 +1392,7 @@ def test_the_webhook_only_migration_deletes_other_kinds_and_narrows_the_check(
                     ),
                     {"kind": kind},
                 )
-        assert migrate.upgrade(url=empty_database_url).current == "0023"
+        assert migrate.upgrade(url=empty_database_url).current == "0024"
         with engine.connect() as conn:
             kinds = conn.execute(text("SELECT kind FROM notification_targets")).scalars().all()
         assert kinds == ["webhook"]
@@ -1420,7 +1423,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
                     "values ('library_sync', 'network', 'failed') returning id"
                 )
             ).scalar_one()
-        assert migrate.upgrade(url=empty_database_url).current == "0023"
+        assert migrate.upgrade(url=empty_database_url).current == "0024"
         assert "dismissed_at" in _columns(empty_database_url, "jobs")
         with engine.begin() as conn:
             conn.execute(text("update jobs set dismissed_at = now()"))
@@ -1435,7 +1438,7 @@ def test_the_activity_migration_adds_dismissal_and_the_gpu_row_and_downgrades(
         # A dismissed event is kept, so the old check cannot come back; nothing changes.
         with pytest.raises(IntegrityError):
             migrate.downgrade("0014", url=empty_database_url)
-        assert migrate.status(url=empty_database_url).current == "0023"
+        assert migrate.status(url=empty_database_url).current == "0024"
         with engine.begin() as conn:
             conn.execute(text("delete from job_events"))
     finally:
@@ -1520,7 +1523,7 @@ def test_the_text_profiles_migration_turns_a_saved_custom_mode_into_the_active_p
 ) -> None:
     migrate.upgrade("0016", url=empty_database_url)
     _save_text_mode(empty_database_url, "custom", ["studio"])
-    assert migrate.upgrade(url=empty_database_url).current == "0023"
+    assert migrate.upgrade(url=empty_database_url).current == "0024"
     found = _text_profiles(empty_database_url)
     assert found[:2] == [(*BUILT_INS[0][:4], False), BUILT_INS[1]]
     assert found[2] == (
@@ -1641,7 +1644,7 @@ def test_the_movie_text_settings_migration_adds_its_table_and_two_run_columns(
 ) -> None:
     migrate.upgrade("0018", url=empty_database_url)
     assert "movie_text_settings" not in _tables(empty_database_url)
-    assert migrate.upgrade(url=empty_database_url).current == "0023"
+    assert migrate.upgrade(url=empty_database_url).current == "0024"
     assert "movie_text_settings" in _tables(empty_database_url)
     assert {"text_policy", "resorted_at"} <= _columns(empty_database_url, "poster_runs")
     engine = _sync_engine(empty_database_url)
@@ -1727,4 +1730,75 @@ def test_the_certificate_migration_adds_verify_tls_for_radarr_only(
         engine.dispose()
     assert migrate.downgrade("0021", url=empty_database_url).current == "0021"
     assert "verify_tls" not in _columns(empty_database_url, "connections")
+    assert migrate.upgrade(url=empty_database_url).at_head
+
+
+def test_the_unranked_runs_migration_marks_what_is_there_and_downgrades(
+    empty_database_url: str,
+) -> None:
+    migrate.upgrade("0023", url=empty_database_url)
+    _insert_run_with_candidate(empty_database_url)
+    engine = _sync_engine(empty_database_url)
+    sha = "a" * 64
+    deployment = (
+        "insert into deployments (id, movie_id, artwork_kind, run_id, action, initiated_by, "
+        "new_sha256, new_size_bytes, file_name, restores_deployment_id) "
+        "values (:id, 1, 'poster', :run, :action, 'owner', :sha, 9, 'poster.jpg', :of)"
+    )
+    try:
+        with engine.begin() as conn:
+            for row in (
+                {"id": 1, "run": 1, "action": "deploy", "sha": sha, "of": None},
+                # Its run is gone, so nothing says what kind it was.
+                {"id": 2, "run": None, "action": "deploy", "sha": sha, "of": None},
+                {"id": 3, "run": None, "action": "restore", "sha": sha, "of": 1},
+            ):
+                conn.execute(text(deployment), row)
+
+        assert migrate.upgrade("0024", url=empty_database_url).current == "0024"
+        with engine.begin() as conn:
+            assert conn.scalar(text("select run_type from poster_runs")) == "ranked"
+            types = conn.execute(text("select run_type from deployments order by id")).scalars()
+            assert list(types) == ["ranked", None, None]
+
+        for refused in (
+            "update poster_runs set run_type = 'other'",
+            "update poster_runs set run_type = null",
+            "update poster_runs set run_type = 'unranked', masked = true",
+            "update deployments set run_type = 'other'",
+            "insert into preference_events (movie_id, action, idempotency_key, exposed, context) "
+            "values (1, 'other', 'k', '[]', '{}')",
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as conn:
+                conn.execute(text(refused))
+
+        # The schema before cannot say any of the three, so going back is refused.
+        for set_up, undo in (
+            (
+                "update poster_runs set run_type = 'unranked'",
+                "update poster_runs set run_type = 'ranked'",
+            ),
+            (
+                "insert into preference_events "
+                "(movie_id, action, idempotency_key, exposed, context) "
+                "values (1, 'dismiss', 'k', '[]', '{}')",
+                "delete from preference_events",
+            ),
+            (
+                "update deployments set run_type = 'unranked' where id = 1",
+                "update deployments set run_type = 'ranked' where id = 1",
+            ),
+        ):
+            with engine.begin() as conn:
+                conn.execute(text(set_up))
+            with pytest.raises(RuntimeError, match="unranked"):
+                migrate.downgrade("0023", url=empty_database_url)
+            assert migrate.status(url=empty_database_url).current == "0024"
+            with engine.begin() as conn:
+                conn.execute(text(undo))
+    finally:
+        engine.dispose()
+    assert migrate.downgrade("0023", url=empty_database_url).current == "0023"
+    assert "run_type" not in _columns(empty_database_url, "poster_runs")
+    assert "run_type" not in _columns(empty_database_url, "deployments")
     assert migrate.upgrade(url=empty_database_url).at_head

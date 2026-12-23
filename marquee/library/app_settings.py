@@ -1,6 +1,6 @@
 """Settings the owner edits on the Settings page: one store and one resolver.
 
-Twenty-seven settings (the deploy policy, new-movie runs, the poster file name, the two
+Twenty-eight settings (the run type, the deploy policy, new-movie runs, the poster file name, the two
 poster-source switches, the four schedule intervals, the dumps kept, the retention days, the
 log level, run diagnostics, the processor the engine runs on (whose detection and per-job
 resolution are :mod:`marquee.library.processor`'s), the GPU process's idle timeout and
@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 # pg_advisory_xact_lock key for a save, so two saves never read the same "before".
 SAVE_LOCK = 0x4D51_1000
 
+RUN_TYPES = ("ranked", "unranked")
 DEPLOY_POLICIES = ("off", "missing", "all")
 LOG_LEVELS = ("error", "warning", "info", "debug")
 THEMES = ("dark", "light", "auto")
@@ -79,6 +80,9 @@ _HOUR = timedelta(hours=1)
 SPECS: dict[str, Spec] = {
     spec.key: spec
     for spec in (
+        # What a new run does with the posters it fetched: rank them, or only group them by
+        # design. Stored only; read when a run starts.
+        Spec("run_type", None, "choice", choices=RUN_TYPES, default="ranked"),
         Spec("deploy_policy", "DEPLOY_POLICY", "choice", choices=DEPLOY_POLICIES),
         Spec("run_new_movies", "RUN_NEW_MOVIES", "bool"),
         Spec(
@@ -167,6 +171,7 @@ INTERVAL_OF_SCHEDULE: dict[str, str] = {
 
 
 LABELS: dict[str, str] = {
+    "run_type": "Run type",
     "deploy_policy": "Deploy policy",
     "run_new_movies": "Run new movies",
     "poster_file_name": "Poster file name",

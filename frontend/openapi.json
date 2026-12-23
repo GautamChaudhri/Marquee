@@ -5581,6 +5581,21 @@
       },
       "AppSettingsUpdate": {
         "properties": {
+          "run_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ranked",
+                  "unranked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Type"
+          },
           "deploy_policy": {
             "anyOf": [
               {
@@ -5942,6 +5957,15 @@
       },
       "AppSettingsValues": {
         "properties": {
+          "run_type": {
+            "type": "string",
+            "enum": [
+              "ranked",
+              "unranked"
+            ],
+            "title": "Run Type",
+            "description": "What a new run does with the posters it fetched. ranked: checks and ranks them, and names a top pick; unranked: groups them by design and shows them all. Read when a run starts; a blind evaluation's runs are always ranked"
+          },
           "deploy_policy": {
             "type": "string",
             "enum": [
@@ -6111,6 +6135,7 @@
         },
         "type": "object",
         "required": [
+          "run_type",
           "deploy_policy",
           "run_new_movies",
           "poster_file_name",

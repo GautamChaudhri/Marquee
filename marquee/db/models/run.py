@@ -44,6 +44,13 @@ PROVIDERS = ("tmdb", "fanart", "mediux")
 PROVIDER_CHECK = f"provider IN ({', '.join(repr(p) for p in PROVIDERS)})"
 
 
+RUN_RANKED = "ranked"
+RUN_UNRANKED = "unranked"
+RUN_TYPES = (RUN_RANKED, RUN_UNRANKED)
+"""What a run did with the posters it fetched: checked and ranked them, or only grouped them
+by design for the owner to choose from."""
+
+
 def _one_of(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
 
@@ -64,6 +71,9 @@ class PosterRun(TimestampMixin, Base):
             name="run_folder",
         ),
         CheckConstraint(f"profile_sha256 {SHA256_CHECK}", name="profile_sha256"),
+        CheckConstraint(_one_of("run_type", RUN_TYPES), name="run_type"),
+        # A blind evaluation measures the ranking, so its runs are always ranked.
+        CheckConstraint(f"NOT masked OR run_type = '{RUN_RANKED}'", name="masked_ranked"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -78,6 +88,11 @@ class PosterRun(TimestampMixin, Base):
         BigInteger, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, unique=True
     )
     state: Mapped[str] = mapped_column(Text, nullable=False)
+    run_type: Mapped[str] = mapped_column(
+        Text, nullable=False, default=RUN_RANKED, server_default=text(f"'{RUN_RANKED}'")
+    )
+    """``ranked`` or ``unranked`` (:data:`RUN_TYPES`): what the run used, read from the
+    settings when it started. An unranked run has no pick, no scorer, and no ranked count."""
     run_folder: Mapped[str] = mapped_column(Text, nullable=False)
     engine_run_id: Mapped[str | None] = mapped_column(Text)
     engine_status: Mapped[str | None] = mapped_column(Text)
@@ -132,7 +147,9 @@ class RunCandidate(TimestampMixin, Base):
     ``mediux-<uuid>.jpg``. ``provider`` is the source (``tmdb``, ``fanart``, ``mediux``),
     ``provider_ref`` the source's id for the image, ``provider_meta`` what it said about it.
     ``sha256`` is the hash of the 500 px file the run read, or null when it was never
-    downloaded. One candidate per run is the pick.
+    downloaded. One candidate per run is the pick. In an unranked run nothing is ranked: a
+    poster the run shows has ``stack_rank`` and ``stack_label`` (its design's number and its
+    place in the design) and no rank, score, or reason.
     """
 
     __tablename__ = "run_candidates"

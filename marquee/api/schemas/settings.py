@@ -15,6 +15,7 @@ from marquee.library.app_settings import SPECS
 from marquee.library.poster_name import EXTENSION, MAX_PATTERN, TOKEN
 from marquee.library.proxy_settings import PASSWORD_MAX
 
+RunType = Literal["ranked", "unranked"]
 DeployPolicy = Literal["off", "missing", "all"]
 LogLevel = Literal["error", "warning", "info", "debug"]
 ProxyKind = Literal["http", "https"]
@@ -31,6 +32,11 @@ class AppSettingsValues(BaseModel):
     """The effective values: saved on the page, else the environment's or the code's
     default."""
 
+    run_type: RunType = Field(
+        description="What a new run does with the posters it fetched. ranked: checks and ranks "
+        "them, and names a top pick; unranked: groups them by design and shows them all. Read "
+        "when a run starts; a blind evaluation's runs are always ranked"
+    )
     deploy_policy: DeployPolicy
     run_new_movies: bool
     poster_file_name: str = Field(
@@ -93,6 +99,7 @@ class AppSettingsUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    run_type: RunType | None = None
     deploy_policy: DeployPolicy | None = None
     run_new_movies: StrictBool | None = None
     poster_file_name: StrictStr | None = Field(

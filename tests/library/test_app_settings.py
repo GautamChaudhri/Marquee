@@ -63,6 +63,7 @@ def test_a_refused_value_names_its_field_once(key: str, value: str, says: str) -
 
 def test_the_settings_and_their_bounds() -> None:
     assert app_settings.KEYS == (
+        "run_type",
         "deploy_policy",
         "run_new_movies",
         "poster_file_name",

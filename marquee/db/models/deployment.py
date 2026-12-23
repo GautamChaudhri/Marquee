@@ -21,7 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from marquee.db.base import Base
 from marquee.db.models.artwork import ARTWORK_POSTER, ORIGINS, SUBJECT_MOVIE
-from marquee.db.models.run import PROVIDER_CHECK, SHA256_CHECK
+from marquee.db.models.run import PROVIDER_CHECK, RUN_TYPES, SHA256_CHECK
 
 ACTION_DEPLOY = "deploy"
 ACTION_RESTORE = "restore"
@@ -73,6 +73,7 @@ class Deployment(Base):
         ),
         CheckConstraint(PROVIDER_CHECK, name="provider"),
         CheckConstraint("jsonb_typeof(provider_meta) = 'object'", name="provider_meta"),
+        CheckConstraint(_one_of("run_type", RUN_TYPES), name="run_type"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -100,6 +101,10 @@ class Deployment(Base):
     provider_meta: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    run_type: Mapped[str | None] = mapped_column(Text)
+    """The run's type (``ranked``, ``unranked``) when a run's candidate was deployed, kept
+    after the run is gone. None for a restore, a recovery, and a deploy made before run types
+    whose run was gone already. See ``library.queries.poster_is_unranked``."""
     # A job writes at most one row, however often it runs.
     job_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("jobs.id", ondelete="SET NULL"), unique=True
