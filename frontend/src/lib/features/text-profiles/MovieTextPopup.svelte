@@ -32,7 +32,7 @@
 		runLine,
 		type MovieDraft
 	} from './movieText.ts';
-	import { builtIns, customs } from './textProfiles.ts';
+	import { builtIns, customs, withOverride } from './textProfiles.ts';
 
 	let {
 		movieTitle,
@@ -58,6 +58,9 @@
 	let busy = $state(false);
 	/** What failed, and why, as the popup says it. */
 	let failure = $state<string | null>(null);
+	/** This movie's settings are being read again, and why the last read of them failed. */
+	let reading = $state(false);
+	let unread = $state<string | null>(null);
 	let pending = $state<(() => void) | null>(null);
 	let editing = $state(false);
 
@@ -117,9 +120,9 @@
 		}
 		const saved: MovieTextSettingsSaved = result.data;
 		draft = movieDraftOf(saved);
+		unread = null;
 		// Each profile counts the movies overriding with it.
-		const fresh = await call(api.GET('/api/text-profiles'));
-		if (fresh.ok) onList(fresh.data);
+		onList(withOverride(profiles, info.profile_id, saved.profile_id));
 		onInfo(saved, saved.result === 'resorted');
 		toast(
 			saved.result === 'resorted' ? `Saved · Run ${saved.run.run_id}: Re-sorted` : 'Saved',
@@ -140,33 +143,36 @@
 			failure = `Not re-sorted: ${result.message}`;
 			return;
 		}
-		const fresh = await call(
+		// The run is sorted with the movie's own settings now: nothing more to read.
+		const run = { run_id: runId, state: 'current', sorted_with: info.effective.name } as const;
+		onInfo({ ...info, run }, true);
+		toast(`Run ${runId}: Re-sorted`, 'good');
+	}
+
+	/** This movie's settings as they now stand: after "Edit profiles" the active profile may be
+	 *  another, and an override whose profile was deleted is gone. The list is up to date: the
+	 *  profile popup passes every change on. */
+	async function read() {
+		reading = true;
+		unread = null;
+		const settings = await call(
 			api.GET('/api/movies/{movie_id}/text-settings', {
 				params: { path: { movie_id: info.movie_id } }
 			})
 		);
-		if (fresh.ok) onInfo(fresh.data, true);
-		toast(`Run ${runId}: Re-sorted`, 'good');
+		reading = false;
+		if (!settings.ok) {
+			unread = `Failed to load: ${settings.message}`;
+			return;
+		}
+		draft = movieDraftOf(settings.data);
+		onInfo(settings.data, false);
 	}
 
-	/** Back from "Edit profiles": the list and this movie's settings as they now stand (an
-	 *  override whose profile was deleted is gone). */
-	async function editClosed() {
+	function editClosed() {
 		editing = false;
 		failure = null;
-		const [fresh, settings] = await Promise.all([
-			call(api.GET('/api/text-profiles')),
-			call(
-				api.GET('/api/movies/{movie_id}/text-settings', {
-					params: { path: { movie_id: info.movie_id } }
-				})
-			)
-		]);
-		if (fresh.ok) onList(fresh.data);
-		if (settings.ok) {
-			draft = movieDraftOf(settings.data);
-			onInfo(settings.data, false);
-		}
+		void read();
 	}
 
 	/** An error under the field may start out of sight where the popup scrolls as one. */
@@ -176,7 +182,7 @@
 </script>
 
 {#if editing}
-	<TextProfilePopup list={profiles} {onList} onClose={() => void editClosed()} />
+	<TextProfilePopup list={profiles} {onList} onClose={editClosed} />
 {:else}
 	<ProfilePopup
 		label="Text settings: {movieTitle}"
@@ -188,7 +194,9 @@
 			onclick: () => leave(() => (editing = true)),
 			testid: 'edit-profiles'
 		}}
-		{failure}
+		failure={failure ?? unread}
+		onRetry={failure === null && unread !== null ? () => void read() : undefined}
+		busy={busy || reading}
 	>
 		{#snippet list()}
 			<div class="group">
@@ -266,7 +274,7 @@
 			{#if line}
 				<span data-testid="run-line">{line.text}</span>
 				{#if line.resortable}
-					<Button onclick={resort} {busy} disabled={dirty} data-testid="resort-run"
+					<Button onclick={resort} {busy} disabled={dirty || reading} data-testid="resort-run"
 						>Re-sort run</Button
 					>
 				{/if}

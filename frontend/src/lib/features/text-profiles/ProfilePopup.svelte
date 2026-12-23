@@ -4,7 +4,9 @@
 	 *  both (`below`), and the foot. In a narrow popup the list is a row at the top, scrolled
 	 *  sideways, and the rest scrolls as one; narrower still, the button is its icon alone, so
 	 *  the list keeps the width. What failed (`failure`) stands above the foot, where it is
-	 *  seen however far the rest is scrolled. */
+	 *  seen however far the rest is scrolled; `onRetry` adds "Try again" to it. While a request
+	 *  is on its way (`busy`) nothing above the foot can be changed: its answer is about what
+	 *  stands there. */
 	import type { Snippet } from 'svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
@@ -21,6 +23,8 @@
 		add,
 		below,
 		failure = null,
+		onRetry,
+		busy = false,
 		foot,
 		footStart,
 		children
@@ -39,6 +43,8 @@
 		};
 		below?: Snippet;
 		failure?: string | null;
+		onRetry?: () => void;
+		busy?: boolean;
 		foot: Snippet;
 		footStart?: Snippet;
 		children: Snippet;
@@ -47,7 +53,7 @@
 
 <Modal {label} maxWidth={POPUP_WIDTH} {onClose} {testid} flush {foot} {footStart}>
 	{#snippet head()}<ModalHead {label} {onClose} />{/snippet}
-	<div class="room">
+	<div class="room" inert={busy}>
 		<div class="body">
 			<nav class="side" aria-label="Profiles">
 				<div class="list" data-testid="profile-list">{@render list()}</div>
@@ -68,7 +74,9 @@
 		</div>
 	</div>
 	{#if failure}
-		<div class="failure"><Notice tone="bad" message={failure} testid="popup-failure" /></div>
+		<div class="failure">
+			<Notice tone="bad" message={failure} {onRetry} testid="popup-failure" />
+		</div>
 	{/if}
 </Modal>
 

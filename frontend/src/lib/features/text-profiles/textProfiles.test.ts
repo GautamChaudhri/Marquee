@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TextElement, TextProfile } from '#lib/api/types.ts';
+import type { TextElement, TextProfile, TextProfileList } from '#lib/api/types.ts';
 import {
 	changed,
 	draftOf,
@@ -14,7 +14,10 @@ import {
 	rulesOf,
 	sameRules,
 	titleOnlyRules,
-	updateOf
+	updateOf,
+	withoutProfile,
+	withOverride,
+	withSaved
 } from './textProfiles.ts';
 
 const TITLE_ONLY: TextProfile = {
@@ -188,5 +191,48 @@ describe('footer', () => {
 			save: true,
 			activate: false
 		});
+	});
+});
+
+describe('the list after a change', () => {
+	const custom = (id: number, name: string, movies = 0): TextProfile => ({
+		...TITLE_ONLY,
+		id,
+		key: `custom-${id}`,
+		name,
+		builtin: false,
+		active: false,
+		movies
+	});
+	const list: TextProfileList = {
+		profiles: [TITLE_ONLY, TEXTLESS, custom(3, 'Studio', 2)],
+		elements: []
+	};
+	const names = (of: TextProfileList) => of.profiles.map((p) => p.name);
+
+	it('has a new profile among the custom ones, by name', () => {
+		const next = withSaved(list, custom(4, 'rating'));
+		expect(names(next)).toEqual(['Title only', 'Textless', 'rating', 'Studio']);
+		expect(names(list)).toHaveLength(3);
+	});
+
+	it('has a changed profile in its new place, and keeps its count of movies', () => {
+		const both = withSaved(list, custom(4, 'Rating'));
+		const next = withSaved(both, custom(3, 'Director'));
+		expect(names(next)).toEqual(['Title only', 'Textless', 'Director', 'Rating']);
+		expect(next.profiles[2]!.movies).toBe(2);
+	});
+
+	it('no longer has a deleted one', () => {
+		expect(names(withoutProfile(list, 3))).toEqual(['Title only', 'Textless']);
+	});
+
+	it('counts a movie with the profile it overrides with now', () => {
+		const counts = (from: number | null, to: number | null) =>
+			withOverride(list, from, to).profiles.map((p) => p.movies);
+		expect(counts(null, 3)).toEqual([0, 0, 3]);
+		expect(counts(3, 2)).toEqual([0, 1, 1]);
+		expect(counts(3, null)).toEqual([0, 0, 1]);
+		expect(counts(3, 3)).toEqual([0, 0, 2]);
 	});
 });

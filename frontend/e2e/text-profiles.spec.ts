@@ -257,13 +257,15 @@ test('Text profile: each failure says what failed', async ({ page }) => {
 	await expect(popup.getByTestId('profile-name')).toHaveValue('Studio');
 	await expect(popup.getByTestId('save-profile')).toBeEnabled();
 
-	// Saved, but the list that shows it did not load again.
+	// Saved: the answer is all the list needs, so a list that cannot be read is no failure.
 	await failNext('/api/text-profiles', 500, 'GET');
 	await popup.getByTestId('save-profile').click();
-	await expect(failure).toHaveText(`Failed to load: ${why}`);
-	await popup.getByTestId('profile-item-textless').click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click();
+	await expect(popup.getByTestId('profile-item-custom-3')).toHaveAttribute('aria-current', 'true');
 	await expect(failure).toHaveCount(0);
+	await expect(popup.getByTestId('draft-item')).toHaveCount(0);
+	// Nothing is unsaved: another is shown without a question.
+	await popup.getByTestId('profile-item-textless').click();
+	await expect(popup.getByTestId('profile-title')).toHaveText('Textless');
 
 	await failNext('/api/text-profiles/2/activate', 500);
 	await popup.getByTestId('activate-profile').click();

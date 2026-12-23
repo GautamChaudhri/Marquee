@@ -169,6 +169,39 @@ export function activeOf(list: TextProfileList | null): TextProfile | null {
 	return list?.profiles.find((p) => p.active) ?? null;
 }
 
+/** The list once a profile was saved, in the API's order: the built-ins, then the custom ones
+ *  by name. The answer to a save does not count the movies overriding with the profile, so the
+ *  count in the list stays. */
+export function withSaved(list: TextProfileList, saved: TextProfile): TextProfileList {
+	const before = list.profiles.find((p) => p.id === saved.id);
+	const custom = [
+		...customs(list).filter((p) => p.id !== saved.id),
+		{ ...saved, movies: before?.movies ?? 0 }
+	];
+	const name = (p: TextProfile) => p.name.toLowerCase();
+	custom.sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : a.id - b.id));
+	return { ...list, profiles: [...builtIns(list), ...custom] };
+}
+
+/** The list once a profile was deleted. */
+export function withoutProfile(list: TextProfileList, id: number): TextProfileList {
+	return { ...list, profiles: list.profiles.filter((p) => p.id !== id) };
+}
+
+/** The list once a movie's override went from one profile to another (null: none). */
+export function withOverride(
+	list: TextProfileList,
+	from: number | null,
+	to: number | null
+): TextProfileList {
+	if (from === to) return list;
+	const moved = (id: number) => (id === to ? 1 : 0) - (id === from ? 1 : 0);
+	return {
+		...list,
+		profiles: list.profiles.map((p) => ({ ...p, movies: p.movies + moved(p.id) }))
+	};
+}
+
 export function builtIns(list: TextProfileList): TextProfile[] {
 	return list.profiles.filter((p) => p.builtin);
 }

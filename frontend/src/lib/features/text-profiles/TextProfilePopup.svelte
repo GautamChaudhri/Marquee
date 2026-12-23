@@ -2,7 +2,7 @@
 	/** The text profile popup: the profiles on the left (built-in, then custom), the selected
 	 *  one's rules on the right, and what can be done with it in the footer. It opens on the
 	 *  active profile. A change applies at once, to runs started after it. */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { ReviewTextProfile, TextProfile, TextProfileList } from '#lib/api/types.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
@@ -26,6 +26,8 @@
 		newDraft,
 		sameRules,
 		updateOf,
+		withoutProfile,
+		withSaved,
 		type Draft
 	} from './textProfiles.ts';
 
@@ -108,17 +110,6 @@
 		if (shownError && name !== errorFor) shownError = null;
 	});
 
-	async function reload(select: number | null) {
-		const result = await call(api.GET('/api/text-profiles'));
-		if (!result.ok) {
-			failure = `Failed to load: ${result.message}`;
-			return;
-		}
-		onList(result.data);
-		const next = result.data.profiles.find((p) => p.id === select) ?? activeOf(result.data);
-		if (next) show(next);
-	}
-
 	/** After the active profile changed: ask whether to apply it to movies awaiting review,
 	 *  when there are any it would change. */
 	async function askApply() {
@@ -179,19 +170,24 @@
 							})
 						)
 					: null;
-		busy = false;
-		if (!result) return;
-		if (!result.ok) {
+		if (!result?.ok) {
+			busy = false;
+			if (!result) return;
 			if (result.status === 409) {
+				// The field can be reached again only once the popup is not busy.
+				await tick();
 				refuseName('Name: Already in use');
 			} else {
 				failure = `Not saved: ${result.message}`;
 			}
 			return;
 		}
-		await reload(result.data.id);
+		// The answer is the profile as saved: nothing more to read, and nothing left to fail.
+		onList(withSaved(profiles, result.data));
+		show(result.data);
 		toast('Saved', 'good');
 		if (activeRules) await askApply();
+		busy = false;
 	}
 
 	async function activate() {
@@ -203,8 +199,8 @@
 				params: { path: { profile_id: selected.id } }
 			})
 		);
-		busy = false;
 		if (!result.ok) {
+			busy = false;
 			failure = `Not activated: ${result.message}`;
 			return;
 		}
@@ -215,16 +211,18 @@
 			toast(`Active text profile: ${now.name}`, 'good');
 			await askApply();
 		}
+		busy = false;
 	}
 
 	async function remove() {
 		if (!selected) return;
+		const { id } = selected;
 		busy = true;
 		// A 204 has no body, which call() would read as a failure: the status says it all.
 		const result = await call(
 			api
 				.DELETE('/api/text-profiles/{profile_id}', {
-					params: { path: { profile_id: selected.id } }
+					params: { path: { profile_id: id } }
 				})
 				.then((answer) => ({ ...answer, data: answer.response.ok ? true : undefined }))
 		);
@@ -234,7 +232,10 @@
 			failure = `Not deleted: ${result.message}`;
 			return;
 		}
-		await reload(null);
+		const left = withoutProfile(profiles, id);
+		onList(left);
+		const next = activeOf(left);
+		if (next) show(next);
 	}
 </script>
 
@@ -250,6 +251,7 @@
 		testid: 'new-profile'
 	}}
 	{failure}
+	{busy}
 >
 	{#snippet list()}
 		<div class="group">
