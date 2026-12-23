@@ -910,8 +910,8 @@ default; without `HOST` it listens on every address; `ORIGIN` is the address the
 uses, which the server needs for its same-origin check when no proxy sets it). The `.env`
 file is gitignored; `frontend/.env.example` names both settings with placeholders.
 
-The pages: **Library** (the grid with search, filters, sort direction, multi-select batch runs,
-`Run missing`, and each movie's poster, latest run, and poster history with backup previews and
+The pages: **Library** (the grid with search, filters and sort in one popup, multi-select batch
+runs, `Run missing`, and each movie's poster, latest run, and poster history with backup previews and
 restore), **Review** (the runs waiting for your answer; the count waiting is in the navigation),
 **Taste** (the profile, agreement, learned correction, blind evaluations with a page of every
 poster's result, taste map, recent answers, and training posters), **Activity** (the job queue

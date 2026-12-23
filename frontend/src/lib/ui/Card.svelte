@@ -5,7 +5,8 @@
 	/** A card: a CardHead, then rows (Row.svelte) or anything else, then an optional CardFoot.
 	 *  `pad`: `md` for a card of rows, which bring their own space above and below; `even` for
 	 *  free content; `lg` for a card alone on a page; `none` for a canvas that reaches the
-	 *  edges. What is inside may read the padding at its sides as `--card-inset`. `labelledby` is the id of the title, and makes it a named region. */
+	 *  edges. What is inside may read the padding at its sides as `--card-inset`.
+	 *  `labelledby` is the id of the title, and makes it a named region. */
 	let {
 		as = 'section',
 		pad = 'md',
