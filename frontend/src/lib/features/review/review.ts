@@ -61,8 +61,7 @@ const blank: EventLike = {
 	revoked_by: null
 };
 
-/** What the page says about the folder after an answer (a poster used is always written). The
- *  API's note starts with its own "not deployed:". */
+/** What the page says about the folder after an answer (a poster used is always written). */
 export function folderLine(
 	action: string,
 	deployJob: number | null | undefined,
@@ -70,7 +69,7 @@ export function folderLine(
 ): string {
 	if (action === 'reject') return UNCHANGED;
 	if (deployJob) return `Deploy job: ${deployJob}`;
-	if (deployNote) return `Not deployed: ${deployNote.replace(/^not deployed:\s*/i, '')}`;
+	if (deployNote) return `Not deployed: ${deployNote}`;
 	return UNCHANGED;
 }
 

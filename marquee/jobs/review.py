@@ -77,7 +77,7 @@ async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bo
                 session, outcome.deploy_candidate_id, event_id=outcome.event.id
             )
         except WriteRefusedError as exc:
-            result.deploy_note = f"not deployed: {exc}"
+            result.deploy_note = str(exc)
     if outcome.revision_changed:
         assert outcome.revision_after is not None
         result.rebuild_job, _ = await add_rebuild(

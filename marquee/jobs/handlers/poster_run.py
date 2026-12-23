@@ -62,7 +62,7 @@ from marquee.taste import evaluation, exemplars, rebuild, residuals
 logger = logging.getLogger(__name__)
 
 CHILD_FUNCTION = "marquee.jobs.handlers.gpu:poster_run"
-STOPPED = "the job stopped before the run finished"
+STOPPED = "The job ended before the run finished"
 
 
 def movie_id_of(payload: dict[str, Any]) -> int:
@@ -294,7 +294,7 @@ async def _run(
     async with sessions() as session:
         movie = await session.get(Movie, movie_id)
         if movie is None:
-            raise PermanentJobError(f"no movie {movie_id}")
+            raise PermanentJobError("Movie not found")
         done = await runs.run_for_job(session, ctx.job_id)
         if done is not None and done.state == RUN_COMPLETED:
             # An earlier attempt completed the run and the job ended before it said so
@@ -539,7 +539,12 @@ class EvaluationRefusedError(Exception):
 
 
 class EvaluationMoviesError(EvaluationRefusedError):
-    """A movie named cannot be evaluated; the message names them."""
+    """Movies named cannot be evaluated (unknown, cannot be run, or no active positive
+    exemplar): the message counts them, ``movie_ids`` names them."""
+
+    def __init__(self, message: str, movie_ids: Sequence[int]) -> None:
+        super().__init__(message)
+        self.movie_ids = tuple(movie_ids)
 
 
 async def enqueue_evaluation(
@@ -569,12 +574,9 @@ async def enqueue_evaluation(
     if wanted is not None:
         refused = [movie_id for movie_id in wanted if movie_id not in set(found)]
         if refused:
-            raise EvaluationMoviesError(
-                "these movies cannot be evaluated (unknown, cannot be run, or no active "
-                f"positive exemplar): {refused[:50]}"
-            )
+            raise EvaluationMoviesError(f"Movies that cannot be evaluated: {len(refused)}", refused)
     if not found:
-        raise EvaluationRefusedError("no movie can be evaluated")
+        raise EvaluationRefusedError("No movie can be evaluated")
     # Each movie's text policy as the evaluation begins, so settings changed while it runs
     # cannot mix into it.
     engine = await engine_settings.evaluation_payload(session, list(found))

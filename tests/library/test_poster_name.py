@@ -73,14 +73,14 @@ def test_at_most_100_characters_is_allowed() -> None:
 
 
 def test_the_token_needs_a_movie_file() -> None:
-    with pytest.raises(PosterNameError, match="no file"):
+    with pytest.raises(PosterNameError, match="no movie file"):
         file_name("{filename}", None)
     assert file_name("poster", None) == "poster.jpg"
 
 
 def test_a_name_longer_than_the_filesystem_allows_is_refused() -> None:
     long_file = "é" * 126 + ".mkv"  # 252 bytes of stem, 256 with .jpg
-    with pytest.raises(PosterNameError, match="255 bytes"):
+    with pytest.raises(PosterNameError, match="file name too long"):
         file_name("{filename}", long_file)
     assert file_name("{filename}", "é" * 125 + ".mkv") == "é" * 125 + ".jpg"
 

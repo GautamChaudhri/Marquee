@@ -52,6 +52,7 @@ from marquee.db.models.run import (
 from marquee.db.models.taste import ACTION_REMOVE, ACTION_REVOKE, PreferenceEvent
 from marquee.fs.boundary import FilesystemBoundaryError, boundary_for_roots
 from marquee.library.queries import awaiting_review
+from marquee.logging import PlainMessageError
 
 logger = logging.getLogger(__name__)
 
@@ -79,13 +80,13 @@ RESIDUAL_MARK = "residual_delta"
 IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 RANKED_SHOWN = 10
 SLUG_LENGTH = 60
-ABANDONED = "its job ended without finishing the run"
+ABANDONED = "The job ended before the run finished"
 
 Scope = Literal["never-run", "no-poster", "needs-poster", "all"]
 SCOPES: tuple[Scope, ...] = ("never-run", "no-poster", "needs-poster", "all")
 
 
-class RunRecordError(Exception):
+class RunRecordError(PlainMessageError):
     """The run record cannot be changed as asked; the message says why."""
 
 
@@ -113,7 +114,7 @@ def run_dir(name: str, runs_dir: Path | None = None) -> Path:
     """
     base = runs_dir or settings.runs_dir
     if not name or name in {".", ".."} or "/" in name or "\0" in name:
-        raise RunRecordError(f"{name!r} is not a run folder's name")
+        raise RunRecordError("Run record unreadable", f"{name!r} is not a run folder's name")
     return base / name
 
 
@@ -175,15 +176,13 @@ def ineligible_reason(movie: Movie) -> str | None:
     them would decide differently without saying so.
     """
     if not movie.is_present:
-        return f"movie {movie.id} ({movie.title}) is no longer listed by Radarr"
+        return f"{movie.title} is no longer in Radarr"
     if not movie.has_file:
-        return (
-            f"movie {movie.id} ({movie.title}) has no file, so it has no folder to put a poster in"
-        )
+        return f"{movie.title} has no movie file, so it has no folder for a poster"
     if movie.tmdb_id is None:
-        return f"movie {movie.id} ({movie.title}) has no TMDB id"
+        return f"{movie.title} has no TMDB ID"
     if movie.tmdb_enriched_at is None:
-        return f"movie {movie.id} ({movie.title}) has no TMDB details yet; run a library sync first"
+        return f"{movie.title} has no TMDB details yet. Sync the library first."
     return None
 
 
@@ -259,7 +258,9 @@ class ChildResult:
     @classmethod
     def from_dict(cls, value: Any) -> ChildResult:
         if not isinstance(value, dict):
-            raise RunRecordError(f"the GPU child returned {type(value).__name__}, not a dict")
+            raise RunRecordError(
+                "Run result incomplete", f"the GPU child returned {type(value).__name__}"
+            )
         try:
             return cls(
                 status=str(value["status"]),
@@ -273,7 +274,7 @@ class ChildResult:
                 residual_id=_optional_int(value.get("residual_id")),
             )
         except (KeyError, TypeError, ValueError) as exc:
-            raise RunRecordError(f"the GPU child's result is incomplete: {exc}") from exc
+            raise RunRecordError("Run result incomplete") from exc
 
 
 @dataclass(frozen=True)
@@ -385,7 +386,7 @@ def read_run_folder(folder: Path) -> RunFolder:
         payload = json.loads((folder / RUN_ARCHIVE).read_text(encoding="utf-8"))
         rows = payload["diagnostic_ledger"]["candidates"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise RunRecordError(f"the run archive in {folder.name} cannot be read: {exc}") from exc
+        raise RunRecordError("Run record unreadable", folder.name) from exc
     hashes = {
         path.name: file_sha256(path)
         for path in folder.iterdir()
@@ -545,7 +546,7 @@ async def start(
         # would delete them. The handler returns the recorded result instead.
         run_id = run.id
         await session.rollback()
-        raise RunRecordError(f"run {run_id} of job {job_id} already completed")
+        raise RunRecordError(f"Run {run_id} already finished", f"job {job_id}")
     stale: set[str] = set()
     if run is None:
         # The id comes first, so the row is inserted with its folder's name in one go.
@@ -567,7 +568,9 @@ async def start(
         if run.masked != masked:
             run_id = run.id
             await session.rollback()
-            raise RunRecordError(f"run {run_id} of job {job_id} is of the other kind")
+            raise RunRecordError(
+                "Run record unreadable", f"run {run_id} of job {job_id} is of the other kind"
+            )
         stale.add(run.run_folder)
         await session.execute(delete(RunCandidate).where(RunCandidate.run_id == run.id))
         run.state = RUN_ACTIVE
@@ -596,9 +599,9 @@ async def _running(session: AsyncSession, run_id: int) -> PosterRun:
         execution_options={"populate_existing": True},
     )
     if run is None:
-        raise RunRecordError(f"no run {run_id}")
+        raise RunRecordError(f"Run {run_id} not found")
     if run.state != RUN_ACTIVE:
-        raise RunRecordError(f"run {run_id} is {run.state}, not running")
+        raise RunRecordError(f"Run {run_id} already finished", f"it is {run.state}")
     return run
 
 
@@ -617,7 +620,7 @@ async def complete(
     names = [c.source_file for c in folder.candidates]
     if result.pick_file is not None and result.pick_file not in names:
         raise RunRecordError(
-            f"run {run_id}: the pick {result.pick_file} is not among its candidates"
+            "Run result incomplete", f"the pick {result.pick_file} is not among the candidates"
         )
     await session.execute(delete(RunCandidate).where(RunCandidate.run_id == run_id))
     session.add_all(

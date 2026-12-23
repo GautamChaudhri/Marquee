@@ -142,7 +142,7 @@ test('an answer sent before, and one that deployed nothing, say so', async ({ pa
 		(body) => {
 			if (!body.event) return;
 			body.jobs.deploy = null;
-			body.deploy_note = 'not deployed: the movie has no folder';
+			body.deploy_note = 'Film 05 has no movie folder';
 		},
 		200
 	);
@@ -152,7 +152,7 @@ test('an answer sent before, and one that deployed nothing, say so', async ({ pa
 	await expect(result).toContainText('Answer 1 recorded · Top pick kept');
 	await expect(result).toContainText('Already recorded · No change');
 	await expect(page.getByTestId('answer-folder')).toHaveText(
-		'Not deployed: the movie has no folder'
+		'Not deployed: Film 05 has no movie folder'
 	);
 });
 

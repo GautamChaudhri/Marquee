@@ -654,7 +654,7 @@ def test_run_refuses_a_movie_it_cannot_run(
     _add_movie(1, "Ash", 2025, has_file=False)
 
     assert cli.main(["run", "Ash"]) == 1
-    assert "has no file" in capsys.readouterr().err
+    assert "has no movie file" in capsys.readouterr().err
     assert _jobs() == []
 
 
@@ -1058,7 +1058,7 @@ def test_run_and_deployment_commands(
     )
 
     code, out, err = run("deploy", str(run_id), "--candidate", str(other))
-    assert code == 1 and "never downloaded" in err
+    assert code == 1 and "File not downloaded" in err
     code, out, _ = run("deploy", str(run_id))
     assert code == 0 and out.endswith(" poster_deploy queued\n")
     code, out, _ = run("deploy", str(run_id))
@@ -1068,7 +1068,7 @@ def test_run_and_deployment_commands(
     assert run("deployments", "list")[1].splitlines()[-1] == "0 of 0 deployment(s)"
     assert json.loads(run("deployments", "list", "--json")[1]) == []
     code, _, err = run("restore", "999")
-    assert code == 1 and "no deployment 999" in err
+    assert code == 1 and "Deployment not found" in err
     assert pick
 
     # The list says, for each row, what a restore of it would put back.

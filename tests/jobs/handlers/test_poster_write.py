@@ -251,7 +251,7 @@ async def test_the_owner_may_deploy_any_downloaded_candidate(
     ids = await _setup(sessions, library, owners_poster=True)
     assert (await _deploy(sessions, ids, "other"))["outcome"] == "written"
     assert (library / "poster.jpg").read_bytes() == OTHER
-    with pytest.raises(PermanentJobError, match="never downloaded"):
+    with pytest.raises(PermanentJobError, match="File not downloaded"):
         await _deploy(sessions, ids, "never")
 
 
@@ -263,7 +263,7 @@ async def test_the_policy_deploys_only_the_pick_and_checks_the_policy_again(
 ) -> None:
     ids = await _setup(sessions, library, owners_poster=True)
     monkeypatch.setattr(settings, "DEPLOY_POLICY", "all")
-    with pytest.raises(PermanentJobError, match="only the run's pick"):
+    with pytest.raises(PermanentJobError, match="deploys only the top pick"):
         await _deploy(sessions, ids, "other", by="policy")
 
     monkeypatch.setattr(settings, "DEPLOY_POLICY", "off")
@@ -455,8 +455,8 @@ def _folder_is_a_symlink(folder: Path) -> None:
     [
         (_poster_is_a_symlink, "symbolic link"),
         (_poster_is_a_folder, "not a regular file"),
-        (_folder_is_missing, "missing or not a plain folder"),
-        (_folder_is_a_symlink, "missing or not a plain folder"),
+        (_folder_is_missing, "The movie folder of Heat is missing"),
+        (_folder_is_a_symlink, "The movie folder of Heat is missing"),
     ],
 )
 async def test_a_refusal_no_retry_can_fix_fails_at_once(
@@ -510,7 +510,9 @@ async def test_a_read_back_mismatch_and_an_io_error_still_retry(
         raise OSError(5, "Input/output error")
 
     monkeypatch.setattr(deploy, "write_file", disk_error)
-    with pytest.raises(deploy.DeployError, match="could not be written: input/output error") as io:
+    with pytest.raises(
+        deploy.DeployError, match=r"could not be deployed \(input/output error\)"
+    ) as io:
         await _deploy(sessions, ids)
     assert not isinstance(io.value, PermanentJobError)
     assert (library / "poster.jpg").read_bytes() == OWNERS
@@ -520,22 +522,22 @@ async def test_payloads_and_refusals(
     library: Path, sessions: async_sessionmaker[AsyncSession], fetched: list[str]
 ) -> None:
     ids = await _setup(sessions, library, owners_poster=False)
-    with pytest.raises(PermanentJobError, match="candidate_id"):
+    with pytest.raises(PermanentJobError, match="Invalid job data"):
         await handler.poster_deploy(_ctx(1, {"movie_id": 1, "initiated_by": "owner"}))
-    with pytest.raises(PermanentJobError, match="initiated_by"):
+    with pytest.raises(PermanentJobError, match="Invalid job data"):
         await handler.poster_deploy(
             _ctx(1, {"candidate_id": ids["pick"], "movie_id": ids["movie"]})
         )
-    with pytest.raises(PermanentJobError, match="not movie 999's"):
+    with pytest.raises(PermanentJobError, match="Invalid job data"):
         await handler.poster_deploy(
             _ctx(1, {"candidate_id": ids["pick"], "movie_id": 999, "initiated_by": "owner"})
         )
-    with pytest.raises(PermanentJobError, match="no deployment 999"):
+    with pytest.raises(PermanentJobError, match="Deployment not found"):
         await handler.poster_restore(_ctx(1, {"deployment_id": 999, "movie_id": ids["movie"]}))
     async with sessions() as session:
         await session.execute(PosterRun.__table__.update().values(state="failed"))
         await session.commit()
-    with pytest.raises(PermanentJobError, match="only a completed run's candidate"):
+    with pytest.raises(PermanentJobError, match="is not complete. Its posters cannot be deployed"):
         await _deploy(sessions, ids)
 
 
@@ -551,11 +553,11 @@ async def test_queueing_writes(
             "movie_id": ids["movie"],
         }
         assert job.dedupe_key is None
-        with pytest.raises(handler.WriteRefusedError, match="never downloaded"):
+        with pytest.raises(handler.WriteRefusedError, match="File not downloaded"):
             await handler.enqueue_deploy(session, ids["never"])
-        with pytest.raises(handler.WriteRefusedError, match="no candidate"):
+        with pytest.raises(handler.WriteRefusedError, match="Poster not found"):
             await handler.enqueue_deploy(session, 999)
-        with pytest.raises(handler.WriteRefusedError, match="only the policy|policy deploys only"):
+        with pytest.raises(handler.WriteRefusedError, match="policy deploys only the top pick"):
             await handler.enqueue_deploy(session, ids["other"], initiated_by="policy")
 
 
@@ -976,14 +978,16 @@ async def test_nothing_is_deployed_from_a_masked_run(
         run.masked = True
         await session.commit()
     async with sessions() as session:
-        with pytest.raises(handler.WriteRefusedError, match="masked run of a blind evaluation"):
+        with pytest.raises(
+            handler.WriteRefusedError, match="is a blind run. Its posters cannot be deployed"
+        ):
             await handler.enqueue_deploy(session, ids["pick"])
     monkeypatch.setattr(settings, "DEPLOY_POLICY", "all")
     async with sessions() as session:
-        with pytest.raises(handler.WriteRefusedError, match="masked run"):
+        with pytest.raises(handler.WriteRefusedError, match="is a blind run"):
             await handler.queue_policy_deploy(session, ids["movie"], ids["pick"])
     # A job queued before the run was known to be masked refuses when it runs.
-    with pytest.raises(PermanentJobError, match="masked run"):
+    with pytest.raises(PermanentJobError, match="is a blind run"):
         await _deploy(sessions, ids)
     assert not (library / "poster.jpg").exists()
     assert fetched == []
@@ -1091,7 +1095,7 @@ async def test_a_poster_that_cannot_be_named_is_refused_and_nothing_is_written(
     ids = await _setup(sessions, library, owners_poster=True)
     await _name_posters(sessions, "{filename}", movie_file=None)
 
-    with pytest.raises(PermanentJobError, match="cannot be named: The movie has no file"):
+    with pytest.raises(PermanentJobError, match=r"cannot be named \(no movie file\)"):
         await _deploy(sessions, ids)
     assert sorted(p.name for p in library.iterdir()) == ["poster.jpg"]
     assert (library / "poster.jpg").read_bytes() == OWNERS
@@ -1107,9 +1111,9 @@ async def test_a_restore_under_another_name_is_refused(
     await _name_posters(sessions, "{filename}")
 
     async with sessions() as session:
-        with pytest.raises(handler.WriteRefusedError, match="wrote poster.jpg.*not renamed"):
+        with pytest.raises(handler.WriteRefusedError, match="wrote poster.jpg.*cannot be restored"):
             await handler.enqueue_restore(session, deployed["deployment_id"])
-    with pytest.raises(PermanentJobError, match=r"named Heat \(1995\) - \[Bluray-1080p\]\.jpg"):
+    with pytest.raises(PermanentJobError, match=r"now Heat \(1995\) - \[Bluray-1080p\]\.jpg"):
         await _restore(sessions, ids, deployed["deployment_id"])
     # Neither file was touched: the deployed poster stays, nothing appeared under the new name.
     assert sorted(p.name for p in library.iterdir()) == ["poster.jpg"]

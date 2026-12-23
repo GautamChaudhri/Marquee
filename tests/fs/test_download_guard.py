@@ -81,5 +81,5 @@ async def test_download_original_rejects_html(tmp_path):
         _, ok, error = await _download_original(score, candidate, client)
 
     assert ok is False
-    assert "image/*" in (error or "")
+    assert "Not an image (text/html)" in (error or "")
     assert not dest.exists()

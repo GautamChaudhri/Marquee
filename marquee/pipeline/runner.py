@@ -61,6 +61,7 @@ from marquee.integrations.sources.candidate import (
 )
 from marquee.integrations.sources.renditions import working_copy
 from marquee.integrations.tmdb.client import TMDBClient
+from marquee.logging import PlainMessageError
 from marquee.ml.hardware import active_backend
 from marquee.pipeline.deduper import DedupRemoval, PosterDeduper
 from marquee.pipeline.features import FeatureExtractor, file_sha256, load_cached_embedding
@@ -672,6 +673,10 @@ async def _download_from_source(
 # ---------------------------------------------------------------------------
 
 
+class NoPostersError(PlainMessageError, RuntimeError):
+    """None of a run's posters could be downloaded."""
+
+
 @dataclass
 class FetchOutcome:
     candidate_map: dict[str, PosterCandidate]
@@ -885,7 +890,7 @@ async def fetch_and_download(
         cached_root_files[filename] for filename in candidate_map if filename in cached_root_files
     )
     if not all_files:
-        raise RuntimeError("No poster files were downloaded or found in the cache")
+        raise NoPostersError("No poster could be downloaded")
     _stage_done("fetch", stage_started, timings, survivors=len(all_files), progress=progress)
 
     return FetchOutcome(

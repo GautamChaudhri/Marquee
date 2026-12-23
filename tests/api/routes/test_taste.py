@@ -787,7 +787,9 @@ async def test_an_evaluation_is_queued_once_and_refused_with_reasons(
     unknown = await client.post(
         "/api/taste/evaluations", headers=headers, json={"movie_ids": [first, 999]}
     )
-    assert unknown.status_code == 422 and "999" in unknown.json()["detail"]
+    assert unknown.status_code == 422 and (
+        unknown.json()["detail"] == "Movies that cannot be evaluated: 1"
+    )
     queued = await client.post("/api/taste/evaluations", headers=headers, json={"limit": 2})
     assert queued.status_code == 202
     body = queued.json()

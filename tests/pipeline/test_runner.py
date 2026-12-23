@@ -280,7 +280,7 @@ async def test_an_optional_source_adds_working_copies_and_keeps_what_it_sent(
         "errors": 1,
         "error_samples": [outcome.providers["fanart"]["error_samples"][0]],
     }
-    assert "content-type" in outcome.providers["fanart"]["error_samples"][0]
+    assert "Not an image (text/html)" in outcome.providers["fanart"]["error_samples"][0]
     assert outcome.providers["mediux"]["state"] == "skipped"
     assert outcome.providers["mediux"]["reason"] == "Off in Settings"
     assert outcome.records["fanart-8-broken.jpg"].rejection_reason.startswith("download_error")

@@ -133,7 +133,7 @@ async def test_a_run_is_queued_once_per_movie(
     assert first.json()["kind"] == "poster_run"
     assert first.json()["payload"] == {"movie_id": movie.id}
     refused = await client.post(f"/api/movies/{wanted.id}/run", headers=headers)
-    assert refused.status_code == 409 and "has no file" in refused.json()["detail"]
+    assert refused.status_code == 409 and "has no movie file" in refused.json()["detail"]
     assert (await client.post("/api/movies/999/run", headers=headers)).status_code == 404
 
 
@@ -181,7 +181,8 @@ async def test_batches_by_scope_or_by_movie(
     refused = await client.post(
         "/api/runs/batch", headers=headers, json={"movie_ids": [bravo.id, unready.id, 999]}
     )
-    assert refused.status_code == 422 and str([unready.id, 999]) in refused.json()["detail"]
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Movies that cannot be run: 2"
     for bad in (
         {},
         {"scope": "all", "movie_ids": [1]},
@@ -525,7 +526,7 @@ async def test_evidence_404s_and_a_damaged_record(
     gone = await client.get(f"{base}/{ids['never']}/evidence", headers=headers)
     assert gone.status_code == 200
     assert (gone.json()["group"], gone.json()["reason"]) == ("other", "resolution")
-    assert gone.json()["missing"] == ["Run record unreadable."]
+    assert gone.json()["missing"] == ["Run record unreadable"]
     for damage in (b"{not json", b'{"diagnostic_ledger": 5}', b"[]", b"\xff\xfe"):
         (runs_dir / "00000001-alpha" / "pipeline_run.json").write_bytes(damage)
         answer = await client.get(f"{base}/{ids['pick']}/evidence", headers=headers)
@@ -664,7 +665,7 @@ async def test_deploy_queues_the_owners_write(
     never = await client.post(
         f"/api/runs/{ids['run']}/deploy", headers=headers, json={"candidate_id": ids["never"]}
     )
-    assert never.status_code == 409 and "never downloaded" in never.json()["detail"]
+    assert never.status_code == 409 and "File not downloaded" in never.json()["detail"]
     stranger = await client.post(
         f"/api/runs/{ids['run']}/deploy", headers=headers, json={"candidate_id": 999}
     )
@@ -795,7 +796,7 @@ async def test_a_masked_run_is_listed_when_asked_read_only_and_never_deployed_fr
     assert image.status_code == 200
 
     deploy = await client.post(f"/api/runs/{ids['run']}/deploy", headers=headers)
-    assert deploy.status_code == 409 and "masked run" in deploy.json()["detail"]
+    assert deploy.status_code == 409 and "is a blind run" in deploy.json()["detail"]
     answer = await client.post(
         f"/api/runs/{ids['run']}/feedback",
         headers=headers,

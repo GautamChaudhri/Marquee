@@ -72,10 +72,13 @@ class WriteRefusedError(ValueError):
     """A deploy or restore cannot be queued; the message says why."""
 
 
+POLICY_PICK_ONLY = "The deploy policy deploys only the top pick"
+
+
 def _int(payload: dict[str, Any], name: str) -> int:
     value = payload.get(name)
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise PermanentJobError(f"the payload needs {name}")
+        raise PermanentJobError("Invalid job data")
     return value
 
 
@@ -87,23 +90,19 @@ async def _candidate(
 ) -> tuple[RunCandidate, PosterRun, Movie]:
     candidate = await session.get(RunCandidate, candidate_id)
     if candidate is None:
-        raise WriteRefusedError(f"no candidate {candidate_id}")
+        raise WriteRefusedError("Poster not found")
     run = await session.get(PosterRun, candidate.run_id)
     assert run is not None
     movie = await session.get(Movie, run.movie_id)
     assert movie is not None
     if run.masked:
-        raise WriteRefusedError(
-            f"run {run.id} is a masked run of a blind evaluation; nothing is deployed from it"
-        )
+        raise WriteRefusedError(f"Run {run.id} is a blind run. Its posters cannot be deployed.")
     if run.state != RUN_COMPLETED:
-        raise WriteRefusedError(f"run {run.id} is {run.state}; only a completed run's candidate")
+        raise WriteRefusedError(f"Run {run.id} is not complete. Its posters cannot be deployed.")
     if candidate.sha256 is None:
-        raise WriteRefusedError(
-            f"candidate {candidate_id} ({candidate.source_file}) was never downloaded"
-        )
+        raise WriteRefusedError("File not downloaded")
     if not movie.is_present or not movie.has_file:
-        raise WriteRefusedError(f"movie {movie.id} ({movie.title}) has no folder to write to")
+        raise WriteRefusedError(f"{movie.title} has no movie folder")
     return candidate, run, movie
 
 
@@ -323,7 +322,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
     movie_id = _int(ctx.payload, "movie_id")
     initiated_by = ctx.payload.get("initiated_by")
     if initiated_by not in INITIATORS:
-        raise PermanentJobError(f"the payload's initiated_by must be one of {INITIATORS}")
+        raise PermanentJobError("Invalid job data")
     event_id = ctx.payload.get("event_id")
     engine = create_engine()
     sessions = create_session_factory(engine)
@@ -335,7 +334,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
                 raise PermanentJobError(str(exc)) from exc
             await session.commit()
         if movie.id != movie_id:
-            raise PermanentJobError(f"candidate {candidate_id} is not movie {movie_id}'s")
+            raise PermanentJobError("Invalid job data")
 
         async def still_wanted(session: AsyncSession) -> None:
             await _stop_if_undone(session, movie.id, event_id)
@@ -349,7 +348,7 @@ async def poster_deploy(ctx: JobContext) -> dict[str, Any]:
         guard = None
         if initiated_by == INITIATED_BY_POLICY:
             if not candidate.is_pick:
-                raise PermanentJobError("a deploy the policy queued accepts only the run's pick")
+                raise PermanentJobError(POLICY_PICK_ONLY)
             async with sessions() as session:
                 policy = await app_settings.read(session, "deploy_policy")
                 await session.commit()
@@ -411,14 +410,14 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
         async with sessions() as session:
             undone = await session.get(Deployment, deployment_id)
             if undone is None:
-                raise PermanentJobError(f"no deployment {deployment_id}")
+                raise PermanentJobError("Deployment not found")
             movie = await session.get(Movie, undone.movie_id)
             assert movie is not None
             own = await session.scalar(select(Deployment).where(Deployment.job_id == ctx.job_id))
             name = await deploy.current_name(session, movie)
             await session.commit()
         if movie.id != movie_id:
-            raise PermanentJobError(f"deployment {deployment_id} is not movie {movie_id}'s")
+            raise PermanentJobError("Invalid job data")
         base = {"movie_id": movie.id, "restores_deployment_id": deployment_id}
         if own is not None:
             result = deploy.recorded(own, "already_recorded", "this job already made its write")
@@ -430,7 +429,7 @@ async def poster_restore(ctx: JobContext) -> dict[str, Any]:
         data: bytes | None = None
         if undone.previous_sha256 is not None:
             if undone.backup_file is None:
-                raise PermanentJobError(f"deployment {deployment_id} recorded no backup")
+                raise PermanentJobError(f"Deployment {deployment_id} has no backup")
             data = await asyncio.to_thread(
                 backup.verify, undone.backup_file, undone.previous_sha256
             )
@@ -537,7 +536,7 @@ async def add_deploy(
     """
     candidate, _, movie = await _candidate(session, candidate_id)
     if initiated_by == INITIATED_BY_POLICY and not candidate.is_pick:
-        raise WriteRefusedError("the policy deploys only a run's pick")
+        raise WriteRefusedError(POLICY_PICK_ONLY)
     payload: dict[str, Any] = {
         "candidate_id": candidate.id,
         "initiated_by": initiated_by,
@@ -587,7 +586,7 @@ async def enqueue_restore(session: AsyncSession, deployment_id: int) -> tuple[Jo
     another name than the movie's poster has now (:func:`deploy.restore_refusal`)."""
     undone = await session.get(Deployment, deployment_id)
     if undone is None:
-        raise WriteRefusedError(f"no deployment {deployment_id}")
+        raise WriteRefusedError("Deployment not found")
     movie = await session.get(Movie, undone.movie_id)
     assert movie is not None
     try:

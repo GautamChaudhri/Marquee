@@ -516,9 +516,9 @@ async def test_a_completed_run_is_never_run_again(
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ({"has_file": False}, "has no file"),
+        ({"has_file": False}, "has no movie file"),
         ({"tmdb_enriched_at": None}, "no TMDB details"),
-        ({"is_present": False}, "no longer listed"),
+        ({"is_present": False}, "no longer in Radarr"),
     ],
 )
 async def test_an_ineligible_movie_fails_for_good_without_a_run(
@@ -540,7 +540,7 @@ async def test_a_bad_payload_fails_for_good(payload: dict) -> None:
 
 
 async def test_an_unknown_movie_fails_for_good(sessions: async_sessionmaker[AsyncSession]) -> None:
-    with pytest.raises(PermanentJobError, match="no movie 999"):
+    with pytest.raises(PermanentJobError, match="Movie not found"):
         await handler.poster_run(_context(1, {"movie_id": 999}, _fake_child([])))
 
 

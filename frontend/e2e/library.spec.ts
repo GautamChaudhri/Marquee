@@ -148,7 +148,7 @@ test('Run follows its job, and a refusal shows its reason', async ({ page }) => 
 	await page.goto('/movies/4');
 	await page.getByRole('button', { name: 'Run', exact: true }).click();
 	await expect(page.getByTestId('run-note')).toHaveText(
-		'Not queued: Movie 4 (Moon) has no TMDB details yet; sync it first'
+		'Not queued: Moon has no TMDB details yet. Sync the library first.'
 	);
 	await expect(page.getByText('No poster').first()).toBeVisible();
 	// No poster: the frame says it, and no caption repeats it.

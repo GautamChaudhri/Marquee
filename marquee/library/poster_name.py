@@ -78,9 +78,9 @@ def file_name(pattern: str, movie_file: str | None) -> str:
     if TOKEN in pattern:
         stem = movie_file_stem(movie_file)
         if stem is None:
-            raise PosterNameError(f"The movie has no file, so {TOKEN} has nothing to stand for.")
+            raise PosterNameError("no movie file")
         pattern = pattern.replace(TOKEN, stem)
     name = f"{pattern}{EXTENSION}"
     if len(name.encode("utf-8")) > MAX_NAME_BYTES:
-        raise PosterNameError(f"The poster's name would be longer than {MAX_NAME_BYTES} bytes.")
+        raise PosterNameError("file name too long")
     return name

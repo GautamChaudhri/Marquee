@@ -284,22 +284,22 @@ def test_read_run_folder_hashes_top_level_downloads_only(tmp_path: Path) -> None
 
 def test_an_unreadable_archive_is_an_error(tmp_path: Path) -> None:
     (tmp_path / runs.RUN_ARCHIVE).write_text("{not json")
-    with pytest.raises(runs.RunRecordError, match="cannot be read"):
+    with pytest.raises(runs.RunRecordError, match="Run record unreadable"):
         runs.read_run_folder(tmp_path)
 
 
 def test_a_child_result_must_be_complete() -> None:
     with pytest.raises(runs.RunRecordError, match="incomplete"):
         runs.ChildResult.from_dict({"status": "completed"})
-    with pytest.raises(runs.RunRecordError, match="not a dict"):
+    with pytest.raises(runs.RunRecordError, match="Run result incomplete"):
         runs.ChildResult.from_dict([])
 
 
 def test_ineligible_reasons() -> None:
     assert runs.ineligible_reason(_movie(1)) is None
-    assert "no longer listed" in runs.ineligible_reason(_movie(1, is_present=False))
-    assert "has no file" in runs.ineligible_reason(_movie(1, has_file=False))
-    assert "no TMDB id" in runs.ineligible_reason(_movie(1, tmdb_id=None))
+    assert "is no longer in Radarr" in runs.ineligible_reason(_movie(1, is_present=False))
+    assert "has no movie file" in runs.ineligible_reason(_movie(1, has_file=False))
+    assert "no TMDB ID" in runs.ineligible_reason(_movie(1, tmdb_id=None))
     assert "no TMDB details" in runs.ineligible_reason(_movie(1, tmdb_enriched_at=None))
 
 
@@ -367,7 +367,7 @@ async def test_start_refuses_a_completed_run(db_session: AsyncSession) -> None:
     _write_folder(folder, LEDGER, IMAGES)
     await runs.complete(db_session, run.id, _result(), runs.read_run_folder(folder))
 
-    with pytest.raises(runs.RunRecordError, match="already completed"):
+    with pytest.raises(runs.RunRecordError, match="already finished"):
         await runs.start(db_session, job_id=job_id, movie=movie)
 
     assert folder.is_dir()
@@ -405,7 +405,7 @@ async def test_complete_stores_the_candidates_and_the_pick(db_session: AsyncSess
     pick = await runs.pick_of(db_session, run.id)
     assert pick is not None and pick.source_file == "b.jpg" and pick.rank == 1
     assert pick.sha256 == runs.file_sha256(folder / "b.jpg")
-    with pytest.raises(runs.RunRecordError, match="not running"):
+    with pytest.raises(runs.RunRecordError, match="already finished"):
         await runs.complete(db_session, run.id, _result(), runs.read_run_folder(folder))
 
 
@@ -427,7 +427,7 @@ async def test_a_pick_that_is_not_a_candidate_is_refused(db_session: AsyncSessio
     run = await runs.start(db_session, job_id=await _job(db_session, 16), movie=movie)
     folder = settings.runs_dir / run.run_folder
     _write_folder(folder, LEDGER, IMAGES)
-    with pytest.raises(runs.RunRecordError, match="not among its candidates"):
+    with pytest.raises(runs.RunRecordError, match="Run result incomplete"):
         await runs.complete(db_session, run.id, _result("zz.jpg"), runs.read_run_folder(folder))
 
 
@@ -667,7 +667,7 @@ async def test_a_job_keeps_its_kind_of_run(db_session: AsyncSession) -> None:
     movie = await _with_movie(db_session)
     job_id = await _job(db_session, 63)
     await runs.start(db_session, job_id=job_id, movie=movie, masked=True)
-    with pytest.raises(runs.RunRecordError, match="other kind"):
+    with pytest.raises(runs.RunRecordError, match="Run record unreadable"):
         await runs.start(db_session, job_id=job_id, movie=movie)
 
 

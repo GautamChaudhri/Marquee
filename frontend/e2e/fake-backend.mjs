@@ -1391,7 +1391,7 @@ function routeMovieText(req, res, path, method) {
 	if ((m = path.match(/^\/api\/movies\/(\d+)\/text-settings$/))) {
 		const movieId = Number(m[1]);
 		if (!state.movies.some((movie) => movie.id === movieId))
-			return send(res, 404, { detail: `no movie ${movieId}` });
+			return send(res, 404, { detail: 'Movie not found' });
 		if (method === 'GET') return send(res, 200, movieTextInfo(movieId));
 		if (method !== 'PUT') return null;
 		const refusal = movieTextRefusal(req.body);
@@ -1415,9 +1415,9 @@ function routeMovieText(req, res, path, method) {
 	}
 	if ((m = path.match(/^\/api\/runs\/(\d+)\/resort$/)) && method === 'POST') {
 		const run = state.runs[Number(m[1])];
-		if (!run) return send(res, 404, { detail: 'run not found' });
+		if (!run) return send(res, 404, { detail: 'Run not found' });
 		const pending = pendingReviews().find((p) => p.run_id === run.id);
-		if (!pending) return send(res, 409, { detail: 'the run is not awaiting review' });
+		if (!pending) return send(res, 409, { detail: 'Only a run awaiting review can be re-sorted' });
 		if (state.rerunRequired)
 			return send(res, 409, { detail: 'the run was made before re-sorting existed' });
 		return send(res, 200, resortRun(run));
@@ -2891,7 +2891,7 @@ function recordFeedback(run, body) {
 	if (action === 'rank') chosen = byId.get(body.order?.[0]);
 	const shown = (body.shown ?? []).map((id) => byId.get(id));
 	if (shown.some((c) => !c))
-		return { status: 404, body: { detail: 'not a candidate of this run' } };
+		return { status: 404, body: { detail: `Poster not in run ${run.id}` } };
 	let hated = (body.hated ?? []).map((id) => byId.get(id));
 	if (action === 'reject' && hated.length === 0) hated = shown.filter((c) => c.sha256);
 	for (const c of [chosen, ...hated].filter(Boolean)) {
@@ -3704,7 +3704,7 @@ function route(req, res, url) {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
 		return movie
 			? send(res, 200, withReview(movie))
-			: send(res, 404, { detail: 'movie not found' });
+			: send(res, 404, { detail: 'Movie not found' });
 	}
 	if ((m = path.match(/^\/api\/movies\/(\d+)\/poster$/)) && method === 'GET') {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
@@ -3727,7 +3727,7 @@ function route(req, res, url) {
 	if ((m = path.match(/^\/api\/movies\/(\d+)\/run$/)) && method === 'POST') {
 		const movieId = Number(m[1]);
 		if (movieId === 4)
-			return send(res, 409, { detail: `movie 4 (Moon) has no TMDB details yet; sync it first` });
+			return send(res, 409, { detail: 'Moon has no TMDB details yet. Sync the library first.' });
 		const active = state.jobs.find(
 			(j) =>
 				j.kind === 'poster_run' &&
@@ -3739,7 +3739,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/runs\/(\d+)$/)) && method === 'GET') {
 		const run = state.runs[Number(m[1])];
-		return run ? send(res, 200, publicRun(run)) : send(res, 404, { detail: 'run not found' });
+		return run ? send(res, 200, publicRun(run)) : send(res, 404, { detail: 'Run not found' });
 	}
 	if ((m = path.match(/^\/api\/runs\/(\d+)\/candidates\/(\d+)\/evidence$/)) && method === 'GET') {
 		const run = state.runs[Number(m[1])];
@@ -3747,7 +3747,7 @@ function route(req, res, url) {
 		const movie = run && state.movies.find((m) => m.id === run.movie_id);
 		return candidate
 			? send(res, 200, evidenceOf(candidate, state.oldReader, movie?.title ?? ''))
-			: send(res, 404, { detail: 'no such candidate' });
+			: send(res, 404, { detail: 'Poster not found' });
 	}
 	if (path.match(/^\/api\/runs\/\d+\/candidates\/\d+\/image\/large$/) && method === 'GET')
 		return send(res, 200, LARGE_IMAGE);
@@ -3786,7 +3786,7 @@ function route(req, res, url) {
 		const unknown = wanted.filter((id) => !state.movies.some((movie) => movie.id === id));
 		if (unknown.length > 0)
 			return send(res, 422, {
-				detail: `these movies are unknown or cannot be run: [${unknown.join(', ')}]`
+				detail: `Movies that cannot be run: ${unknown.length}`
 			});
 		const busy = moviesBeingRun();
 		const parent = addJob(
@@ -3814,7 +3814,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/runs\/(\d+)\/feedback$/))) {
 		const run = state.runs[Number(m[1])];
-		if (!run) return send(res, 404, { detail: 'run not found' });
+		if (!run) return send(res, 404, { detail: 'Run not found' });
 		if (method === 'GET') {
 			const own = state.feedback.filter((e) => e.run_id === run.id);
 			return send(res, 200, { items: own.sort((a, b) => a.id - b.id) });
@@ -3960,7 +3960,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/deployments\/(\d+)\/restore$/)) && method === 'POST') {
 		const deployment = state.deployments.find((d) => d.id === Number(m[1]));
-		if (!deployment) return send(res, 404, { detail: 'deployment not found' });
+		if (!deployment) return send(res, 404, { detail: 'Deployment not found' });
 		return send(
 			res,
 			202,

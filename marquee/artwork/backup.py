@@ -20,6 +20,7 @@ from pathlib import Path
 
 from marquee.config import settings
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
+from marquee.logging import PlainMessageError
 
 ROOT = "backups"
 POSTERS = "posters"
@@ -29,7 +30,7 @@ _KEY = re.compile(r"posters/[1-9][0-9]*/[0-9a-f]{64}\.jpg")
 _DEPLOYED_KEY = re.compile(r"deployed/[1-9][0-9]*/[0-9a-f]{64}\.jpg")
 
 
-class BackupError(Exception):
+class BackupError(PlainMessageError):
     """A backup is missing, cannot be written, or does not hold the bytes its name says."""
 
 
@@ -40,14 +41,14 @@ def sha256_of(data: bytes) -> str:
 def backup_key(movie_id: int, sha256: str) -> str:
     """The backup's name relative to the backups directory."""
     if movie_id < 1 or not _SHA256.fullmatch(sha256):
-        raise BackupError(f"no backup name for movie {movie_id} and hash {sha256!r}")
+        raise BackupError("Backup not valid", f"movie {movie_id}, hash {sha256!r}")
     return f"{POSTERS}/{movie_id}/{sha256}.jpg"
 
 
 def deployed_key(movie_id: int, sha256: str) -> str:
     """The deployed-poster backup's name relative to the backups directory."""
     if movie_id < 1 or not _SHA256.fullmatch(sha256):
-        raise BackupError(f"no deployed backup name for movie {movie_id} and hash {sha256!r}")
+        raise BackupError("Backup not valid", f"deployed, movie {movie_id}, hash {sha256!r}")
     return f"{DEPLOYED}/{movie_id}/{sha256}.jpg"
 
 
@@ -64,7 +65,7 @@ def _read(boundary: FilesystemBoundary, base: Path, key: str) -> bytes | None:
     """
     try:
         if not stat.S_ISREG(os.lstat(base / key).st_mode):
-            raise BackupError(f"backup {key} is not a regular file")
+            raise BackupError("Backup unreadable", f"{key} is not a regular file")
     except FileNotFoundError:
         return None
     try:
@@ -72,7 +73,7 @@ def _read(boundary: FilesystemBoundary, base: Path, key: str) -> bytes | None:
     except FilesystemBoundaryError as exc:
         if isinstance(exc.__cause__, FileNotFoundError) or "missing" in str(exc):
             return None
-        raise BackupError(f"backup {key} cannot be opened: {exc}") from exc
+        raise BackupError("Backup unreadable", key) from exc
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
 
@@ -119,13 +120,13 @@ def verify(key: str, sha256: str, backups_dir: Path | None = None) -> bytes:
     """Read a backup and prove it holds the poster whose hash is ``sha256``; return its bytes."""
     base = backups_dir or settings.backups_dir
     if not _KEY.fullmatch(key):
-        raise BackupError(f"{key!r} is not a backup's name")
+        raise BackupError("Backup not valid", f"{key!r} is not a backup's name")
     data = _read(_boundary(base), base, key)
     if data is None:
-        raise BackupError(f"backup {key} is missing")
+        raise BackupError("Backup missing", key)
     actual = sha256_of(data)
     if actual != sha256 or not key.endswith(f"/{sha256}.jpg"):
-        raise BackupError(f"backup {key} holds bytes with hash {actual}, not {sha256}")
+        raise BackupError("Backup damaged", f"{key} holds bytes with hash {actual}")
     return data
 
 
@@ -134,7 +135,7 @@ def read_only(key: str, backups_dir: Path | None = None) -> bytes | None:
     :func:`verify` it creates nothing, not even the backups directory."""
     base = backups_dir or settings.backups_dir
     if not _KEY.fullmatch(key):
-        raise BackupError(f"{key!r} is not a backup's name")
+        raise BackupError("Backup not valid", f"{key!r} is not a backup's name")
     if not base.is_dir():
         return None
     boundary = boundary_for_roots({ROOT: base}, access="read", purpose="backups")
@@ -223,13 +224,13 @@ def verify_deployed(key: str, sha256: str, backups_dir: Path | None = None) -> b
     """Read a deployed-poster backup and prove its bytes hash to ``sha256``."""
     base = backups_dir or settings.backups_dir
     if not _DEPLOYED_KEY.fullmatch(key):
-        raise BackupError(f"{key!r} is not a deployed backup's name")
+        raise BackupError("Backup not valid", f"{key!r} is not a deployed backup's name")
     data = _read(_boundary(base), base, key)
     if data is None:
-        raise BackupError(f"deployed backup {key} is missing")
+        raise BackupError("Backup missing", key)
     actual = sha256_of(data)
     if actual != sha256 or not key.endswith(f"/{sha256}.jpg"):
-        raise BackupError(f"deployed backup {key} holds bytes with hash {actual}, not {sha256}")
+        raise BackupError("Backup damaged", f"{key} holds bytes with hash {actual}")
     return data
 
 
@@ -246,7 +247,7 @@ def read_deployed(movie_id: int, sha256: str, backups_dir: Path | None = None) -
         return None
     actual = sha256_of(data)
     if actual != sha256:
-        raise BackupError(f"deployed backup {key} holds bytes with hash {actual}, not {sha256}")
+        raise BackupError("Backup damaged", f"{key} holds bytes with hash {actual}")
     return data
 
 
@@ -262,7 +263,7 @@ def clear_deployed(movie_id: int, backups_dir: Path | None = None) -> None:
     """Remove any deployed-poster backup kept for ``movie_id`` (for example after a manual
     restore back to the owner's library poster or no poster). Creates nothing when absent."""
     if movie_id < 1:
-        raise BackupError(f"no deployed backup folder for movie {movie_id}")
+        raise BackupError("Backup not valid", f"movie {movie_id}")
     base = backups_dir or settings.backups_dir
     movie_dir = base / DEPLOYED / str(movie_id)
     if not base.is_dir() or movie_dir.is_symlink() or not movie_dir.is_dir():

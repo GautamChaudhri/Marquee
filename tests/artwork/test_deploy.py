@@ -49,11 +49,14 @@ def _png() -> bytes:
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        (_png(), "PNG image, not a JPEG"),
-        (jpeg(400, 900), "400x900"),
-        (jpeg(600, 10_001), "600x10001"),
-        (jpeg(600, 900)[:2000], "do not decode"),
-        (b"<html>not an image</html>", "do not decode"),
+        (_png(), r"^Unsupported image format \(PNG\)$"),
+        (
+            jpeg(400, 900),
+            r"^Unsupported image size \(400 × 900 px\)\. Each side must be 500 to 10000 px\.$",
+        ),
+        (jpeg(600, 10_001), "600 × 10001 px"),
+        (jpeg(600, 900)[:2000], "The source sent an unreadable image"),
+        (b"<html>not an image</html>", "The source sent an unreadable image"),
     ],
 )
 def test_anything_else_is_not_a_jpeg(data: bytes, message: str) -> None:
@@ -67,7 +70,7 @@ def test_a_cut_off_jpeg_is_refused_even_where_the_engine_tolerates_one(
     from PIL import ImageFile
 
     monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
-    with pytest.raises(deploy.NotAJpegError, match="do not decode"):
+    with pytest.raises(deploy.NotAJpegError, match="The source sent an unreadable image"):
         deploy.validate_jpeg(jpeg(600, 900)[:2000])
     assert ImageFile.LOAD_TRUNCATED_IMAGES is True
 
@@ -120,9 +123,9 @@ async def test_fetch_original_returns_a_checked_jpeg() -> None:
 @pytest.mark.parametrize(
     ("content", "content_type", "message"),
     [
-        (b"<html></html>", "text/html", "not a poster"),
-        (b"GIF89a" + b"\0" * 64, "image/gif", "do not decode"),
-        (jpeg(300, 300), "image/jpeg", "300x300"),
+        (b"<html></html>", "text/html", r"^Not an image \(text/html\)$"),
+        (b"GIF89a" + b"\0" * 64, "image/gif", "The source sent an unreadable image"),
+        (jpeg(300, 300), "image/jpeg", "300 × 300 px"),
     ],
 )
 async def test_fetch_original_refuses_what_is_not_a_usable_jpeg(
@@ -391,7 +394,9 @@ async def test_a_file_in_place_without_its_backup_is_refused(
     await _library_row(sessions, movie, poster)
     poster.write_bytes(NEW)
 
-    with pytest.raises(deploy.DeployError, match="backup of the poster the database describes"):
+    with pytest.raises(
+        deploy.DeployError, match="backup of the previous poster is missing. Nothing was recorded"
+    ):
         await deploy.write_poster(sessions, _deploy(movie))
     assert (await _state(sessions))[1] == []
 
@@ -429,7 +434,7 @@ async def test_a_write_that_does_not_verify_puts_the_old_poster_back(
 
     monkeypatch.setattr(deploy, "write_file", corrupting_write)
 
-    with pytest.raises(deploy.VerificationError, match="put back"):
+    with pytest.raises(deploy.VerificationError, match="The previous poster was restored"):
         await deploy.write_poster(sessions, _deploy(movie))
     assert poster.read_bytes() == OLD
     assert (await _state(sessions))[1] == []
@@ -447,7 +452,7 @@ async def test_a_failed_rename_leaves_no_temporary_file(
     monkeypatch.setattr("marquee.fs.boundary.FilesystemBoundary.atomic_replace", refuse)
     with pytest.raises(
         deploy.DeployError,
-        match=r"^The poster of Heat \(1995\) could not be written: input/output error\.$",
+        match=r"^The poster of Heat \(1995\) could not be deployed \(input/output error\)$",
     ):
         await deploy.write_poster(sessions, _deploy(movie))
     assert sorted(p.name for p in library.iterdir()) == ["Heat (1995) - [1080p].mkv"]
@@ -462,7 +467,7 @@ async def test_a_missing_folder_is_never_created(
         child.unlink()
     library.rmdir()
 
-    with pytest.raises(deploy.DeployError, match="never creates one"):
+    with pytest.raises(deploy.DeployError, match="^The movie folder of Heat is missing$"):
         await deploy.write_poster(sessions, _deploy(movie))
     assert not library.exists()
 

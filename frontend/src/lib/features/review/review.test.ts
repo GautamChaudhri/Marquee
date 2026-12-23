@@ -62,12 +62,8 @@ describe('the folder', () => {
 	it('says what happens to the movie’s folder', () => {
 		expect(folderLine('reject', null, null)).toBe('Current poster: Unchanged');
 		expect(folderLine('rank', 41, null)).toBe('Deploy job: 41');
-		// The API's note says "not deployed" itself; the page says it once.
-		expect(folderLine('override', null, 'not deployed: the movie has no folder')).toBe(
-			'Not deployed: the movie has no folder'
-		);
-		expect(folderLine('override', null, 'the movie has no folder')).toBe(
-			'Not deployed: the movie has no folder'
+		expect(folderLine('override', null, 'Dunkirk has no movie folder')).toBe(
+			'Not deployed: Dunkirk has no movie folder'
 		);
 		expect(folderLine('approval', null, null)).toBe('Current poster: Unchanged');
 	});

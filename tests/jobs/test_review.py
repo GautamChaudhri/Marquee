@@ -175,7 +175,7 @@ async def test_a_refused_deploy_keeps_the_feedback(
             session, run_id=ids["run"], action="rank", order=[ids["r3"]], idempotency_key="k"
         )
     assert result.deploy_job is None
-    assert result.deploy_note is not None and "has no folder to write to" in result.deploy_note
+    assert result.deploy_note is not None and "has no movie folder" in result.deploy_note
     assert await _count(sessions, PreferenceEvent) == 1
     async with sessions() as session:
         positive = await exemplars.active_positive(session, ids["movie"])
@@ -472,7 +472,7 @@ async def test_an_undo_cancels_a_write_waiting_for_its_retry(
     waiting = await _job(sessions, job_id)
     assert (waiting.state, waiting.attempt) == ("queued", 1)
     assert waiting.error == (
-        "The folder of Dunkirk (2017) is read-only, so its poster cannot be written."
+        "The folder of Dunkirk (2017) is read-only, so its poster cannot be deployed"
     )
 
     async with sessions() as session:
@@ -599,14 +599,14 @@ async def test_a_choice_for_a_folder_that_cannot_be_written_is_refused(
     finally:
         movie_folder.chmod(0o755)
     assert str(refused.value) == (
-        "Marquee has no permission to write to the folder of Dunkirk (2017)."
+        "Marquee has no permission to write to the folder of Dunkirk (2017)"
     )
     with monkeypatch.context() as patched:
         patched.setattr(deploy, "mount_read_only", lambda folder: True)
         with pytest.raises(feedback.FeedbackRefusedError) as refused:
             await choose()
         assert str(refused.value) == (
-            "The folder of Dunkirk (2017) is read-only, so its poster cannot be written."
+            "The folder of Dunkirk (2017) is read-only, so its poster cannot be deployed"
         )
         # Nothing was recorded: the run still waits for its answer.
         assert await _count(sessions, PreferenceEvent) == 0

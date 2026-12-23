@@ -82,7 +82,7 @@ async def queue_run(session: Session, movie_id: int, response: Response) -> JobI
     """Queue a run of one movie (202), or return its run already queued or running (200)."""
     movie = await session.get(Movie, movie_id)
     if movie is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="movie not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Movie not found")
     reason = runs.ineligible_reason(movie)
     if reason is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
@@ -117,7 +117,7 @@ async def queue_batch(session: Session, request: BatchRequest) -> BatchQueued:
     if refused:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"these movies are unknown or cannot be run: {refused[:50]}",
+            detail=f"Movies that cannot be run: {len(refused)}",
         )
     payload: dict[str, Any] = {"movies": len(wanted)}
     if request.rerun:
@@ -162,7 +162,7 @@ async def get_run(session: Session, run_id: int) -> RunDetail:
     """One run and its candidates: ranked ones by rank, then the rest."""
     run = await runs.get_run(session, run_id)
     if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     candidates = await runs.candidates_of(session, run_id)
     parts, copies, text_profile = await asyncio.to_thread(_from_folder, run.run_folder)
     policy = await text_profiles.resolve(session, run.movie_id)
@@ -269,8 +269,8 @@ async def get_candidate_image(
         ) from exc
 
 
-_UNREADABLE = "Run record unreadable."
-_NOT_IN_RECORD = "Poster not in the run record."
+_UNREADABLE = "Run record unreadable"
+_NOT_IN_RECORD = "Poster not in the run record"
 
 
 def _explain(
@@ -335,7 +335,7 @@ async def get_candidate_evidence(
     run = await runs.get_run(session, run_id)
     candidate = await runs.get_candidate(session, run_id, candidate_id) if run else None
     if run is None or candidate is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such candidate")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poster not found")
     found = await asyncio.to_thread(
         _explain, run.run_folder, candidate.source_file, candidate.rejection_reason, candidate.rank
     )
@@ -427,17 +427,17 @@ async def queue_deploy(
     """Queue the owner's deploy of a candidate of this run: the pick unless one is named."""
     run = await runs.get_run(session, run_id)
     if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     candidate_id = request.candidate_id if request is not None else None
     if candidate_id is None:
         pick = await runs.pick_of(session, run_id)
         if pick is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the run has no pick")
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="The run has no top pick"
+            )
         candidate_id = pick.id
     elif await runs.get_candidate(session, run_id, candidate_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="not a candidate of this run"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poster not in this run")
     try:
         job, created = await enqueue_deploy(session, candidate_id)
     except WriteRefusedError as exc:
@@ -458,12 +458,12 @@ async def resort_run(session: Session, run_id: int) -> Resorted:
     recorded: no reader, no GPU. 409 with the reason when it cannot be."""
     run = await runs.get_run(session, run_id)
     if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
     review = await resort.review_run(session, run.movie_id)
     if review is None or review.id != run.id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="only the movie's run awaiting review can be re-sorted",
+            detail="Only a run awaiting review can be re-sorted",
         )
     policy = await text_profiles.resolve(session, run.movie_id)
     being_run = run.movie_id in await movies_being_run(session)

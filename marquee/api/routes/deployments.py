@@ -128,7 +128,7 @@ async def queue_restore(session: Session, deployment_id: int, response: Response
     """Queue a restore that puts back what was in the folder before this deployment (any
     deployment of a movie, not only the newest)."""
     if await session.get(Deployment, deployment_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="deployment not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found")
     try:
         job, created = await enqueue_restore(session, deployment_id)
     except WriteRefusedError as exc:

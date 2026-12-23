@@ -106,7 +106,7 @@ async def list_movies(
 async def get_movie(session: Session, movie_id: int) -> MovieItem:
     row = await queries.get_movie(session, movie_id, being_run=await movies_being_run(session))
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="movie not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Movie not found")
     return MovieItem.build(row)
 
 

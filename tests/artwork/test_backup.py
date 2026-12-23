@@ -34,14 +34,14 @@ def test_a_backup_with_the_wrong_bytes_is_an_error_not_overwritten(tmp_path: Pat
     (tmp_path / key).parent.mkdir(parents=True)
     (tmp_path / key).write_bytes(b"tampered")
 
-    with pytest.raises(backup.BackupError, match="holds bytes with hash"):
+    with pytest.raises(backup.BackupError, match="^Backup damaged"):
         backup.store(b"expected", 3, tmp_path)
     assert (tmp_path / key).read_bytes() == b"tampered"
     assert not backup.exists(3, backup.sha256_of(b"expected"), tmp_path)
 
 
 def test_a_missing_backup_is_an_error(tmp_path: Path) -> None:
-    with pytest.raises(backup.BackupError, match="is missing"):
+    with pytest.raises(backup.BackupError, match="^Backup missing"):
         backup.verify(backup.backup_key(1, "a" * 64), "a" * 64, tmp_path)
 
 
@@ -50,7 +50,7 @@ def test_a_missing_backup_is_an_error(tmp_path: Path) -> None:
     ["../x.jpg", "/abs/posters/1/x.jpg", "posters/1/short.jpg", "posters/0/" + "a" * 64 + ".jpg"],
 )
 def test_only_backup_names_are_read(tmp_path: Path, key: str) -> None:
-    with pytest.raises(backup.BackupError, match="not a backup's name"):
+    with pytest.raises(backup.BackupError, match="^Backup not valid"):
         backup.verify(key, "a" * 64, tmp_path)
 
 
@@ -119,7 +119,7 @@ def test_tampered_or_symlinked_deployed_backup_is_refused(tmp_path: Path) -> Non
     (tmp_path / key).parent.mkdir(parents=True)
     (tmp_path / key).write_bytes(b"corrupted")
 
-    with pytest.raises(backup.BackupError, match="holds bytes with hash"):
+    with pytest.raises(backup.BackupError, match="^Backup damaged"):
         backup.read_deployed(4, sha, tmp_path)
     assert not backup.exists_deployed(4, sha, tmp_path)
 

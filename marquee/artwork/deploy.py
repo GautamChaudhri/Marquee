@@ -126,10 +126,10 @@ READ_ONLY = "read-only file system"
 
 
 def unwritable(label: str, blocker: str) -> str:
-    """Why the folder of the movie ``label`` cannot be written, in one sentence."""
+    """Why the folder of the movie ``label`` cannot be written."""
     if blocker == READ_ONLY:
-        return f"The folder of {label} is read-only, so its poster cannot be written."
-    return f"Marquee has no permission to write to the folder of {label}."
+        return f"The folder of {label} is read-only, so its poster cannot be deployed"
+    return f"Marquee has no permission to write to the folder of {label}"
 
 
 def _refused_by_system(label: str, exc: OSError) -> DeployError:
@@ -140,7 +140,7 @@ def _refused_by_system(label: str, exc: OSError) -> DeployError:
     if exc.errno in (errno.EACCES, errno.EPERM):
         return UnwritableError(unwritable(label, "permission"))
     why = (exc.strerror or "unknown error").lower()
-    return DeployError(f"The poster of {label} could not be written: {why}.")
+    return DeployError(f"The poster of {label} could not be deployed ({why})")
 
 
 def folder_blocker(mapper: PathMapper, movie: Movie) -> str | None:
@@ -217,21 +217,18 @@ def _validate(data: bytes, formats: tuple[str, ...]) -> tuple[int, int]:
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
                 if image.format not in formats:
-                    raise NotAJpegError(
-                        f"the source sent a {image.format or 'unknown'} image, not a "
-                        f"{' or '.join(formats)}"
-                    )
+                    raise NotAJpegError(f"Unsupported image format ({image.format or 'unknown'})")
                 width, height = image.size
                 if min(width, height) < MIN_SIDE or max(width, height) > MAX_SIDE:
                     raise NotAJpegError(
-                        f"the source sent a {width}x{height} image; a poster must be "
-                        f"{MIN_SIDE} to {MAX_SIDE} px on each side"
+                        f"Unsupported image size ({width} × {height} px). "
+                        f"Each side must be {MIN_SIDE} to {MAX_SIDE} px."
                     )
                 image.load()
     except NotAJpegError:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise NotAJpegError(f"the source sent bytes that do not decode as an image: {exc}") from exc
+        raise NotAJpegError("The source sent an unreadable image") from exc
     return width, height
 
 
@@ -257,9 +254,7 @@ async def fetch_original(
         ensure_image_response(response)
         data = response.content
     except DownloadRejectedError as exc:
-        raise NotAJpegError(
-            f"the source's answer for {source.source_file} is not a poster: {exc}"
-        ) from exc
+        raise NotAJpegError(str(exc)) from exc
     finally:
         if own:
             await client.aclose()
@@ -309,7 +304,7 @@ def target_name(movie: Movie, pattern: str) -> str:
     try:
         return poster_name.file_name(pattern, movie.file_relative_path)
     except poster_name.PosterNameError as exc:
-        raise RefusedTargetError(f"the poster of {movie.title} cannot be named: {exc}") from exc
+        raise RefusedTargetError(f"The poster of {movie.title} cannot be named ({exc})") from exc
 
 
 async def current_name(session: AsyncSession, movie: Movie) -> str:
@@ -324,8 +319,8 @@ def restore_refusal(undone: Deployment, name: str) -> str | None:
     if undone.file_name == name:
         return None
     return (
-        f"deployment {undone.id} wrote {undone.file_name}, and the poster is named {name} now; "
-        "files in the library are not renamed, so it cannot be restored"
+        f"Deployment {undone.id} wrote {undone.file_name}, and the poster file name is now "
+        f"{name}, so it cannot be restored"
     )
 
 
@@ -334,12 +329,10 @@ def locate(mapper: PathMapper, radarr_path: str, title: str, file_name: str) -> 
     ``mapper`` holds the library folders that apply (:mod:`marquee.library.library_folders`)."""
     folder = mapper.to_local(radarr_path)
     if folder.is_symlink() or not folder.is_dir():
-        raise RefusedTargetError(
-            f"the folder of {title} is missing or not a plain folder; Marquee never creates one"
-        )
+        raise RefusedTargetError(f"The movie folder of {title} is missing")
     poster_path = folder / file_name
     if poster_path.is_symlink():
-        raise RefusedTargetError(f"{file_name} of {title} is a symbolic link; it is left alone")
+        raise RefusedTargetError(f"{file_name} of {title} is a symbolic link and was not changed")
     boundary = boundary_for_roots(
         mapper.boundary_roots(), access="read_write", purpose="movie library"
     )
@@ -352,7 +345,7 @@ def locate(mapper: PathMapper, radarr_path: str, title: str, file_name: str) -> 
         )
     except FilesystemBoundaryError as exc:
         raise RefusedTargetError(
-            f"the folder of {title} is not safely inside a movie root: {exc}"
+            f"The movie folder of {title} is outside the library folders"
         ) from exc
 
 
@@ -363,7 +356,7 @@ def read_current(target: Target) -> OnDisk | None:
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(st.st_mode):
-        raise RefusedTargetError(f"{target.file_name} is not a regular file; it is left alone")
+        raise RefusedTargetError(f"{target.file_name} is not a regular file and was not changed")
     fd = target.boundary.open_read(target.poster)
     with os.fdopen(fd, "rb") as handle:
         data = handle.read()
@@ -614,8 +607,8 @@ async def _put(target: Target, write: Write, current: OnDisk | None, mode: int) 
     except OSError as exc:
         raise _refused_by_system(movie_label(write.movie), exc) from exc
     raise VerificationError(
-        f"{target.file_name} of {write.movie.title} did not read back as written; the previous "
-        "poster was put back"
+        f"The poster of {write.movie.title} was not saved correctly. "
+        "The previous poster was restored."
     )
 
 
@@ -701,8 +694,8 @@ async def write_poster(
                 backup.exists, movie.id, previous_sha
             ):
                 raise DeployError(
-                    f"{target.file_name} already holds the new bytes but the backup of the poster "
-                    "it replaced is missing; nothing recorded"
+                    f"{target.file_name} is already in place, but the backup of the previous "
+                    "poster is missing. Nothing was recorded."
                 )
             note = "the file was already in place; an earlier attempt of this job wrote it"
         elif row is not None and row.sha256 != new_sha:
@@ -710,8 +703,8 @@ async def write_poster(
             backup_file = backup.backup_key(movie.id, row.sha256)
             if not await asyncio.to_thread(backup.exists, movie.id, row.sha256):
                 raise DeployError(
-                    f"{target.file_name} already holds the new bytes but the backup of the poster "
-                    "the database describes is missing; nothing recorded"
+                    f"{target.file_name} is already in place, but the backup of the previous "
+                    "poster is missing. Nothing was recorded."
                 )
             note = "the file was already in place; an earlier attempt wrote it"
         elif row is not None and current is not None:
@@ -813,7 +806,7 @@ async def _record(
         on_disk = await asyncio.to_thread(stat_poster, target.poster_path)
         if on_disk is None:
             raise DeployError(
-                f"{target.file_name} of {write.movie.title} vanished before it was recorded"
+                f"{target.file_name} of {write.movie.title} was removed before it was recorded"
             )
         if row is None:
             row = Artwork(

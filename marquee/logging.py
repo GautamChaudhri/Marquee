@@ -22,6 +22,22 @@ import sys
 import time
 from datetime import UTC, datetime
 
+
+class PlainMessageError(Exception):
+    """An error whose message is written for the page, as it is shown there.
+
+    What the page leaves out (a file's name, a hash, an array's shape) is the ``detail``: a
+    note on the error, which the log prints with its traceback.
+    """
+
+    plain_message = True
+
+    def __init__(self, message: str, detail: str | None = None) -> None:
+        super().__init__(message)
+        if detail:
+            self.add_note(detail)
+
+
 # ---------------------------------------------------------------------------
 # JSON Formatter
 # ---------------------------------------------------------------------------
@@ -49,6 +65,8 @@ class JsonFormatter(logging.Formatter):
 
         if record.exc_info and record.exc_info[1]:
             payload["error"] = str(record.exc_info[1])
+            if notes := getattr(record.exc_info[1], "__notes__", None):
+                payload["error_detail"] = " ".join(notes)
 
         return json.dumps(payload, default=str)
 

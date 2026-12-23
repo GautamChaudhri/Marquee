@@ -1763,7 +1763,7 @@ def _print_review_result(result: Any, title: str) -> None:
     if result.deploy_job is not None:
         print(f"deploy    job {result.deploy_job.id} {result.deploy_job.kind}")
     elif result.deploy_note:
-        print(f"deploy    {result.deploy_note}")
+        print(f"deploy    not deployed: {result.deploy_note}")
     if result.rebuild_job is not None:
         print(f"rebuild   job {result.rebuild_job.id} taste_rebuild")
 
@@ -2076,6 +2076,8 @@ async def _evaluation_async(args: argparse.Namespace) -> int:
                     row, parent, children = await poster_run.enqueue_evaluation(
                         session, args.movies, limit=args.limit
                     )
+                except poster_run.EvaluationMoviesError as exc:
+                    raise _CommandError(f"{exc} (ids {list(exc.movie_ids[:50])})") from exc
                 except (
                     poster_run.EvaluationRefusedError,
                     poster_run.NoTasteProfileError,

@@ -539,7 +539,7 @@ class FeatureExtractor:
 
         image_bgr = cv2.imread(str(ocr_result.image_path), cv2.IMREAD_COLOR)
         if image_bgr is None:
-            raise ValueError(f"Could not load image: {ocr_result.image_path}")
+            raise ValueError("Image unreadable")
         standardized = standardize_width(image_bgr)
         std_h, std_w = standardized.shape[:2]
 

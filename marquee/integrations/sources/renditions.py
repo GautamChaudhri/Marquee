@@ -22,6 +22,8 @@ import warnings
 
 from PIL import Image, ImageOps
 
+from marquee.logging import PlainMessageError
+
 WORKING_WIDTH = 500
 WORKING_JPEG_QUALITY = 85
 """Measured on 2026-12-19: Mediux posters paired with the same design on TMDB by CLIP cosine
@@ -36,7 +38,7 @@ _MAX_PIXELS = 4000 * 6000 * 2
 """Mediux allows 4000x6000; anything far past that is not a poster."""
 
 
-class RenditionError(ValueError):
+class RenditionError(PlainMessageError, ValueError):
     """The bytes are not an image Marquee can make a copy of; the message says why."""
 
 
@@ -46,12 +48,12 @@ def _open(data: bytes) -> Image.Image:
             warnings.simplefilter("ignore", Image.DecompressionBombWarning)
             image = Image.open(io.BytesIO(data))
             if image.width * image.height > _MAX_PIXELS:
-                raise RenditionError(f"a {image.width}x{image.height} image is too large")
+                raise RenditionError(f"Image too large ({image.width} × {image.height} px)")
             image.load()
     except RenditionError:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise RenditionError(f"the bytes do not decode as an image: {exc}") from exc
+        raise RenditionError("Image unreadable") from exc
     return image
 
 
@@ -85,7 +87,7 @@ def image_size(data: bytes) -> tuple[int, int, str]:
         with Image.open(io.BytesIO(data)) as image:
             return image.width, image.height, image.format or ""
     except (OSError, ValueError, SyntaxError) as exc:
-        raise RenditionError(f"the bytes do not decode as an image: {exc}") from exc
+        raise RenditionError("Image unreadable") from exc
 
 
 def working_copy(
