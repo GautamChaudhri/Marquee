@@ -18,7 +18,7 @@
 	import MapLegend from '#lib/features/taste/map/MapLegend.svelte';
 	import { readPalette, type Ink } from '#lib/features/taste/map/palette.ts';
 	import { loadStored, saveStored } from '#lib/features/taste/map/stored.ts';
-	import { formatDay, formatWhen } from '#lib/format.ts';
+	import { formatDay, formatWhen, phrase } from '#lib/format.ts';
 	import { pressOnce } from '#lib/heldKey.ts';
 	import { theme } from '#lib/stores/theme.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -76,7 +76,9 @@
 	const selectedPoint = $derived(selected !== null ? (byId.get(selected) ?? null) : null);
 	const running = $derived(job !== null && !isFinal(job.state));
 	/** Why the last build failed, once one has. */
-	const failure = $derived(job?.state === 'failed' ? (job.error ?? 'Reason not recorded') : null);
+	const failure = $derived(
+		job?.state === 'failed' ? phrase(job.error ?? 'Reason not recorded') : null
+	);
 	const asked = $derived(query.trim().length > 0);
 	const matches = $derived(
 		!asked

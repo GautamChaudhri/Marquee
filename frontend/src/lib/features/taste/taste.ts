@@ -8,6 +8,7 @@ import type {
 	Job
 } from '#lib/api/types.ts';
 import { jobLine } from '#lib/features/jobs/jobs.ts';
+import { phrase } from '#lib/format.ts';
 import { residualBadge } from './evaluation';
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -206,9 +207,9 @@ export function rebuildLine(id: number, job: Job | null): string {
 /** Why a job that was to build the profile built none, or null: it failed, it was canceled, or
  *  it ended well with nothing built (its `skipped`). */
 export function buildReason(job: Pick<Job, 'state' | 'error' | 'result'> | null): string | null {
-	if (job?.state === 'failed') return job.error ?? 'Reason not recorded';
+	if (job?.state === 'failed') return phrase(job.error ?? 'Reason not recorded');
 	if (job?.state === 'cancelled') return 'Canceled';
 	if (job?.state !== 'succeeded') return null;
 	const skipped = (job.result as { skipped?: unknown } | null)?.skipped;
-	return typeof skipped === 'string' && skipped !== '' ? skipped : null;
+	return typeof skipped === 'string' && skipped !== '' ? phrase(skipped) : null;
 }

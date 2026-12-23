@@ -90,7 +90,7 @@ describe('jobs', () => {
 	});
 
 	it('say why one that ended well did nothing, wherever the reason is held', () => {
-		expect(skipReason({ skipped: 'up to date' })).toBe('up to date');
+		expect(skipReason({ skipped: 'up to date' })).toBe('Up to date');
 		expect(skipReason({ skipped: true, reason: 'A sync is running.' })).toBe('A sync is running.');
 		expect(skipReason({ skipped: true, note: 'The policy is off' })).toBe('The policy is off');
 		expect(skipReason({ skipped: true })).toBe('');
@@ -99,6 +99,15 @@ describe('jobs', () => {
 		expect(describeJob({ ...base, state: 'succeeded', result: { skipped: true } })).toBe(
 			'Succeeded · Skipped'
 		);
+	});
+
+	it.each([
+		// Stored before the API's texts began with a capital.
+		['another library sync is already running', 'Another library sync is already running'],
+		['poster.jpg of Heat is already in place', 'poster.jpg of Heat is already in place']
+	])('give “%s” the capital it needs after a lead-in, and no other', (stored, shown) => {
+		expect(skipReason({ skipped: true, reason: stored })).toBe(shown);
+		expect(errorLine({ state: 'queued', error: stored })).toBe(`Last attempt: ${shown}`);
 	});
 
 	it('call an error the last attempt’s while another one waits', () => {

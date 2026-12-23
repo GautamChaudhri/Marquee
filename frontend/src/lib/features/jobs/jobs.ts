@@ -115,7 +115,7 @@ export function skipReason(result: unknown): string | null {
 	const { skipped, reason, note } = result as Record<string, unknown>;
 	if (!skipped) return null;
 	const why = [skipped, reason, note].find((text) => typeof text === 'string' && text !== '');
-	return typeof why === 'string' ? why : '';
+	return typeof why === 'string' ? phrase(why) : '';
 }
 
 function skippedLine(result: unknown): string | null {
@@ -170,7 +170,8 @@ export function detailHeadline(job: Described): string | null {
 /** An open job's error: a job queued or running again shows what ended its last attempt. */
 export function errorLine(job: Pick<Job, 'state' | 'error'>): string | null {
 	if (!job.error) return null;
-	return isFinal(job.state) ? phrase(job.error) : `Last attempt: ${job.error}`;
+	const error = phrase(job.error);
+	return isFinal(job.state) ? error : `Last attempt: ${error}`;
 }
 
 /** A job's event in words: "Retry scheduled", "Canceled". */

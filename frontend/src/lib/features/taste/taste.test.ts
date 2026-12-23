@@ -328,8 +328,10 @@ describe('why nothing was built', () => {
 		expect(buildReason(null)).toBeNull();
 		expect(buildReason(job('running'))).toBeNull();
 		expect(buildReason(job('succeeded', { result: { skipped: null } }))).toBeNull();
-		expect(buildReason(job('succeeded', { result: { skipped: 'too few' } }))).toBe('too few');
-		expect(buildReason(job('failed', { error: 'no memory' }))).toBe('no memory');
+		expect(buildReason(job('succeeded', { result: { skipped: 'too few' } }))).toBe('Too few');
+		expect(buildReason(job('failed', { error: 'no memory' }))).toBe('No memory');
+		const file = 'poster.jpg of Heat is unreadable';
+		expect(buildReason(job('failed', { error: file }))).toBe(file);
 		expect(buildReason(job('failed'))).toBe('Reason not recorded');
 		expect(buildReason(job('cancelled'))).toBe('Canceled');
 	});
