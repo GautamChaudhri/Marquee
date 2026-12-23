@@ -39,8 +39,8 @@ function candidate(id: number, group: string, rank: number | null = null): Candi
 type Run = Pick<RunDetail, 'groups' | 'candidates'>;
 
 const groups: RunDetail['groups'] = [
-	{ key: 'duplicate', label: 'Duplicate', hint: '', count: 1 },
-	{ key: 'other_text', label: 'Excess text', hint: '', count: 2 }
+	{ key: 'duplicate', label: 'Duplicate', count: 1 },
+	{ key: 'other_text', label: 'Excess text', count: 2 }
 ];
 
 describe('the rejected sections', () => {

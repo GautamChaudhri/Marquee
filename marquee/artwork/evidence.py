@@ -169,8 +169,6 @@ class GroupCount:
     key: str
     label: str
     count: int
-    hint: str = ""
-    """Kept for the response's shape: the heading says what the section holds."""
 
 
 # ── The table ─────────────────────────────────────────────────────────────

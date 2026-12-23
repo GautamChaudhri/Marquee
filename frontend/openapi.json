@@ -9728,11 +9728,6 @@
             "title": "Label",
             "description": "Its heading"
           },
-          "hint": {
-            "type": "string",
-            "title": "Hint",
-            "description": "Always empty: the heading says it"
-          },
           "count": {
             "type": "integer",
             "title": "Count"
@@ -9742,7 +9737,6 @@
         "required": [
           "key",
           "label",
-          "hint",
           "count"
         ],
         "title": "GroupItem"

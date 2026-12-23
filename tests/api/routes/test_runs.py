@@ -363,7 +363,6 @@ async def test_candidates_carry_their_group_and_the_run_its_sections(
         ("not_processed", "Processing failed", 1),
         ("other", "Other", 1),
     ]
-    assert all(g["hint"] == "" for g in detail["groups"])
 
 
 def _png(width: int, height: int) -> bytes:

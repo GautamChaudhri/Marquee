@@ -2046,7 +2046,6 @@ function groupsOf(candidates) {
 	return SECTIONS.map(([key, label]) => ({
 		key,
 		label,
-		hint: '',
 		count: candidates.filter((c) => c.group === key).length
 	})).filter((g) => g.count > 0);
 }

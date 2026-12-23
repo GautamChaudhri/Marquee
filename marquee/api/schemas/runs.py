@@ -170,7 +170,6 @@ class GroupItem(BaseModel):
 
     key: str = Field(description="The section's key, as a candidate's group names it")
     label: str = Field(description="Its heading")
-    hint: str = Field(description="Always empty: the heading says it")
     count: int
 
 
