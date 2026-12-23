@@ -125,7 +125,7 @@ def test_a_host_is_stored_bare(typed: str, stored: str) -> None:
     ],
 )
 def test_anything_but_a_host_is_refused(typed: str) -> None:
-    with pytest.raises(ValueError, match="host"):
+    with pytest.raises(ValueError, match="[Hh]ost"):
         http_proxy.check_host(typed)
 
 

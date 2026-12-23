@@ -47,8 +47,8 @@ TOKEN_BYTES = 32
 MAX_PRESENTED = 512
 
 UNREADABLE = (
-    "The stored API key cannot be decrypted: the key file in the data folder was lost or "
-    "replaced. Make a new key with: marquee api-key regenerate"
+    "API key unreadable. The key file in the data folder was lost or replaced. Make a new key "
+    "with marquee api-key regenerate."
 )
 
 

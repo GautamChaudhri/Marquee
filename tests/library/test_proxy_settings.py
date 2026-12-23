@@ -40,9 +40,9 @@ async def test_nothing_saved_means_no_proxy(db_session: AsyncSession) -> None:
 
 
 async def test_the_proxy_on_needs_a_host(db_session: AsyncSession) -> None:
-    with pytest.raises(app_settings.SettingError, match="needed while the proxy is on"):
+    with pytest.raises(app_settings.SettingError, match="^Address: Required$"):
         await proxy_settings.save(db_session, {"proxy_enabled": True})
-    with pytest.raises(app_settings.SettingError, match="proxy_host"):
+    with pytest.raises(app_settings.SettingError, match="^Address: "):
         await proxy_settings.save(db_session, {"proxy_host": "http://proxy.example.com"})
 
 
@@ -133,7 +133,9 @@ async def test_an_unreadable_password_is_left_out(
 
 
 async def test_a_password_with_a_control_character_is_refused(db_session: AsyncSession) -> None:
-    with pytest.raises(app_settings.SettingError, match="control character"):
+    with pytest.raises(
+        app_settings.SettingError, match="^Password: Control characters not allowed$"
+    ):
         await proxy_settings.save(db_session, ON, "pass\nword")
 
 
@@ -157,5 +159,5 @@ async def test_the_test_uses_the_kept_password_only_at_its_address(
     assert [proxy.password for proxy in tried] == [PASSWORD, None, "typed-pass-1", None]
     # The test asks through the proxy whatever the lists say.
     assert tried[0].ignored == () and tried[0].bypass_local is False
-    with pytest.raises(app_settings.SettingError, match="proxy_host"):
+    with pytest.raises(app_settings.SettingError, match="^Address: "):
         await proxy_settings.try_typed(db_session, {**typed, "host": "a b"})

@@ -216,7 +216,7 @@ async def test_the_joined_aesthetic_bound_is_checked_on_the_result(
     rescued = await client.put("/api/settings/engine", json={"min_aesthetic_rescued": 5.5})
     assert rescued.status_code == 200
     lowered = await client.put("/api/settings/engine", json={"min_aesthetic": 5})
-    assert lowered.status_code == 422 and "not above" in lowered.json()["detail"]
+    assert lowered.status_code == 422 and "must not exceed" in lowered.json()["detail"]
 
 
 async def test_phase_two_routes_take_no_engine_value(client: AsyncClient) -> None:

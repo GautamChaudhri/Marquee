@@ -308,11 +308,11 @@ async def test_the_resolver_gives_a_movies_override_and_its_text(session: AsyncS
 @pytest.mark.parametrize(
     ("phrases", "message"),
     [
-        ([f"p{n}" for n in range(11)], "at most 10"),
-        (["x" * 81], "at most 80"),
-        (["Soon", "SOON"], "already listed"),
-        ([" "], "enter text"),
-        ("soon", "a list"),
+        ([f"p{n}" for n in range(11)], "10 phrases maximum"),
+        (["x" * 81], "80 characters maximum per phrase"),
+        (["Soon", "SOON"], "Already listed"),
+        ([" "], "Required"),
+        ("soon", "Required"),
     ],
 )
 def test_phrases_are_checked(phrases: object, message: str) -> None:

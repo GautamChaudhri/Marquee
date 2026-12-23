@@ -111,12 +111,12 @@ class StoredProfile:
 def checked_name(name: Any) -> str:
     """``name`` trimmed, if it is a name; otherwise :class:`TextProfileError`."""
     if not isinstance(name, str):
-        raise TextProfileError("name: text")
+        raise TextProfileError("Name: Required")
     trimmed = name.strip()
     if not trimmed:
-        raise TextProfileError("name: enter a name")
+        raise TextProfileError("Name: Required")
     if len(trimmed) > NAME_MAX:
-        raise TextProfileError(f"name: at most {NAME_MAX} characters")
+        raise TextProfileError(f"Name: {NAME_MAX} characters maximum")
     return trimmed
 
 
@@ -160,7 +160,7 @@ async def list_profiles(session: AsyncSession) -> list[StoredProfile]:
 async def _row(session: AsyncSession, profile_id: int) -> TextProfileRow:
     row = await session.get(TextProfileRow, profile_id)
     if row is None:
-        raise TextProfileNotFoundError(f"no text profile {profile_id}")
+        raise TextProfileNotFoundError("Text profile not found")
     return row
 
 
@@ -181,7 +181,7 @@ async def active_stored(session: AsyncSession) -> StoredProfile:
         await session.execute(select(TextProfileRow).where(TextProfileRow.is_active))
     ).scalar_one_or_none()
     if row is None:
-        raise TextProfileNotFoundError("no text profile is active")
+        raise TextProfileNotFoundError("No text profile in use")
     return _stored(row)
 
 
@@ -243,23 +243,25 @@ def checked_phrases(value: Any) -> list[str]:
     """Additional allowed text as kept: each phrase trimmed, 1 to 80 characters, at most 10,
     none twice (case ignored). Raises :class:`TextProfileError` otherwise."""
     if not isinstance(value, list | tuple):
-        raise TextProfileError("extra_allowed: a list of phrases")
+        raise TextProfileError("Additional allowed text: Required")
     kept: list[str] = []
     seen: set[str] = set()
     for item in value:
         if not isinstance(item, str):
-            raise TextProfileError("extra_allowed: a list of phrases")
+            raise TextProfileError("Additional allowed text: Required")
         phrase = item.strip()
         if not phrase:
-            raise TextProfileError("extra_allowed: enter text")
+            raise TextProfileError("Additional allowed text: Required")
         if len(phrase) > PHRASE_MAX:
-            raise TextProfileError(f"extra_allowed: at most {PHRASE_MAX} characters")
+            raise TextProfileError(
+                f"Additional allowed text: {PHRASE_MAX} characters maximum per phrase"
+            )
         if phrase.casefold() in seen:
-            raise TextProfileError("extra_allowed: already listed")
+            raise TextProfileError("Additional allowed text: Already listed")
         seen.add(phrase.casefold())
         kept.append(phrase)
     if len(kept) > PHRASES_MAX:
-        raise TextProfileError(f"extra_allowed: at most {PHRASES_MAX} phrases")
+        raise TextProfileError(f"Additional allowed text: {PHRASES_MAX} phrases maximum")
     return kept
 
 
@@ -346,7 +348,7 @@ async def _commit(session: AsyncSession) -> None:
     except IntegrityError as exc:
         # Two saves of one name at once: the index refuses the second.
         await session.rollback()
-        raise TextProfileConflictError("name: already in use") from exc
+        raise TextProfileConflictError("Name: Already in use") from exc
 
 
 async def create(session: AsyncSession, name: Any, rules: Mapping[str, Any]) -> StoredProfile:
@@ -355,7 +357,7 @@ async def create(session: AsyncSession, name: Any, rules: Mapping[str, Any]) -> 
     kept = checked_rules(rules)
     await _lock(session)
     if await _name_in_use(session, checked):
-        raise TextProfileConflictError("name: already in use")
+        raise TextProfileConflictError("Name: Already in use")
     new_id = (
         await session.execute(
             select(func.nextval(func.pg_get_serial_sequence("text_profiles", "id")))
@@ -383,9 +385,9 @@ async def change(
     await _lock(session)
     row = await _row(session, profile_id)
     if row.builtin:
-        raise TextProfileConflictError("a built-in profile cannot be changed")
+        raise TextProfileConflictError("Built-in text profiles cannot be changed")
     if checked is not None and await _name_in_use(session, checked, besides=row.id):
-        raise TextProfileConflictError("name: already in use")
+        raise TextProfileConflictError("Name: Already in use")
     if checked is not None:
         row.name = checked
     if kept is not None:
@@ -400,9 +402,9 @@ async def delete(session: AsyncSession, profile_id: int) -> None:
     await _lock(session)
     row = await _row(session, profile_id)
     if row.builtin:
-        raise TextProfileConflictError("a built-in profile cannot be deleted")
+        raise TextProfileConflictError("Built-in text profiles cannot be deleted")
     if row.is_active:
-        raise TextProfileConflictError("the active profile cannot be deleted")
+        raise TextProfileConflictError("The text profile in use cannot be deleted")
     key = row.key
     await session.delete(row)
     await session.flush()

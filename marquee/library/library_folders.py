@@ -66,6 +66,7 @@ SOURCE_NONE = "none"
 Source = Literal["environment", "settings", "none"]
 Origin = Literal["environment", "page"]
 OUTSIDE = "is outside MOVIE_ROOTS."
+UNPAIRED = "MOVIE_ROOTS and RADARR_MOVIE_ROOTS must list the same number of folders"
 SYSTEM_FOLDERS = frozenset(
     {"bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "proc", "sbin", "sys", "usr"}
 )
@@ -371,7 +372,7 @@ def check_pairs(
     each local folder."""
     config = config or settings
     if len(pairs) > MAX_PAIRS:
-        raise FoldersError(f"At most {MAX_PAIRS} library folders can be saved.")
+        raise FoldersError(f"Library folders: {MAX_PAIRS} maximum")
     data_dir = data_dir or config.DATA_DIR
     movie_roots = tuple(Path(root) for root in config.MOVIE_ROOTS)
     seen: set[PurePosixPath] = set()
@@ -418,7 +419,9 @@ async def save(
         try:
             environment = PathMapper.from_settings(config).pairs
         except PathMappingError as exc:
-            raise FoldersError(f"MOVIE_ROOTS and RADARR_MOVIE_ROOTS do not pair: {exc}.") from exc
+            if len(config.RADARR_MOVIE_ROOTS) not in (0, len(config.MOVIE_ROOTS)):
+                raise FoldersError(UNPAIRED) from exc
+            raise FoldersError(str(exc)) from exc
         pairs = _without_no_ops(environment, pairs)
     value = [{"radarr": str(pair.remote), "local": str(pair.local)} for pair in pairs]
     await session.execute(select(func.pg_advisory_xact_lock(SAVE_LOCK)))

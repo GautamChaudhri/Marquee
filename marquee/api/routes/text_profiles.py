@@ -181,7 +181,7 @@ async def _profile_entry(
 
 async def _movie_info(session: AsyncSession, movie_id: int) -> MovieTextSettingsInfo:
     if await session.get(Movie, movie_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "movie not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Movie not found")
     own = await text_profiles.movie_text(session, movie_id)
     policy = await text_profiles.resolve(session, movie_id)
     counts = await text_profiles.override_counts(session)
@@ -227,14 +227,16 @@ async def put_movie_text_settings(
     once; when it cannot, the save still stands and ``result`` says ``rerun_required``.
     Nothing is run. 404 for an unknown movie; 422 for a bad phrase or an unknown profile."""
     if await session.get(Movie, movie_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "movie not found")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Movie not found")
     try:
         await text_profiles.save_movie_text(
             session, movie_id, profile_id=body.profile_id, extra_allowed=body.extra_allowed
         )
     except text_profiles.TextProfileNotFoundError as exc:
         await session.rollback()
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "profile_id: unknown") from exc
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Text profile not found"
+        ) from exc
     except text_profiles.TextProfileError as exc:
         await session.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

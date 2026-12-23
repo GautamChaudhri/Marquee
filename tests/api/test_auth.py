@@ -61,9 +61,7 @@ async def test_a_key_that_cannot_be_read_answers_503(api_key: str) -> None:
     async for client in _client_with(UNREACHABLE_DATABASE, WrongKeyLimiter(), fixed_key=None):
         response = await client.get(PROTECTED, headers={"X-Api-Key": api_key})
         assert response.status_code == 503
-        assert response.json() == {
-            "detail": "the API key cannot be read: the database does not answer"
-        }
+        assert response.json() == {"detail": "Database not responding"}
         assert (await client.get(PROTECTED)).status_code == 401
 
 

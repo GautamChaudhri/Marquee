@@ -66,12 +66,13 @@ _api_key_header = APIKeyHeader(
     name="X-Api-Key", auto_error=False, description="The API key or a session token"
 )
 
-NO_DATABASE = "the API key cannot be read: the database does not answer"
+NO_DATABASE = "Database not responding"
 DEVELOPER_MODE_ON = (
     "AUTH | developer mode is on: /api needs no credential and /docs is served. Anyone who "
     "can reach this address can use Marquee. Turn it off on the Settings page, General tab"
 )
-CROSS_SITE = "a request from another site needs a credential while developer mode is on"
+CROSS_SITE = "Missing or invalid API key"
+"""For a request from another site, which needs a credential while developer mode is on."""
 
 
 class KeyCache:
@@ -224,7 +225,7 @@ def waiting(request: Request) -> HTTPException | None:
     if wait > 0:
         return HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="too many requests with a missing or wrong API key; try again later",
+            detail="Too many attempts. Try again later.",
             headers={"Retry-After": str(max(1, math.ceil(wait)))},
         )
     return None
@@ -283,7 +284,7 @@ def wrong_password(request: Request, detail: str) -> HTTPException:
 
 def refuse(
     request: Request,
-    detail: str = "missing or invalid API key",
+    detail: str = "Missing or invalid API key",
     *,
     challenge: bool = True,
 ) -> HTTPException:

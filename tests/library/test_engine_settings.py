@@ -249,13 +249,13 @@ async def test_a_save_is_all_or_nothing(session: AsyncSession) -> None:
 async def test_the_joined_aesthetic_bound_is_checked_on_the_result(
     session: AsyncSession,
 ) -> None:
-    with pytest.raises(app_settings.SettingError, match="not above"):
+    with pytest.raises(app_settings.SettingError, match="must not exceed"):
         await engine_settings.save(session, {"engine_min_aesthetic_rescued": 5.0})
     await session.rollback()
     await engine_settings.save(session, {"engine_min_aesthetic": 6.0})
     found = await engine_settings.save(session, {"engine_min_aesthetic_rescued": 5.0})
     assert found["engine_min_aesthetic_rescued"] == 5.0
-    with pytest.raises(app_settings.SettingError, match="not above"):
+    with pytest.raises(app_settings.SettingError, match="must not exceed"):
         await engine_settings.save(session, {"engine_min_aesthetic": 4.0})
     await session.rollback()
     assert (await engine_settings.read_all(session))["engine_min_aesthetic"] == 6.0

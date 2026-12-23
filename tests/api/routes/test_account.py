@@ -55,7 +55,7 @@ async def test_reading_and_renaming(client: AsyncClient, admin: tuple[str, str])
     await _sign_in(client, "projectionist", admin[1])
     blank = await client.put("/api/account", json={"username": "  "}, headers=_bearer(token))
     assert blank.status_code == 422
-    assert blank.json() == {"detail": "Username: required."}
+    assert blank.json() == {"detail": "Username: Required"}
 
 
 async def test_without_an_account_the_routes_say_so(client: AsyncClient, api_key: str) -> None:
@@ -88,7 +88,7 @@ async def test_a_refused_new_password_says_why(client: AsyncClient, admin: tuple
     body = {"current_password": admin[1], "new_password": "short"}
     response = await client.put("/api/account/password", json=body, headers=_bearer(token))
     assert response.status_code == 422
-    assert response.json() == {"detail": "Password: 8 characters minimum."}
+    assert response.json() == {"detail": "Password: 8 characters minimum"}
 
 
 async def test_a_wrong_current_password_is_401_without_a_challenge_and_counts(

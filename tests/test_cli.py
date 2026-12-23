@@ -1425,7 +1425,7 @@ def test_account_refusals_say_why_and_never_repeat_the_password(
 ) -> None:
     monkeypatch.setattr("sys.stdin", _Stdin("short\n"))
     assert cli.main(["account", "create", "--username", "owner"]) == 1
-    assert capsys.readouterr().err == "marquee account create: Password: 8 characters minimum.\n"
+    assert capsys.readouterr().err == "marquee account create: Password: 8 characters minimum\n"
 
     monkeypatch.setattr("sys.stdin", _Stdin("\n"))
     assert cli.main(["account", "create", "--username", "owner"]) == 1
@@ -1433,7 +1433,7 @@ def test_account_refusals_say_why_and_never_repeat_the_password(
 
     monkeypatch.setattr("sys.stdin", _Stdin("a good password\n"))
     assert cli.main(["account", "create", "--username", "  "]) == 1
-    assert capsys.readouterr().err == "marquee account create: Username: required.\n"
+    assert capsys.readouterr().err == "marquee account create: Username: Required\n"
 
     monkeypatch.setattr("sys.stdin", _Stdin("a good password\n"))
     assert cli.main(["account", "reset-password"]) == 1

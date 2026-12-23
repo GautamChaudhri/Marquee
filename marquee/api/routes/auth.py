@@ -31,7 +31,7 @@ _SIGN_IN = {
 }
 WRONG_SIGN_IN = "Invalid username or password."
 NO_ACCOUNT = "No account exists. Finish setup first."
-NO_DATABASE = "the database does not answer"
+NO_DATABASE = "Database not responding"
 _NO_STORE = "no-store"
 
 

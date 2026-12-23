@@ -39,13 +39,13 @@ def test_a_username_is_trimmed(typed: str, kept: str) -> None:
 @pytest.mark.parametrize(
     ("typed", "reason"),
     [
-        ("", "required"),
-        ("   ", "required"),
+        ("", "Username: Required"),
+        ("   ", "Username: Required"),
         ("x" * 65, "64 characters maximum"),
-        ("ad\tmin", "control characters"),
-        ("ad\nmin", "control characters"),
-        ("ad\u200bmin", "control characters"),
-        ("ad\u2028min", "control characters"),
+        ("ad\tmin", "Control characters not allowed"),
+        ("ad\nmin", "Control characters not allowed"),
+        ("ad\u200bmin", "Control characters not allowed"),
+        ("ad\u2028min", "Control characters not allowed"),
     ],
 )
 def test_a_username_is_refused(typed: str, reason: str) -> None:
@@ -64,7 +64,7 @@ def test_usernames_compare_without_regard_to_case() -> None:
         ("short", "8 characters minimum"),
         ("1234567", "8 characters minimum"),
         ("x" * 257, "256 characters maximum"),
-        ("TheOwner", "must differ from the username"),
+        ("TheOwner", "Must differ from the username"),
     ],
 )
 def test_a_password_is_refused(password: str, reason: str) -> None:

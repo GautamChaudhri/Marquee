@@ -88,7 +88,7 @@ async def test_a_name_in_use_is_409(signed_in: AsyncClient, name: str) -> None:
     await signed_in.post("/api/text-profiles", json={"name": "mine", "rules": {}})
     response = await signed_in.post("/api/text-profiles", json={"name": name, "rules": {}})
     assert response.status_code == 409
-    assert "already in use" in response.json()["detail"]
+    assert response.json()["detail"] == "Name: Already in use"
 
 
 async def test_put_changes_the_name_the_rules_or_both(signed_in: AsyncClient) -> None:
@@ -128,7 +128,7 @@ async def test_delete_answers_204_and_refuses_the_active_one(signed_in: AsyncCli
     assert active == [made["key"]]
     assert activated.json()["elements"]  # the same answer as GET
     refused = await signed_in.delete(url)
-    assert refused.status_code == 409 and "active" in refused.json()["detail"]
+    assert refused.status_code == 409 and "in use" in refused.json()["detail"]
     title_only = await _by_key(signed_in, "title_only")
     await signed_in.post(f"/api/text-profiles/{title_only['id']}/activate")
     response = await signed_in.delete(url)

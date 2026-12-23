@@ -98,7 +98,7 @@ def test_a_local_side_is_refused_by_row(tmp_path: Path, no_environment: Path) ->
 
 def test_too_many_pairs_are_refused(tmp_path: Path, no_environment: Path) -> None:
     good = str(_folder(tmp_path, "movies"))
-    with pytest.raises(FoldersError, match="At most 50"):
+    with pytest.raises(FoldersError, match="Library folders: 50 maximum"):
         check_pairs([(f"/radarr/{i}", good) for i in range(51)])
 
 

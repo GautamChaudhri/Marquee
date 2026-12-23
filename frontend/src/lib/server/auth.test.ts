@@ -277,8 +277,8 @@ describe('making the account', () => {
 	it("passes on the account's own refusal, and tells the others apart", async () => {
 		const make = (answer: Response | Error) => createAccount('owner', 'p', null, upstream(answer));
 		expect(
-			await make(Response.json({ detail: 'Password: 8 characters minimum.' }, { status: 422 }))
-		).toEqual({ ok: false, reason: 'refused', message: 'Password: 8 characters minimum.' });
+			await make(Response.json({ detail: 'Password: 8 characters minimum' }, { status: 422 }))
+		).toEqual({ ok: false, reason: 'refused', message: 'Password: 8 characters minimum' });
 		expect(await make(Response.json({ detail: [{ msg: 'too long' }] }, { status: 422 }))).toEqual({
 			ok: false,
 			reason: 'refused',

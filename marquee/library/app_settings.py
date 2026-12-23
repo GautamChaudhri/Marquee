@@ -166,6 +166,63 @@ INTERVAL_OF_SCHEDULE: dict[str, str] = {
 }
 
 
+LABELS: dict[str, str] = {
+    "deploy_policy": "Deploy policy",
+    "run_new_movies": "Run new movies",
+    "poster_file_name": "Poster file name",
+    "provider_fanart_enabled": "fanart.tv",
+    "provider_mediux_enabled": "Mediux",
+    "sync_interval_minutes": "Library sync",
+    "poster_recovery_interval_hours": "Missing poster recovery",
+    "db_backup_interval_hours": "Database backup",
+    "db_backup_keep": "Backups kept",
+    "retention_interval_hours": "Retention",
+    "retention_days": "Jobs, blind runs, and caches kept",
+    "log_level": "Log level",
+    "run_diagnostics": "Run diagnostics",
+    "processor": "Processor",
+    "gpu_idle_seconds": "Idle timeout",
+    "gpu_child_max_rss_mb": "Memory limit",
+    "developer_mode": "Developer mode",
+    "proxy_enabled": "Use proxy",
+    "proxy_kind": "Type",
+    "proxy_host": "Address",
+    "proxy_port": "Port",
+    "proxy_username": "Username",
+    "proxy_ignored": "Bypass for other addresses",
+    "proxy_bypass_local": "Bypass for local addresses",
+    "theme": "Theme",
+    "time_format": "Time format",
+    "date_format": "Date format",
+}
+"""Each setting's name on the Settings page, for the message of a refused value."""
+CHOICE_WORDS: dict[str, str] = {
+    "auto": "Auto",
+    "nvidia": "NVIDIA GPU",
+    "cpu": "CPU",
+    "http": "HTTP",
+    "https": "HTTPS",
+    "12": "12-hour",
+    "24": "24-hour",
+    "mdy": "Month first",
+    "dmy": "Day first",
+    "ymd": "Year first",
+}
+"""The choices the page does not write as the stored word with a capital."""
+
+
+def one_of(choices: tuple[str, ...]) -> str:
+    """``One of Off, Missing, All``: the allowed choices in the page's words."""
+    words = (CHOICE_WORDS.get(choice, choice.capitalize()) for choice in choices)
+    return f"One of {', '.join(words)}"
+
+
+def labelled(label: str, problem: str) -> str:
+    """``problem`` behind the setting's name, unless it names what it is about itself
+    (``Not allowed at the end: Dot, space``)."""
+    return problem if ": " in problem else f"{label}: {problem}"
+
+
 class SettingError(ValueError):
     """A value the store refuses; the message names the setting and says why, in words."""
 
@@ -178,28 +235,29 @@ def validate(key: str, value: Any) -> Any:
     """``value`` if it is allowed for ``key``; otherwise :class:`SettingError`."""
     spec = SPECS.get(key)
     if spec is None:
-        raise SettingError(key, f"Unknown setting: {key}")
+        raise SettingError(key, "Unknown setting")
+    label = LABELS[key]
     if spec.kind == "choice":
         if value not in spec.choices:
-            raise SettingError(key, f"{key}: one of {', '.join(spec.choices)}")
+            raise SettingError(key, f"{label}: {one_of(spec.choices)}")
         return value
     if spec.kind == "bool":
         if not isinstance(value, bool):
-            raise SettingError(key, f"{key}: true or false")
+            raise SettingError(key, f"{label}: On or off")
         return value
     if spec.kind == "text":
         if not isinstance(value, str):
-            raise SettingError(key, f"{key}: text")
+            raise SettingError(key, f"{label}: Text")
         if spec.check is None:
             return value
         try:
             return spec.check(value)
         except ValueError as exc:
-            raise SettingError(key, f"{key}: {exc}") from exc
+            raise SettingError(key, labelled(label, str(exc))) from exc
     if isinstance(value, bool) or not isinstance(value, int):
-        raise SettingError(key, f"{key}: a whole number")
+        raise SettingError(key, f"{label}: Whole number")
     if not spec.low <= value <= spec.high:
-        raise SettingError(key, f"{key}: from {spec.low} to {spec.high}")
+        raise SettingError(key, f"{label}: {spec.low} to {spec.high}")
     return value
 
 
@@ -254,7 +312,7 @@ async def read_all(session: AsyncSession) -> dict[str, Any]:
 
 async def read(session: AsyncSession, key: str) -> Any:
     if key not in SPECS:
-        raise SettingError(key, f"Unknown setting: {key}")
+        raise SettingError(key, "Unknown setting")
     value = await session.scalar(select(AppSetting.value).where(AppSetting.key == key))
     if value is None:
         return fallback(key)

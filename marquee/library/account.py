@@ -128,11 +128,11 @@ def check_username(text: str) -> str:
     """``text`` trimmed, or :class:`AccountError` saying why it is refused."""
     name = text.strip()
     if not name:
-        raise AccountError("Username: required.")
+        raise AccountError("Username: Required")
     if len(name) > USERNAME_MAX:
-        raise AccountError(f"Username: {USERNAME_MAX} characters maximum.")
+        raise AccountError(f"Username: {USERNAME_MAX} characters maximum")
     if _has_control(name):
-        raise AccountError("Username: control characters are not allowed.")
+        raise AccountError("Username: Control characters not allowed")
     return name
 
 
@@ -143,11 +143,11 @@ def same_username(first: str, second: str) -> bool:
 def check_password(password: str, username: str) -> str:
     """``password`` as given, or :class:`AccountError` saying why it is refused."""
     if len(password) < PASSWORD_MIN:
-        raise AccountError(f"Password: {PASSWORD_MIN} characters minimum.")
+        raise AccountError(f"Password: {PASSWORD_MIN} characters minimum")
     if len(password) > PASSWORD_MAX:
-        raise AccountError(f"Password: {PASSWORD_MAX} characters maximum.")
+        raise AccountError(f"Password: {PASSWORD_MAX} characters maximum")
     if same_username(password, username):
-        raise AccountError("Password: must differ from the username.")
+        raise AccountError("Password: Must differ from the username")
     return password
 
 

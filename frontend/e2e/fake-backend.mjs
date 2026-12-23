@@ -39,14 +39,14 @@ resetAccount('complete');
 /** The account's rules, as the API words them; null when the values pass. */
 function accountProblem(username, password) {
 	const name = typeof username === 'string' ? username.trim() : '';
-	if (!name) return 'Username: required.';
-	if ([...name].length > 64) return 'Username: 64 characters maximum.';
+	if (!name) return 'Username: Required';
+	if ([...name].length > 64) return 'Username: 64 characters maximum';
 	if (password === undefined) return null;
 	if (typeof password !== 'string' || [...password].length < 8)
-		return 'Password: 8 characters minimum.';
-	if ([...password].length > 256) return 'Password: 256 characters maximum.';
+		return 'Password: 8 characters minimum';
+	if ([...password].length > 256) return 'Password: 256 characters maximum';
 	if (password.toLowerCase() === name.toLowerCase())
-		return 'Password: must differ from the username.';
+		return 'Password: Must differ from the username';
 	return null;
 }
 
@@ -105,7 +105,7 @@ function routeAuth(req, res, url, value) {
 	}
 	if (!path.startsWith('/api/auth/')) return false;
 	if (kind !== 'key' && kind !== 'session') {
-		send(res, 401, { detail: 'missing or invalid API key' });
+		send(res, 401, { detail: 'Missing or invalid API key' });
 		return true;
 	}
 	if (path === '/api/auth/sessions/current' && req.method === 'DELETE') {
@@ -188,7 +188,7 @@ function routeSetup(req, res, url, value) {
 	}
 	if (path === '/api/setup/account' && req.method === 'POST') {
 		if (account !== null) {
-			send(res, 409, { detail: 'An account exists already.' });
+			send(res, 409, { detail: 'Account: Already exists' });
 		} else if (setupCompletedAt !== null && !credentialed) {
 			send(res, 401, {
 				detail: 'This installation was set up before accounts existed. Enter the API key.'
@@ -215,7 +215,8 @@ function routeSetup(req, res, url, value) {
 	if (path === '/api/setup/complete' && req.method === 'POST') {
 		const missing = setupMissing();
 		if (missing.length) {
-			send(res, 409, { detail: `Missing: ${missing.map((m) => SETUP_WORDS[m]).join(', ')}.` });
+			const words = missing.map((m) => SETUP_WORDS[m]).join(', ');
+			send(res, 409, { detail: `Missing: ${words[0].toUpperCase()}${words.slice(1)}` });
 			return true;
 		}
 		setupCompletedAt ??= new Date().toISOString();
@@ -648,6 +649,16 @@ const NOTIFY_SAMPLES = {
 	}
 };
 
+const NOTIFY_LABELS = {
+	failed_run: 'Failed run',
+	failed_write: 'Failed poster write',
+	failed_backup: 'Failed backup',
+	lost_connection: 'Lost connection',
+	worker_stopped: 'Worker stopped',
+	ready_for_review: 'Ready for review',
+	policy_write: 'Poster deployed by policy'
+};
+
 function notifyInfo() {
 	return {
 		events: { ...state.notifyEvents },
@@ -765,7 +776,8 @@ function routeNotifications(req, res, path, method) {
 		for (const [key, value] of Object.entries(req.body ?? {})) {
 			if (!(key in DEFAULT_NOTIFY_EVENTS))
 				return send(res, 422, { detail: `${key}: extra inputs are not permitted` });
-			if (typeof value !== 'boolean') return send(res, 422, { detail: `${key}: true or false` });
+			if (typeof value !== 'boolean')
+				return send(res, 422, { detail: `${NOTIFY_LABELS[key]}: On or off` });
 		}
 		Object.assign(state.notifyEvents, req.body);
 		return send(res, 200, notifyInfo());
@@ -884,23 +896,35 @@ function engineInfo() {
 	};
 }
 
+const ENGINE_LABELS = {
+	learned_correction: 'Learned correction',
+	weights: 'Ranking weights',
+	min_width: 'Minimum width',
+	min_aesthetic: 'Minimum aesthetic score',
+	min_aesthetic_rescued: 'Minimum aesthetic score, strong taste match',
+	group_similarity: 'Design grouping',
+	small_copy_retry: 'Smaller-copy retry',
+	second_read_rule: 'Second-read rule',
+	title_piece_rule: 'Title-piece rule'
+};
+
 /** The server's rule: all or nothing; bounds, unknown keys, and the joined aesthetic bound. */
 function engineRefusal(body) {
 	for (const [key, value] of Object.entries(body ?? {})) {
 		if (!(key in DEFAULT_ENGINE)) return `${key}: extra inputs are not permitted`;
 		const bounds = ENGINE_BOUNDS[key];
 		if (bounds && !(typeof value === 'number' && value >= bounds[0] && value <= bounds[1]))
-			return `${key}: from ${bounds[0]} to ${bounds[1]}`;
+			return `${ENGINE_LABELS[key]}: ${bounds[0]} to ${bounds[1]}`;
 		if (key === 'weights') {
 			const values = Object.values(value ?? {});
 			if (values.length !== 11 || values.some((w) => typeof w !== 'number' || w < 0 || w > 0.4))
-				return 'weights: each from 0 to 0.4';
-			if (!values.some((w) => w > 0)) return 'engine_weights: at least one above 0';
+				return 'Ranking weights: 0 to 0.4 each';
+			if (!values.some((w) => w > 0)) return 'Ranking weights: At least one above 0';
 		}
 	}
 	const after = { ...state.engineValues, ...body };
 	if (after.min_aesthetic_rescued > after.min_aesthetic)
-		return 'engine_min_aesthetic_rescued: not above engine_min_aesthetic';
+		return 'The minimum for a strong taste match must not exceed the minimum aesthetic score.';
 	return null;
 }
 
@@ -998,13 +1022,13 @@ function proxyHostProblem(host) {
 	if (typeof host !== 'string') return 'text';
 	const value = host.trim().toLowerCase();
 	if (value === '') return null;
-	if (value.includes('://')) return 'the host alone, without http:// or https://';
-	if (/[\s/@?#]/.test(value)) return 'the host alone, without a path, a user, or spaces';
+	if (value.includes('://')) return 'Host only, without http:// or https://';
+	if (/[\s/@?#]/.test(value)) return 'Host only, without a path, user, or spaces';
 	const bare = value.replace(/^\[/, '').replace(/\]$/, '');
 	if (/^[0-9.]+$/.test(bare) || (bare.includes(':') && /^[0-9a-f:.]+$/.test(bare))) return null;
-	if (value.includes(':')) return 'the host alone: the port has its own box';
+	if (value.includes(':')) return 'Host only · Port: Separate field';
 	if (!value.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))
-		return 'a host name (letters, digits, hyphens, and dots) or an IP address';
+		return 'Allowed: Host name (letters, digits, hyphens, dots) or IP address';
 	return null;
 }
 
@@ -1036,18 +1060,40 @@ function proxyTestOutcome(body) {
 /** The server's rule for a poster file name pattern (marquee/library/poster_name.py). */
 function posterNameProblem(pattern) {
 	const token = '{filename}';
-	if (typeof pattern !== 'string' || pattern === '') return 'Enter a name.';
-	if (pattern.length > 100) return 'At most 100 characters.';
+	if (typeof pattern !== 'string' || pattern === '') return 'Name: Required';
+	if (pattern.length > 100) return '100 characters maximum';
 	const bad = [...new Set([...pattern].filter((c) => '/\\:*?"<>|'.includes(c)))].sort();
 	if (bad.length) return `Not allowed in a file name: ${bad.join(' ')}`;
 	if ([...pattern].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
-		return 'Control characters are not allowed.';
-	if (pattern.split(token).length > 2) return `${token} may appear once.`;
-	if (/[{}]/.test(pattern.replace(token, ''))) return `Braces are allowed only as ${token}.`;
-	if (/^[. ]/.test(pattern)) return 'Must not start with a dot or a space.';
-	if (/[. ]$/.test(pattern)) return 'Must not end with a dot or a space.';
-	if (/\.(jpe?g|png|webp)$/i.test(pattern)) return 'Leave out the extension; .jpg is added.';
+		return 'Not allowed: Control characters';
+	if (pattern.split(token).length > 2) return `${token}: Once only`;
+	if (/[{}]/.test(pattern.replace(token, ''))) return `Braces: Only in ${token}`;
+	if (/^[. ]/.test(pattern)) return 'Not allowed at the start: Dot, space';
+	if (/[. ]$/.test(pattern)) return 'Not allowed at the end: Dot, space';
+	if (/\.(jpe?g|png|webp)$/i.test(pattern)) return 'Extension: Added automatically (.jpg)';
 	return null;
+}
+
+const SETTING_LABELS = {
+	proxy_enabled: 'Use proxy',
+	proxy_bypass_local: 'Bypass for local addresses',
+	proxy_port: 'Port',
+	run_new_movies: 'Run new movies',
+	run_diagnostics: 'Run diagnostics',
+	sync_interval_minutes: 'Library sync',
+	poster_recovery_interval_hours: 'Missing poster recovery',
+	db_backup_interval_hours: 'Database backup',
+	db_backup_keep: 'Backups kept',
+	retention_interval_hours: 'Retention',
+	retention_days: 'Jobs, blind runs, and caches kept',
+	gpu_idle_seconds: 'Idle timeout',
+	gpu_child_max_rss_mb: 'Memory limit'
+};
+
+/** A refused value's message behind the setting's name, unless it names its own subject
+ *  (marquee/library/app_settings.py). */
+function labelled(label, problem) {
+	return problem.includes(': ') ? problem : `${label}: ${problem}`;
 }
 
 /** The server's rule: all or nothing, unknown keys and bad values refused. */
@@ -1059,27 +1105,28 @@ function settingsRefusal(body) {
 		}
 		if (!(key in DEFAULT_SETTINGS)) return `${key}: extra inputs are not permitted`;
 		if (['proxy_enabled', 'proxy_bypass_local'].includes(key) && typeof value !== 'boolean')
-			return `${key}: true or false`;
+			return `${SETTING_LABELS[key]}: On or off`;
 		if (key === 'proxy_kind' && !['http', 'https'].includes(value))
-			return 'proxy_kind: one of http, https';
+			return 'Type: One of HTTP, HTTPS';
 		if (key === 'proxy_host' && proxyHostProblem(value))
-			return `proxy_host: ${proxyHostProblem(value)}`;
+			return labelled('Address', proxyHostProblem(value));
 		if (key === 'deploy_policy' && !['off', 'missing', 'all'].includes(value))
-			return 'deploy_policy: one of off, missing, all';
+			return 'Deploy policy: One of Off, Missing, All';
 		if (['run_new_movies', 'run_diagnostics'].includes(key) && typeof value !== 'boolean')
-			return `${key}: true or false`;
+			return `${SETTING_LABELS[key]}: On or off`;
 		if (key === 'log_level' && !['error', 'warning', 'info', 'debug'].includes(value))
-			return 'log_level: one of error, warning, info, debug';
+			return 'Log level: One of Error, Warning, Info, Debug';
 		if (key === 'theme' && !['dark', 'light', 'auto'].includes(value))
-			return 'theme: one of dark, light, auto';
-		if (key === 'time_format' && !['12', '24'].includes(value)) return 'time_format: one of 12, 24';
+			return 'Theme: One of Dark, Light, Auto';
+		if (key === 'time_format' && !['12', '24'].includes(value))
+			return 'Time format: One of 12-hour, 24-hour';
 		if (key === 'date_format' && !['mdy', 'dmy', 'ymd'].includes(value))
-			return 'date_format: one of mdy, dmy, ymd';
+			return 'Date format: One of Month first, Day first, Year first';
 		if (key === 'poster_file_name' && posterNameProblem(value))
-			return `poster_file_name: ${posterNameProblem(value)}`;
+			return labelled('Poster file name', posterNameProblem(value));
 		const bounds = SETTING_BOUNDS[key];
 		if (bounds && !(Number.isInteger(value) && value >= bounds[0] && value <= bounds[1]))
-			return `${key}: from ${bounds[0]} to ${bounds[1]}`;
+			return `${SETTING_LABELS[key]}: ${bounds[0]} to ${bounds[1]}`;
 	}
 	return null;
 }
@@ -1149,11 +1196,11 @@ function textProfileRefusal(body, id, { needName }) {
 	if (extra.length) return [422, `${extra[0]}: extra inputs are not permitted`];
 	if (needName || body.name !== undefined) {
 		const name = typeof body.name === 'string' ? body.name.trim() : '';
-		if (!name) return [422, 'name: enter a name'];
-		if (name.length > 64) return [422, 'name: at most 64 characters'];
+		if (!name) return [422, 'Name: Required'];
+		if (name.length > 64) return [422, 'Name: 64 characters maximum'];
 		const lower = name.toLowerCase();
 		if (state.textProfiles.some((p) => p.id !== id && p.name.toLowerCase() === lower))
-			return [409, 'name: already in use'];
+			return [409, 'Name: Already in use'];
 	}
 	if (needName && (body.rules === undefined || body.rules === null))
 		return [422, 'rules: required'];
@@ -1188,14 +1235,15 @@ function routeTextProfiles(req, res, path, method) {
 	const m = path.match(/^\/api\/text-profiles\/(\d+)(\/activate)?$/);
 	if (!m) return null;
 	const profile = state.textProfiles.find((p) => p.id === Number(m[1]));
-	if (!profile) return send(res, 404, { detail: `no text profile ${m[1]}` });
+	if (!profile) return send(res, 404, { detail: 'Text profile not found' });
 	if (m[2] && method === 'POST') {
 		for (const p of state.textProfiles) p.active = p === profile;
 		return send(res, 200, textProfileList());
 	}
 	if (m[2]) return null;
 	if (method === 'PUT') {
-		if (profile.builtin) return send(res, 409, { detail: 'a built-in profile cannot be changed' });
+		if (profile.builtin)
+			return send(res, 409, { detail: 'Built-in text profiles cannot be changed' });
 		const refusal = textProfileRefusal(req.body, profile.id, { needName: false });
 		if (refusal) return send(res, refusal[0], { detail: refusal[1] });
 		if (req.body.name !== undefined) profile.name = req.body.name.trim();
@@ -1203,8 +1251,10 @@ function routeTextProfiles(req, res, path, method) {
 		return send(res, 200, structuredClone(profile));
 	}
 	if (method === 'DELETE') {
-		if (profile.builtin) return send(res, 409, { detail: 'a built-in profile cannot be deleted' });
-		if (profile.active) return send(res, 409, { detail: 'the active profile cannot be deleted' });
+		if (profile.builtin)
+			return send(res, 409, { detail: 'Built-in text profiles cannot be deleted' });
+		if (profile.active)
+			return send(res, 409, { detail: 'The text profile in use cannot be deleted' });
 		state.textProfiles = state.textProfiles.filter((p) => p !== profile);
 		// Movies that overrode with it return to the active profile.
 		for (const [movieId, own] of Object.entries(state.movieText)) {
@@ -1307,17 +1357,17 @@ function movieTextRefusal(body) {
 	const extra = Object.keys(body).filter((k) => k !== 'profile_id' && k !== 'extra_allowed');
 	if (extra.length) return `${extra[0]}: extra inputs are not permitted`;
 	if (body.profile_id !== null && !state.textProfiles.some((p) => p.id === body.profile_id))
-		return 'profile_id: no such profile';
-	if (!Array.isArray(body.extra_allowed)) return 'extra_allowed: a list of phrases';
+		return 'Text profile not found';
+	if (!Array.isArray(body.extra_allowed)) return 'Additional allowed text: Required';
 	const seen = new Set();
 	for (const raw of body.extra_allowed) {
 		const phrase = String(raw).trim();
-		if (!phrase) return 'extra_allowed: enter text';
-		if (phrase.length > 80) return 'extra_allowed: at most 80 characters';
-		if (seen.has(phrase.toLowerCase())) return 'extra_allowed: already listed';
+		if (!phrase) return 'Additional allowed text: Required';
+		if (phrase.length > 80) return 'Additional allowed text: 80 characters maximum per phrase';
+		if (seen.has(phrase.toLowerCase())) return 'Additional allowed text: Already listed';
 		seen.add(phrase.toLowerCase());
 	}
-	if (seen.size > 10) return 'extra_allowed: at most 10 phrases';
+	if (seen.size > 10) return 'Additional allowed text: 10 phrases maximum';
 	return null;
 }
 
@@ -4198,7 +4248,7 @@ createServer((req, res) => {
 	const keyRoute = url.pathname.startsWith('/api/auth/') && !open;
 	const developer = state.appSettings.developer_mode && !keyRoute;
 	if (!open && !developer && kind !== 'key' && kind !== 'session')
-		return send(res, 401, { detail: 'missing or invalid API key' });
+		return send(res, 401, { detail: 'Missing or invalid API key' });
 	const chunks = [];
 	req.on('data', (chunk) => chunks.push(chunk));
 	req.on('end', () => {

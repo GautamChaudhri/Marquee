@@ -35,8 +35,8 @@ def test_the_movie_files_name_is_its_last_part_without_the_extension() -> None:
 @pytest.mark.parametrize(
     ("pattern", "says"),
     [
-        ("", "Enter a name."),
-        ("x" * 101, "At most 100 characters."),
+        ("", "Name: Required"),
+        ("x" * 101, "100 characters maximum"),
         ("a/b", "Not allowed in a file name: /"),
         ("a\\b", "Not allowed in a file name: \\"),
         ("a:b", "Not allowed in a file name: :"),
@@ -45,20 +45,20 @@ def test_the_movie_files_name_is_its_last_part_without_the_extension() -> None:
         ('a"b', 'Not allowed in a file name: "'),
         ("a<b>", "Not allowed in a file name: < >"),
         ("a|b", "Not allowed in a file name: |"),
-        ("a\tb", "Control characters are not allowed."),
-        ("a\x7fb", "Control characters are not allowed."),
-        ("{filename}{filename}", "{filename} may appear once."),
-        ("{title}", "Braces are allowed only as {filename}."),
-        ("{filename}}", "Braces are allowed only as {filename}."),
-        ("{file", "Braces are allowed only as {filename}."),
-        (".poster", "Must not start with a dot or a space."),
-        (" poster", "Must not start with a dot or a space."),
-        ("poster.", "Must not end with a dot or a space."),
-        ("poster ", "Must not end with a dot or a space."),
-        ("poster.jpg", "Leave out the extension; .jpg is added."),
-        ("{filename}.JPEG", "Leave out the extension; .jpg is added."),
-        ("cover.png", "Leave out the extension; .jpg is added."),
-        ("cover.webp", "Leave out the extension; .jpg is added."),
+        ("a\tb", "Not allowed: Control characters"),
+        ("a\x7fb", "Not allowed: Control characters"),
+        ("{filename}{filename}", "{filename}: Once only"),
+        ("{title}", "Braces: Only in {filename}"),
+        ("{filename}}", "Braces: Only in {filename}"),
+        ("{file", "Braces: Only in {filename}"),
+        (".poster", "Not allowed at the start: Dot, space"),
+        (" poster", "Not allowed at the start: Dot, space"),
+        ("poster.", "Not allowed at the end: Dot, space"),
+        ("poster ", "Not allowed at the end: Dot, space"),
+        ("poster.jpg", "Extension: Added automatically (.jpg)"),
+        ("{filename}.JPEG", "Extension: Added automatically (.jpg)"),
+        ("cover.png", "Extension: Added automatically (.jpg)"),
+        ("cover.webp", "Extension: Added automatically (.jpg)"),
     ],
 )
 def test_a_refused_pattern_says_why(pattern: str, says: str) -> None:
@@ -69,7 +69,7 @@ def test_a_refused_pattern_says_why(pattern: str, says: str) -> None:
 
 def test_at_most_100_characters_is_allowed() -> None:
     assert pattern_problem("x" * 100) is None
-    assert pattern_problem(None) == "Enter a name."
+    assert pattern_problem(None) == "Name: Required"
 
 
 def test_the_token_needs_a_movie_file() -> None:

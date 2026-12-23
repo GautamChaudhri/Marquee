@@ -34,23 +34,23 @@ class PosterNameError(ValueError):
 def pattern_problem(pattern: object) -> str | None:
     """Why ``pattern`` is refused, or ``None`` when it is allowed."""
     if not isinstance(pattern, str) or not pattern:
-        return "Enter a name."
+        return "Name: Required"
     if len(pattern) > MAX_PATTERN:
-        return f"At most {MAX_PATTERN} characters."
+        return f"{MAX_PATTERN} characters maximum"
     if found := sorted({c for c in pattern if c in FORBIDDEN}):
         return f"Not allowed in a file name: {' '.join(found)}"
     if any(ord(c) < 32 or ord(c) == 127 for c in pattern):
-        return "Control characters are not allowed."
+        return "Not allowed: Control characters"
     if pattern.count(TOKEN) > 1:
-        return f"{TOKEN} may appear once."
+        return f"{TOKEN}: Once only"
     if "{" in pattern.replace(TOKEN, "") or "}" in pattern.replace(TOKEN, ""):
-        return f"Braces are allowed only as {TOKEN}."
+        return f"Braces: Only in {TOKEN}"
     if pattern[0] in ". ":
-        return "Must not start with a dot or a space."
+        return "Not allowed at the start: Dot, space"
     if pattern[-1] in ". ":
-        return "Must not end with a dot or a space."
+        return "Not allowed at the end: Dot, space"
     if pattern.lower().endswith(IMAGE_EXTENSIONS):
-        return f"Leave out the extension; {EXTENSION} is added."
+        return f"Extension: Added automatically ({EXTENSION})"
     return None
 
 

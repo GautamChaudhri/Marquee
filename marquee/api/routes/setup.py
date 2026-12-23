@@ -32,7 +32,7 @@ from marquee.library import account, api_access
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
-ACCOUNT_EXISTS = "An account exists already."
+ACCOUNT_EXISTS = "Account: Already exists"
 KEY_NEEDED = "This installation was set up before accounts existed. Enter the API key."
 MISSING_WORDS = {
     "account": "account",
@@ -42,7 +42,7 @@ MISSING_WORDS = {
 }
 
 
-NO_DATABASE = "the database does not answer"
+NO_DATABASE = "Database not responding"
 
 
 async def _account_exists(session: Session) -> bool:
@@ -145,5 +145,7 @@ async def complete(session: Session) -> SetupState:
         await account.complete_setup(session)
     except account.SetupIncompleteError as exc:
         words = ", ".join(MISSING_WORDS[item] for item in exc.missing)
-        raise HTTPException(status.HTTP_409_CONFLICT, f"Missing: {words}.") from exc
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Missing: {words[0].upper()}{words[1:]}"
+        ) from exc
     return await _state(session)

@@ -41,15 +41,27 @@ DEFAULTS: dict[str, bool] = {event: event in PROBLEMS for event in EVENTS}
 PREFIX = "notify_"
 
 
+LABELS: dict[str, str] = {
+    EVENT_FAILED_RUN: "Failed run",
+    EVENT_FAILED_WRITE: "Failed poster write",
+    EVENT_FAILED_BACKUP: "Failed backup",
+    EVENT_LOST_CONNECTION: "Lost connection",
+    EVENT_WORKER_STOPPED: "Worker stopped",
+    EVENT_READY_FOR_REVIEW: "Ready for review",
+    EVENT_POLICY_WRITE: "Poster deployed by policy",
+}
+"""Each switch's name on the Notifications tab, for the message of a refused value."""
+
+
 def key_of(event: str) -> str:
     return f"{PREFIX}{event}"
 
 
 def validate(event: str, value: Any) -> bool:
     if event not in DEFAULTS:
-        raise SettingError(event, f"Unknown event: {event}")
+        raise SettingError(event, "Unknown event")
     if not isinstance(value, bool):
-        raise SettingError(event, f"{event}: true or false")
+        raise SettingError(event, f"{LABELS[event]}: On or off")
     return value
 
 

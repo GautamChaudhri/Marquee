@@ -77,9 +77,11 @@ async def password_state(session: AsyncSession) -> PasswordState:
 
 def _check_password(password: str) -> str:
     if len(password) > PASSWORD_MAX:
-        raise app_settings.SettingError(PASSWORD_KEY, f"proxy_password: at most {PASSWORD_MAX}")
+        raise app_settings.SettingError(
+            PASSWORD_KEY, f"Password: {PASSWORD_MAX} characters maximum"
+        )
     if any(ord(char) < 32 or ord(char) == 127 for char in password):
-        raise app_settings.SettingError(PASSWORD_KEY, "proxy_password: no control character")
+        raise app_settings.SettingError(PASSWORD_KEY, "Password: Control characters not allowed")
     return password
 
 
@@ -136,7 +138,7 @@ async def save(
     before = await app_settings.read_all(session)
     after = {**before, **checked}
     if after["proxy_enabled"] and not after["proxy_host"]:
-        raise app_settings.SettingError("proxy_host", "proxy_host: needed while the proxy is on")
+        raise app_settings.SettingError("proxy_host", "Address: Required")
     moved = address_of(after) != address_of(before)
     stored = await _password_row(session)
     if password is None and stored is not None and moved:
@@ -180,7 +182,7 @@ async def try_typed(session: AsyncSession, typed: Mapping[str, Any]) -> str | No
         "proxy_bypass_local": False,
     }
     if not values["proxy_host"]:
-        raise app_settings.SettingError("proxy_host", "proxy_host: enter the proxy's host")
+        raise app_settings.SettingError("proxy_host", "Address: Required")
     password = typed.get("password")
     if password is None:
         password = await _stored_password_for(session, address_of(values))

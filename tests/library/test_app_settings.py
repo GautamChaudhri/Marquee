@@ -207,7 +207,7 @@ async def test_the_poster_file_name_is_poster_with_nothing_saved(session: AsyncS
     assert await app_settings.read(session, "poster_file_name") == "poster"
     values = await app_settings.save(session, {"poster_file_name": "{filename}-poster"})
     assert values["poster_file_name"] == "{filename}-poster"
-    with pytest.raises(app_settings.SettingError, match="extension"):
+    with pytest.raises(app_settings.SettingError, match="Extension"):
         await app_settings.save(session, {"poster_file_name": "cover.png"})
     assert await _rows(session) == {"poster_file_name": "{filename}-poster"}
 

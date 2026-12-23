@@ -211,7 +211,7 @@ async def run_schedule(session: Session, name: str, response: Response) -> JobIt
     off."""
     schedule = schedules.by_name(name)
     if schedule is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No schedule {name}")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown schedule")
     job, created = await schedules.run_now(session, schedule, default_registry())
     if not created:
         response.status_code = status.HTTP_200_OK

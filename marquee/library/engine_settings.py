@@ -43,7 +43,7 @@ from marquee.config.pipeline import (
 )
 from marquee.db.models import AppSetting, MovieTextSettings
 from marquee.library import text_profiles
-from marquee.library.app_settings import SAVE_LOCK, SettingError
+from marquee.library.app_settings import SAVE_LOCK, SettingError, one_of
 
 logger = logging.getLogger(__name__)
 
@@ -101,13 +101,28 @@ SPECS: dict[str, Spec] = {
 KEYS: tuple[str, ...] = tuple(SPECS)
 
 
+LABELS: dict[str, str] = {
+    "engine_learned_correction": "Learned correction",
+    "engine_weights": "Ranking weights",
+    "engine_min_width": "Minimum width",
+    "engine_min_aesthetic": "Minimum aesthetic score",
+    "engine_min_aesthetic_rescued": "Minimum aesthetic score, strong taste match",
+    "engine_group_similarity": "Design grouping",
+    "engine_small_copy_retry": "Smaller-copy retry",
+    "engine_second_read_rule": "Second-read rule",
+    "engine_title_piece_rule": "Title-piece rule",
+}
+"""Each setting's name on the Engine tab, for the message of a refused value."""
+
+
 def _number(key: str, value: Any, *, whole: bool) -> float | int:
+    label = LABELS[key]
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise SettingError(key, f"{key}: a {'whole ' if whole else ''}number")
+        raise SettingError(key, f"{label}: {'Whole number' if whole else 'Number'}")
     if whole and not isinstance(value, int):
-        raise SettingError(key, f"{key}: a whole number")
+        raise SettingError(key, f"{label}: Whole number")
     if value != value or value in (float("inf"), float("-inf")):
-        raise SettingError(key, f"{key}: a number")
+        raise SettingError(key, f"{label}: Number")
     return value
 
 
@@ -115,30 +130,31 @@ def validate(key: str, value: Any) -> Any:
     """``value`` as stored if it is allowed for ``key``; otherwise :class:`SettingError`."""
     spec = SPECS.get(key)
     if spec is None:
-        raise SettingError(key, f"Unknown setting: {key}")
+        raise SettingError(key, "Unknown setting")
+    label = LABELS[key]
     if spec.kind == "choice":
         if value not in spec.choices:
-            raise SettingError(key, f"{key}: one of {', '.join(spec.choices)}")
+            raise SettingError(key, f"{label}: {one_of(spec.choices)}")
         return value
     if spec.kind == "bool":
         if not isinstance(value, bool):
-            raise SettingError(key, f"{key}: true or false")
+            raise SettingError(key, f"{label}: On or off")
         return value
     if spec.kind == "weights":
         if not isinstance(value, dict) or set(value) != set(WEIGHT_FIELD):
-            raise SettingError(key, f"{key}: one value for each of {', '.join(WEIGHT_FIELD)}")
+            raise SettingError(key, f"{label}: One value for each weight")
         weights = {}
         for name in WEIGHT_FIELD:
             number = float(_number(key, value[name], whole=False))
             if not WEIGHT_LOW <= number <= WEIGHT_HIGH:
-                raise SettingError(key, f"{key}: each from {WEIGHT_LOW} to {WEIGHT_HIGH}")
+                raise SettingError(key, f"{label}: {WEIGHT_LOW:g} to {WEIGHT_HIGH:g} each")
             weights[name] = number
         if not any(weight > 0 for weight in weights.values()):
-            raise SettingError(key, f"{key}: at least one above 0")
+            raise SettingError(key, f"{label}: At least one above 0")
         return weights
     number = _number(key, value, whole=spec.kind == "int")
     if not spec.low <= number <= spec.high:
-        raise SettingError(key, f"{key}: from {spec.low:g} to {spec.high:g}")
+        raise SettingError(key, f"{label}: {spec.low:g} to {spec.high:g}")
     return number if spec.kind == "int" else float(number)
 
 
@@ -328,12 +344,13 @@ async def save(session: AsyncSession, changes: Mapping[str, Any]) -> dict[str, A
     if after["engine_min_aesthetic_rescued"] > after["engine_min_aesthetic"]:
         raise SettingError(
             "engine_min_aesthetic_rescued",
-            "engine_min_aesthetic_rescued: not above engine_min_aesthetic",
+            "The minimum for a strong taste match must not exceed the minimum aesthetic score.",
         )
     try:
         pipeline_with(fields_of({**(await stored(session)), **checked}))
     except ValueError as exc:
-        raise SettingError(next(iter(checked)), f"The engine refuses these values: {exc}") from exc
+        logger.warning("SETTINGS | the engine refused the values: %s", exc)
+        raise SettingError(next(iter(checked)), "The engine refused these values") from exc
     for key, value in checked.items():
         await session.execute(
             insert(AppSetting)

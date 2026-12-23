@@ -54,9 +54,9 @@ _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
 def _host_problem(host: str) -> str | None:
     """Why ``host`` is not a host name or an IP address; None when it is one."""
     if "://" in host:
-        return "the host alone, without http:// or https://"
+        return "Host only, without http:// or https://"
     if any(char in host for char in "/@?#") or any(char.isspace() for char in host):
-        return "the host alone, without a path, a user, or spaces"
+        return "Host only, without a path, user, or spaces"
     bare = host.removeprefix("[").removesuffix("]")
     try:
         ipaddress.ip_address(bare)
@@ -65,9 +65,9 @@ def _host_problem(host: str) -> str | None:
     else:
         return None
     if ":" in host:
-        return "the host alone: the port has its own box"
+        return "Host only · Port: Separate field"
     if len(host) > HOST_MAX or not all(_LABEL.match(label) for label in host.split(".")):
-        return "a host name (letters, digits, hyphens, and dots) or an IP address"
+        return "Allowed: Host name (letters, digits, hyphens, dots) or IP address"
     return None
 
 
@@ -88,9 +88,9 @@ def check_username(value: str) -> str:
     there), and no control character."""
     name = value.strip()
     if len(name) > USERNAME_MAX:
-        raise ValueError(f"at most {USERNAME_MAX} characters")
+        raise ValueError(f"{USERNAME_MAX} characters maximum")
     if ":" in name or any(ord(char) < 32 or ord(char) == 127 for char in name):
-        raise ValueError("no colon and no control character")
+        raise ValueError("Not allowed: Colon, control characters")
     return name
 
 
@@ -98,16 +98,16 @@ def check_ignored(value: str) -> str:
     """The ignored addresses, as stored: hosts or IP addresses separated by commas, each
     maybe starting ``*.`` (a name under it), lower case, ``", "`` between them."""
     if len(value) > IGNORED_MAX:
-        raise ValueError(f"at most {IGNORED_MAX} characters")
+        raise ValueError(f"{IGNORED_MAX} characters maximum")
     kept: list[str] = []
     for item in value.split(","):
         entry = item.strip().lower()
         if not entry:
             continue
         host = entry[2:] if entry.startswith("*.") else entry
-        problem = _host_problem(host) if host else "a host after *."
+        problem = _host_problem(host) if host else "Host name required after *."
         if problem is not None:
-            raise ValueError(f"{entry!r}: {problem}")
+            raise ValueError(f"{entry}: {problem}")
         if entry not in kept:
             kept.append(entry)
     return ", ".join(kept)

@@ -76,7 +76,7 @@ async def test_a_request_from_another_site_is_refused_without_a_credential(
         ):
             answer = await client.post("/api/sync", headers=headers)
             assert answer.status_code == 403, headers
-            assert "another site" in answer.json()["detail"]
+            assert answer.json()["detail"] == "Missing or invalid API key"
         # Its own site, a browser's own navigation, and a script are let in.
         for headers in (
             {"Sec-Fetch-Site": "same-origin", "Origin": "http://marquee.test"},

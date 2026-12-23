@@ -226,7 +226,7 @@ async def test_the_first_visitor_makes_the_account_and_is_signed_in(
     # The door closes for good.
     again = await client.post("/api/setup/account", json={**BODY, "username": "someone"})
     assert again.status_code == 409
-    assert again.json() == {"detail": "An account exists already."}
+    assert again.json() == {"detail": "Account: Already exists"}
     again = await client.post("/api/setup/account", json=BODY, headers=_bearer(token))
     assert again.status_code == 409
     async with create_session_factory(db_engine)() as session:
@@ -235,16 +235,16 @@ async def test_the_first_visitor_makes_the_account_and_is_signed_in(
 
 async def test_a_refused_password_says_why_and_is_not_repeated(client: AsyncClient) -> None:
     for password, reason in [
-        ("short", "Password: 8 characters minimum."),
-        ("owner", "Password: 8 characters minimum."),
-        ("OwnerOwner", "Password: must differ from the username."),
+        ("short", "Password: 8 characters minimum"),
+        ("owner", "Password: 8 characters minimum"),
+        ("OwnerOwner", "Password: Must differ from the username"),
     ]:
         body = {"username": "OwnerOwner" if password == "OwnerOwner" else "owner"}
         response = await client.post("/api/setup/account", json={**body, "password": password})
         assert response.status_code == 422
         assert response.json() == {"detail": reason}
     blank = await client.post("/api/setup/account", json={"username": " ", "password": "x" * 9})
-    assert blank.json() == {"detail": "Username: required."}
+    assert blank.json() == {"detail": "Username: Required"}
     long_password = "p" * 3000
     response = await client.post(
         "/api/setup/account", json={"username": "owner", "password": long_password}
@@ -329,7 +329,7 @@ async def test_finishing_needs_the_four_and_happens_once(
     refused = await client.post("/api/setup/complete", headers=headers)
     assert refused.status_code == 409
     assert refused.json() == {
-        "detail": "Missing: Radarr connection, library folders, TMDB connection."
+        "detail": "Missing: Radarr connection, library folders, TMDB connection"
     }
     cipher = SecretCipher.from_key_file()
     library = tmp_path / "movies"

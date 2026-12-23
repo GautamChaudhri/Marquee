@@ -247,10 +247,10 @@ async def test_the_poster_file_name_is_saved_like_the_others(
 @pytest.mark.parametrize(
     ("pattern", "says"),
     [
-        ("poster.jpg", "Leave out the extension; .jpg is added."),
+        ("poster.jpg", "Extension: Added automatically (.jpg)"),
         ("a:b", "Not allowed in a file name: :"),
-        ("{filename}{filename}", "{filename} may appear once."),
-        ("", "Enter a name."),
+        ("{filename}{filename}", "{filename}: Once only"),
+        ("", "Name: Required"),
         ("x" * 101, "at most 100 characters"),
     ],
 )
