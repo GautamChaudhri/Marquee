@@ -12,6 +12,7 @@ from marquee.integrations.sources.renditions import (
     image_size,
     working_copy,
 )
+from marquee.logging import with_detail
 
 
 def _image(width: int, height: int, fmt: str = "JPEG", mode: str = "RGB") -> bytes:
@@ -66,7 +67,8 @@ def test_a_png_or_webp_is_converted_to_jpeg_even_when_narrow(fmt: str) -> None:
 
 
 def test_bytes_that_are_not_an_image_are_refused() -> None:
-    with pytest.raises(RenditionError):
-        working_copy(b"<html>nope</html>")
-    with pytest.raises(RenditionError):
-        cap_width(b"")
+    for refuse in (lambda: working_copy(b"<html>nope</html>"), lambda: cap_width(b"")):
+        with pytest.raises(RenditionError) as refused:
+            refuse()
+        assert str(refused.value) == "Image unreadable"
+        assert "cannot identify image file" in with_detail(refused.value)

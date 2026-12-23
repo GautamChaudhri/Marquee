@@ -86,6 +86,7 @@ from marquee.integrations.sources.renditions import (
 from marquee.integrations.sources.urls import SourceAddressError, source_url
 from marquee.library import app_settings, library_folders, poster_name
 from marquee.library.sync import SYNC_LOCK_KEY, stat_poster
+from marquee.logging import PlainMessageError
 
 logger = logging.getLogger(__name__)
 
@@ -96,11 +97,9 @@ FETCH_TIMEOUT_S = 60.0
 _DECODE_LOCK = threading.Lock()
 
 
-class DeployError(Exception):
+class DeployError(PlainMessageError):
     """The write cannot go ahead; nothing was changed. The message says why, in words for
     the page: no path on this machine, no name of an exception."""
-
-    plain_message = True
 
 
 class NotAJpegError(DeployError):
@@ -228,7 +227,7 @@ def _validate(data: bytes, formats: tuple[str, ...]) -> tuple[int, int]:
     except NotAJpegError:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise NotAJpegError("The source sent an unreadable image") from exc
+        raise NotAJpegError("The source sent an unreadable image", str(exc)) from exc
     return width, height
 
 
@@ -345,7 +344,7 @@ def locate(mapper: PathMapper, radarr_path: str, title: str, file_name: str) -> 
         )
     except FilesystemBoundaryError as exc:
         raise RefusedTargetError(
-            f"The movie folder of {title} is outside the library folders"
+            f"The movie folder of {title} is outside the library folders", str(exc)
         ) from exc
 
 
@@ -695,7 +694,8 @@ async def write_poster(
             ):
                 raise DeployError(
                     f"{target.file_name} is already in place, but the backup of the previous "
-                    "poster is missing. Nothing was recorded."
+                    "poster is missing. Nothing was recorded.",
+                    f"no backup of the poster this job replaced ({previous_sha})",
                 )
             note = "the file was already in place; an earlier attempt of this job wrote it"
         elif row is not None and row.sha256 != new_sha:
@@ -704,7 +704,8 @@ async def write_poster(
             if not await asyncio.to_thread(backup.exists, movie.id, row.sha256):
                 raise DeployError(
                     f"{target.file_name} is already in place, but the backup of the previous "
-                    "poster is missing. Nothing was recorded."
+                    "poster is missing. Nothing was recorded.",
+                    f"no backup of the poster the database describes ({row.sha256})",
                 )
             note = "the file was already in place; an earlier attempt wrote it"
         elif row is not None and current is not None:

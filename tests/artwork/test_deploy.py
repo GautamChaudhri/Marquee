@@ -19,6 +19,7 @@ from marquee.config import settings
 from marquee.db.engine import create_session_factory
 from marquee.db.models import Artwork, Deployment, Movie
 from marquee.library.sync import stat_poster
+from marquee.logging import detail_of
 
 
 def jpeg(
@@ -62,6 +63,18 @@ def _png() -> bytes:
 def test_anything_else_is_not_a_jpeg(data: bytes, message: str) -> None:
     with pytest.raises(deploy.NotAJpegError, match=message):
         deploy.validate_jpeg(data)
+
+
+@pytest.mark.parametrize(
+    ("data", "detail"),
+    [(jpeg(600, 900)[:2000], "truncated"), (b"<html></html>", "cannot identify image file")],
+)
+def test_the_log_says_what_is_wrong_with_the_image(data: bytes, detail: str) -> None:
+    with pytest.raises(deploy.NotAJpegError) as validated:
+        deploy.validate_jpeg(data)
+    with pytest.raises(deploy.NotAJpegError) as prepared:
+        deploy.deploy_bytes(data)
+    assert detail in detail_of(validated.value) and detail in detail_of(prepared.value)
 
 
 def test_a_cut_off_jpeg_is_refused_even_where_the_engine_tolerates_one(
@@ -396,8 +409,9 @@ async def test_a_file_in_place_without_its_backup_is_refused(
 
     with pytest.raises(
         deploy.DeployError, match="backup of the previous poster is missing. Nothing was recorded"
-    ):
+    ) as refused:
         await deploy.write_poster(sessions, _deploy(movie))
+    assert "the poster the database describes" in detail_of(refused.value)
     assert (await _state(sessions))[1] == []
 
 

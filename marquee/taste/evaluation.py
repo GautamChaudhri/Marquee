@@ -63,7 +63,7 @@ from marquee.db.models.evaluation import (
 )
 from marquee.db.models.run import RUN_CANCELLED, RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE, STATE_ACTIVE
-from marquee.logging import PlainMessageError
+from marquee.logging import PlainMessageError, with_detail
 from marquee.taste import rebuild
 
 logger = logging.getLogger(__name__)
@@ -405,7 +405,9 @@ def _gather(
         try:
             vector = _profile_rows(run.profile_sha256).get(exemplar.staged_name)
         except (rebuild.ProfileError, OSError, KeyError, ValueError) as exc:
-            logger.warning("EVAL | run %d: the profile cannot be read: %s", run.id, exc)
+            logger.warning(
+                "EVAL | run %d: the profile cannot be read: %s", run.id, with_detail(exc)
+            )
     try:
         backend = _run_backend(runs.run_dir(run.run_folder))
     except runs.RunRecordError:

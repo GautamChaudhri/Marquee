@@ -503,3 +503,16 @@ def test_a_runs_embeddings_are_read_from_the_backend_it_ran_on(
     assert evaluation._run_backend(folder) == "cpu"
     (folder / runs.RUN_ARCHIVE).write_text(json.dumps({"config": {}}))
     assert evaluation._run_backend(folder) == "nvidia"
+
+
+def test_the_log_says_why_a_profile_cannot_be_read(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def unreadable(_sha256: str) -> dict:
+        raise evaluation.rebuild.ProfileError("Taste profile unreadable", "not a zip file")
+
+    monkeypatch.setattr(evaluation, "_profile_rows", unreadable)
+    run = PosterRun(id=9, run_folder="00000009-heat", profile_sha256=PROFILE_SHA)
+    vector, _found, _kept = evaluation._gather(run, Exemplar(staged_name="Heat (1995).png"), [])
+    assert vector is None
+    assert "Taste profile unreadable (not a zip file)" in caplog.text

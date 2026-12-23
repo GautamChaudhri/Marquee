@@ -53,7 +53,7 @@ def _open(data: bytes) -> Image.Image:
     except RenditionError:
         raise
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise RenditionError("Image unreadable") from exc
+        raise RenditionError("Image unreadable", str(exc)) from exc
     return image
 
 
@@ -87,7 +87,7 @@ def image_size(data: bytes) -> tuple[int, int, str]:
         with Image.open(io.BytesIO(data)) as image:
             return image.width, image.height, image.format or ""
     except (OSError, ValueError, SyntaxError) as exc:
-        raise RenditionError("Image unreadable") from exc
+        raise RenditionError("Image unreadable", str(exc)) from exc
 
 
 def working_copy(

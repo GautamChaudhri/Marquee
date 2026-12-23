@@ -16,7 +16,9 @@ from PIL import Image
 from marquee.integrations.sources.base import SkippedSource, SourceFailedError
 from marquee.integrations.sources.candidate import PosterCandidate
 from marquee.integrations.sources.renditions import working_copy
+from marquee.logging import PlainMessageError
 from marquee.pipeline import runner
+from marquee.pipeline.gate import PosterGate
 from marquee.pipeline.runner import _attach_ocr_diagnostics, write_run_json
 from marquee.pipeline.types import CandidateScore, OCRCandidateResult, SubjectRef
 
@@ -285,6 +287,43 @@ async def test_an_optional_source_adds_working_copies_and_keeps_what_it_sent(
     assert outcome.providers["mediux"]["reason"] == "Off in Settings"
     assert outcome.records["fanart-8-broken.jpg"].rejection_reason.startswith("download_error")
     assert tmdb_downloads == ["aaa.jpg", "bbb.jpg"]
+
+
+async def test_the_log_says_what_is_wrong_with_a_fetched_file(
+    tmp_path: Path, tmdb_downloads: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    class CutOff(FakeSource):
+        async def download(self, candidate: PosterCandidate) -> httpx.Response:
+            return httpx.Response(200, content=b"cut", headers={"content-type": "image/jpeg"})
+
+    (tmp_path / "run").mkdir()
+    outcome = await _fetch(tmp_path, [CutOff("fanart", [_fanart("7")])])
+    # The record keeps the page's text; the log adds the reader's.
+    assert outcome.records["fanart-7.jpg"].rejection_reason == "download_error: Image unreadable"
+    assert "error=Image unreadable (cannot identify image file" in caplog.text
+
+
+def test_the_log_says_why_a_poster_was_not_measured(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    file = tmp_path / "a.jpg"
+    record = CandidateScore(image_path=file, orig_filename="a.jpg")
+    runner.score_and_gate(
+        {"a.jpg": record},
+        [
+            (
+                OCRCandidateResult(file, True, "", None, None),
+                PlainMessageError("The poster could not be measured", "no face in it"),
+            )
+        ],
+        scorer=None,
+        gate=PosterGate(),
+        signal=lambda *_: None,
+        personalization_mode="personalized",
+        errored_dir=None,
+    )
+    assert record.rejection_reason == "feature_error: The poster could not be measured"
+    assert "error=The poster could not be measured (no face in it)" in caplog.text
 
 
 async def test_a_failing_optional_source_never_fails_the_run(

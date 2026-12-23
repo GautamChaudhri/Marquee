@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from marquee.config.pipeline import PipelineSettings, pipeline_settings
+from marquee.logging import with_detail
 from marquee.ml.residual import ResidualArtifact, baseline_signature, score_residual_candidate
 from marquee.pipeline.types import CandidateScore, FeatureVector
 
@@ -178,7 +179,9 @@ def select_scorer(
         if mode == "residual":
             raise
         logger.warning(
-            "SCORER | weighted (auto: residual dormant: %s) for library %s", exc, library
+            "SCORER | weighted (auto: residual dormant: %s) for library %s",
+            with_detail(exc),
+            library,
         )
         return baseline
     logger.info(

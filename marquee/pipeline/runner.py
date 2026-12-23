@@ -61,7 +61,7 @@ from marquee.integrations.sources.candidate import (
 )
 from marquee.integrations.sources.renditions import working_copy
 from marquee.integrations.tmdb.client import TMDBClient
-from marquee.logging import PlainMessageError
+from marquee.logging import PlainMessageError, with_detail
 from marquee.ml.hardware import active_backend
 from marquee.pipeline.deduper import DedupRemoval, PosterDeduper
 from marquee.pipeline.features import FeatureExtractor, file_sha256, load_cached_embedding
@@ -625,7 +625,7 @@ async def _download_poster(
     poster: PosterCandidate,
     destination: Path,
     client: httpx.AsyncClient,
-) -> tuple[str, str | None]:
+) -> tuple[str, Exception | None]:
     if destination.exists():
         return "skipped", None
     try:
@@ -636,7 +636,7 @@ async def _download_poster(
             destination.write_bytes(response.content)
         return "downloaded", None
     except Exception as exc:
-        return "error", str(exc)
+        return "error", exc
 
 
 async def _download_from_source(
@@ -644,7 +644,7 @@ async def _download_from_source(
     poster: PosterCandidate,
     destination: Path,
     source_cache: Path | None,
-) -> tuple[str, str | None]:
+) -> tuple[str, Exception | None]:
     """Fetch a fanart.tv or Mediux poster and write the 500 px working copy the engine reads.
 
     What the source sent is kept in ``source_cache`` under the run's file name, so the large
@@ -665,7 +665,7 @@ async def _download_from_source(
         destination.write_bytes(copy)
         return "downloaded", None
     except Exception as exc:
-        return "error", str(exc)
+        return "error", exc
 
 
 # ---------------------------------------------------------------------------
@@ -883,7 +883,7 @@ async def fetch_and_download(
             download_errors += 1
             report.note_error(f"{filename}: {error}")
             records[filename].rejection_reason = f"download_error: {error}"
-            logger.error("FETCH ERROR | file=%s | error=%s", filename, error)
+            logger.error("FETCH ERROR | file=%s | error=%s", filename, error and with_detail(error))
 
     cached_root_files = {path.name: path for path in _root_images(originals_dir)}
     all_files = sorted(
@@ -1111,7 +1111,7 @@ def run_sync_stages(
         if isinstance(result, Exception):
             record.rejection_reason = f"feature_error: {result}"
             record.image_path = _copy_with_reason(path, errored_dir, "feature_error")
-            logger.error("FEATURE ERROR | file=%s | error=%s", path.name, result)
+            logger.error("FEATURE ERROR | file=%s | error=%s", path.name, with_detail(result))
             continue
         record.features = result
         styled.append(path)
@@ -1467,7 +1467,7 @@ def score_and_gate(
                     errored_dir,
                     "feature_error",
                 )
-            logger.error("FEATURE ERROR | file=%s | error=%s", filename, detail_result)
+            logger.error("FEATURE ERROR | file=%s | error=%s", filename, with_detail(detail_result))
             continue
         record.features = detail_result
         if scorer is not None:

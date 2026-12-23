@@ -16,6 +16,7 @@ from marquee.config import pipeline_settings, settings
 from marquee.db.models import Movie, PreferenceEvent, ResidualTraining, TasteProfile
 from marquee.library import engine_settings
 from marquee.ml import residual as engine
+from marquee.ml.artifact_codec import ArtifactUnreadableError
 from marquee.ml.residual import ResidualArtifact, ResidualEvaluation, baseline_signature
 from marquee.pipeline.scorer import ResidualRuntimeContext, select_scorer
 from marquee.taste import rebuild, residuals
@@ -394,3 +395,29 @@ def test_the_residuals_state_is_said_once_in_plain_words() -> None:
     ):
         _in_use, why = residuals._why("auto", None, training(1, "no_change", reason), bound=False)
         assert "_" not in why and residuals.REASON_WORDS[reason] in why
+
+
+def _unreadable(_path: Path) -> ResidualArtifact:
+    raise ArtifactUnreadableError("Learned correction unreadable", "no weights in it")
+
+
+def test_the_log_says_why_the_active_artifact_does_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    file = tmp_path / "x.npz"
+    file.write_bytes(b"x")
+    monkeypatch.setattr(residuals, "artifact_path", lambda _name: file)
+    monkeypatch.setattr(ResidualArtifact, "load", _unreadable)
+    row = ResidualTraining(file_name=file.name, artifact_sha256=hashlib.sha256(b"x").hexdigest())
+    assert residuals._load(row) is None
+    assert "Learned correction unreadable (no weights in it)" in caplog.text
+
+
+def test_the_log_says_why_a_run_falls_back_to_the_ranking_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(ResidualArtifact, "load", _unreadable)
+    context = ResidualRuntimeContext("movies", "signature", "0" * 64, 1)
+    chosen = select_scorer(artifact_path=tmp_path / "x.npz", context=context)
+    assert chosen.name == "weighted"
+    assert "Learned correction unreadable (no weights in it)" in caplog.text

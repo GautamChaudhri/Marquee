@@ -41,6 +41,7 @@ from marquee.config import pipeline_settings, settings
 from marquee.db.models import ResidualTraining, TasteProfile
 from marquee.db.models.residual import OUTCOME_ACTIVATE, OUTCOME_FAILED
 from marquee.library import engine_settings
+from marquee.logging import with_detail
 from marquee.taste import feedback, rebuild
 
 logger = logging.getLogger(__name__)
@@ -245,7 +246,7 @@ def _load(row: ResidualTraining | None) -> Any:
     try:
         return ResidualArtifact.load(path)
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        logger.warning("RESIDUAL | the active artifact cannot be loaded: %s", exc)
+        logger.warning("RESIDUAL | the active artifact cannot be loaded: %s", with_detail(exc))
         return None
 
 
