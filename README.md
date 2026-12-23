@@ -57,6 +57,11 @@ title. The cheapest signals run first:
 6. Detail features: faces, people, palette, composition, artifacts, title geometry. Final gate.
 7. Rank with a weighted scorer, plus a small learned correction once there is enough feedback.
 
+To choose every poster yourself, set "Run type" to Unranked (Settings, Automation). A run then
+only fetches the posters and groups them by design: nothing is checked, scored, or deployed by
+itself, no taste profile is needed, and Review shows every poster. The one you choose is
+deployed and marked `Unranked`; it does not change what Marquee has learned.
+
 ## Running Marquee with Docker
 
 Docker is the supported way to run Marquee: one image and one container on a Linux host, with
@@ -537,7 +542,7 @@ flags a failed pass.
   ago, with their events. Never a waiting or running job, never one batch job without the
   rest of its batch, never the jobs of a blind evaluation, and never a schedule's last job.
 - **Runs your answer replaced.** When you answer a movie's run (keep the pick, use another
-  poster, save a ranking, or reject all), its older runs are deleted at once, with their
+  poster, save a ranking, reject all, or dismiss an unranked run), its older runs are deleted at once, with their
   candidates and folders, so an answered movie keeps one run. Your answers, deployments,
   and the posters Marquee learns from keep their own records. A new run that is never
   answered deletes nothing. Retention deletes what the answer could not (an older run that
@@ -727,6 +732,9 @@ a copy of everything you were shown:
 - `review revoke <event>`: takes one of those back. Its exemplars are revoked and the one its
   choice replaced comes back. It does not touch your library; `marquee restore` does that.
 
+These answer a ranked run. An unranked run is answered in the web app: use one of its posters,
+or dismiss it.
+
 Approve, pick, and rank also deploy the chosen poster unless given `--no-deploy`. Whenever
 the exemplars change, a `taste_rebuild` job builds a new taste profile from them on the GPU
 and swaps it in with one rename; `marquee taste rebuild [--force]` asks for one by hand.
@@ -757,7 +765,7 @@ evaluation [ID] [--results]` prints the summary, and one line per movie. Those r
 appear in the review list and nothing is deployed from them. `EVAL_MATCH_MIN_COSINE` (0.95)
 is how alike a candidate must be to your poster to count as it when no TMDB file name says so.
 
-Two settings decide what happens without you asking; both are on the Settings page's
+Three settings decide what a run does and what happens without you asking; both are on the Settings page's
 Automation tab, which saves them in the database. The `.env` lines below are starting
 values, and a value saved on the page wins, with no restart (the same holds for the four
 schedule intervals, the scheduled dumps kept, and the retention days). `DEPLOY_POLICY`
@@ -765,7 +773,9 @@ schedule intervals, the scheduled dumps kept, and the retention days). `DEPLOY_P
 finished run deploy its pick by itself: `missing` only where the folder has no poster, or
 over the poster the policy itself deployed last, never over one you chose (your own file, a
 design you picked in a review, a poster you put back or replaced by hand); `all` everywhere,
-replacing your own posters too (each still backed up). `RUN_NEW_MOVIES` (default `false`) makes the worker run every movie that has
+replacing your own posters too (each still backed up). The run type has no `.env` line:
+Ranked, or Unranked, which names no pick and so leaves the deploy policy unused.
+`RUN_NEW_MOVIES` (default `false`) makes the worker run every movie that has
 never been run after each library sync. Once Marquee has written a poster,
 `marquee taste seed --rescan` is refused: the library then holds Marquee's picks beside
 yours, and the staged copies in `data/ml/seed/` stay the record of your own.
