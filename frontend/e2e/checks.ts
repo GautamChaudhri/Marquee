@@ -107,7 +107,7 @@ export async function answers(
  *  have the answer; `change` may alter it on the way. Later ones pass. */
 export async function holdNext(
 	page: Page,
-	url: string,
+	url: string | RegExp,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	change: (body: any) => void = () => {}
 ) {

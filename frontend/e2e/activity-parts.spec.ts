@@ -163,6 +163,72 @@ test.describe('its texts', () => {
 		await expect(page.getByTestId('job-headline')).toHaveText(why);
 	});
 
+	test('every issue leads to the settings that mend it, in the words of the tab', async ({
+		page
+	}) => {
+		await answers(page, '**/api/worker', (body) => {
+			body.issues = [
+				{ kind: 'developer_mode' },
+				{ kind: 'connection', connection_kind: 'radarr', connection_status: 'unheard_of' },
+				{ kind: 'health_check', failed_checks: 2 },
+				{ kind: 'backup', backup_newest_at: null }
+			];
+			body.issues_total = 6;
+		});
+		await page.goto('/activity');
+		const issues = page.getByTestId('issue');
+		await expect(issues.locator('.text')).toHaveText([
+			'Developer mode: On',
+			'Radarr: Failed',
+			'Health check: Failed · Checks: 2',
+			'Database backup: Overdue · Newest: None'
+		]);
+		await expect(issues.getByRole('link')).toHaveText([
+			'General settings',
+			'Connections settings',
+			'System settings',
+			'Backups settings'
+		]);
+		await expect(page.getByTestId('worker-panel')).toContainText('Issues shown: 4 of 6');
+	});
+
+	test('what is not there yet, and what never was', async ({ page }) => {
+		const events = await holdNext(page, /\/api\/jobs\/30\/events$/, (body) => (body.items = []));
+		// The top bar's badge and the page both read the worker.
+		let worker = () => {};
+		const held = new Promise<void>((resolve) => (worker = resolve));
+		await page.route('**/api/worker', async (route) => {
+			await held;
+			await route.continue();
+		});
+		await page.goto('/activity?job=30');
+		await expect(page.getByTestId('worker-panel')).toHaveText(/^\s*Loading…/);
+		const log = detail(page).getByRole('region', { name: 'Events' });
+		await expect(log).toContainText('Loading…');
+		await events();
+		await expect(log).toContainText('No events');
+		worker();
+		await expect(page.getByTestId('worker-state')).toBeVisible();
+		await expect(page.getByTestId('chip-active')).toHaveText(/^\s*Unfinished 1\s*$/);
+		// The bar's parts name their stage and its time to the pointer.
+		await expect(page.getByTestId('stage-bar').locator('.stage-bar span').first()).toHaveAttribute(
+			'title',
+			/^Download: \d/
+		);
+	});
+
+	test('a movie found by a search names its batch, by number until it is read', async ({
+		page
+	}) => {
+		await resetBackend({ batch: 'done' });
+		const batch = await holdNext(page, /\/api\/jobs\/33$/);
+		await page.goto('/activity?q=film+05');
+		const line = page.getByTestId('in-batch');
+		await expect(line).toHaveText('Batch: Job 33');
+		await batch();
+		await expect(line).toHaveText('Batch: Rerun all · Job 33');
+	});
+
 	test('an empty list, and one that cannot be read', async ({ page }) => {
 		await page.goto('/activity?q=nothing+like+it');
 		await expect(page.getByTestId('no-jobs')).toHaveText('No matches');
