@@ -7,6 +7,7 @@
 import createClient, { type Client, type Middleware } from 'openapi-fetch';
 import { messageFor } from './errors';
 import type { paths } from './generated/schema';
+import { stillHere } from '#lib/stillHere.ts';
 
 /** The refusal's `code` when a run is asked for and no taste profile exists. */
 export const NO_TASTE_PROFILE = 'no_taste_profile';
@@ -76,17 +77,19 @@ export function createApi(options: { baseUrl?: string; fetch?: typeof fetch } = 
 
 export const api = createApi();
 
-/** Await an openapi-fetch call and fold it into an `ApiResult`. */
+/** Await an openapi-fetch call and fold it into an `ApiResult`. A refusal the whole app acts on
+ *  is left at that when the page that asked is no longer open. */
 export async function call<T>(
 	request: Promise<{ data?: T; error?: unknown; response: Response }>
 ): Promise<ApiResult<T>> {
+	const here = stillHere();
 	try {
 		const { data, error, response } = await request;
 		if (response.ok && data !== undefined) return { ok: true, status: response.status, data };
 		const message = messageFor(response.status, error);
 		const code = codeOf(error);
 		if (code === undefined) return { ok: false, status: response.status, message };
-		refused(code);
+		if (here()) refused(code);
 		return { ok: false, status: response.status, message, code };
 	} catch (err) {
 		return { ok: false, status: 0, message: messageFor(0, err) };

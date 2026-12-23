@@ -15,6 +15,7 @@
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
+	import { stillHere } from '#lib/stillHere.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -71,15 +72,18 @@
 	}
 
 	async function loadRun(runId: number | null) {
+		const here = stillHere();
 		runError = null;
+		runLoading = runId !== null;
 		if (runId === null) {
 			run = null;
 			return;
 		}
-		runLoading = true;
 		const result = await call(
 			api.GET('/api/runs/{run_id}', { params: { path: { run_id: runId } } })
 		);
+		// Another movie was opened meanwhile: its own run is read by its own request.
+		if (!here()) return;
 		runLoading = false;
 		if (result.ok) run = result.data;
 		else runError = result.message;
@@ -100,6 +104,7 @@
 		movie = null;
 		run = null;
 		history = null;
+		leaveRun();
 		if (!Number.isInteger(id) || id < 1) {
 			movieError = null;
 			notFound = true;
@@ -115,16 +120,27 @@
 	let runBusy = $state(false);
 	let stopRun: () => void = () => {};
 
+	/** Another movie is open: the run started for the one before is not its. */
+	function leaveRun() {
+		stopRun();
+		runJob = null;
+		runNote = null;
+		runBusy = false;
+	}
+
 	async function startRun() {
+		// The movie the button was pressed for, whichever is open by the time it is queued.
+		const id = movieId;
 		runBusy = true;
 		runNote = null;
 		if (!(await mayRun())) {
-			runBusy = false;
+			if (id === movieId) runBusy = false;
 			return;
 		}
 		const result = await call(
-			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: movieId } } })
+			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id: id } } })
 		);
+		if (id !== movieId) return;
 		if (!result.ok) {
 			runBusy = false;
 			runNote = `Not queued: ${result.message}`;

@@ -1,9 +1,11 @@
 /** Whether a run may start. A run needs the taste profile, so every control that queues one
  *  asks `mayRun()` first: with no profile it opens the "No taste profile" dialog (mounted once,
  *  in the layout) and answers false. The API refuses such a run too; the client opens the same
- *  dialog on that refusal, so a profile lost in between is said the same way. */
+ *  dialog on that refusal, so a profile lost in between is said the same way. An answer for a
+ *  page already left opens nothing and starts nothing. */
 import { writable } from 'svelte/store';
 import { api, call, NO_TASTE_PROFILE, onRefusal } from '#lib/api/client.ts';
+import { stillHere } from '#lib/stillHere.ts';
 
 export const noTasteProfile = writable(false);
 
@@ -17,8 +19,11 @@ export async function profileReady(): Promise<boolean> {
 	return !result.ok || result.data.profile_ready;
 }
 
-export async function mayRun(): Promise<boolean> {
-	if (await profileReady()) return true;
-	noTasteProfile.set(true);
-	return false;
+/** `wanted` says whether what asked is still wanted when the answer comes. */
+export async function mayRun(wanted: () => boolean = () => true): Promise<boolean> {
+	const here = stillHere();
+	const ready = await profileReady();
+	if (!here() || !wanted()) return false;
+	if (!ready) noTasteProfile.set(true);
+	return ready;
 }
