@@ -90,6 +90,9 @@ export async function resetBackend(
 		/** The Welcome page's system check: all passing, or `problems` (the worker not
 		 *  running, model files missing, processor unknown, library folders not set). */
 		checks?: 'passing' | 'problems';
+		/** Runs are unranked: Film 09's run 18 awaits a choice (nine posters, six designs), and
+		 *  Film 10's poster was chosen from its unranked run 19. */
+		unranked?: boolean;
 	} = {}
 ): Promise<void> {
 	const params = new URLSearchParams();
@@ -127,6 +130,7 @@ export async function resetBackend(
 	if (options.rebuildSkipped) params.set('rebuildSkipped', '1');
 	if (options.posters) params.set('posters', options.posters);
 	if (options.checks) params.set('checks', options.checks);
+	if (options.unranked) params.set('unranked', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });
 	expect(response.ok).toBe(true);
 }

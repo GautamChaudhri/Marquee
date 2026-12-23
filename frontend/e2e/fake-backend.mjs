@@ -342,6 +342,7 @@ function movieRow(id, title, year, extra = {}) {
 			version: sha.slice(0, 12)
 		},
 		poster_origin: 'library',
+		poster_unranked: false,
 		latest_run_id: null,
 		awaiting_review: false,
 		...extra
@@ -397,6 +398,7 @@ function initialState() {
 			id: 11,
 			movie_id: 1,
 			job_id: 21,
+			run_type: 'ranked',
 			state: 'completed',
 			run_folder: '00000011-heat',
 			engine_run_id: 'r11',
@@ -421,6 +423,7 @@ function initialState() {
 			id: 2,
 			movie_id: 1,
 			action: 'deploy',
+			run_type: 'ranked',
 			initiated_by: 'owner',
 			run_id: 11,
 			candidate_id: 102,
@@ -439,6 +442,7 @@ function initialState() {
 			id: 1,
 			movie_id: 1,
 			action: 'deploy',
+			run_type: 'ranked',
 			initiated_by: 'owner',
 			run_id: 11,
 			candidate_id: 101,
@@ -459,6 +463,7 @@ function initialState() {
 			id: 3,
 			movie_id: 2,
 			action: 'deploy',
+			run_type: 'ranked',
 			initiated_by: 'policy',
 			run_id: null,
 			candidate_id: null,
@@ -579,6 +584,7 @@ function initialState() {
 // ── Settings store ────────────────────────────────────────────────────────
 
 const DEFAULT_SETTINGS = {
+	run_type: 'ranked',
 	deploy_policy: 'off',
 	run_new_movies: false,
 	poster_file_name: 'poster',
@@ -1127,6 +1133,8 @@ function settingsRefusal(body) {
 			return 'Type: One of HTTP, HTTPS';
 		if (key === 'proxy_host' && proxyHostProblem(value))
 			return labelled('Address', proxyHostProblem(value));
+		if (key === 'run_type' && !['ranked', 'unranked'].includes(value))
+			return 'Run type: One of Ranked, Unranked';
 		if (key === 'deploy_policy' && !['off', 'missing', 'all'].includes(value))
 			return 'Deploy policy: One of Off, Missing, All';
 		if (['run_new_movies', 'run_diagnostics'].includes(key) && typeof value !== 'boolean')
@@ -2297,6 +2305,7 @@ function runRow(id, movieId, state, candidates, extra = {}) {
 		id,
 		movie_id: movieId,
 		job_id: 200 + id,
+		run_type: 'ranked',
 		state,
 		run_folder: `000000${id}-film`,
 		engine_run_id: `r${id}`,
@@ -2380,6 +2389,107 @@ function reviewRuns() {
 			],
 			{ masked: true }
 		)
+	};
+}
+
+/** A poster an unranked run shows, by its design and place ("3B"): nothing checked or ranked it.
+ *  Without a design it is one the sources gave and the run skipped. */
+function shownRow(runId, id, stack, { size = [2000, 3000], ...rest } = {}) {
+	const row = candidateRow(runId, id, null, stack, { reason: 'too_small', ...rest });
+	return stack === null
+		? { ...row, sha256: null, image_url: null, size: null }
+		: {
+				...row,
+				stage_reached: 'designs',
+				gate_decision: null,
+				rejection_reason: null,
+				group: 'shown',
+				reason: null,
+				size: { width: size[0], height: size[1] }
+			};
+}
+
+function unrankedRow(id, movieId, candidates) {
+	const shown = candidates.filter((c) => c.group === 'shown');
+	const source = (provider) => {
+		const found = shown.filter((c) => c.provider === provider).length;
+		return { state: 'asked', reason: null, found, downloaded: found, errors: 0 };
+	};
+	return runRow(id, movieId, 'completed', candidates, {
+		run_type: 'unranked',
+		engine_status: 'completed',
+		scorer_name: null,
+		ai_model: null,
+		profile_sha256: null,
+		counts: {
+			posters: shown.length,
+			designs: new Set(shown.map((c) => parseInt(c.stack, 10))).size
+		},
+		ranked_count: null,
+		blind: null,
+		providers: { tmdb: source('tmdb'), fanart: source('fanart'), mediux: source('mediux') }
+	});
+}
+
+/** `?unranked=1`: run 18 (Film 09) is unranked and awaits a choice: nine posters in six
+ *  designs from three sources, and one skipped. Film 10's poster was chosen from its
+ *  unranked run 19. Runs are unranked from now on. */
+function seedUnranked() {
+	state.appSettings.run_type = 'unranked';
+	const mediux = { provider: 'mediux', creator: 'sexten' };
+	state.runs[18] = unrankedRow(18, 9, [
+		shownRow(18, 1801, '1A'),
+		shownRow(18, 1802, '1B', { size: [1000, 1500] }),
+		shownRow(18, 1803, '1C', mediux),
+		shownRow(18, 1804, '2A'),
+		shownRow(18, 1805, '3A', { provider: 'fanart', size: [1000, 1426] }),
+		shownRow(18, 1806, '3B', mediux),
+		shownRow(18, 1807, '4A'),
+		shownRow(18, 1808, '5A'),
+		shownRow(18, 1809, '6A', mediux),
+		shownRow(18, 1810, null)
+	]);
+	state.runs[19] = unrankedRow(19, 10, [
+		shownRow(19, 1901, '1A'),
+		shownRow(19, 1902, '2A', mediux)
+	]);
+	state.movies.find((m) => m.id === 9).latest_run_id = 18;
+	const film = state.movies.find((m) => m.id === 10);
+	Object.assign(film, { latest_run_id: 19, poster_origin: 'marquee', poster_unranked: true });
+	film.poster.origin = 'marquee';
+	const { status } = recordFeedback(state.runs[19], {
+		action: 'select',
+		candidate_id: 1902,
+		idempotency_key: 'seeded-select',
+		deploy: false
+	});
+	if (status !== 201) throw new Error('The seeded choice was refused');
+	state.deployments.unshift({
+		...state.deployments[0],
+		id: 4,
+		movie_id: 10,
+		run_type: 'unranked',
+		run_id: 19,
+		candidate_id: 1902,
+		source_file: 'mediux-r19-1902.jpg',
+		provider: 'mediux',
+		creator: 'sexten',
+		new_sha256: film.poster.sha256,
+		previous_sha256: 'f'.repeat(64),
+		previous_origin: 'library'
+	});
+	const job = addJob(state, 'poster_run', { movie_id: 9 }, { state: 'succeeded', auto: false });
+	job.result = {
+		run_id: 18,
+		run_type: 'unranked',
+		posters: 9,
+		designs: 6,
+		counts: { posters: 9, designs: 6 },
+		stages: [
+			{ stage: 'fetch', seconds: 3.1, survivors: 9 },
+			{ stage: 'sha256', seconds: 0.01, survivors: 9 },
+			{ stage: 'designs', seconds: 1.2, survivors: 9 }
+		]
 	};
 }
 
@@ -2736,11 +2846,12 @@ function standing(runId) {
 	);
 }
 
+/** What a run has to choose from: its ranked posters, or all an unranked run shows. */
+const offered = (run) => run.candidates.filter((c) => c.rank !== null || c.group === 'shown');
+
 /** How many designs a run's ranked candidates make: one per stack, one per poster in none. */
 function designsOf(run) {
-	const keys = run.candidates
-		.filter((c) => c.rank !== null)
-		.map((c) => /^(\d+)/.exec(c.stack ?? '')?.[1] ?? `c${c.id}`);
+	const keys = offered(run).map((c) => /^(\d+)/.exec(c.stack ?? '')?.[1] ?? `c${c.id}`);
 	return new Set(keys).size;
 }
 
@@ -2794,8 +2905,7 @@ function scopeMovieIds(scope) {
 function designImageUrls(run) {
 	const seen = new Set();
 	const urls = [];
-	const ranked = run.candidates.filter((c) => c.rank !== null).sort((a, b) => a.rank - b.rank);
-	for (const c of ranked) {
+	for (const c of offered(run).sort((a, b) => a.rank - b.rank)) {
 		const key = /^(\d+)/.exec(c.stack ?? '')?.[1] ?? `c${c.id}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -2822,7 +2932,9 @@ function pendingReviews() {
 				title: movie.title,
 				year: movie.year,
 				run_id: run.id,
+				run_type: run.run_type,
 				ranked: run.ranked_count,
+				posters: run.run_type === 'unranked' ? run.counts.posters : null,
 				designs: designsOf(run),
 				finished_at: run.finished_at,
 				policy_deployed: run.policy_deployed,
@@ -2838,12 +2950,12 @@ function pendingReviews() {
 function publicRun(run) {
 	const policy = runPolicyOf(run.id);
 	return {
-		text_profile: run.candidates.length > 0 ? 'Title only' : null,
+		text_profile: run.candidates.length > 0 && run.run_type === 'ranked' ? 'Title only' : null,
 		...run,
 		extra_allowed: [...policy.extra],
 		policy_changed: !run.masked && !sameTextPolicy(policy, effectiveTextPolicy(run.movie_id)),
 		reviewed: standing(run.id),
-		groups: groupsOf(run.candidates)
+		groups: run.run_type === 'unranked' ? [] : groupsOf(run.candidates)
 	};
 }
 
@@ -2892,6 +3004,55 @@ function endExemplar(row, how, eventId) {
 }
 
 /** POST /api/runs/{id}/feedback, as the real API answers it (a smaller rule set). */
+/** An unranked run's two answers: they are kept like the others, and teach nothing. */
+const TEACHES_NOTHING = ['select', 'dismiss'];
+const teaching = () =>
+	state.feedback.filter((e) => {
+		const of = e.revokes_event_id ? state.feedback.find((x) => x.id === e.revokes_event_id) : e;
+		return !TEACHES_NOTHING.includes(of.action);
+	});
+
+function recordChoice(run, movie, body) {
+	const refuse = (status, detail) => ({ status, body: { detail } });
+	if (run.run_type !== 'unranked') return refuse(409, 'Answer: Only available for an unranked run');
+	if (!TEACHES_NOTHING.includes(body.action))
+		return refuse(409, 'Answer: Not available for an unranked run');
+	const extra = ['order', 'hated', 'shown'].filter((key) => (body[key] ?? []).length > 0);
+	if (extra.length || (body.action === 'select') !== (body.candidate_id !== undefined))
+		return refuse(422, 'Invalid request');
+	const chosen = run.candidates.find((c) => c.id === body.candidate_id && c.group === 'shown');
+	if (body.action === 'select' && !chosen) return refuse(404, `Poster not in run ${run.id}`);
+	const event = {
+		id: state.nextFeedback++,
+		movie_id: movie.id,
+		run_id: run.id,
+		action: body.action,
+		chosen_source_file: chosen?.source_file ?? null,
+		chosen_sha256: chosen?.sha256 ?? null,
+		pick_source_file: null,
+		profile_sha256: null,
+		scorer_name: null,
+		blind: null,
+		exposed: [],
+		context: {},
+		revokes_event_id: null,
+		revoked_by: null,
+		created_at: new Date().toISOString()
+	};
+	state.feedback.push(event);
+	const jobs = { deploy: null, rebuild: null };
+	if (chosen && body.deploy !== false)
+		jobs.deploy = addJob(state, 'poster_deploy', {
+			candidate_id: chosen.id,
+			initiated_by: 'owner',
+			movie_id: movie.id,
+			event_id: event.id
+		}).id;
+	const result = feedbackResult(event, [], [], [], jobs, 201);
+	state.keys[body.idempotency_key] = result.body;
+	return result;
+}
+
 function recordFeedback(run, body) {
 	const used = state.keys[body.idempotency_key];
 	if (used) return { status: 200, body: used };
@@ -2903,6 +3064,8 @@ function recordFeedback(run, body) {
 				detail: `Run ${run.id} is not the latest run of ${movie.title}. Answer run ${latestCompleted(movie.id)}.`
 			}
 		};
+	if (run.run_type === 'unranked' || TEACHES_NOTHING.includes(body.action))
+		return recordChoice(run, movie, body);
 	const byId = new Map(run.candidates.map((c) => [c.id, c]));
 	const pick = run.candidates.find((c) => c.is_pick);
 	let action = body.action;
@@ -3103,7 +3266,9 @@ function revokeFeedback(event) {
 		)
 		.map((x) => Object.assign(x, { state: 'active', ended_at: null, ended_by_event_id: null }));
 	revoke.context = { reactivated: reactivated.map((x) => x.id) };
-	const rebuild = addJob(state, 'taste_rebuild', {}).id;
+	const rebuild = TEACHES_NOTHING.includes(event.action)
+		? null
+		: addJob(state, 'taste_rebuild', {}).id;
 	const result = feedbackResult(revoke, [], ended, reactivated, { deploy: null, rebuild }, 201);
 	state.keys[key] = result.body;
 	return result;
@@ -3133,7 +3298,7 @@ function tasteStatus() {
 	const blind = tally();
 	const notBlind = tally();
 	const seen = new Set();
-	for (const e of state.feedback) {
+	for (const e of teaching()) {
 		if (['revoke', 'remove'].includes(e.action) || e.revoked_by !== null || seen.has(e.run_id))
 			continue;
 		seen.add(e.run_id);
@@ -3158,8 +3323,8 @@ function tasteStatus() {
 					created_at: iso(NOW - 7_200_000)
 				},
 		profile_ready: !state.noProfile,
-		revision: state.feedback.length ? 'a'.repeat(64) : 'f'.repeat(64),
-		rebuild_due: state.feedback.length > 0,
+		revision: teaching().length ? 'a'.repeat(64) : 'f'.repeat(64),
+		rebuild_due: teaching().length > 0,
 		agreement: { blind, by_profile: {}, by_month: {}, not_blind: notBlind, unknown: tally() },
 		residual: (() => {
 			const residual = residualState(state.residual);
@@ -3188,7 +3353,7 @@ function tasteStatus() {
 
 function feedbackList(query) {
 	const movieId = query.get('movie_id');
-	const items = [...state.feedback]
+	const items = teaching()
 		.filter((e) => movieId === null || e.movie_id === Number(movieId))
 		.sort((a, b) => b.id - a.id)
 		.map((e) => {
@@ -3719,7 +3884,9 @@ function route(req, res, url) {
 	const { pathname: path, searchParams: query } = url;
 	const method = req.method;
 	let m;
-	if (state.noProfile && startsRun(method, path)) return send(res, 409, NO_PROFILE);
+	const needsProfile =
+		state.appSettings.run_type !== 'unranked' || path === '/api/taste/evaluations';
+	if (state.noProfile && needsProfile && startsRun(method, path)) return send(res, 409, NO_PROFILE);
 	if (method === 'GET' && path === '/api/movies') return send(res, 200, listMovies(query));
 	if ((m = path.match(/^\/api\/movies\/(\d+)$/)) && method === 'GET') {
 		const movie = state.movies.find((row) => row.id === Number(m[1]));
@@ -3766,9 +3933,21 @@ function route(req, res, url) {
 		const run = state.runs[Number(m[1])];
 		const candidate = run?.candidates.find((c) => c.id === Number(m[2]));
 		const movie = run && state.movies.find((m) => m.id === run.movie_id);
+		if (run?.run_type === 'unranked')
+			return send(res, 409, { detail: 'Not available: The run is unranked' });
 		return candidate
 			? send(res, 200, evidenceOf(candidate, state.oldReader, movie?.title ?? ''))
 			: send(res, 404, { detail: 'Poster not found' });
+	}
+	// An unranked run's large copy is fetched when it is asked for, then kept.
+	if ((m = path.match(/^\/api\/runs\/(\d+)\/candidates\/(\d+)\/large$/)) && method === 'POST') {
+		const run = state.runs[Number(m[1])];
+		const candidate = run?.candidates.find((c) => c.id === Number(m[2]));
+		if (!candidate) return send(res, 404, { detail: 'Poster not found' });
+		if (candidate.group !== 'shown')
+			return send(res, 409, { detail: 'Large copy: Only available for an unranked run' });
+		candidate.large_image_url = `${candidate.image_url}/large`;
+		return send(res, 200, { large_image_url: candidate.large_image_url });
 	}
 	if (path.match(/^\/api\/runs\/\d+\/candidates\/\d+\/image\/large$/) && method === 'GET')
 		return send(res, 200, LARGE_IMAGE);
@@ -4206,6 +4385,7 @@ createServer((req, res) => {
 				creator: 'sexten'
 			});
 		}
+		if (url.searchParams.get('unranked') === '1') seedUnranked();
 		seedEvaluations(state, url.searchParams.get('evaluations') ?? 'none');
 		// The taste map: its mode, how many points, and the job a mode starts with.
 		state.map = {
