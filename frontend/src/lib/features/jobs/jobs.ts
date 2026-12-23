@@ -87,6 +87,7 @@ export function subjectLabel(subject: Job['subject']): string | null {
 const STAGE_NAMES: Record<string, string> = {
 	fetch: 'Download',
 	sha256: 'Duplicates',
+	designs: 'Designs',
 	phash: 'Duplicates',
 	'gate-resolution': 'Resolution',
 	'style-features': 'Style',

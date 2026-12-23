@@ -236,6 +236,9 @@ describe('results', () => {
 
 	it('words every kind it knows', () => {
 		expect(ok('poster_run', { counts: { ranked: 22, downloaded: 96 } })).toBe('Ranked: 22 of 96');
+		expect(ok('poster_run', { run_type: 'unranked', posters: 83, designs: 31 })).toBe(
+			'Posters: 83 · Designs: 31'
+		);
 		expect(ok('poster_run_masked', { counts: { ranked: 1, downloaded: 12 } })).toBe(
 			'Ranked: 1 of 12'
 		);
@@ -311,6 +314,17 @@ describe('a run’s stages', () => {
 		expect(stageCount(parts[0])).toBe('Posters: 12');
 		expect(stageCount(parts[3])).toBe('Posters: 10 → 1');
 		expect(stageParts({})).toEqual([]);
+	});
+
+	it('gives an unranked run the stages it ran, and no other', () => {
+		const parts = stageParts({
+			stages: [
+				{ stage: 'fetch', seconds: 3, survivors: 84 },
+				{ stage: 'sha256', seconds: 0, survivors: 83 },
+				{ stage: 'designs', seconds: 1, survivors: 83 }
+			]
+		});
+		expect(parts.map((p) => p.name)).toEqual(['Download', 'Duplicates', 'Designs']);
 	});
 
 	it('reads a running job’s stage from its progress', () => {

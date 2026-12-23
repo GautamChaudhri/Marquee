@@ -227,6 +227,12 @@ export function resultLine(
 		switch (job.kind) {
 			case 'poster_run':
 			case 'poster_run_masked': {
+				if (r.run_type === 'unranked') {
+					const [posters, designs] = [num(r.posters), num(r.designs)];
+					return posters !== null && designs !== null
+						? `Posters: ${posters} · Designs: ${designs}`
+						: '';
+				}
 				const counts = record(r.counts);
 				const ranked = num(counts?.ranked);
 				const downloaded = num(counts?.downloaded);
