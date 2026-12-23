@@ -1692,11 +1692,17 @@ function answerConnection(res, path, status, body) {
 	return send(res, status, body);
 }
 
+/** What the form calls each key, as the real API names it in a refusal. */
+const KEY_LABELS = { radarr: 'API key', tmdb: 'Read access token', fanart: 'Project key' };
+
 /** The typed values, checked as the real API checks them; an error message, or null. */
 function connectionRefusal(body, needsKey) {
 	if (body?.kind === 'radarr' && !/^https?:\/\/[^\s/@]+/.test(body.address ?? ''))
 		return 'Address: Must start with http:// or https://';
-	if (needsKey && !body?.api_key) return 'Enter the key';
+	const label = KEY_LABELS[body?.kind];
+	if ((needsKey || body?.api_key) && !body?.api_key?.trim()) return `${label}: Required`;
+	if (/\s/.test(body?.api_key?.trim() ?? '')) return `${label}: Invalid`;
+	if (/\s/.test(body?.personal_key?.trim() ?? '')) return 'Personal key: Invalid';
 	return null;
 }
 

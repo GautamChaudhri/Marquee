@@ -21,9 +21,10 @@
 		isHttps,
 		keyPlaceholder,
 		keyRequired,
+		PERSONAL_KEY_LABEL,
 		personalPlaceholder,
 		resultLine,
-		secretLabel,
+		SECRET_LABELS,
 		verifySent,
 		type ConnectionForm
 	} from './settings.ts';
@@ -201,7 +202,7 @@
 		{/if}
 	{/if}
 	<Row
-		label={secretLabel(kind)}
+		label={SECRET_LABELS[kind]}
 		for="{prefix}-key"
 		note={addressMoved ? moved : null}
 		noteTestid="{kind}-key-why"
@@ -218,7 +219,7 @@
 		/>
 	</Row>
 	{#if isFanart}
-		<Row label="Personal key" for="{prefix}-personal">
+		<Row label={PERSONAL_KEY_LABEL} for="{prefix}-personal">
 			<TextField
 				type="password"
 				autocomplete="off"

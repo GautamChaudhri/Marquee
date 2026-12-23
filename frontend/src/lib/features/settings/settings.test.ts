@@ -381,8 +381,8 @@ describe('the poster file name', () => {
 
 describe('fanart.tv and Mediux on the Connections tab', () => {
 	it('names fanart.tv key a project key and says how its personal key stands', async () => {
-		const { secretLabel, personalKeyLine, personalPlaceholder } = await import('./settings');
-		expect(secretLabel('fanart')).toBe('Project key');
+		const { SECRET_LABELS, personalKeyLine, personalPlaceholder } = await import('./settings');
+		expect(SECRET_LABELS.fanart).toBe('Project key');
 		const none = { personal_key_set: false, personal_key_hint: null };
 		const set = { personal_key_set: true, personal_key_hint: '7c8d' };
 		expect(personalKeyLine(none)).toBe('Not set');

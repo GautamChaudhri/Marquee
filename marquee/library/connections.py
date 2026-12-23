@@ -87,6 +87,16 @@ _SECRET_NAMES = {
     KIND_FANART: "fanart.tv key",
 }
 
+SECRET_LABELS: dict[str, str] = {
+    KIND_RADARR: "API key",
+    KIND_TMDB: "Read access token",
+    KIND_FANART: "Project key",
+}
+"""What the connection form calls each service's key; a refusal names the field by it. The web
+app's ``SECRET_LABELS`` (``features/settings/settings.ts``) says the same, held by a test."""
+EXTRA_SECRET_LABEL = "Personal key"
+"""The form's label of fanart.tv's optional second key (``PERSONAL_KEY_LABEL`` there)."""
+
 FOLDER_READABLE = "readable"
 FOLDER_NOT_READABLE = "not_readable"
 FOLDER_NOT_MAPPED = "not_mapped"
@@ -190,12 +200,17 @@ def check_name(kind: str, text: str | None) -> str:
     return name
 
 
-def check_secret(text: str) -> str:
+def _secret_required(label: str) -> ConnectionDetailsError:
+    return ConnectionDetailsError(f"{label}: Required")
+
+
+def check_secret(text: str, label: str) -> str:
+    """The key as typed in the field ``label``, or an error that names that field."""
     value = text.strip()
     if not value:
-        raise ConnectionDetailsError("Key: Required")
+        raise _secret_required(label)
     if len(value) > SECRET_MAX or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ConnectionDetailsError("Key: Invalid")
+        raise ConnectionDetailsError(f"{label}: Invalid")
     remember_secret(value)
     return value
 
@@ -771,10 +786,12 @@ def draft(
     if kind not in KINDS:
         raise ConnectionDetailsError("Unknown connection type")
     clean_address = normalize_address(address or "") if kind == KIND_RADARR else None
-    clean_secret = check_secret(secret) if secret is not None and secret != "" else None
+    clean_secret: str | None = None
+    if secret is not None and secret != "":
+        clean_secret = check_secret(secret, SECRET_LABELS[kind])
     clean_extra: str | None = None
     if kind == KIND_FANART and extra_secret is not None:
-        clean_extra = check_secret(extra_secret) if extra_secret.strip() else ""
+        clean_extra = check_secret(extra_secret, EXTRA_SECRET_LABEL) if extra_secret.strip() else ""
     return Draft(kind, check_name(kind, name), clean_address, clean_secret, clean_extra, verify_tls)
 
 
@@ -805,7 +822,7 @@ async def secret_for(session: AsyncSession, typed: Draft, row_id: int | None) ->
     if typed.secret is not None:
         return typed.secret
     if row_id is None:
-        raise ConnectionDetailsError("Enter the key")
+        raise _secret_required(SECRET_LABELS[typed.kind])
     row = await session.get(Connection, row_id)
     if row is None or row.kind != typed.kind:
         raise LookupError(row_id)
@@ -832,7 +849,7 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
     """Save a new connection after a test passes. Returns (row, outcome); row is None when
     the test failed and nothing was saved. :class:`LimitError` past the kind's limit."""
     if typed.secret is None:
-        raise ConnectionDetailsError("Enter the key")
+        raise _secret_required(SECRET_LABELS[typed.kind])
     count = await session.scalar(
         select(func.count()).select_from(Connection).where(Connection.kind == typed.kind)
     )

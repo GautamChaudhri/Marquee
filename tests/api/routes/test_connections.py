@@ -146,8 +146,14 @@ async def test_a_test_says_how_it_went_and_saves_nothing(
             {"kind": "radarr", "address": "http://u:p@x", "api_key": RADARR_KEY},
             "Address: Must not contain a user name or password",
         ),
-        ({"kind": "radarr", "address": ADDRESS}, "Enter the key"),
-        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "Key: Invalid"),
+        ({"kind": "radarr", "address": ADDRESS}, "API key: Required"),
+        ({"kind": "radarr", "address": ADDRESS, "api_key": "has space"}, "API key: Invalid"),
+        ({"kind": "tmdb"}, "Read access token: Required"),
+        ({"kind": "fanart", "api_key": "has space"}, "Project key: Invalid"),
+        (
+            {"kind": "fanart", "api_key": "a-project-key", "personal_key": "has space"},
+            "Personal key: Invalid",
+        ),
     ],
 )
 async def test_a_refused_address_or_key_is_a_422_with_a_reason(
@@ -155,7 +161,25 @@ async def test_a_refused_address_or_key_is_a_422_with_a_reason(
 ) -> None:
     response = await client.post("/api/connections/test", json=body)
     assert response.status_code == 422
-    assert reason in response.json()["detail"]
+    assert response.json()["detail"] == reason
+    assert outside["asked"] == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        ("radarr", "API key: Required"),
+        ("tmdb", "Read access token: Required"),
+        ("fanart", "Project key: Required"),
+    ],
+)
+async def test_a_save_without_a_key_names_the_field_as_the_form_does(
+    client: AsyncClient, outside: dict[str, Any], kind: str, reason: str
+) -> None:
+    body = {"kind": kind, "address": ADDRESS if kind == "radarr" else None}
+    for key in ({}, {"api_key": "  "}):
+        response = await client.post("/api/connections", json=body | key)
+        assert (response.status_code, response.json()["detail"]) == (422, reason)
     assert outside["asked"] == []
 
 

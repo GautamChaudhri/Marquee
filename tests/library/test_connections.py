@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -32,6 +33,24 @@ from marquee.library.connections import (
 RADARR_KEY = "radarr-key-0123456789-4f2a"
 TMDB_TOKEN = "tmdb-token-abcdefghij-9c1e"
 ADDRESS = "http://radarr.test:7878"
+
+
+# ── The form's labels ─────────────────────────────────────────────────────
+
+SETTINGS_TS = (
+    Path(__file__).parents[2] / "frontend" / "src" / "lib" / "features" / "settings" / "settings.ts"
+)
+
+
+def test_a_refused_key_is_named_as_the_form_names_its_field() -> None:
+    """The labels live here and in the web app: neither changes without the other."""
+    source = SETTINGS_TS.read_text(encoding="utf-8")
+    table = re.search(r"export const SECRET_LABELS\b[^=]*= \{(.*?)\};", source, re.DOTALL)
+    assert table is not None
+    assert dict(re.findall(r"(\w+): '([^']*)'", table[1])) == connections.SECRET_LABELS
+    extra = re.search(r"export const PERSONAL_KEY_LABEL = '([^']*)';", source)
+    assert extra is not None and extra[1] == connections.EXTRA_SECRET_LABEL
+    assert set(connections.SECRET_LABELS) == set(connections.KINDS)
 
 
 # ── Addresses ─────────────────────────────────────────────────────────────

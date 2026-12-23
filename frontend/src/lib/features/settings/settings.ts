@@ -75,11 +75,15 @@ export function lastCheckLine(at: string | null | undefined): string {
 	return `Last check: ${at ? formatWhen(at) : 'Never'}`;
 }
 
-/** What the secret is called on a kind's card. */
-export function secretLabel(kind: ConnectionKind): string {
-	if (kind === 'fanart') return 'Project key';
-	return kind === 'radarr' ? 'API key' : 'Read access token';
-}
+/** What the form calls each service's key, and fanart.tv's optional second one. The API names
+ *  the field by the same words when it refuses a key (`SECRET_LABELS` in
+ *  `marquee/library/connections.py`); a backend test holds the two together. */
+export const SECRET_LABELS: Record<ConnectionKind, string> = {
+	radarr: 'API key',
+	tmdb: 'Read access token',
+	fanart: 'Project key'
+};
+export const PERSONAL_KEY_LABEL = 'Personal key';
 
 /** Whether a service's key is stored, without saying which one: the form tells that. */
 export function storedKeyLine(connection: Pick<Connection, 'key_set'>): string {

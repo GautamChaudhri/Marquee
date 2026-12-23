@@ -255,3 +255,34 @@ test('The menu marks Settings while Radarr fails its check', async ({ page }) =>
 	await expect(page.getByTestId('tmdb-status')).toHaveText('Connected');
 	await expect(nav.getByTestId('nav-alert')).toHaveCount(0);
 });
+
+test('a refused key is named by the label of its field', async ({ page }) => {
+	await resetBackend({ connections: 'not_set' });
+	await signIn(page);
+	await page.goto('/settings?tab=connections');
+	// TMDB is stored, and its form opens on Edit; the other two open in theirs.
+	await page.getByTestId('tmdb-edit').click();
+	await page.getByTestId('radarr-address').fill('http://radarr.test:7878');
+	for (const [kind, label] of [
+		['radarr', 'API key'],
+		['tmdb', 'Read access token'],
+		['fanart', 'Project key']
+	]) {
+		const key = page.getByTestId(`${kind}-key`);
+		await expect(key).toHaveAccessibleName(label);
+		for (const [typed, problem] of [
+			['two words', 'Invalid'],
+			['  ', 'Required']
+		]) {
+			await key.fill(typed);
+			await page.getByTestId(`${kind}-test`).click();
+			await expect(page.getByTestId(`${kind}-result`)).toHaveText(`${label}: ${problem}`);
+		}
+	}
+	const personal = page.getByTestId('fanart-personal-key');
+	await expect(personal).toHaveAccessibleName('Personal key');
+	await page.getByTestId('fanart-key').fill('project-key-0a1b');
+	await personal.fill('two words');
+	await page.getByTestId('fanart-test').click();
+	await expect(page.getByTestId('fanart-result')).toHaveText('Personal key: Invalid');
+});
