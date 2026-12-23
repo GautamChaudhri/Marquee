@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
+import { formatWhen } from '#lib/format.ts';
 import {
 	changeSince,
 	chosenLine,
@@ -7,6 +8,7 @@ import {
 	gateLabel,
 	evaluationConfirmation,
 	gateRows,
+	lastEvaluation,
 	notCharted,
 	outcomeBadge,
 	outcomeLabel,
@@ -395,6 +397,14 @@ describe('where the posters landed', () => {
 			{ id: 4, top: 36, top3: 63 },
 			{ id: 5, top: 52, top3: 74 }
 		]);
+	});
+
+	it('says when the latest one ended, or that there is none', () => {
+		const ended = evaluation();
+		expect(lastEvaluation(ended)).toBe(formatWhen(ended.finished_at));
+		expect(lastEvaluation({ ...ended, finished_at: null })).toBe(formatWhen(ended.created_at));
+		expect(formatWhen(ended.created_at)).not.toBe(formatWhen(ended.finished_at));
+		expect(lastEvaluation(null)).toBe('None');
 	});
 
 	it('lists the evaluations the trend has no point for', () => {

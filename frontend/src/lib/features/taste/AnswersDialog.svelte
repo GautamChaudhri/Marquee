@@ -21,7 +21,6 @@
 	{#snippet head()}
 		<ModalHead
 			label="Your answers"
-			term="feedback"
 			count={feed.items !== null ? String(feed.total) : null}
 			{onClose}
 		/>

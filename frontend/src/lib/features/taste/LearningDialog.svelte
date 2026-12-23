@@ -42,7 +42,7 @@
 
 <Modal label="Learned correction" {onClose} maxWidth="620px" testid="learning-dialog">
 	{#snippet head()}
-		<ModalHead label="Learned correction" term="residual" tip={ABOUT} {onClose} />
+		<ModalHead label="Learned correction" tip={ABOUT} {onClose} />
 	{/snippet}
 	<div class="body" data-testid="residual">
 		<div class="state">

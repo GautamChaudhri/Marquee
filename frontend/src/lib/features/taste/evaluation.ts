@@ -1,6 +1,6 @@
 /** What the Taste page and the results page say about a blind evaluation and the residual. */
 import type { Evaluation, EvaluationResult, EvaluationTally, Residual } from '#lib/api/types.ts';
-import { formatEstimate } from '#lib/format.ts';
+import { formatEstimate, formatWhen } from '#lib/format.ts';
 
 /** Roughly how long one masked run takes on the GPU, for the confirmation. */
 export const SECONDS_PER_MOVIE = 20;
@@ -22,6 +22,14 @@ export function stateLine(item: Evaluation): string | null {
 		return `Failed runs: ${item.summary.all.failed} of ${item.queued}`;
 	}
 	return null;
+}
+
+/** When the taste profile was last measured, for the profile's facts: the moment the latest
+ *  blind evaluation ended, or "None". */
+export function lastEvaluation(
+	latest: Pick<Evaluation, 'finished_at' | 'created_at'> | null
+): string {
+	return latest ? formatWhen(latest.finished_at ?? latest.created_at) : 'None';
 }
 
 /** The posters chosen in answers, counted apart: "From answers · Posters: 1 · Top pick

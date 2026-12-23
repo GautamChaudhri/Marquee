@@ -1,12 +1,14 @@
 <script lang="ts">
 	import type { TasteStatus } from '#lib/api/types.ts';
+	import { lastEvaluation } from '#lib/features/taste/evaluation.ts';
 	import { formatWhen } from '#lib/format.ts';
 	import FactList from '#lib/ui/FactList.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 
 	/** The taste profile's internals, as one list: which one is in use, when and how it was
-	 *  built, what it holds, and the revision of the posters it learns from. */
+	 *  built, what it holds, when it was last measured by a blind evaluation, and the revision
+	 *  of the posters it learns from. */
 	let { status, onClose }: { status: TasteStatus; onClose: () => void } = $props();
 
 	const SOURCES: Record<string, string> = {
@@ -35,6 +37,7 @@
 						`Liked: ${profile.positives}` +
 						(profile.negatives > 0 ? ` · Disliked: ${profile.negatives}` : '')
 				},
+				{ label: 'Last blind evaluation', value: lastEvaluation(status.evaluation.latest) },
 				{ label: 'Hash', value: hash, mono: true },
 				{ label: 'Revision', value: revision, mono: true }
 			]}

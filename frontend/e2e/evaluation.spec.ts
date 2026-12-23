@@ -30,7 +30,7 @@ test('a finished evaluation: the figures, the placement of the posters, and the 
 	await resetBackend({ evaluations: 'finished' });
 	await page.goto('/taste');
 	const card = page.getByTestId('evaluation-card');
-	await expect(card).toContainText('blind evaluation 2 ·');
+	await expect(card).toContainText('Placement of your posters');
 	await expect(card.getByTestId('figure-top-pick')).toContainText('0%');
 	await expect(card.getByTestId('figure-top-pick')).toContainText('Top pick match');
 	await expect(card.getByTestId('figure-change')).toHaveText('No change since evaluation 1');
@@ -103,7 +103,6 @@ test('a cancelled or failed evaluation is never the headline, and stays reachabl
 	await resetBackend({ evaluations: 'stopped' });
 	await page.goto('/taste');
 	const card = page.getByTestId('evaluation-card');
-	await expect(card).toContainText('blind evaluation 2 ·');
 	await expect(card.getByTestId('figure-change')).toHaveText('No change since evaluation 1');
 	await card.getByRole('button', { name: 'Details' }).click();
 	const dialog = page.getByTestId('evaluation-dialog');

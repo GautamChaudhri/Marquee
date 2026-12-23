@@ -41,9 +41,8 @@ const ALLOWED = {
 	'src/lib/features/jobs/JobTable.svelte': ['height: 46px', 'height: 33px'],
 	// The least height of the 14-day chart's bars.
 	'src/lib/features/jobs/ActivityTiles.svelte': ['min-height: 36px'],
-	// Taste: the page's one headline figure, and the room of a two-line label beside a
-	// one-line one.
-	'src/routes/taste/+page.svelte': ['font-size: 44px', 'min-height: 34px']
+	// Taste: the page's one headline figure.
+	'src/routes/taste/+page.svelte': ['font-size: 44px']
 };
 
 const root = path.join(import.meta.dirname, '..');

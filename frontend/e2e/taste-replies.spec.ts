@@ -109,10 +109,12 @@ test('an older status that comes after a newer one is left out', async ({ page }
 	await page.goto('/taste');
 	const undo = page.getByTestId('recent-feedback').getByRole('button', { name: 'Undo' });
 	await expect(undo).toHaveCount(2);
-	const name = page.getByTestId('taste-status').getByText(/^Taste profile/);
-	await expect(name).toHaveText('Taste profile 2');
+	const built = page.getByTestId('taste-status').getByText(/^Built: /);
+	const day = (await built.textContent())!;
 	// Each undo reads the status again. The first read is held and tells of an older profile.
-	const release = await holdNext(page, '**/api/taste', (body) => (body.profile.id = 1));
+	const release = await holdNext(page, '**/api/taste', (body) => {
+		body.profile.created_at = '2020-01-02T12:00:00Z';
+	});
 	await undo.first().click();
 	await expect(undo).toHaveCount(1);
 	const newer = page.waitForResponse((r) => r.url().endsWith('/api/taste'));
@@ -121,7 +123,7 @@ test('an older status that comes after a newer one is left out', async ({ page }
 	await expect(undo).toHaveCount(0);
 	await release();
 	await page.waitForTimeout(300);
-	await expect(name).toHaveText('Taste profile 2');
+	await expect(built).toHaveText(day);
 });
 
 test('an answer that is undone cannot be undone again while the list is read', async ({ page }) => {

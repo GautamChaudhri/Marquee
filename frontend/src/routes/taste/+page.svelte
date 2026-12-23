@@ -181,7 +181,7 @@
 			<div class="words">
 				<div class="phrase" data-testid="taste-status">
 					{#if ready && status.profile}
-						<span class="name">Taste profile {status.profile.id}</span>
+						<span class="name">Taste profile</span>
 					{:else}
 						<span class="name">Taste profile: Not built</span>
 					{/if}
@@ -223,13 +223,7 @@
 		<div class="pair">
 			<Card pad="even" labelledby="taste-placement" testid="evaluation-card">
 				<div class="stack">
-					<CardHead
-						id="taste-placement"
-						title="Placement of your posters"
-						term={latest
-							? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)}`
-							: 'blind evaluation'}
-					>
+					<CardHead id="taste-placement" title="Placement of your posters">
 						{#snippet actions()}
 							{#if latest || run.current}
 								<Button variant="link" onclick={() => (popup = 'evaluation')}>Details</Button>
@@ -271,7 +265,7 @@
 		</div>
 
 		<Card pad="even" labelledby="taste-posters" testid="posters-section">
-			<CardHead id="taste-posters" title="Training posters" term="exemplars">
+			<CardHead id="taste-posters" title="Training posters">
 				{#snippet actions()}
 					<Button
 						variant="link"
@@ -284,7 +278,7 @@
 		</Card>
 
 		<Card pad="even" labelledby="taste-answers" testid="answers-section">
-			<CardHead id="taste-answers" title="Your answers" term="feedback">
+			<CardHead id="taste-answers" title="Your answers">
 				{#snippet actions()}
 					{#if feed.total > 0}
 						<Button
@@ -308,7 +302,6 @@
 				{#if learning}
 					<StatCard
 						label="Learned correction"
-						term="residual"
 						value={learning.value}
 						unit={learning.unit}
 						line={learning.line}
@@ -468,12 +461,6 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-12);
 		margin-bottom: var(--space-12);
-	}
-	/* Side by side, a label with no term takes the room of one, so the two figures line up. */
-	@media (min-width: 481px) {
-		.tiles :global(.labels) {
-			min-height: 34px;
-		}
 	}
 	@media (max-width: 1000px) {
 		.pair {

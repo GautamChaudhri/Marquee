@@ -65,7 +65,8 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 	// The top bar names the page; its h1 is for screen readers, and the status leads the row.
 	await expect(page.getByRole('heading', { level: 1, name: 'Taste' })).toHaveClass(/sr-only/);
 	const status = page.getByTestId('taste-status');
-	await expect(status).toContainText('Taste profile 2');
+	// The profile's number is in its Details, not in the heading.
+	await expect(status.getByText(/^Taste profile/)).toHaveText('Taste profile');
 	await expect(status).toContainText('Up to date');
 	await expect(status).toContainText(/Built: \w{3} \d+/);
 	await expect(page.getByTestId('rebuild-due')).toHaveCount(0);
@@ -138,6 +139,29 @@ test('the page shows its status, the outcome and map cards, posters, and answers
 	).toHaveCount(0);
 });
 
+test('the headings are plain words, on the page and in its popups', async ({ page }) => {
+	await resetBackend({ evaluations: 'finished' });
+	await page.goto('/taste');
+	await expect(page.getByTestId('figure-top-pick')).toBeVisible();
+	await expect(page.getByTestId('card-learning')).toContainText('Learned correction');
+	await expect(page.locator('main .term')).toHaveCount(0);
+	for (const [button, popup] of [
+		[allPosters(page), 'posters-dialog'],
+		[page.getByTestId('card-learning'), 'learning-dialog']
+	] as const) {
+		await button.click();
+		await expect(page.getByTestId(popup).getByRole('heading', { level: 2 })).toBeVisible();
+		await expect(page.getByTestId(popup).locator('.term')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId(popup)).toHaveCount(0);
+	}
+	// When the profile was last measured is one of its facts.
+	await page.getByTestId('taste-status').getByRole('button', { name: 'Details' }).click();
+	await expect(page.getByTestId('profile')).toContainText(
+		/Last blind evaluation\s*\w{3} \d+, \d{4}, \d+:\d{2} [AP]M\s*Hash/
+	);
+});
+
 test('each popup has one way in, and Escape gives focus back', async ({ page }) => {
 	await page.goto('/taste');
 	await opens(
@@ -148,7 +172,7 @@ test('each popup has one way in, and Escape gives focus back', async ({ page }) 
 			const list = d.getByTestId('profile');
 			await expect(list).toContainText(/Profile\s*2/);
 			await expect(list).toContainText(/Built from\s*Training posters/);
-			await expect(list).toContainText(/Posters\s*Liked: 59/);
+			await expect(list).toContainText(/Posters\s*Liked: 59\s*Last blind evaluation\s*None/);
 			await expect(list).not.toContainText('Disliked');
 			await expect(list).toContainText(/Hash\s*670b7c070000/);
 			await expect(list).toContainText(/Revision\s*ffffffffffff/);
@@ -193,7 +217,6 @@ test('the posters popup searches, filters, loads more as it scrolls, and shows a
 	const dialog = page.getByTestId('posters-dialog');
 	const tiles = dialog.getByTestId('exemplar');
 	await expect(dialog).toContainText('Training posters');
-	await expect(dialog).toContainText('exemplars');
 	await expect(dialog.getByTestId('poster-search')).toHaveAttribute(
 		'placeholder',
 		'Search by title'
@@ -339,6 +362,7 @@ test('the answers say what each changed, and Undo from the popup reads everythin
 
 	await page.getByRole('button', { name: 'All answers: 1', exact: true }).click();
 	const answers = page.getByTestId('answers-dialog');
+	await expect(answers.getByRole('heading', { level: 2 })).toHaveText('Your answers');
 	const all = answers.getByTestId('answer');
 	await expect(all).toHaveCount(1);
 	await expect(all.first()).toContainText('Answer 1');

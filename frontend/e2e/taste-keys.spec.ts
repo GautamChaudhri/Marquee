@@ -232,7 +232,7 @@ test('Run blind evaluation has the focus again after its popup, and so has a fai
 	// Slow enough that the browser takes the focus from the button while it is disabled.
 	let ready = true;
 	const status = await page.request.get('/api/taste').then((r) => r.json());
-	await expect(page.getByTestId('taste-status')).toContainText('Taste profile 2');
+	await expect(page.getByTestId('taste-status')).toContainText('Built: ');
 	await page.route('**/api/taste', async (route) => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		await route.fulfill({ json: { ...status, profile_ready: ready } });

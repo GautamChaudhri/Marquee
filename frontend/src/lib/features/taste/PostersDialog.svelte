@@ -160,7 +160,7 @@
 </script>
 
 <Modal label="Training posters" {onClose} maxWidth="1120px" flush testid="posters-dialog">
-	{#snippet head()}<ModalHead label="Training posters" term="exemplars" {onClose} />{/snippet}
+	{#snippet head()}<ModalHead label="Training posters" {onClose} />{/snippet}
 	<div class="tools">
 		<div class="search">
 			<SearchField
