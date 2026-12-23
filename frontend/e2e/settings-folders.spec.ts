@@ -229,3 +229,35 @@ test('Library folders: not set is a worker issue that leads to the card', async 
 	const issue = page.getByText('Library folders: Not set');
 	await expect(issue).toBeVisible();
 });
+
+test('Library folders: a long folder name in the popup can be read whole', async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await resetBackend();
+	await signIn(page);
+	const names = ['one', 'two'].map((end) => `A_long_folder_name_without_a_space_${end.repeat(9)}`);
+	await page.route('**/api/filesystem?**', (route) =>
+		route.fulfill({
+			json: {
+				path: '/media/movies',
+				parent: '/media',
+				children: names.map((name) => ({ name, path: `/media/movies/${name}` })),
+				truncated: false,
+				error: null
+			}
+		})
+	);
+	await page.goto('/settings?tab=connections');
+	await page.getByTestId('folder-browse').first().click();
+	const children = page.getByTestId('folder-modal').getByTestId('folder-child');
+	await expect(children).toHaveText(names);
+	for (const child of await children.all()) {
+		const cut = await child.evaluate((button) => {
+			const name = button.querySelector('code')!.getBoundingClientRect();
+			const seen = button.querySelector('.words')!.getBoundingClientRect();
+			return name.right > seen.right + 1 || name.bottom > seen.bottom + 1;
+		});
+		expect(cut).toBe(false);
+		// Over more than one line, beside its icon.
+		expect((await child.boundingBox())!.height).toBeGreaterThan(40);
+	}
+});

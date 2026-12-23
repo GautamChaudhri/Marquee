@@ -214,9 +214,11 @@
 			<ul class="tree" aria-label="Folders in {listing.path}">
 				{#each listing.children as child (child.path)}
 					<li>
-						<ListButton onclick={() => void browseTo(child.path)} data-testid="folder-child">
-							<Icon name="folder" size={14} />
-							<code>{child.name}</code>
+						<ListButton wrap onclick={() => void browseTo(child.path)} data-testid="folder-child">
+							<span class="name">
+								<Icon name="folder" size={14} />
+								<code>{child.name}</code>
+							</span>
 						</ListButton>
 					</li>
 				{/each}
@@ -303,8 +305,9 @@
 		padding: 0;
 		list-style: none;
 	}
-	.tree :global(svg) {
-		margin-right: var(--space-4);
-		vertical-align: -2px;
+	.name {
+		display: flex;
+		align-items: center;
+		gap: var(--space-8);
 	}
 </style>
