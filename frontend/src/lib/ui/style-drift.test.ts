@@ -21,7 +21,7 @@ describe('the style check', () => {
 	});
 
 	it.each([
-		'<!-- see <script> --><button>a</button><p style="height: 32px">b</p>',
+		'<!-- see <script> --><button>a</button><p style="height: 32px">b</p><script>let c;</script>',
 		'<!-- see <style> --><button>a</button><p style="height: 32px">b</p>',
 		`<script>const open = '<!--';</script><button>a</button><p style="height: 32px">b</p><!-- c -->`
 	])('is not blinded by %s', (page) => {
