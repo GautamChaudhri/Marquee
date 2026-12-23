@@ -33,7 +33,7 @@ for (const width of [390, 1440])
 			const over = await page.evaluate(() => {
 				const parts = [
 					...document.querySelectorAll(
-						'nav[aria-label="Main"] a, header a, header button, header h2'
+						'nav[aria-label="Main"] a, header .title, header a, header button'
 					)
 				].filter((el) => el.checkVisibility());
 				const boxes = parts.map((el) => el.getBoundingClientRect());
@@ -55,6 +55,100 @@ for (const width of [390, 1440])
 			/Awaiting review: \d+/
 		);
 	});
+
+test('a page inside a section marks that section in the menu', async ({ page }) => {
+	await resetBackend({ evaluations: 'finished' });
+	await signIn(page);
+	for (const [path, name] of [
+		['/movies/1', 'Library'],
+		['/review/12', 'Review'],
+		['/taste/map', 'Taste'],
+		['/taste/evaluations/2', 'Taste']
+	] as const) {
+		await page.goto(path);
+		const current = page.getByRole('navigation', { name: 'Main' }).locator('[aria-current]');
+		await expect(current).toHaveCount(1);
+		await expect(current).toHaveAttribute('aria-current', 'page');
+		await expect(current).toHaveAccessibleName(new RegExp(`^${name}`));
+	}
+});
+
+test('the top bar has room for the state and the issues at every width', async ({ page }) => {
+	await resetBackend({
+		batch: 'running',
+		hold: true,
+		issues: 'all',
+		connections: 'unreachable'
+	});
+	await signIn(page);
+	await page.goto('/activity');
+	const badge = page.getByTestId('worker-badge');
+	await expect(badge).toContainText('Issues: ');
+	for (const width of [721, 768, 850, 1000, 1001, 1440]) {
+		await page.setViewportSize({ width, height: 844 });
+		// The words themselves are measured: a box can be narrower than what is written in it.
+		const seen = await page.evaluate(() => {
+			const words = (el: Element) => {
+				const range = document.createRange();
+				range.selectNodeContents(el);
+				return range.getBoundingClientRect();
+			};
+			const link = document.querySelector('[data-testid="worker-badge"]')!;
+			const title = document.querySelector('header .title')!;
+			const theme = document.querySelector('[data-testid="theme-toggle"]')!;
+			const parts = [...link.querySelectorAll('[aria-hidden="true"]')].filter(
+				(el) => el.checkVisibility() && el.textContent!.trim()
+			);
+			return {
+				text: parts.map((el) => el.textContent!.trim()).join(' '),
+				inside: parts.every(
+					(el) =>
+						words(el).right <= link.getBoundingClientRect().right &&
+						words(el).left >= link.getBoundingClientRect().left
+				),
+				free: link.getBoundingClientRect().right <= theme.getBoundingClientRect().left,
+				titleWhole: words(title).width <= title.getBoundingClientRect().width + 0.5,
+				titleFree: words(title).right <= link.getBoundingClientRect().left
+			};
+		});
+		const counts = width > 1000 ? '· Running: 1 · Queued: 48 ' : '';
+		expect(seen, `${width} px`).toEqual({
+			text: expect.stringMatching(new RegExp(`^Worker: Running ${counts}· Issues: \\d+$`)),
+			inside: true,
+			free: true,
+			titleWhole: true,
+			titleFree: true
+		});
+		// Read aloud and in its tooltip, the line is whole at every width.
+		const line = /^Worker: Running · Running: 1 · Queued: 48 · Issues: \d+$/;
+		await expect(badge).toHaveAttribute('title', line);
+		await expect(badge).toHaveAccessibleName(line);
+	}
+	// Under the pointer it has the edge of every pressed thing.
+	await badge.hover();
+	const [edge, faint] = await badge.evaluate((el) => {
+		const probe = document.body.appendChild(document.createElement('i'));
+		probe.style.color = 'var(--faint)';
+		const wanted = getComputedStyle(probe).color;
+		probe.remove();
+		return [getComputedStyle(el).borderTopColor, wanted];
+	});
+	expect(edge).toBe(faint);
+});
+
+test('a short run gives its time to a tenth of a second, on both pages that name it', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await answers(page, /\/api\/runs\/\d+$/, (run) => {
+		run.finished_at = new Date(new Date(run.started_at).getTime() + 2400).toISOString();
+	});
+	await page.goto('/review/12');
+	await expect(page.getByText('Run time: 2.4 s')).toBeVisible();
+	await page.goto('/movies/1');
+	await expect(page.getByText('Run time: 2.4 s')).toBeVisible();
+});
 
 for (const theme of ['dark', 'light'])
 	test(`the frame passes on a phone in ${theme}, the worker's state read aloud`, async ({

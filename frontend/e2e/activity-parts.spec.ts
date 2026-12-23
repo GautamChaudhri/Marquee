@@ -47,14 +47,20 @@ test.describe('how it looks', () => {
 				await passes(page, `the question, ${theme}, ${width}`);
 			});
 
-	test('beside an open job the list keeps to its room, with no heading row', async ({ page }) => {
+	test('beside an open job the headings are read aloud but take no room', async ({ page }) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto('/activity');
 		const heading = page.getByRole('columnheader', { name: 'Description' });
 		await expect(heading).toBeVisible();
 		await link(page, 31).click();
 		await expect(detail(page)).toBeVisible();
-		await expect(heading).toBeHidden();
+		// Out of sight, and still in the table a screen reader reads, with its order.
+		await expect.poll(async () => (await page.locator('thead').boundingBox())!.width).toBe(1);
+		await expect(heading).toHaveCount(1);
+		await expect(page.getByRole('columnheader', { name: 'Job', exact: true })).toHaveAttribute(
+			'aria-sort',
+			'descending'
+		);
 		// The number, the state, and the description of every row start at the same places.
 		const starts = await page
 			.getByTestId('job-row')
@@ -229,6 +235,21 @@ test.describe('its texts', () => {
 		await expect(line).toHaveText('Batch: Rerun all · Job 33');
 	});
 
+	test('a job retried today stands under today, beside older ones', async ({ page }) => {
+		await answers(page, /\/api\/jobs\?/, (body) => {
+			// By number, as the API lists them: 32 waits, 31 is from yesterday, 30 was retried.
+			const yesterday = new Date();
+			yesterday.setDate(yesterday.getDate() - 1);
+			for (const job of body.items) {
+				const at = (job.id === 31 ? yesterday : new Date()).toISOString();
+				Object.assign(job, { created_at: at, started_at: job.id === 32 ? null : at });
+			}
+		});
+		await page.goto('/activity');
+		await expect(page.getByTestId('day').locator('.day')).toHaveText(['Today', 'Yesterday']);
+		await expect(page.getByTestId('job-row').locator('.id')).toHaveText(['32', '30', '31']);
+	});
+
 	test('an empty list, and one that cannot be read', async ({ page }) => {
 		await page.goto('/activity?q=nothing+like+it');
 		await expect(page.getByTestId('no-jobs')).toHaveText('No matches');
@@ -275,6 +296,25 @@ test.describe('its texts', () => {
 		await expect(page.getByTestId('jobs').getByRole('alert')).toHaveText(
 			'Failed to load: API timed out'
 		);
+
+		// Read again and failing again, it is the same message: nothing is announced anew.
+		await page
+			.getByTestId('jobs')
+			.getByRole('alert')
+			.evaluate((el) => {
+				const seen = window as unknown as { gone: number };
+				seen.gone = 0;
+				new MutationObserver(() => (seen.gone += el.isConnected ? 0 : 1)).observe(document.body, {
+					childList: true,
+					subtree: true
+				});
+			});
+		const again = page.waitForResponse(/\/api\/jobs\?.*parent_id/);
+		await row(page, 31).getByRole('button', { name: 'Dismiss: Job 31' }).click();
+		await again;
+		await expect(page.getByText('Job 31: Dismissed')).toBeVisible();
+		await expect(page.getByTestId('jobs').getByRole('alert')).toHaveCount(1);
+		expect(await page.evaluate(() => (window as unknown as { gone: number }).gone)).toBe(0);
 	});
 });
 
@@ -370,6 +410,56 @@ test.describe('what is asked of a job', () => {
 		expect(await page.locator('.toast').count()).toBe(0);
 	});
 
+	test('"Load more" waits for its own answer, whatever is read meanwhile', async ({ page }) => {
+		await resetBackend({ batch: 'done' });
+		let asked = 0;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		await page.route(/\/api\/jobs\?.*parent_id/, async (route) => {
+			if (!/[?&]page=2(&|$)/.test(route.request().url())) return route.fallback();
+			asked += 1;
+			await held;
+			await route.fallback();
+		});
+		await page.goto('/activity');
+		await page.getByTestId('batch-toggle').click();
+		const more = page.getByRole('button', { name: /^Load more/ });
+		await more.click();
+		await expect(more).toBeDisabled();
+		// Another job's change reads the open batch's rows again.
+		const again = page.waitForResponse(/\/api\/jobs\?.*parent_id/);
+		await row(page, 31).getByRole('button', { name: 'Dismiss: Job 31' }).click();
+		await again;
+		await expect(link(page, 31)).toBeFocused();
+		await expect(more).toBeDisabled();
+		release();
+		await expect(page.getByTestId('child-row')).toHaveCount(60);
+		await expect(more).toHaveCount(0);
+		expect(asked).toBe(1);
+	});
+
+	test('a run is not retried once the page is left, whatever the profile check says', async ({
+		page
+	}) => {
+		await resetBackend({ batch: 'done' });
+		await page.goto('/activity');
+		await page.getByTestId('batch-toggle').click();
+		await page.getByTestId('child-row').first().locator('.id a').click();
+		let sent = 0;
+		page.on('request', (request) => {
+			if (/\/retry$/.test(request.url())) sent += 1;
+		});
+		// The menu reads the same address for its count: only the check's own read is held.
+		const ready = await holdNext(page, '**/api/taste');
+		await detail(page).getByRole('button', { name: 'Retry' }).click();
+		await expect(detail(page).getByRole('button', { name: 'Retry' })).toBeDisabled();
+		await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click();
+		await expect(page.getByTestId('library-grid')).toBeVisible();
+		await ready();
+		await page.waitForTimeout(500);
+		expect(sent).toBe(0);
+	});
+
 	test('a search typed just before leaving does not pull the page back', async ({ page }) => {
 		await page.goto('/activity');
 		await page.getByTestId('job-search').fill('heat');
@@ -429,6 +519,42 @@ test.describe('by keyboard, and on a phone', () => {
 		await detail(page).getByRole('button', { name: 'Close' }).click();
 		await expect(kid).toBeInViewport();
 		await expect(kid).toBeFocused();
+	});
+
+	for (const width of [390, 1000])
+		test(`with a job already open, the next one is brought into sight too, at ${width} px`, async ({
+			page
+		}) => {
+			await resetBackend({ batch: 'done' });
+			await page.setViewportSize({ width, height: 700 });
+			await page.goto('/activity?job=30');
+			await expect(detail(page)).toContainText('Job 30');
+			await page.getByTestId('batch-toggle').click();
+			const kid = page.getByTestId('child-row').nth(30).locator('.id a');
+			const number = await kid.textContent();
+			await kid.click();
+			await expect(detail(page)).toContainText(`Job ${number}`);
+			await expect(detail(page).getByRole('button', { name: 'Close' })).toBeInViewport();
+			await expect(page.getByRole('region', { name: `Job ${number}` })).toBeFocused();
+		});
+
+	test('a job opened in a new tab moves nothing here, then or later', async ({ page, context }) => {
+		await resetBackend({ batch: 'done' });
+		await page.setViewportSize({ width: 390, height: 700 });
+		await page.goto('/activity?job=31');
+		await expect(detail(page)).toContainText('Job 31');
+		await link(page, 30).click();
+		await expect(detail(page)).toContainText('Job 30');
+		const tab = context.waitForEvent('page');
+		await link(page, 31).click({ modifiers: ['Control'] });
+		await (await tab).close();
+		await expect(detail(page)).toContainText('Job 30');
+		// Job 31 comes back by the browser's own button, which moves no focus.
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		await page.goBack();
+		await expect(detail(page)).toContainText('Job 31');
+		await expect(page.getByTestId('job-error')).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Job 31' })).not.toBeFocused();
 	});
 
 	test('opening a job on a desktop leaves the list where it was', async ({ page }) => {

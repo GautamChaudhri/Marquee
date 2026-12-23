@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
+import { failNext, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 test('Automation: an edit enables Save, Save sends only what changed, Revert puts it back', async ({
 	page
@@ -127,6 +127,21 @@ test('Automation: "Run now" lives on Missing poster recovery and Retention, and 
 	await expect(page.getByTestId('schedule-retention-last')).toContainText('Succeeded');
 	// "Run now" does not move the schedule.
 	await expect(page.getByTestId('schedule-retention-next')).toHaveText(before ?? '');
+});
+
+test('a refused "Run now" says so under its own schedule, once', async ({ page }) => {
+	const why = 'Not queued: The fake failed this request on purpose';
+	await resetBackend();
+	await signIn(page);
+	await page.goto('/settings?tab=automation');
+	await failNext('/api/schedules/retention/run', 409);
+	await page.getByTestId('schedule-retention-run').click();
+	const dialog = page.getByRole('dialog', { name: 'Run retention now?' });
+	await dialog.getByRole('button', { name: 'Run now' }).click();
+	await expect(page.getByTestId('schedule-retention-note')).toHaveText(why);
+	await expect(dialog).toHaveCount(0);
+	expect(await page.getByText(why).count()).toBe(1);
+	await expect(page.getByTestId('schedule-retention-run')).toBeEnabled();
 });
 
 test('Backups and storage: dumps, the kept number, the retention preview, and Clear', async ({

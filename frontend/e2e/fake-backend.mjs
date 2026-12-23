@@ -2479,7 +2479,7 @@ function seedBatch(state, how) {
 		if (jobState === 'succeeded')
 			child.result = { run_id: 11, counts: { downloaded: 40 + index, ranked: 10 + index } };
 		if (jobState === 'running')
-			child.progress = { current: null, total: null, message: 'ocr start' };
+			child.progress = { current: null, total: null, message: 'ocr progress' };
 	});
 	if (how === 'done') Object.assign(batch, { finished_at: iso(Date.now()) });
 }

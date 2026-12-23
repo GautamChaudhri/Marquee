@@ -13,6 +13,9 @@ test('The System tab shows the installation in plain tables', async ({ page }) =
 	await expect(page.getByTestId('no-problems')).toHaveCount(0);
 	await expect(page.getByTestId('schema')).toContainText('0005 · Latest');
 	await expect(page.getByTestId('worker')).toContainText('Running · Since:');
+	await expect(page.getByTestId('worker')).toContainText(
+		/ · Running: \d+\s+· Queued: \d+ · Failed: \d+/
+	);
 	const settings = page.getByTestId('settings');
 	await expect(settings).toContainText('/srv/media/movies/4K');
 	await expect(settings).toContainText('/srv/marquee/data');

@@ -698,7 +698,9 @@ test('a popup holds the page still, and a long gallery scrolls inside it', async
 	await page.goto('/review/12');
 	const scrollY = () => page.evaluate(() => window.scrollY);
 	const viewport = page.viewportSize()!;
-	// The page itself is longer than the window and scrolls.
+	// The page itself is longer than the window and scrolls, once its cards are drawn: before
+	// that there is nothing to scroll, and the wheel is turned only once.
+	await expect(card(page, 's6')).toBeVisible();
 	await page.mouse.move(viewport.width / 2, viewport.height / 2);
 	await page.mouse.wheel(0, 200);
 	await expect.poll(scrollY).toBeGreaterThan(0);

@@ -22,6 +22,9 @@ export async function fits(page: Page, within: Locator) {
 			const parent = text.parentElement!;
 			if (!text.textContent!.trim() || parent.closest('.sr-only, option')) continue;
 			if (!parent.checkVisibility()) continue;
+			// A table's headings, out of sight on purpose in its narrow form.
+			const head = parent.closest('thead');
+			if (head && getComputedStyle(head).clipPath === 'inset(50%)') continue;
 			range.selectNodeContents(text);
 			for (const line of range.getClientRects()) {
 				let reached = false;
