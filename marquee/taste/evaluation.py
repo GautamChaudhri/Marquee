@@ -63,6 +63,7 @@ from marquee.db.models.evaluation import (
 )
 from marquee.db.models.run import RUN_CANCELLED, RUN_COMPLETED
 from marquee.db.models.taste import POLARITY_POSITIVE, STATE_ACTIVE
+from marquee.logging import PlainMessageError
 from marquee.taste import rebuild
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def _state_reason(state: str) -> str:
     return f"Run: {'Canceled' if state == RUN_CANCELLED else state.capitalize()}"
 
 
-class EvaluationError(Exception):
+class EvaluationError(PlainMessageError):
     """An evaluation cannot be queued or read as asked; the message says why."""
 
 
@@ -467,10 +468,12 @@ async def record_run(
     """Record where the owner's poster landed in this masked run, and commit."""
     run = await session.get(PosterRun, run_id)
     if run is None or not run.masked or run.movie_id != movie_id:
-        raise EvaluationError(f"run {run_id} is not a masked run of movie {movie_id}")
+        raise EvaluationError(
+            "Invalid job data", f"run {run_id} is not a masked run of movie {movie_id}"
+        )
     row = await session.get(Evaluation, evaluation_id)
     if row is None:
-        raise EvaluationError(f"evaluation {evaluation_id} does not exist")
+        raise EvaluationError("Invalid job data", f"evaluation {evaluation_id} does not exist")
     exemplar = await _active_positive(session, movie_id)
     if run.state != RUN_COMPLETED:
         found = Outcome(outcome=OUTCOME_FAILED, reason=run.error or _state_reason(run.state))

@@ -345,7 +345,7 @@ async def test_an_unknown_kind_fails_for_good(
     await _drain(database_url, registry={})
 
     job = await _job(sessions, job_id)
-    assert (job.state, job.error) == ("failed", "unknown job kind 'ok'")
+    assert (job.state, job.error) == ("failed", "Unknown job type")
 
 
 async def test_a_result_that_is_not_json_fails(
@@ -357,7 +357,7 @@ async def test_a_result_that_is_not_json_fails(
 
     job = await _job(sessions, job_id)
     assert job.state == "failed"
-    assert job.error is not None and "not plain JSON" in job.error
+    assert job.error == "Job result could not be saved"
 
 
 async def test_progress_is_throttled_and_the_last_value_kept(

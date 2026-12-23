@@ -21,7 +21,7 @@ from marquee.artwork import large
 from marquee.db.models import Job, RunCandidate
 from marquee.integrations.sources.candidate import PROVIDER_TMDB, PROVIDERS, SourceRef
 from marquee.jobs.queue import enqueue
-from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobKind
 from marquee.library import proxy_settings
 
 logger = logging.getLogger(__name__)
@@ -34,12 +34,12 @@ def _source(name: str, given: Any) -> SourceRef:
     if given is None:
         return SourceRef(name)
     if not isinstance(given, dict):
-        raise PermanentJobError("the payload's poster sources are malformed")
+        raise JobDataError("the payload's poster sources are malformed")
     provider = given.get("provider") or PROVIDER_TMDB
     ref = given.get("provider_ref")
     meta = given.get("provider_meta") or {}
     if provider not in PROVIDERS or not isinstance(ref, str | None) or not isinstance(meta, dict):
-        raise PermanentJobError("the payload's poster sources are malformed")
+        raise JobDataError("the payload's poster sources are malformed")
     return SourceRef(name, provider, ref, dict(meta))
 
 
@@ -48,11 +48,11 @@ def _sources(payload: dict[str, Any]) -> tuple[str, list[SourceRef]]:
     files = payload.get("files")
     named = payload.get("sources") or {}
     if not isinstance(folder, str) or not folder or "/" in folder or folder in {".", ".."}:
-        raise PermanentJobError("the payload needs the run folder's name")
+        raise JobDataError("the payload needs the run folder's name")
     if not isinstance(files, list) or not all(isinstance(name, str) for name in files):
-        raise PermanentJobError("the payload needs the files to copy")
+        raise JobDataError("the payload needs the files to copy")
     if not isinstance(named, dict):
-        raise PermanentJobError("the payload's poster sources are malformed")
+        raise JobDataError("the payload's poster sources are malformed")
     return folder, [_source(name, named.get(name)) for name in files]
 
 

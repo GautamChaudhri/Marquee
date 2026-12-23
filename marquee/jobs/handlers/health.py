@@ -14,7 +14,7 @@ from sqlalchemy import update
 
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import HealthCheck
-from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobKind, PermanentJobError
 from marquee.library import library_folders, processor
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ CHILD_FUNCTION = "marquee.jobs.handlers.gpu:health_check"
 def check_id_of(payload: dict[str, Any]) -> int:
     value = payload.get("check_id")
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise PermanentJobError("the payload needs the health check's check_id")
+        raise JobDataError("the payload needs the health check's check_id")
     return value
 
 

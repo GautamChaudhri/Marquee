@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from marquee.logging import PlainMessageError
+
 REQUIRED = "required"
 OPTIONAL = "optional"
 NOT_ALLOWED = "not_allowed"
@@ -47,7 +49,11 @@ TEXTLESS = "textless"
 BUILTIN_KEYS: tuple[str, ...] = (TITLE_ONLY, TEXTLESS)
 
 
-class TextProfileError(ValueError):
+INVALID_REQUEST = "Invalid request"
+"""For rules no page sends; the detail says what is wrong with them."""
+
+
+class TextProfileError(PlainMessageError, ValueError):
     """Rules that are not a profile: an unknown element or rule, or a rule an element does
     not take."""
 
@@ -56,10 +62,10 @@ def checked_rules(rules: Mapping[str, Any]) -> dict[str, str]:
     """``rules`` as a profile keeps them: only the elements that are not ``not_allowed``, in
     element order. Raises :class:`TextProfileError` for anything else."""
     if not isinstance(rules, Mapping):
-        raise TextProfileError("rules: a map of element to rule")
+        raise TextProfileError(INVALID_REQUEST, "rules: a map of element to rule")
     unknown = [element for element in rules if element not in ELEMENT_RULES]
     if unknown:
-        raise TextProfileError(f"rules: unknown element {unknown[0]!r}")
+        raise TextProfileError(INVALID_REQUEST, f"rules: unknown element {unknown[0]!r}")
     kept: dict[str, str] = {}
     for element in ELEMENTS:
         if element not in rules:
@@ -67,7 +73,8 @@ def checked_rules(rules: Mapping[str, Any]) -> dict[str, str]:
         rule = rules[element]
         if rule not in ELEMENT_RULES[element]:
             raise TextProfileError(
-                f"rules: {element} takes one of {', '.join(ELEMENT_RULES[element])}"
+                INVALID_REQUEST,
+                f"rules: {element} takes one of {', '.join(ELEMENT_RULES[element])}",
             )
         if rule != NOT_ALLOWED:
             kept[element] = rule

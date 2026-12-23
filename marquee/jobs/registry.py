@@ -41,6 +41,13 @@ class PermanentJobError(JobError):
     """A failure no retry can fix: the job fails without using its remaining attempts."""
 
 
+class JobDataError(PermanentJobError):
+    """A job was given data it cannot use; what is wrong with it goes to the log."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Invalid job data", detail)
+
+
 class GpuNotAllowedError(PermanentJobError):
     """A handler whose kind is not of class ``gpu`` asked for the GPU child."""
 

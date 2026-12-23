@@ -839,7 +839,7 @@ then a result or an error, and cancel is a shared event. The child runs all its 
 one event loop for its whole life: the engine creates asyncio semaphores when it is imported,
 and a second loop in the same process would fail its downloads. The child leads its own
 process group, which its OCR workers join: if it dies mid-job (a crash, an out-of-memory
-kill, `kill -9`), the job fails with "the GPU process died" and the exit code or signal, the
+kill, `kill -9`), the job fails with "The GPU process died" and the exit code or signal, the
 worker kills what is left of the group, and the next GPU job starts a new child. If the
 worker dies, the child sees its parent change within a second and kills its whole group.
 After the idle timeout (`gpu_idle_seconds` in the settings store, starting from

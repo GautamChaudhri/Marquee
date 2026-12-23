@@ -36,7 +36,7 @@ from marquee.config import pipeline_settings, settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Job, TasteProfile
 from marquee.jobs import queue
-from marquee.jobs.registry import JobContext, JobError, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobError, JobKind, PermanentJobError
 from marquee.taste import map_file, rebuild
 from marquee.taste.map import MIN_ROWS
 
@@ -55,9 +55,9 @@ def _payload(payload: dict[str, Any]) -> tuple[str, bool]:
     sha = payload.get("profile_sha256")
     fresh = payload.get("fresh", False)
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
-        raise PermanentJobError("the payload needs the profile's SHA-256")
+        raise JobDataError("the payload needs the profile's SHA-256")
     if not isinstance(fresh, bool):
-        raise PermanentJobError("the payload's fresh must be true or false")
+        raise JobDataError("the payload's fresh must be true or false")
     return sha, fresh
 
 

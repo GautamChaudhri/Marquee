@@ -51,16 +51,16 @@ class FeedbackRequest(BaseModel):
 
     @model_validator(mode="after")
     def _shape(self) -> Self:
-        if self.action == "override" and self.candidate_id is None:
-            raise ValueError("an override names candidate_id")
-        if self.action != "override" and self.candidate_id is not None:
-            raise ValueError("only an override names candidate_id")
-        if self.action == "rank" and not self.order:
-            raise ValueError("a rank gives an order")
-        if self.action not in ("rank", "reject") and (self.order or self.hated):
-            raise ValueError("only rank and reject take order or hated")
-        if self.action == "reject" and self.order:
-            raise ValueError("a reject takes no order")
+        """An override names a candidate, and only it does; a rank gives an order; only a
+        rank and a reject take ``hated``, and a reject takes no order. No page sends
+        anything else."""
+        if (
+            (self.action == "override") != (self.candidate_id is not None)
+            or (self.action == "rank" and not self.order)
+            or (self.action not in ("rank", "reject") and (self.order or self.hated))
+            or (self.action == "reject" and self.order)
+        ):
+            raise ValueError("Invalid request")
         return self
 
 

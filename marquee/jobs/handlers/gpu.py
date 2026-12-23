@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from marquee.jobs.gpu_child import describe_error, run_async
-from marquee.jobs.registry import JobError, PermanentJobError, ProgressFn
+from marquee.jobs.registry import JobDataError, JobError, PermanentJobError, ProgressFn
 from marquee.taste.rebuild import NO_PROFILE
 
 SELFTEST_BATCH = 8
@@ -70,7 +70,7 @@ def health_check(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
 
     choice = payload.get("processor", AUTO)
     if choice not in PROCESSOR_CHOICES:
-        raise PermanentJobError(f"the payload's processor is not one of {PROCESSOR_CHOICES}")
+        raise JobDataError(f"the payload's processor is not one of {PROCESSOR_CHOICES}")
     progress(None, None, "Checking")
     return {"results": run_gpu_checks(choice), "pid": os.getpid()}
 
@@ -78,7 +78,7 @@ def health_check(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> 
 def _optional_int(payload: dict[str, Any], name: str) -> int | None:
     value = payload.get(name)
     if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
-        raise PermanentJobError(f"the payload's {name} must be a whole number")
+        raise JobDataError(f"the payload's {name} must be a whole number")
     return value
 
 
@@ -98,14 +98,14 @@ class _MovieGateInputs:
 def _run_folder(payload: dict[str, Any]) -> str:
     name = payload.get("run_folder")
     if not isinstance(name, str) or not name or name in {".", ".."} or "/" in name:
-        raise PermanentJobError("the payload needs the run folder's name")
+        raise JobDataError("the payload needs the run folder's name")
     return name
 
 
 def _required_int(payload: dict[str, Any], name: str) -> int:
     value = _optional_int(payload, name)
     if value is None:
-        raise PermanentJobError(f"the payload needs {name}")
+        raise JobDataError(f"the payload needs {name}")
     return value
 
 
@@ -131,7 +131,7 @@ def _identity(payload: dict[str, Any], name: str) -> dict[str, Any] | None:
         or not isinstance(value.get("file_name"), str)
         or value["file_name"] != f"{value['sha256']}.npz"
     ):
-        raise PermanentJobError(f"the payload's {name} is malformed")
+        raise JobDataError(f"the payload's {name} is malformed")
     return value
 
 
@@ -144,7 +144,7 @@ def poster_proxy(payload: dict[str, Any]) -> Any:
     try:
         proxy = ProxySettings.from_payload(payload.get("proxy"))
     except ValueError as exc:
-        raise PermanentJobError("the payload's proxy settings are malformed") from exc
+        raise JobDataError("the payload's proxy settings are malformed") from exc
     if proxy is not None and proxy.password:
         remember_secret(proxy.password)
     return proxy
@@ -162,7 +162,7 @@ def poster_sources(payload: dict[str, Any], proxy: Any = None) -> list[Any]:
 
     given = payload.get("sources") or {}
     if not isinstance(given, dict):
-        raise PermanentJobError("the payload's poster sources are malformed")
+        raise JobDataError("the payload's poster sources are malformed")
     sources: list[Any] = []
     fanart = given.get("fanart") if isinstance(given.get("fanart"), dict) else {}
     if fanart.get("enabled") and isinstance(fanart.get("api_key"), str) and fanart["api_key"]:
@@ -191,7 +191,7 @@ def _source_cache(payload: dict[str, Any]) -> Path | None:
     if name is None:
         return None
     if not isinstance(name, str) or not name.isdigit() or len(name) != 8:
-        raise PermanentJobError("the payload's source cache folder is malformed")
+        raise JobDataError("the payload's source cache folder is malformed")
     return settings.sources_cache_dir / name
 
 
@@ -209,15 +209,15 @@ def apply_engine(payload: dict[str, Any]) -> Any:
 
     engine = payload.get("engine") or {}
     if not isinstance(engine, dict):
-        raise PermanentJobError("the payload's engine values are malformed")
+        raise JobDataError("the payload's engine values are malformed")
     fields = engine.get("fields") or {}
     text = engine.get("text")
     if not isinstance(fields, dict) or not (text is None or isinstance(text, dict)):
-        raise PermanentJobError("the payload's engine values are malformed")
+        raise JobDataError("the payload's engine values are malformed")
     try:
         apply_engine_values(fields)
     except ValueError as exc:
-        raise PermanentJobError(f"the payload's engine values are refused: {exc}") from exc
+        raise JobDataError(f"the payload's engine values are refused: {exc}") from exc
     return text_policy(text)
 
 
@@ -230,7 +230,7 @@ def text_policy(text: Any) -> Any:
     try:
         return policy_from_payload(text)
     except TextProfileError as exc:
-        raise PermanentJobError(f"the payload's text policy is refused: {exc}") from exc
+        raise JobDataError(f"the payload's text policy is refused: {exc}") from exc
 
 
 def _mask(payload: dict[str, Any]) -> tuple[list[str], list[str]] | None:
@@ -241,9 +241,9 @@ def _mask(payload: dict[str, Any]) -> tuple[list[str], list[str]] | None:
         value.get(key) if isinstance(value, dict) else None for key in ("positives", "negatives")
     )
     if not isinstance(positives, list) or not isinstance(negatives, list):
-        raise PermanentJobError("the payload's mask needs its positives and negatives")
+        raise JobDataError("the payload's mask needs its positives and negatives")
     if not positives or not all(isinstance(n, str) for n in (*positives, *negatives)):
-        raise PermanentJobError("a masked run leaves out at least one positive, by name")
+        raise JobDataError("a masked run leaves out at least one positive, by name")
     return positives, negatives
 
 
@@ -277,7 +277,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     tmdb_id = _required_int(payload, "tmdb_id")
     title = payload.get("title")
     if not isinstance(title, str) or not title.strip():
-        raise PermanentJobError("the payload needs a title")
+        raise JobDataError("the payload needs a title")
     active = _identity(payload, "profile")
     residual = _identity(payload, "residual")
     mask = _mask(payload)
@@ -425,7 +425,7 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
 
     movies = payload.get("movies")
     if movies is not None and not isinstance(movies, list):
-        raise PermanentJobError("the payload's movies must be a list or null")
+        raise JobDataError("the payload's movies must be a list or null")
     apply_engine(payload)
     paths = seed.SeedPaths.from_settings()
     library: dict[str, int] | None = None
@@ -492,11 +492,11 @@ def taste_rebuild(payload: dict[str, Any], cancel: Any, progress: ProgressFn) ->
 
     name = payload.get("build")
     if not isinstance(name, str) or not name or name in {".", ".."} or "/" in name:
-        raise PermanentJobError("the payload needs the build folder's name")
+        raise JobDataError("the payload needs the build folder's name")
     positive_weights = payload.get("positive_weights")
     negative_weights = payload.get("negative_weights")
     if not isinstance(positive_weights, dict) or not isinstance(negative_weights, dict):
-        raise PermanentJobError("the payload needs both weight maps")
+        raise JobDataError("the payload needs both weight maps")
     # The trainer measures each exemplar with the text reader, so it reads with the rules
     # the worker stated for this job.
     apply_engine(payload)

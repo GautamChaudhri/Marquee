@@ -77,7 +77,7 @@ from marquee.jobs.registry import (
 )
 from marquee.jobs.store import CHANNEL, WORKER_LOCK_KEY
 from marquee.library import app_settings, notifications, processor
-from marquee.logging import detail_of, set_level
+from marquee.logging import detail_of, set_level, with_detail
 from marquee.ml import backends
 from marquee.ml.backends import Detection
 
@@ -473,7 +473,7 @@ class Worker:
         timeout = asyncio.timeout(kind.timeout_s if kind else None)
         try:
             if kind is None:
-                raise PermanentJobError(f"unknown job kind {job.kind!r}")
+                raise PermanentJobError("Unknown job type", f"no kind {job.kind!r} is registered")
             context = JobContext(job.id, dict(job.payload), entry.cancel, progress)
             backend = await self._job_backend(kind) if kind.job_class == "gpu" else None
             if kind.job_class == "gpu" and kind.handler is not None:
@@ -554,6 +554,7 @@ class Worker:
                     state = "succeeded"
                 except ValueError as exc:
                     await session.rollback()
+                    logger.error("JOB | %d %s: %s", job.id, job.kind, scrub(with_detail(exc)))
                     state = await queue.fail(session, job.id, str(exc), permanent=True)
             elif outcome[0] == "fail":
                 state = await queue.fail(session, job.id, scrub(outcome[1]), permanent=outcome[2])

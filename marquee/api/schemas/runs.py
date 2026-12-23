@@ -354,10 +354,11 @@ class BatchRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_of(self) -> Self:
-        if (self.scope is None) == (self.movie_ids is None):
-            raise ValueError("give either scope or movie_ids")
-        if self.limit is not None and self.scope is None:
-            raise ValueError("limit goes with scope")
+        """Either ``scope`` or ``movie_ids``, and ``limit`` only with ``scope``."""
+        if (self.scope is None) == (self.movie_ids is None) or (
+            self.limit is not None and self.scope is None
+        ):
+            raise ValueError("Invalid request")
         return self
 
 

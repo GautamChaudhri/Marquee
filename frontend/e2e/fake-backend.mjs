@@ -1208,11 +1208,11 @@ function textProfileRefusal(body, id, { needName }) {
 			return [409, 'Name: Already in use'];
 	}
 	if (needName && (body.rules === undefined || body.rules === null))
-		return [422, 'rules: required'];
+		return [422, 'Invalid request'];
 	for (const [key, rule] of Object.entries(body.rules ?? {})) {
-		if (!TEXT_ELEMENTS.some(([k]) => k === key)) return [422, `rules: unknown element ${key}`];
+		if (!TEXT_ELEMENTS.some(([k]) => k === key)) return [422, 'Invalid request'];
 		if (!TEXT_RULES.includes(rule) || (key === 'other' && rule === 'required'))
-			return [422, `rules: ${key} does not take ${rule}`];
+			return [422, 'Invalid request'];
 	}
 	return null;
 }
@@ -3774,15 +3774,14 @@ function route(req, res, url) {
 	// run queued or running already. The parent finishes with its last child.
 	if (path === '/api/runs/batch/preview' && method === 'GET') {
 		const covered = scopeMovieIds(query.get('scope'));
-		if (covered === null) return send(res, 422, { detail: 'unknown scope' });
+		if (covered === null) return send(res, 422, { detail: 'Invalid request' });
 		return send(res, 200, { scope: query.get('scope'), movies: covered.length });
 	}
 	if (path === '/api/runs/batch' && method === 'POST') {
 		const scoped = req.body?.scope ? scopeMovieIds(req.body.scope) : null;
-		if (req.body?.scope && scoped === null) return send(res, 422, { detail: 'unknown scope' });
+		if (req.body?.scope && scoped === null) return send(res, 422, { detail: 'Invalid request' });
 		const wanted = scoped ?? [...new Set(req.body?.movie_ids ?? [])];
-		if (wanted.length === 0 && !scoped)
-			return send(res, 422, { detail: 'give either scope or movie_ids' });
+		if (wanted.length === 0 && !scoped) return send(res, 422, { detail: 'Invalid request' });
 		const unknown = wanted.filter((id) => !state.movies.some((movie) => movie.id === id));
 		if (unknown.length > 0)
 			return send(res, 422, {
@@ -4041,7 +4040,9 @@ function route(req, res, url) {
 		}
 		if (m[2] === '/cancel' && method === 'POST' && job.kind === 'batch') {
 			if (job.state !== 'running')
-				return send(res, 409, { detail: `job ${job.id} is ${job.state}` });
+				return send(res, 409, {
+					detail: `Job ${job.id}: ${JOB_STATE_WORDS[job.state]}. Only a queued or running job can be canceled.`
+				});
 			for (const child of state.jobs.filter(
 				(j) => j.parent_id === job.id && ['queued', 'running'].includes(j.state)
 			)) {

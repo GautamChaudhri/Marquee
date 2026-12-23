@@ -48,7 +48,7 @@ from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs import batch, queue
 from marquee.jobs.gpu_child import describe_error, describe_for_log
 from marquee.jobs.handlers.poster_write import WriteRefusedError, queue_policy_deploy
-from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobKind, PermanentJobError
 from marquee.library import (
     app_settings,
     connections,
@@ -68,14 +68,14 @@ STOPPED = "The job ended before the run finished"
 def movie_id_of(payload: dict[str, Any]) -> int:
     value = payload.get("movie_id")
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise PermanentJobError("the payload needs a movie_id")
+        raise JobDataError("the payload needs a movie_id")
     return value
 
 
 def evaluation_id_of(payload: dict[str, Any]) -> int | None:
     value = payload.get("evaluation_id")
     if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
-        raise PermanentJobError("the payload's evaluation_id must be a positive whole number")
+        raise JobDataError("the payload's evaluation_id must be a positive whole number")
     return value
 
 

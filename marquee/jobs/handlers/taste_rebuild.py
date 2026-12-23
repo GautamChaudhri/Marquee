@@ -35,7 +35,7 @@ from marquee.db.models import Job
 from marquee.db.models.taste import PROFILE_SOURCE_REBUILD
 from marquee.jobs import queue
 from marquee.jobs.handlers.taste_map import add_map
-from marquee.jobs.registry import JobContext, JobKind, PermanentJobError
+from marquee.jobs.registry import JobContext, JobDataError, JobKind, PermanentJobError
 from marquee.library import engine_settings
 from marquee.taste import exemplars, rebuild, residuals
 
@@ -49,9 +49,9 @@ def _payload(payload: dict[str, Any]) -> tuple[str, bool]:
     revision = payload.get("revision")
     force = payload.get("force", False)
     if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
-        raise PermanentJobError("the payload needs the exemplar revision to build")
+        raise JobDataError("the payload needs the exemplar revision to build")
     if not isinstance(force, bool):
-        raise PermanentJobError("the payload's force must be true or false")
+        raise JobDataError("the payload's force must be true or false")
     return revision, force
 
 

@@ -14,6 +14,7 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.db.models import JobEvent
+from marquee.logging import PlainMessageError
 
 CHANNEL = "marquee_jobs"
 WORKER_LOCK_KEY = int.from_bytes(b"mqworker", "big")
@@ -30,12 +31,17 @@ class JobStateError(Exception):
     """The job's state does not allow what was asked; the message says why."""
 
 
+class NotJsonError(PlainMessageError, ValueError):
+    """A job's payload or result cannot be stored."""
+
+
 def check_json(value: Any, what: str) -> None:
-    """Raise :class:`ValueError` unless ``value`` is plain JSON with finite numbers."""
+    """Raise :class:`NotJsonError` unless ``value`` is plain JSON with finite numbers."""
     try:
         json.dumps(value, allow_nan=False)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"the {what} is not plain JSON: {exc}") from exc
+        message = "Job result could not be saved" if what == "result" else "Invalid job data"
+        raise NotJsonError(message, f"the {what} is not plain JSON: {exc}") from exc
 
 
 async def add_event(
