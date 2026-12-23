@@ -2,7 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Exemplar, Job, TasteStatus } from '#lib/api/types.ts';
-	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
+	import { describeJob, followJob, isFinal, jobLine } from '#lib/features/jobs/jobs.ts';
 	import { AnswerFeed } from '#lib/features/taste/answerFeed.svelte.ts';
 	import AnswerRows from '#lib/features/taste/AnswerRows.svelte';
 	import AnswersDialog from '#lib/features/taste/AnswersDialog.svelte';
@@ -17,19 +17,22 @@
 	import ProfileDialog from '#lib/features/taste/ProfileDialog.svelte';
 	import ReviewsDialog from '#lib/features/taste/ReviewsDialog.svelte';
 	import RunningLine from '#lib/features/taste/RunningLine.svelte';
-	import { buildReason, learningFigure } from '#lib/features/taste/taste.ts';
+	import { buildReason, learningFigure, reasonText } from '#lib/features/taste/taste.ts';
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
-	import { sentence } from '#lib/features/setup/taste.ts';
 	import { formatDay } from '#lib/format.ts';
+	import { pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import ProgressBar from '#lib/ui/ProgressBar.svelte';
 	import StatCard from '#lib/ui/StatCard.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 
 	/** Everything Marquee knows about the owner's taste, on one calm page: the profile's
 	 *  status, where the hand-picked posters landed beside the taste map, one row of the
@@ -47,9 +50,15 @@
 	const feed = new AnswerFeed(5);
 	const run = new EvaluationRun(() => void load());
 
+	let reads = 0;
+	let gone = false;
+
 	async function load() {
+		const mine = ++reads;
 		error = null;
 		const result = await call(api.GET('/api/taste'));
+		// Another read has started since, or the page is gone: this answer is an old one.
+		if (mine !== reads || gone) return;
 		if (!result.ok) {
 			error = result.message;
 			return;
@@ -66,38 +75,43 @@
 	// Rebuild
 	let rebuildJob = $state<Job | null>(null);
 	let rebuildBusy = $state(false);
-	let rebuildNote = $state<string | null>(null);
+	let rebuildNote = $state<{ text: string; bad: boolean } | null>(null);
 	let stopRebuild: () => void = () => {};
 	const rebuilding = $derived(rebuildJob !== null && !isFinal(rebuildJob.state));
 
 	async function rebuild() {
+		if (rebuildBusy) return;
 		rebuildBusy = true;
 		rebuildNote = null;
 		const result = await call(api.POST('/api/taste/rebuild', { body: { force: false } }));
+		if (gone) return;
 		if (!result.ok) {
 			rebuildBusy = false;
-			rebuildNote = result.message;
+			rebuildNote = { text: `Not queued: ${result.message}`, bad: true };
 			return;
 		}
 		rebuildJob = result.data;
-		if (result.status === 200) rebuildNote = `Rebuild already ${result.data.state}`;
 		stopRebuild();
 		stopRebuild = followJob(
 			result.data.id,
 			(job) => {
 				rebuildJob = job;
+				rebuildNote = null;
 				if (!isFinal(job.state)) return;
 				rebuildBusy = false;
 				const reason = buildReason(job);
-				rebuildNote = reason && `Not rebuilt: ${sentence(reason)}`;
-				toast(
-					`Rebuild job ${job.id}: ${describeJob(job)}`,
-					job.state === 'succeeded' ? 'good' : 'bad'
-				);
+				if (reason !== null) {
+					// Nothing to build is no failure.
+					rebuildNote = {
+						text: `Not rebuilt: ${reasonText(reason)}`,
+						bad: job.state !== 'succeeded'
+					};
+				}
+				toast(jobLine('Taste rebuild', job), job.state === 'succeeded' ? 'good' : 'bad');
 				void load();
 				version += 1;
 			},
-			(message) => (rebuildNote = message)
+			(message) => (rebuildNote = { text: `Failed to load: ${message}`, bad: true })
 		);
 	}
 
@@ -116,6 +130,7 @@
 	}
 
 	onDestroy(() => {
+		gone = true;
 		stopRebuild();
 		run.stop();
 	});
@@ -147,128 +162,136 @@
 	const movies = $derived(liked);
 </script>
 
+<svelte:window onkeydowncapture={pressOnce} />
+
 <svelte:head><title>Taste · Marquee</title></svelte:head>
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 {:else if !status}
 	<Notice tone="loading" message="Loading…" />
 {:else}
 	<div class="page">
 		<header class="status">
 			<h1 class="sr-only">Taste</h1>
-			<div class="phrase" data-testid="taste-status">
-				{#if ready && status.profile}
-					<span class="name">Taste profile {status.profile.id}</span>
-				{:else}
-					<span class="name">No taste profile</span>
-				{/if}
-				{#if rebuilding && rebuildJob}
-					<Badge tone="info">Rebuilding</Badge>
-					<span data-testid="rebuild-job">
-						Job {rebuildJob.id}: {describeJob(rebuildJob)}
-						<a href="/activity?job={rebuildJob.id}">View in Activity</a>
-					</span>
-				{:else if ready && status.profile && status.rebuild_due}
-					<Badge tone="warn" testid="rebuild-due">Rebuild due</Badge>
-				{:else if ready && status.profile}
-					<Badge tone="good">Up to date</Badge>
-				{/if}
-				{#if ready && status.profile}
-					<span class="built">Built: {formatDay(status.profile.created_at)}</span>
-					<button class="link" type="button" onclick={() => (popup = 'profile')}>Profile</button>
-				{/if}
-			</div>
-			{#if ready}
-				<div class="actions">
-					<Button
-						variant={status.rebuild_due ? 'primary' : 'secondary'}
-						busy={rebuildBusy}
-						onclick={rebuild}>Rebuild</Button
-					>
-				</div>
-			{/if}
-		</header>
-		{#if !ready}<BuildProfile {liked} {records} onBuilt={changed} />{/if}
-		{#if rebuildNote}<p class="note" role="status">{rebuildNote}</p>{/if}
-
-		<div class="pair">
-			<section class="card landed" data-testid="evaluation-card">
-				<div class="head">
-					<LabelTerm
-						label="Where your posters landed"
-						term={latest
-							? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)}`
-							: 'blind evaluation'}
-						as="h2"
-					/>
-					{#if latest || run.current}
-						<button class="link more" type="button" onclick={() => (popup = 'evaluation')}
-							>Details</button
+			<div class="words">
+				<div class="phrase" data-testid="taste-status">
+					{#if ready && status.profile}
+						<span class="name">Taste profile {status.profile.id}</span>
+					{:else}
+						<span class="name">Taste profile: Not built</span>
+					{/if}
+					{#if rebuilding && rebuildJob}
+						<Badge tone="info">Rebuilding</Badge>
+						<span data-testid="rebuild-job">
+							{describeJob(rebuildJob)} · Job {rebuildJob.id}
+							<TextLink inline href="/activity?job={rebuildJob.id}">View in Activity</TextLink>
+						</span>
+					{:else if ready && status.profile && status.rebuild_due}
+						<Badge tone="warn" testid="rebuild-due">Rebuild due</Badge>
+					{:else if ready && status.profile}
+						<Badge tone="good">Up to date</Badge>
+					{/if}
+					{#if ready && status.profile}
+						<span>Built: {formatDay(status.profile.created_at)}</span>
+						<span class="more"
+							><Button variant="link" size="sm" onclick={() => (popup = 'profile')}>Details</Button
+							></span
 						>
 					{/if}
 				</div>
-				<RunningLine {run} />
-				{#if latest}
-					{#if stateLine(latest)}<p class="line warn">{stateLine(latest)}</p>{/if}
-					<div class="figures">
-						<div class="figure big" data-testid="figure-top-pick">
-							<span class="value">{topNow ?? 0}%</span>
-							<span class="label">Top pick match</span>
-							{#if change}
-								<span class="change {change.tone}" data-testid="figure-change">{change.text}</span>
-							{/if}
-						</div>
-						<div class="figure" data-testid="figure-first-three">
-							<span class="value">{first3 ?? 0}%</span>
-							<span class="label">First 3 designs</span>
-						</div>
-					</div>
-					<OutcomeBar tally={latest.summary.seed} />
-				{:else if !run.current}
-					<Notice message="No blind evaluations." />
-				{/if}
-				<div class="run">
-					<Button busy={run.busy} disabled={run.current !== null} onclick={() => void run.ask()}
-						>Run blind evaluation</Button
+				{#if rebuildNote}
+					<Note tone={rebuildNote.bad ? 'bad' : 'muted'} live testid="rebuild-note"
+						>{rebuildNote.text}</Note
 					>
-					{#if run.note}<span class="line" role="status">{run.note}</span>{/if}
+				{/if}
+			</div>
+			{#if ready}
+				<Button
+					variant={status.rebuild_due ? 'primary' : 'secondary'}
+					busy={rebuildBusy}
+					onclick={rebuild}>Rebuild profile</Button
+				>
+			{/if}
+		</header>
+		{#if !ready}<BuildProfile {liked} {records} onBuilt={changed} />{/if}
+
+		<div class="pair">
+			<Card pad="even" labelledby="taste-placement" testid="evaluation-card">
+				<div class="stack">
+					<CardHead
+						id="taste-placement"
+						title="Placement of your posters"
+						term={latest
+							? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)}`
+							: 'blind evaluation'}
+					>
+						{#snippet actions()}
+							{#if latest || run.current}
+								<Button variant="link" onclick={() => (popup = 'evaluation')}>Details</Button>
+							{/if}
+						{/snippet}
+					</CardHead>
+					<RunningLine {run} />
+					{#if latest}
+						{#if stateLine(latest)}<Note tone="warn">{stateLine(latest)}</Note>{/if}
+						<div class="figures">
+							<div class="figure" data-testid="figure-top-pick">
+								<span class="label">Top pick match</span>
+								<span class="value big">{topNow ?? 0}%</span>
+								{#if change}
+									<span class="change {change.tone}" data-testid="figure-change">{change.text}</span
+									>
+								{/if}
+							</div>
+							<div class="figure" data-testid="figure-first-three">
+								<span class="label">First 3 designs</span>
+								<span class="value">{first3 ?? 0}%</span>
+							</div>
+						</div>
+						<OutcomeBar tally={latest.summary.seed} />
+					{:else if !run.current}
+						<Notice plain message="No blind evaluations" />
+					{/if}
+					<div class="run">
+						<Button busy={run.busy} disabled={run.current !== null} onclick={() => void run.ask()}
+							>Run blind evaluation</Button
+						>
+						{#if run.note}<Note tone="bad" live testid="evaluation-note">{run.note}</Note>{/if}
+					</div>
 				</div>
-			</section>
+			</Card>
 			<TasteMapCard />
 		</div>
 
-		<section class="card" data-testid="posters-section">
-			<div class="head">
-				<LabelTerm label="Training posters" term="exemplars" as="h2" />
-				<button
-					class="link more"
-					type="button"
-					aria-label="All {liked + disliked} {liked + disliked === 1 ? 'poster' : 'posters'}"
-					onclick={() => openPosters()}>All {liked + disliked}</button
-				>
-			</div>
-			<PosterRow {version} onOpen={(exemplar) => openPosters(exemplar)} />
-		</section>
-
-		<section class="card" data-testid="answers-section">
-			<div class="head">
-				<LabelTerm label="Your answers" term="feedback" as="h2" />
-				{#if feed.total > 0}
-					<button
-						class="link more"
-						type="button"
-						aria-label="All {feed.total} {feed.total === 1 ? 'answer' : 'answers'}"
-						onclick={() => (popup = 'answers')}>All {feed.total}</button
+		<Card pad="even" labelledby="taste-posters" testid="posters-section">
+			<CardHead id="taste-posters" title="Training posters" term="exemplars">
+				{#snippet actions()}
+					<Button
+						variant="link"
+						aria-label="All training posters: {liked + disliked}"
+						onclick={() => openPosters()}>All {liked + disliked}</Button
 					>
-				{/if}
-			</div>
+				{/snippet}
+			</CardHead>
+			<PosterRow {version} onOpen={(exemplar) => openPosters(exemplar)} />
+		</Card>
+
+		<Card pad="even" labelledby="taste-answers" testid="answers-section">
+			<CardHead id="taste-answers" title="Your answers" term="feedback">
+				{#snippet actions()}
+					{#if feed.total > 0}
+						<Button
+							variant="link"
+							aria-label="All answers: {feed.total}"
+							onclick={() => (popup = 'answers')}>All {feed.total}</Button
+						>
+					{/if}
+				{/snippet}
+			</CardHead>
 			<div class="tiles">
 				<StatCard
-					label="Top pick kept"
-					term="agreement"
+					label="Top pick agreement"
 					value={blind && blind.reviewed > 0 ? String(blind.agreed) : '–'}
 					unit={blind && blind.reviewed > 0
 						? `of ${blind.reviewed} blind ${blind.reviewed === 1 ? 'review' : 'reviews'}`
@@ -293,17 +316,20 @@
 				{/if}
 			</div>
 			{#if feed.error}
-				<Notice tone="bad" message="Failed to load: {feed.error}">
-					{#snippet action()}<Button onclick={() => feed.reload()}>Try again</Button>{/snippet}
-				</Notice>
+				<Notice
+					plain
+					tone="bad"
+					message="Failed to load: {feed.error}"
+					onRetry={() => feed.reload()}
+				/>
 			{:else if feed.items === null}
-				<Notice tone="loading" message="Loading…" />
+				<Notice plain tone="loading" message="Loading…" />
 			{:else if feed.items.length === 0}
-				<Notice message="No answers." />
+				<Notice plain message="No answers" />
 			{:else}
 				<AnswerRows {feed} items={feed.items} onChanged={changed} />
 			{/if}
-		</section>
+		</Card>
 	</div>
 
 	{#if popup === 'profile'}
@@ -328,9 +354,9 @@
 	<ConfirmDialog
 		open={run.confirming}
 		title="Run blind evaluation?"
-		message={`Movies: ${movies} · Estimated time: ${duration(movies)} · Re-downloads candidates from TMDB. ` +
-			'Posters, answers, and profile are unchanged.'}
-		confirmLabel="Run evaluation"
+		message={`Movies: ${movies} · Estimated time: ${duration(movies)}. Candidates are downloaded again. ` +
+			'Posters, answers, and the taste profile are not changed.'}
+		confirmLabel="Run blind evaluation"
 		busy={run.busy}
 		onConfirm={() => run.start()}
 		onCancel={() => (run.confirming = false)}
@@ -341,121 +367,79 @@
 	.page {
 		display: flex;
 		flex-direction: column;
-		gap: 28px;
+		gap: var(--space-16);
 	}
 	.status {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px 18px;
+		justify-content: space-between;
+		gap: var(--space-8) var(--space-20);
+	}
+	.words {
+		flex: 1 1 0;
+		min-width: min(100%, 15rem);
 	}
 	.phrase {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 8px 14px;
+		gap: var(--space-4) var(--space-12);
+		min-height: var(--control-h);
 		color: var(--muted);
-		font-size: 13.5px;
+		font-size: var(--fs-control);
+	}
+	/* The button's invisible edge is not a gap. */
+	.more {
+		margin-left: -11px;
 	}
 	.name {
 		color: var(--text);
-		font-size: 15px;
+		font-size: var(--fs-card);
 		font-weight: 600;
-	}
-	.phrase a {
-		color: var(--gold-copy);
-		margin-left: 6px;
-	}
-	.warn {
-		color: var(--warn-copy);
-	}
-	.link {
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--gold-copy);
-		font-size: 13px;
-	}
-	.link:hover {
-		text-decoration: underline;
-	}
-	.actions {
-		margin-left: auto;
-		display: flex;
-		flex-wrap: wrap;
-		gap: 10px;
-	}
-	.note {
-		margin: -14px 0 0;
-		color: var(--muted);
-		font-size: 13px;
 	}
 	.pair {
 		display: grid;
 		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-		gap: 16px;
+		gap: var(--space-16);
 	}
-	.card {
+	.stack {
 		display: flex;
 		flex-direction: column;
-		gap: 18px;
-		min-width: 0;
-		padding: 20px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		background: var(--panel);
+		gap: var(--space-12);
+		height: 100%;
 	}
-	.head {
-		display: flex;
-		align-items: flex-start;
-		gap: 12px;
-	}
-	.more {
-		margin-left: auto;
-		white-space: nowrap;
-	}
-	.line {
-		margin: 0;
-		color: var(--muted);
-		font-size: 13px;
-	}
-	/* The page's one large figure, with the smaller one beside it. */
+	/* The page's one large figure, with the smaller one beside it, on one base line. */
 	.figures {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
-		gap: 12px 44px;
+		gap: var(--space-12) 44px;
 	}
 	.figure {
-		display: grid;
-		grid-template-columns: auto auto;
+		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
-		column-gap: 14px;
-		row-gap: 6px;
+		gap: var(--space-6) var(--space-12);
+	}
+	.label {
+		flex-basis: 100%;
+		color: var(--muted);
+		font-size: var(--fs-control);
 	}
 	.value {
-		grid-column: 1;
-		font-size: 24px;
+		font-size: var(--fs-figure);
 		font-weight: 600;
 		line-height: 1;
 		font-variant-numeric: tabular-nums;
 	}
-	.big .value {
+	.big {
 		font-size: 44px;
 		letter-spacing: -0.01em;
 	}
-	.label {
-		grid-column: 1 / -1;
-		grid-row: 2;
-		color: var(--muted);
-		font-size: 13px;
-	}
 	.change {
-		grid-column: 2;
-		grid-row: 1;
-		font-size: 13px;
+		font-size: var(--fs-control);
 		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
 	}
 	.change.good {
 		color: var(--good);
@@ -470,32 +454,30 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px 14px;
+		gap: var(--space-8) var(--space-12);
 		margin-top: auto;
-		padding-top: 4px;
+		padding-top: var(--space-4);
 	}
 	.tiles {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 16px;
+		gap: var(--space-12);
+		margin-bottom: var(--space-12);
 	}
-	@media (max-width: 900px) {
+	/* Side by side, a label with no term takes the room of one, so the two figures line up. */
+	@media (min-width: 481px) {
+		.tiles :global(.labels) {
+			min-height: 34px;
+		}
+	}
+	@media (max-width: 1000px) {
 		.pair {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}
-	@media (max-width: 560px) {
-		.actions {
-			margin-left: 0;
-		}
-		.card {
-			padding: 18px 16px;
-		}
+	@media (max-width: 480px) {
 		.tiles {
-			gap: 12px;
-		}
-		.big .value {
-			font-size: 38px;
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

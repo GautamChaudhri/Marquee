@@ -5,10 +5,10 @@ export type PosterFilter = 'active' | 'feedback' | 'disliked' | 'replaced' | 're
 
 export const POSTER_FILTERS: readonly { key: PosterFilter; label: string }[] = [
 	{ key: 'active', label: 'In use' },
-	{ key: 'feedback', label: 'From your answers' },
+	{ key: 'feedback', label: 'From answers' },
 	{ key: 'disliked', label: 'Disliked' },
 	{ key: 'replaced', label: 'Replaced' },
-	{ key: 'revoked', label: 'Revoked' },
+	{ key: 'revoked', label: 'Undone' },
 	{ key: 'removed', label: 'Removed' }
 ];
 
@@ -52,7 +52,7 @@ export function filterFor(state: string): PosterFilter {
 }
 
 /** A chip's count from the status's counts by state and polarity, where it has one; "From
- *  your answers" is not among them (null: ask the list). */
+ *  answers" is not among them (null: ask the list). */
 export function filterCount(filter: PosterFilter, counts: TasteStatus['exemplars']): number | null {
 	const sum = (byPolarity: Record<string, number> | undefined) =>
 		Object.values(byPolarity ?? {}).reduce((a, b) => a + b, 0);

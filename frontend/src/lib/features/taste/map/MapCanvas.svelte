@@ -745,8 +745,7 @@
 	<canvas
 		bind:this={canvas}
 		tabindex="0"
-		aria-label="Taste map of {points.length} posters. Drag to move or turn, scroll to zoom, arrow
-		keys to move or turn, plus and minus to zoom, 0 to reset, Escape to clear the selection."
+		aria-label="Taste map · Posters: {points.length}. Drag or arrow keys: move or turn. Scroll, plus, or minus: zoom. 0: reset. Escape: clear selection."
 		onpointerdown={onPointerDown}
 		onpointermove={onPointerMove}
 		onpointerup={onPointerUp}
@@ -782,7 +781,7 @@
 		cursor: grab;
 	}
 	canvas:focus-visible {
-		outline: 2px solid var(--gold);
+		outline: 2px solid var(--focus-ring);
 		outline-offset: -2px;
 	}
 </style>

@@ -122,7 +122,7 @@ describe('colourise', () => {
 			'E',
 			'F',
 			'G',
-			'Other genres (3 values)'
+			'Other genres (3)'
 		]);
 		expect(result.classes.map((c) => c.colour)).toEqual([
 			'c1',
@@ -149,10 +149,16 @@ describe('colourise', () => {
 		expect(result.classes.at(-1)).toMatchObject({ label: 'No genre', shape: 'ring', count: 1 });
 	});
 
-	it('uses the Taste page’s labels and colours for where it landed', () => {
+	it('uses the Taste page’s labels and colours for the placement', () => {
 		const result = checkWhole(ORDINARY, 'landing');
 		const labels = result.classes.map((c) => c.label);
-		expect(labels).toEqual(['Top pick', 'Designs 2–3', 'Designs 4–5', 'Lower', 'Not evaluated']);
+		expect(labels).toEqual([
+			'Top pick',
+			'Designs 2–3',
+			'Designs 4–5',
+			'Designs 6+',
+			'Not evaluated'
+		]);
 		expect(result.classes[0].colour).toBe('l-top');
 		expect(result.classes.at(-1)?.shape).toBe('ring');
 		const gated = colourise(
@@ -160,7 +166,7 @@ describe('colourise', () => {
 			'landing',
 			PALETTE
 		);
-		expect(gated.classes[0]).toMatchObject({ label: 'Gated', colour: 'l-gated' });
+		expect(gated.classes[0]).toMatchObject({ label: 'Rejected', colour: 'l-gated' });
 	});
 
 	it('classifies a landing exactly as the evaluation tallies it', () => {
@@ -180,7 +186,7 @@ describe('colourise', () => {
 
 	it('says where each poster came from', () => {
 		const result = checkWhole(ORDINARY, 'source');
-		expect(result.classes.map((c) => c.label)).toEqual(['Yours', 'From your answers', 'Disliked']);
+		expect(result.classes.map((c) => c.label)).toEqual(['Library', 'Answer', 'Disliked']);
 	});
 
 	it('orders decades oldest first and folds the oldest past five', () => {
@@ -249,10 +255,10 @@ describe('which settings can be used', () => {
 	it('disables a setting with nothing to show, with its reason', () => {
 		const noLanding = ORDINARY.map((p) => ({ ...p, landing: null }));
 		const landing = SETTINGS.find((s) => s.key === 'landing')!;
-		expect(unavailable(landing, noLanding, GROUPS)).toBe('no blind evaluation yet');
+		expect(unavailable(landing, noLanding, GROUPS)).toBe('none completed');
 		expect(unavailable(landing, ORDINARY, GROUPS)).toBeNull();
 		const group = SETTINGS.find((s) => s.key === 'group')!;
-		expect(unavailable(group, ORDINARY, [])).toBe('needs 12 posters');
+		expect(unavailable(group, ORDINARY, [])).toBe('minimum posters: 12');
 		const faces = SETTINGS.find((s) => s.key === 'faces')!;
 		const unmeasured = ORDINARY.map((p) => ({
 			...p,

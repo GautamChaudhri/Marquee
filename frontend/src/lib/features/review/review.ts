@@ -34,7 +34,7 @@ export function eventLine(event: EventLike): string {
 		case 'revoke':
 			return `Undo of answer ${event.revokes_event_id ?? ''}`.trim();
 		case 'remove':
-			return 'Stopped learning from a poster';
+			return 'Training poster removed';
 	}
 }
 

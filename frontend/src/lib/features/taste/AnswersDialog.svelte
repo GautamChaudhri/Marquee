@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import Button from '#lib/ui/Button.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
@@ -19,35 +18,25 @@
 </script>
 
 <Modal label="Your answers" {onClose} maxWidth="820px" testid="answers-dialog">
-	<ModalHead
-		label="Your answers"
-		term="feedback"
-		count={feed.items !== null ? String(feed.total) : null}
-		{onClose}
-	/>
-	<div class="body">
-		{#if feed.error && feed.items === null}
-			<Notice tone="bad" message="Failed to load: {feed.error}">
-				{#snippet action()}<Button onclick={() => feed.reload()}>Try again</Button>{/snippet}
-			</Notice>
-		{:else if feed.items === null}
-			<Notice tone="loading" message="Loading…" />
-		{:else if feed.items.length === 0}
-			<Notice message="No answers." />
-		{:else}
-			<AnswerRows {feed} items={feed.items} full {onChanged} />
-			{#if feed.error}<Notice tone="bad" message="Failed to load more: {feed.error}" />{/if}
-			{#if feed.more}
-				<LoadMore busy={feed.loading} paused={feed.error !== null} onMore={() => feed.loadMore()} />
-			{/if}
+	{#snippet head()}
+		<ModalHead
+			label="Your answers"
+			term="feedback"
+			count={feed.items !== null ? String(feed.total) : null}
+			{onClose}
+		/>
+	{/snippet}
+	{#if feed.error && feed.items === null}
+		<Notice plain tone="bad" message="Failed to load: {feed.error}" onRetry={() => feed.reload()} />
+	{:else if feed.items === null}
+		<Notice plain tone="loading" message="Loading…" />
+	{:else if feed.items.length === 0}
+		<Notice plain message="No answers" />
+	{:else}
+		<AnswerRows {feed} items={feed.items} full {onChanged} />
+		{#if feed.error}<Notice plain tone="bad" message="Failed to load more: {feed.error}" />{/if}
+		{#if feed.more}
+			<LoadMore busy={feed.loading} paused={feed.error !== null} onMore={() => feed.loadMore()} />
 		{/if}
-	</div>
+	{/if}
 </Modal>
-
-<style>
-	.body {
-		padding: 10px 22px 22px;
-		overflow-y: auto;
-		overscroll-behavior: contain;
-	}
-</style>

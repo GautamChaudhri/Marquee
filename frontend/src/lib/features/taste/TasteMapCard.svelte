@@ -2,6 +2,9 @@
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { TasteMap } from '#lib/api/types.ts';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 
 	/** The taste map's place on the Taste page: a link to /taste/map in every state, with a
 	 *  small still picture of the real 2D layout once the map exists, and a placeholder
@@ -55,76 +58,70 @@
 		!map || ready
 			? null
 			: map.state === 'none'
-				? 'Not built'
+				? 'Map: Not built'
 				: map.state === 'too_few'
-					? 'Needs 5 posters'
+					? 'Minimum training posters: 5'
 					: map.state === 'no_profile'
-						? 'No taste profile'
+						? 'Taste profile: Not built'
 						: null
 	);
 </script>
 
-<a class="card" href="/taste/map" data-testid="taste-map-card">
-	<div class="head">
-		<h2>Taste map</h2>
-		<span class="go" aria-hidden="true">Open</span>
-	</div>
-	<svg
-		class="drawing"
-		class:real={ready}
-		viewBox="0 0 {W} {H}"
-		aria-hidden="true"
-		preserveAspectRatio="xMidYMid meet"
-		data-testid="taste-map-picture"
-		data-dots={ready ? dots.length : 0}
-	>
-		{#each dots as [x, y], i (i)}
-			<circle cx={x} cy={y} r={ready ? 1.6 : 3.2} />
-		{/each}
-	</svg>
-	{#if line}<p data-testid="taste-map-line">{line}</p>{/if}
+<a class="link" href="/taste/map" data-testid="taste-map-card">
+	<Card as="div" pad="even">
+		<div class="stack">
+			<CardHead title="Taste map">
+				{#snippet actions()}<span class="go" aria-hidden="true">Open</span>{/snippet}
+			</CardHead>
+			<svg
+				class="drawing"
+				class:real={ready}
+				viewBox="0 0 {W} {H}"
+				aria-hidden="true"
+				preserveAspectRatio="xMidYMid meet"
+				data-testid="taste-map-picture"
+				data-dots={ready ? dots.length : 0}
+			>
+				{#each dots as [x, y], i (i)}
+					<circle cx={x} cy={y} r={ready ? 1.6 : 3.2} />
+				{/each}
+			</svg>
+			{#if line}<Note testid="taste-map-line">{line}</Note>{/if}
+		</div>
+	</Card>
 </a>
 
 <style>
-	.card {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
+	/* The whole card is the link, as tall as the card beside it. */
+	.link {
+		display: grid;
 		min-width: 0;
-		padding: 20px;
-		border: 1px solid var(--line);
 		border-radius: var(--radius);
-		background: var(--panel);
 		color: inherit;
 	}
-	.card:hover {
-		border-color: var(--line2);
+	.link:hover > :global(.card) {
+		border-color: var(--faint);
 	}
-	.card:hover .go {
+	.link:hover .go {
 		text-decoration: underline;
 	}
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-	}
-	h2 {
-		margin: 0;
-		font-size: 15px;
-		font-weight: 600;
-	}
 	.go {
-		margin-left: auto;
 		color: var(--gold-copy);
-		font-size: 13px;
+		font-size: var(--fs-control);
+		font-weight: 500;
 	}
-	/* The drawing keeps its shape as the card widens; past a height it stops growing, so on a
-	   wide window it does not make the row taller than the evaluation card beside it. */
+	.stack {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+		height: 100%;
+	}
+	/* It fills what the card leaves it, and never asks for more than its least height: the
+	   card beside it sets the row's. */
 	.drawing {
-		flex: 1;
+		flex: 1 1 0;
 		width: 100%;
-		min-height: 96px;
-		max-height: 280px;
+		min-height: 160px;
 		border-radius: var(--radius-sm);
 		background: var(--panel2);
 	}
@@ -133,10 +130,5 @@
 	}
 	.real circle {
 		fill: var(--muted);
-	}
-	p {
-		margin: 0;
-		color: var(--muted);
-		font-size: 13px;
 	}
 </style>

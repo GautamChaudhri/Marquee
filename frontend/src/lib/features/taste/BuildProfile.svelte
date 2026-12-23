@@ -6,12 +6,12 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { SeedPreview } from '#lib/api/types.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
-	import { describeJob, isFinal } from '#lib/features/jobs/jobs.ts';
-	import { sentence } from '#lib/features/setup/taste.ts';
+	import JobNote from '#lib/features/jobs/JobNote.svelte';
+	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import Card from '#lib/ui/Card.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
-	import { buildReason } from './taste.ts';
+	import { buildReason, reasonText } from './taste.ts';
 
 	let {
 		liked,
@@ -55,17 +55,32 @@
 		preview = result.data;
 	}
 
+	let gone = false;
 	onMount(async () => {
 		await read();
+		if (gone) return;
 		const found = preview?.job;
 		if (found && !isFinal(found.state)) void action.start();
 	});
-	onDestroy(() => action.stop());
+	onDestroy(() => {
+		gone = true;
+		action.stop();
+	});
 </script>
 
-<section class="card" aria-label="Taste profile" data-testid="build-profile">
-	<div class="head">
-		<LabelTerm label="Taste profile" as="h2" />
+<Card pad="even" aria-label="Taste profile" testid="build-profile">
+	<div class="line">
+		<div class="words">
+			<p>
+				Required before any run · Built from: {records > 0 ? 'Liked posters' : 'Library posters'}
+			</p>
+			{#if ready && !action.active && refusal === null}
+				<p>Posters: <span class="count" data-testid="build-profile-count">{count}</span></p>
+			{/if}
+			{#if action.active && action.job}
+				<JobNote label="Build" job={action.job} testid="build-profile-job" />
+			{/if}
+		</div>
 		{#if ready && refusal === null}
 			<Button
 				variant="primary"
@@ -75,64 +90,42 @@
 			>
 		{/if}
 	</div>
-	<p>
-		A run ranks posters by this profile, so none can start until it is built. It is built from
-		{records > 0 ? 'the posters you like' : 'the posters in your movie folders'}.
-	</p>
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}">
-			{#snippet action()}<Button onclick={() => void read()}>Try again</Button>{/snippet}
-		</Notice>
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => void read()} />
 	{:else if !ready}
-		<Notice tone="loading" message="Loading…" />
-	{:else if action.active && action.job}
-		<p class="line" role="status" data-testid="build-profile-job">
-			Job {action.job.id}: {describeJob(action.job)}
-			<a href="/activity?job={action.job.id}">View in Activity</a>
-		</p>
-	{:else}
-		{#if refusal === null}
-			<p class="line">
-				Posters: <span data-testid="build-profile-count">{count}</span>
-			</p>
-		{/if}
-		{#if reason}
-			<div data-testid="build-profile-reason">
-				<Notice tone="bad" message="Not built: {sentence(reason)}" />
-			</div>
-		{/if}
+		<Notice plain tone="loading" message="Loading…" />
+	{:else if reason && !action.active}
+		<Notice
+			plain
+			tone="bad"
+			message="Not built: {reasonText(reason)}"
+			testid="build-profile-reason"
+		/>
 	{/if}
-</section>
+</Card>
 
 <style>
-	.card {
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-		padding: 20px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius);
-		background: var(--panel);
-	}
-	.head {
+	.line {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: var(--space-12) var(--space-20);
+	}
+	.words {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		gap: var(--space-4);
+		min-width: min(100%, 15rem);
 	}
 	p {
 		margin: 0;
-		max-width: 72ch;
 		color: var(--muted);
-		font-size: 13.5px;
-		line-height: 1.5;
+		font-size: var(--fs-control);
 	}
-	.line {
+	.count {
 		color: var(--text);
-	}
-	.line a {
-		margin-left: 6px;
-		color: var(--gold-copy);
+		font-variant-numeric: tabular-nums;
 	}
 </style>

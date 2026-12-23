@@ -41,10 +41,10 @@ export const SETTINGS: readonly Setting[] = [
 	},
 	{
 		key: 'landing',
-		label: 'Where it landed',
+		label: 'Placement',
 		term: 'blind evaluation',
 		kind: 'fixed',
-		caption: 'Where your poster landed in the newest blind evaluation'
+		caption: 'Placement in the latest blind evaluation'
 	},
 	{
 		key: 'decade',
@@ -58,14 +58,14 @@ export const SETTINGS: readonly Setting[] = [
 		label: 'Group',
 		term: 'cluster',
 		kind: 'category',
-		caption: 'Posters grouped by similarity, named by genre'
+		caption: 'Similarity groups, named by genre'
 	},
 	{
 		key: 'source',
-		label: 'Where it came from',
-		term: 'source',
+		label: 'Learned from',
+		term: null,
 		kind: 'fixed',
-		caption: 'Library pick, answer, or disliked'
+		caption: 'Library, answer, or disliked'
 	},
 	{
 		key: 'darkness',
@@ -169,12 +169,12 @@ export function unavailable(
 	groups: readonly MapGroup[]
 ): string | null {
 	if (setting.key === 'source') return null;
-	if (setting.key === 'group' && groups.length === 0) return 'needs 12 posters';
+	if (setting.key === 'group' && groups.length === 0) return 'minimum posters: 12';
 	const some = points.some((p) => valueOf(p, setting) !== null);
 	if (some) return null;
 	switch (setting.key) {
 		case 'landing':
-			return 'no blind evaluation yet';
+			return 'none completed';
 		case 'genre':
 			return 'no genres';
 		case 'decade':
@@ -296,10 +296,10 @@ export function colourise(
 						shape: 'disc' as const
 					}))
 				: [
-						{ key: 'yours', label: 'Yours', colour: palette.category[0], shape: 'disc' },
+						{ key: 'yours', label: 'Library', colour: palette.category[0], shape: 'disc' },
 						{
 							key: 'answers',
-							label: 'From your answers',
+							label: 'Answer',
 							colour: palette.category[2],
 							shape: 'disc'
 						},
@@ -363,10 +363,9 @@ export function colourise(
 		);
 		const rest = ranked.length - coloured.length;
 		if (rest > 0) {
-			const word = rest === 1 ? 'value' : 'values';
 			drafts.push({
 				key: 'other',
-				label: `${OTHER_LABEL[setting.key] ?? 'Other'} (${rest} ${word})`,
+				label: `${OTHER_LABEL[setting.key] ?? 'Other'} (${rest})`,
 				colour: palette.other,
 				shape: 'disc'
 			});

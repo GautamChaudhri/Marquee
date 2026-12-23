@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { TasteStatus } from '#lib/api/types.ts';
 	import { formatWhen } from '#lib/format.ts';
+	import FactList from '#lib/ui/FactList.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
-	import Notice from '#lib/ui/Notice.svelte';
 
 	/** The taste profile's internals, as one list: which one is in use, when and how it was
 	 *  built, what it holds, and the revision of the posters it learns from. */
@@ -11,57 +11,33 @@
 
 	const SOURCES: Record<string, string> = {
 		seed: 'Library posters',
-		rebuild: 'Rebuild'
+		rebuild: 'Training posters'
 	};
+	const profile = $derived(status.profile);
 </script>
 
-<Modal label="Taste profile" {onClose} maxWidth="520px" testid="profile-dialog">
-	<ModalHead label="Taste profile" {onClose} />
-	<div class="body" data-testid="profile">
-		{#if status.profile}
-			<dl>
-				<dt>Profile</dt>
-				<dd>{status.profile.id}</dd>
-				<dt>Built</dt>
-				<dd>{formatWhen(status.profile.created_at)}</dd>
-				<dt>Source</dt>
-				<dd>{SOURCES[status.profile.source] ?? status.profile.source}</dd>
-				<dt>Posters</dt>
-				<dd>
-					{status.profile.positives} liked{#if status.profile.negatives > 0}
-						· {status.profile.negatives} disliked{/if}
-				</dd>
-				<dt>Hash</dt>
-				<dd><code title={status.profile.sha256}>{status.profile.sha256.slice(0, 12)}</code></dd>
-				<dt>Revision</dt>
-				<dd><code title={status.revision}>{status.revision.slice(0, 12)}</code></dd>
-			</dl>
-		{:else}
-			<Notice message="No taste profile" />
-		{/if}
-	</div>
+<Modal label="Taste profile" {onClose} maxWidth="440px" testid="profile-dialog">
+	{#snippet head()}<ModalHead label="Taste profile" {onClose} />{/snippet}
+	{#if profile}
+		{#snippet hash()}<span title={profile.sha256}>{profile.sha256.slice(0, 12)}</span>{/snippet}
+		{#snippet revision()}<span title={status.revision}>{status.revision.slice(0, 12)}</span
+			>{/snippet}
+		<FactList
+			ruled
+			testid="profile"
+			facts={[
+				{ label: 'Profile', value: profile.id },
+				{ label: 'Built', value: formatWhen(profile.created_at) },
+				{ label: 'Built from', value: SOURCES[profile.source] ?? profile.source },
+				{
+					label: 'Posters',
+					value:
+						`Liked: ${profile.positives}` +
+						(profile.negatives > 0 ? ` · Disliked: ${profile.negatives}` : '')
+				},
+				{ label: 'Hash', value: hash, mono: true },
+				{ label: 'Revision', value: revision, mono: true }
+			]}
+		/>
+	{/if}
 </Modal>
-
-<style>
-	.body {
-		padding: 22px;
-		overflow-y: auto;
-		font-size: 13.5px;
-	}
-	dl {
-		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 12px 28px;
-		margin: 0;
-	}
-	dt {
-		color: var(--muted);
-	}
-	dd {
-		margin: 0;
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12.5px;
-	}
-</style>

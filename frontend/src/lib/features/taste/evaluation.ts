@@ -5,32 +5,29 @@ import { formatEstimate } from '#lib/format.ts';
 /** Roughly how long one masked run takes on the GPU, for the confirmation. */
 export const SECONDS_PER_MOVIE = 20;
 
-function plural(n: number, one: string, many = `${one}s`): string {
-	return `${n} ${n === 1 ? one : many}`;
-}
-
-/** How a running evaluation is getting on, from its batch's children: "40 of 148 movies ·
- *  2 running". */
+/** How a running evaluation is getting on, from its batch's children: "Movies: 40 of 148 ·
+ *  Running: 2". */
 export function progressLine(item: Evaluation): string {
 	const done = (item.progress.succeeded ?? 0) + (item.progress.failed ?? 0);
 	const running = item.progress.running ?? 0;
-	return `${done} of ${plural(item.queued, 'movie')}${running ? ` · ${running} running` : ''}`;
+	return `Movies: ${done} of ${item.queued}${running ? ` · Running: ${running}` : ''}`;
 }
 
 /** Why an evaluation stopped short, when it did. */
 export function stateLine(item: Evaluation): string | null {
 	if (item.state === 'cancelled') {
-		return `Canceled: ${plural(item.not_run, 'movie')} not evaluated.`;
+		return `Canceled · Movies not evaluated: ${item.not_run}`;
 	}
 	if (item.state === 'failed') {
-		return `Finished with failures: ${item.summary.all.failed} of ${item.queued} runs failed.`;
+		return `Failed runs: ${item.summary.all.failed} of ${item.queued}`;
 	}
 	return null;
 }
 
-/** The posters chosen in a review, counted apart: "1 poster, 1 top pick match". */
+/** The posters chosen in answers, counted apart: "From answers · Posters: 1 · Top pick
+ *  match: 1". */
 export function chosenLine(tally: Pick<EvaluationTally, 'evaluated' | 'same_design'>): string {
-	return `${plural(tally.evaluated, 'poster')}, ${tally.same_design} top pick match`;
+	return `From answers · Posters: ${tally.evaluated} · Top pick match: ${tally.same_design}`;
 }
 
 /** About how long an evaluation of `movies` takes, formatted consistently with batch estimates. */
@@ -67,22 +64,22 @@ export function outcomeBadge(row: EvaluationResult): {
 			const label = row.pick_is_match
 				? 'Top pick'
 				: row.same_design
-					? 'Top pick, other variant'
+					? 'Top pick · Other variant'
 					: `Design ${row.card ?? '?'} of ${row.cards ?? '?'}`;
 			return { label, token, note: null, title: null };
 		}
 		case 'gated': {
 			const stage = STAGES[row.stage ?? ''] ?? row.stage;
 			return {
-				label: gateLabel(row.reason ?? 'unknown'),
+				label: row.reason ? gateLabel(row.reason) : NO_REASON,
 				token,
 				note: null,
-				title: stage ? `${stage[0]!.toUpperCase()}${stage.slice(1)} gate` : null
+				title: stage ? `Rejected at: ${stage[0]!.toUpperCase()}${stage.slice(1)}` : null
 			};
 		}
 		case 'not_offered':
 			return {
-				label: 'Not on TMDB',
+				label: OUTCOME_LABEL.not_offered,
 				token,
 				note:
 					row.best_cosine !== null && row.best_cosine !== undefined
@@ -147,8 +144,8 @@ export function percentOf(count: number, of: number): number | null {
 	return of > 0 ? Math.round((100 * count) / of) : null;
 }
 
-/** How a figure moved since an earlier evaluation, in percentage points: "↑ 16 since
- *  evaluation 4", "↓ 3 since evaluation 4", or "No change since evaluation 4". */
+/** How a figure moved since an earlier evaluation, in percentage points: "+16 points since
+ *  evaluation 4", "−3 points since evaluation 4", or "No change since evaluation 4". */
 export function changeSince(
 	now: number,
 	was: number,
@@ -156,8 +153,9 @@ export function changeSince(
 ): { text: string; tone: 'good' | 'low' | 'muted' } {
 	const points = now - was;
 	const since = `since evaluation ${evaluationId}`;
-	if (points > 0) return { text: `↑ ${points} ${since}`, tone: 'good' };
-	if (points < 0) return { text: `↓ ${-points} ${since}`, tone: 'low' };
+	const moved = `${Math.abs(points)} ${Math.abs(points) === 1 ? 'point' : 'points'} ${since}`;
+	if (points > 0) return { text: `+${moved}`, tone: 'good' };
+	if (points < 0) return { text: `−${moved}`, tone: 'low' };
 	return { text: `No change ${since}`, tone: 'muted' };
 }
 
@@ -169,9 +167,9 @@ export const OUTCOMES: readonly { key: OutcomeKey; label: string; token: string 
 	{ key: 'top', label: 'Top pick', token: '--land-top' },
 	{ key: 'top3', label: 'Designs 2–3', token: '--land-top3' },
 	{ key: 'top5', label: 'Designs 4–5', token: '--land-top5' },
-	{ key: 'lower', label: 'Lower', token: '--land-lower' },
-	{ key: 'gated', label: 'Gated', token: '--land-gated' },
-	{ key: 'not_offered', label: 'Not on TMDB', token: '--land-none' },
+	{ key: 'lower', label: 'Designs 6+', token: '--land-lower' },
+	{ key: 'gated', label: 'Rejected', token: '--land-gated' },
+	{ key: 'not_offered', label: 'Not offered', token: '--land-none' },
 	{ key: 'failed', label: 'Failed', token: '--land-failed' }
 ];
 
@@ -232,7 +230,7 @@ export function outcomeSegments(tally: EvaluationTally): OutcomeSegment[] {
 	});
 }
 
-/** The bar's legend as one sentence, for a screen reader: "Top pick: 77, Cards 2–3: 32, …".
+/** The bar's legend as one sentence, for a screen reader: "Top pick: 77, Designs 2–3: 32, …".
  *  An outcome that counts nothing is left out, as it is in the legend. */
 export function outcomeLabel(segments: readonly OutcomeSegment[]): string {
 	return segments
@@ -243,6 +241,7 @@ export function outcomeLabel(segments: readonly OutcomeSegment[]): string {
 
 /** The section names the review page's Rejected tab uses for the same reasons (every code in
  *  marquee/artwork/evidence.py). */
+const NO_REASON = 'Reason not recorded';
 const GATE_REASONS: Record<string, string> = {
 	dedup_sha256: 'Duplicate',
 	dedup_phash: 'Duplicate',
@@ -252,6 +251,7 @@ const GATE_REASONS: Record<string, string> = {
 	no_text: 'No text found',
 	no_title: 'No title found',
 	text_heavy: 'Excess text',
+	missing_required: 'Required text missing',
 	format_blocklist: 'Format badge',
 	has_title: 'Title present',
 	aesthetic_floor: 'Below the quality floor',
@@ -259,7 +259,7 @@ const GATE_REASONS: Record<string, string> = {
 	download_error: 'Processing failed',
 	feature_error: 'Processing failed',
 	ocr_error: 'Processing failed',
-	ocr_rejected: 'Text gate'
+	ocr_rejected: 'Text check'
 };
 
 /** A gate's reason in plain words; one this page does not know shows as the engine wrote it. */
@@ -278,6 +278,8 @@ export function gateRows(
 		.map(([key, count]) => {
 			const rest = key.includes(': ') ? key.slice(key.indexOf(': ') + 2) : key;
 			const code = rest.includes(':') ? rest.slice(0, rest.indexOf(':')).trim() : rest;
+			// The tally writes a missing reason as "?".
+			if (code === '?') return { label: NO_REASON, term: null, count };
 			const plain = GATE_REASONS[code];
 			return plain ? { label: plain, term: code, count } : { label: key, term: null, count };
 		})
@@ -288,7 +290,7 @@ export interface TrendPoint {
 	id: number;
 	/** "Top pick match", in percent. */
 	top: number;
-	/** "In first three", in percent. */
+	/** "First 3 designs", in percent. */
 	top3: number;
 }
 
@@ -309,13 +311,13 @@ export function trendPoints(items: readonly Evaluation[]): TrendPoint[] {
 }
 
 /** Earlier evaluations the trend has no point for (cancelled or failed), oldest first, as
- *  "evaluation 3 (cancelled)". */
+ *  "Evaluation 3 (Canceled)". */
 export function notCharted(items: readonly Evaluation[]): { id: number; text: string }[] {
 	return items
 		.filter((item) => item.state === 'cancelled' || item.state === 'failed')
 		.sort((a, b) => a.id - b.id)
 		.map((item) => ({
 			id: item.id,
-			text: `evaluation ${item.id} (${item.state === 'cancelled' ? 'canceled' : item.state})`
+			text: `Evaluation ${item.id} (${item.state === 'cancelled' ? 'Canceled' : 'Failed'})`
 		}));
 }

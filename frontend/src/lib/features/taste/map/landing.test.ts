@@ -10,12 +10,12 @@ describe('where it landed, in the detail panel', () => {
 	});
 
 	it('keeps the Taste page’s words for the rest, and falls back to them with no card', () => {
-		expect(landingText({ outcome: 'gated', card: null, same_design: null })).toBe('Gated');
+		expect(landingText({ outcome: 'gated', card: null, same_design: null })).toBe('Rejected');
 		expect(landingText({ outcome: 'not_offered', card: null, same_design: null })).toBe(
-			'Not on TMDB'
+			'Not offered'
 		);
 		expect(landingText({ outcome: 'failed', card: null, same_design: null })).toBe('Failed');
 		expect(landingText(null)).toBe('Not evaluated');
-		expect(landingText({ outcome: 'ranked', card: null, same_design: false })).toBe('Lower');
+		expect(landingText({ outcome: 'ranked', card: null, same_design: false })).toBe('Designs 6+');
 	});
 });

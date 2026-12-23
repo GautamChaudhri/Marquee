@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { progressLine } from './evaluation';
 	import type { EvaluationRun } from './evaluationRun.svelte.ts';
 
@@ -8,22 +9,22 @@
 </script>
 
 {#if run.current}
-	<p class="running" role="status" data-testid="evaluation-progress">
-		Evaluation {run.current.id} running: {progressLine(run.current)}
-		{#if run.batch}<a href="/activity?job={run.batch.id}">View in Activity</a>{/if}
-		<a href="/taste/evaluations/{run.current.id}">View results</a>
+	<p role="status" data-testid="evaluation-progress">
+		Blind evaluation {run.current.id} · {progressLine(run.current)}
+		{#if run.batch}<TextLink inline href="/activity?job={run.batch.id}">View in Activity</TextLink
+			>{/if}
+		<TextLink inline href="/taste/evaluations/{run.current.id}">View results</TextLink>
 	</p>
 {/if}
 
 <style>
-	.running {
+	p {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4) var(--space-12);
 		margin: 0;
 		color: var(--muted);
-		font-size: 13px;
+		font-size: var(--fs-control);
 		font-variant-numeric: tabular-nums;
-	}
-	a {
-		margin-left: 6px;
-		color: var(--gold-copy);
 	}
 </style>

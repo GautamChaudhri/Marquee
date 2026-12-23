@@ -20,6 +20,9 @@ test('The System tab shows the installation in plain tables', async ({ page }) =
 	await expect(page.getByTestId('paths-note')).toHaveCount(0);
 	await expect(settings).not.toContainText('(container)');
 	await expect(page.getByTestId('library')).toContainText('Yours: 58 · Marquee: 1');
+	await expect(page.getByTestId('library')).toContainText(
+		'In use: 59 liked, 0 disliked · Replaced: 1 liked, 0 disliked'
+	);
 	// A blind evaluation's runs are counted on their own line, never among the runs.
 	await expect(page.getByTestId('masked-runs')).toHaveText('Completed: 147 · Failed: 1');
 	await expect(page.getByTestId('models').locator('tbody tr')).toHaveCount(3);

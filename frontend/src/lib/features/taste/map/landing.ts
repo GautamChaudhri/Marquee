@@ -1,6 +1,6 @@
-/** Where a poster landed, in the taste map's detail panel: "Top pick", "Rank N" for any other
- *  ranked landing, or the Taste page's words for the rest. The legend and the Taste page's bar
- *  keep their ranges (Cards 2–3 and so on); only the panel names the rank itself. */
+/** A poster's placement in the taste map's detail panel: "Top pick", "Design N" for any other
+ *  ranked one, or the Taste page's words for the rest. The legend and the Taste page's bar
+ *  keep their ranges (Designs 2–3 and so on); only the panel names the design itself. */
 import type { MapPoint } from '#lib/api/types.ts';
 import { landingKey, OUTCOMES } from '#lib/features/taste/evaluation.ts';
 

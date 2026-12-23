@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { api, call } from '#lib/api/client.ts';
 	import type { Exemplar } from '#lib/api/types.ts';
-	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import PosterTile from './PosterTile.svelte';
 
@@ -42,13 +41,11 @@
 
 <div bind:clientWidth={width}>
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}">
-			{#snippet action()}<Button onclick={() => load(version)}>Try again</Button>{/snippet}
-		</Notice>
+		<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => load(version)} />
 	{:else if items === null}
-		<Notice tone="loading" message="Loading…" />
+		<Notice plain tone="loading" message="Loading…" />
 	{:else if items.length === 0}
-		<Notice message="No posters." />
+		<Notice plain message="No training posters" />
 	{:else}
 		<ul class="row" style:--fits={fits} data-testid="poster-row">
 			{#each shown as exemplar (exemplar.id)}
@@ -65,7 +62,7 @@
 		padding: 0;
 		display: grid;
 		grid-template-columns: repeat(var(--fits), minmax(0, 1fr));
-		gap: 16px;
+		gap: var(--space-16);
 	}
 	li {
 		min-width: 0;

@@ -2,7 +2,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { FeedbackResult, Job, MapPoint, TasteMap } from '#lib/api/types.ts';
-	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
+	import { followJob, isFinal, jobLine } from '#lib/features/jobs/jobs.ts';
 	import {
 		colourise,
 		litIndices,
@@ -18,20 +18,31 @@
 	import MapLegend from '#lib/features/taste/map/MapLegend.svelte';
 	import { readPalette, type Ink } from '#lib/features/taste/map/palette.ts';
 	import { loadStored, saveStored } from '#lib/features/taste/map/stored.ts';
+	import { reasonText } from '#lib/features/taste/taste.ts';
 	import { formatDay, formatWhen } from '#lib/format.ts';
+	import { pressOnce } from '#lib/heldKey.ts';
 	import { theme } from '#lib/stores/theme.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import LabelTerm from '#lib/ui/LabelTerm.svelte';
+	import FactList from '#lib/ui/FactList.svelte';
+	import Field from '#lib/ui/Field.svelte';
+	import ListButton from '#lib/ui/ListButton.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import SearchField from '#lib/ui/SearchField.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
+	import Select from '#lib/ui/Select.svelte';
+	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	/** The taste map: the posters Marquee learns from, laid out by likeness in 2D or 3D,
 	 *  coloured by one chosen fact with a legend that always matches. */
 	let answer = $state<TasteMap | null>(null);
 	let error = $state<string | null>(null);
 	let job = $state<Job | null>(null);
+	/** What failed: a build that was refused, or a job that could not be read. */
 	let jobNote = $state<string | null>(null);
 	let busy = $state(false);
 	let details = $state(false);
@@ -47,6 +58,7 @@
 	let selected = $state<number | null>(null);
 	let query = $state('');
 	let findOpen = $state(false);
+	let findField = $state<HTMLInputElement | null>();
 	let restored = false;
 
 	let palette = $state<Palette | null>(null);
@@ -64,8 +76,13 @@
 	const lit = $derived(colours ? litIndices(colours.classes, litKeys) : null);
 	const selectedPoint = $derived(selected !== null ? (byId.get(selected) ?? null) : null);
 	const running = $derived(job !== null && !isFinal(job.state));
+	/** Why the last build failed, once one has. */
+	const failure = $derived(
+		job?.state === 'failed' ? reasonText(job.error ?? 'Reason not recorded') : null
+	);
+	const asked = $derived(query.trim().length > 0);
 	const matches = $derived(
-		query.trim().length === 0
+		!asked
 			? []
 			: points.filter((p) => p.title.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 8)
 	);
@@ -89,9 +106,15 @@
 		}
 	}
 
+	let reads = 0;
+	let gone = false;
+
 	async function load() {
+		const mine = ++reads;
 		error = null;
 		const result = await call(api.GET('/api/taste/map'));
+		// Another read has started since, or the page is gone: this answer is an old one.
+		if (mine !== reads || gone) return;
 		if (!result.ok) {
 			error = result.message;
 			return;
@@ -128,20 +151,23 @@
 			start.id,
 			(next) => {
 				job = next;
+				jobNote = null;
 				if (isFinal(next.state)) void load();
 			},
-			(message) => (jobNote = message)
+			(message) => (jobNote = `Failed to load: ${message}`)
 		);
 	}
 
 	async function build(fresh: boolean) {
+		if (busy || running) return;
 		busy = true;
 		jobNote = null;
 		const result = await call(api.POST('/api/taste/map', { body: { fresh } }));
+		if (gone) return;
 		busy = false;
 		confirming = false;
 		if (!result.ok) {
-			jobNote = result.message;
+			jobNote = `Not queued: ${result.message}`;
 			return;
 		}
 		follow(result.data);
@@ -182,6 +208,12 @@
 		query = point.title;
 		findOpen = false;
 		goTo(point.exemplar_id);
+		// The list is gone, and with it the row that was pressed.
+		findField?.focus();
+	}
+
+	function onFindKey(e: KeyboardEvent) {
+		if (e.key === 'Escape') findOpen = false;
 	}
 
 	function toggle(index: number, add: boolean) {
@@ -204,144 +236,159 @@
 		};
 	});
 
-	onDestroy(() => stopFollow());
+	onDestroy(() => {
+		gone = true;
+		stopFollow();
+	});
 </script>
+
+<svelte:window onkeydowncapture={pressOnce} />
 
 <svelte:head><title>Taste map · Marquee</title></svelte:head>
 
-<div class="page">
-	<header class="head">
-		<a class="back" href="/taste">← Taste</a>
-		<h1>Taste map</h1>
-		{#if answer?.state === 'ready'}
-			<p class="status" data-testid="map-status">
-				Posters: {answer.points.length} · Built: {formatDay(answer.built_at)}
-			</p>
-			<button class="link" type="button" onclick={() => (details = true)}>Details</button>
-		{/if}
-	</header>
+<PageHeader title="Taste map" back={{ href: '/taste', label: 'Taste' }}>
+	{#if answer?.state === 'ready'}
+		<span data-testid="map-status">
+			Posters: {answer.points.length} · Built: {formatDay(answer.built_at)}
+		</span>
+		<span class="more"
+			><Button variant="link" size="sm" onclick={() => (details = true)}>Details</Button></span
+		>
+	{/if}
+</PageHeader>
 
+<div class="page">
 	{#if error}
-		<Notice tone="bad" message="Failed to load: {error}">
-			{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-		</Notice>
+		<Notice tone="bad" message="Failed to load: {error}" onRetry={load} />
 	{:else if !answer}
 		<Notice tone="loading" message="Loading…" />
 	{:else if answer.state === 'no_profile'}
-		<Notice message="No taste profile yet. Seed your library first." />
+		<Notice message="No taste profile. Build one on the Taste page." />
 	{:else if answer.state === 'too_few'}
-		<Notice message="Needs at least 5 posters in the taste profile." />
+		<Notice message="Minimum training posters: 5" />
 	{:else if answer.state === 'none'}
 		{#if running && job}
-			<Notice tone="loading" message="Building map… Job {job.id}: {describeJob(job)}." />
-		{:else if job?.state === 'failed'}
-			<Notice tone="bad" message="Map build failed: {job.error ?? 'no reason recorded'}.">
-				{#snippet action()}<Button {busy} onclick={() => build(false)}>Try again</Button>{/snippet}
+			<Notice tone="loading" message={jobLine('Build', job)} />
+		{:else if failure}
+			<Notice tone="bad" message="Not built: {failure}">
+				{#snippet action()}
+					<Button size="sm" {busy} onclick={() => build(false)}>Try again</Button>
+				{/snippet}
 			</Notice>
 		{:else}
-			<Notice message="Map not built yet (~1 min).">
-				{#snippet action()}<Button variant="primary" {busy} onclick={() => build(false)}
-						>Build map</Button
-					>{/snippet}
+			<Notice message="Map: Not built · Estimated time: ~1 min">
+				{#snippet action()}
+					<Button variant="primary" size="sm" {busy} onclick={() => build(false)}>Build map</Button>
+				{/snippet}
 			</Notice>
 		{/if}
-		{#if jobNote}<p class="note" role="status">{jobNote}</p>{/if}
+		{#if !details}{@render refused()}{/if}
 	{:else if colours && ink}
 		{#if !answer.current}
-			<div class="stale" data-testid="map-stale">
-				{#if running && job}
-					<p class="note">
-						Out of date. Rebuilding map ({describeJob(job).toLowerCase()}).
-					</p>
-				{:else if job?.state === 'failed'}
-					<p class="note warn">
-						Out of date. Rebuild failed: {job.error ?? 'no reason recorded'}.
-					</p>
-					<Button {busy} onclick={() => build(false)}>Try again</Button>
-				{:else}
-					<p class="note">Out of date.</p>
-					<Button {busy} onclick={() => build(false)}>Rebuild map</Button>
-				{/if}
-			</div>
-			{#if jobNote}<p class="note" role="status">{jobNote}</p>{/if}
-		{:else if job?.state === 'failed'}
-			<p class="note warn" data-testid="map-job-failed">
-				Last rebuild failed: {job.error ?? 'no reason recorded'}.
-			</p>
-		{/if}
-		<div class="toolbar">
-			<div class="views" role="group" aria-label="View">
-				<button type="button" aria-pressed={view === '2d'} onclick={() => setView('2d')}>2D</button>
-				<button type="button" aria-pressed={view === '3d'} onclick={() => setView('3d')}>3D</button>
-			</div>
-			{#if view === '3d'}
-				<!-- The label says On or Off, so it carries no pressed state of its own. -->
-				<button
-					type="button"
-					class="sway"
-					class:on={sway && !lessMotion}
-					disabled={lessMotion}
-					title={lessMotion
-						? 'Disabled by system reduced-motion setting'
-						: 'Rotates the 3D view slowly while idle'}
-					onclick={toggleSway}
-					data-testid="sway-switch">Rotation: {sway && !lessMotion ? 'On' : 'Off'}</button
-				>
+			{#if running && job}
+				<Notice testid="map-stale" message="Map: Out of date · {jobLine('Rebuild', job)}" />
+			{:else if failure}
+				<Notice testid="map-stale" tone="bad" message="Map: Out of date · Not rebuilt: {failure}">
+					{#snippet action()}
+						<Button size="sm" {busy} onclick={() => build(false)}>Try again</Button>
+					{/snippet}
+				</Notice>
+			{:else}
+				<Notice testid="map-stale" message="Map: Out of date">
+					{#snippet action()}
+						<Button size="sm" {busy} onclick={() => build(false)}>Rebuild map</Button>
+					{/snippet}
+				</Notice>
 			{/if}
-			<label class="colour">
-				<span>Color by</span>
-				<select
-					class="control"
+		{:else if failure}
+			<Notice testid="map-job-failed" tone="bad" message="Not rebuilt: {failure}" />
+		{/if}
+		{#if !details}{@render refused()}{/if}
+		<Toolbar testid="map-toolbar">
+			<Segmented
+				buttons
+				label="View"
+				value={view}
+				options={[
+					{ value: '2d', label: '2D' },
+					{ value: '3d', label: '3D' }
+				]}
+				onchange={setView}
+			/>
+			<Field label="Color by">
+				<Select
 					value={setting}
-					onchange={(e) => choose((e.currentTarget as HTMLSelectElement).value as SettingKey)}
+					onchange={choose}
+					options={SETTINGS.map((s) => {
+						const reason = reasons.get(s.key) ?? null;
+						return {
+							value: s.key,
+							label: `${s.label}${s.term ? ` · ${s.term}` : ''}${reason ? ` (${reason})` : ''}`,
+							disabled: reason !== null
+						};
+					})}
 					data-testid="colour-by"
-				>
-					{#each SETTINGS as s (s.key)}
-						{@const reason = reasons.get(s.key)}
-						<option value={s.key} disabled={reason !== null}>
-							{s.label}{s.term ? ` · ${s.term}` : ''}{reason ? ` (${reason})` : ''}
-						</option>
-					{/each}
-				</select>
-			</label>
-			<div class="find">
-				<input
-					class="control"
-					type="search"
-					placeholder="Find poster"
-					aria-label="Find poster"
-					aria-controls="map-find-list"
+				/>
+			</Field>
+			<div
+				class="find"
+				onfocusout={(e) => {
+					if (!e.currentTarget.contains(e.relatedTarget as Node | null)) findOpen = false;
+				}}
+			>
+				<SearchField
+					label="Search by title"
+					aria-controls={findOpen && asked ? 'map-find-list' : undefined}
 					bind:value={query}
+					bind:element={findField}
 					oninput={() => (findOpen = true)}
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && matches.length > 0) {
 							e.preventDefault();
 							find(matches[0]);
-						} else if (e.key === 'Escape') {
-							findOpen = false;
-						}
+						} else onFindKey(e);
 					}}
-					onblur={() => setTimeout(() => (findOpen = false), 150)}
 					data-testid="find-poster"
 				/>
-				{#if findOpen && matches.length > 0}
-					<ul id="map-find-list" class="matches" aria-label="Matching posters">
-						{#each matches as m (m.exemplar_id)}
-							<li>
-								<button
-									type="button"
-									data-testid="find-match"
-									onmousedown={(e) => e.preventDefault()}
-									onclick={() => find(m)}
-									>{m.title}{m.year ? ` (${m.year})` : ''}{m.liked ? '' : ' · disliked'}</button
-								>
-							</li>
-						{/each}
-					</ul>
+				{#if findOpen && asked}
+					<div id="map-find-list" class="matches">
+						{#if matches.length === 0}
+							<p role="status" data-testid="find-none">No matches</p>
+						{:else}
+							<ul aria-label="Matching posters">
+								{#each matches as m (m.exemplar_id)}
+									<li>
+										<ListButton
+											data-testid="find-match"
+											onmousedown={(e) => e.preventDefault()}
+											onkeydown={onFindKey}
+											onclick={() => find(m)}
+											>{m.title}{m.year ? ` (${m.year})` : ''}{m.liked
+												? ''
+												: ' · Disliked'}</ListButton
+										>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
 				{/if}
 			</div>
-			<Button onclick={() => canvas?.reset()}>Reset view</Button>
-		</div>
+			{#snippet actions()}
+				{#if view === '3d'}
+					<!-- The label says On or Off, so it carries no pressed state of its own. -->
+					<Button
+						disabled={lessMotion}
+						title={lessMotion
+							? 'Disabled by system reduced-motion setting'
+							: 'Slow rotation while idle'}
+						onclick={toggleSway}
+						data-testid="sway-switch">Rotation: {sway && !lessMotion ? 'On' : 'Off'}</Button
+					>
+				{/if}
+				<Button onclick={() => canvas?.reset()}>Reset view</Button>
+			{/snippet}
+		</Toolbar>
 
 		<div class="main">
 			<div class="left">
@@ -371,54 +418,62 @@
 	{/if}
 </div>
 
+{#snippet refused()}
+	<!-- Said once: in the popup while it is open, else on the page. -->
+	{#if jobNote}<Note tone="bad" live testid="map-note">{jobNote}</Note>{/if}
+{/snippet}
+
 {#if details && answer}
-	<Modal label="Map details" onClose={() => (details = false)} maxWidth="520px">
-		<ModalHead label="Map details" onClose={() => (details = false)} />
-		<dl class="facts" data-testid="map-details">
-			<div>
-				<dt><LabelTerm label="Projection" size="sm" /></dt>
-				<dd>
-					{answer.method === 'umap' ? 'UMAP' : 'PCA'}{answer.fallback
-						? ` (UMAP failed: ${answer.fallback})`
-						: ''}
-				</dd>
-			</div>
-			<div>
-				<dt><LabelTerm label="Taste profile" size="sm" /></dt>
-				<dd>
-					{answer.profile_id !== null
-						? `Profile ${answer.profile_id}`
-						: 'Earlier profile'}{answer.current ? '' : ' (inactive)'}
-				</dd>
-			</div>
-			<div>
-				<dt><LabelTerm label="Built" size="sm" /></dt>
-				<dd>{formatWhen(answer.built_at)}</dd>
-			</div>
-			<div>
-				<dt><LabelTerm label="Unlinked rows" size="sm" /></dt>
-				<dd>{answer.left_out}</dd>
-			</div>
-			<div>
-				<dt><LabelTerm label="Blind evaluation" size="sm" /></dt>
-				<dd>
-					{answer.evaluation
-						? `Evaluation ${answer.evaluation.id}, ${formatDay(answer.evaluation.finished_at)}`
-						: 'None'}
-				</dd>
-			</div>
-		</dl>
-		<div class="modal-actions">
+	<Modal
+		label="Map details"
+		onClose={() => (details = false)}
+		maxWidth="520px"
+		testid="map-details-dialog"
+	>
+		{#snippet head()}
+			<ModalHead label="Map details" onClose={() => (details = false)} />
+		{/snippet}
+		{#snippet footStart()}
+			{#if running && job}<span data-testid="map-rebuild-job">{jobLine('Rebuild', job)}</span>{/if}
+			{@render refused()}
+		{/snippet}
+		{#snippet foot()}
 			<Button disabled={running} onclick={() => (confirming = true)}>Rebuild map</Button>
-			{#if running && job}<span class="muted">Map job {job.id}: {describeJob(job)}</span>{/if}
-		</div>
+		{/snippet}
+		<FactList
+			ruled
+			testid="map-details"
+			facts={[
+				{
+					label: 'Projection',
+					value:
+						(answer.method === 'umap' ? 'UMAP' : 'PCA') +
+						(answer.fallback ? ` · UMAP failed: ${answer.fallback}` : '')
+				},
+				{
+					label: 'Taste profile',
+					value:
+						answer.profile_id === null
+							? 'Previous profile'
+							: `${answer.profile_id}${answer.current ? '' : ' (not in use)'}`
+				},
+				{ label: 'Built', value: formatWhen(answer.built_at) },
+				{ label: 'Omitted posters', value: answer.left_out },
+				{
+					label: 'Blind evaluation',
+					value: answer.evaluation
+						? `${answer.evaluation.id} · ${formatDay(answer.evaluation.finished_at)}`
+						: 'None'
+				}
+			]}
+		/>
 	</Modal>
 {/if}
 
 <ConfirmDialog
 	open={confirming}
 	title="Rebuild map?"
-	message="Rebuilds the map from scratch (~1 min). Poster positions may shift."
+	message="Estimated time: ~1 min. Poster positions may change."
 	confirmLabel="Rebuild map"
 	{busy}
 	onConfirm={() => build(true)}
@@ -429,183 +484,65 @@
 	.page {
 		display: flex;
 		flex-direction: column;
-		gap: 20px;
+		gap: var(--space-16);
 	}
-	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 8px 18px;
-	}
-	.back {
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.back:hover {
-		color: var(--text);
-	}
-	h1 {
-		margin: 0;
-		font-size: 20px;
-		font-weight: 600;
-	}
-	.status {
-		margin: 0;
-		color: var(--muted);
-		font-size: 13.5px;
-	}
-	.link {
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--gold-copy);
-		font-size: 13px;
-	}
-	.link:hover {
-		text-decoration: underline;
-	}
-	.note {
-		margin: 0;
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.warn {
-		color: var(--warn-copy);
-	}
-	.stale {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 14px;
-	}
-	.toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px 14px;
-	}
-	.views {
-		display: inline-flex;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		overflow: hidden;
-	}
-	.views button {
-		min-height: 32px;
-		padding: 0 16px;
-		border: 0;
-		background: var(--panel);
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.views button[aria-pressed='true'] {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-weight: 600;
-	}
-	.sway {
-		min-height: 32px;
-		padding: 0 16px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		background: var(--panel);
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.sway.on {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-weight: 600;
-	}
-	.sway:disabled {
-		cursor: not-allowed;
-		opacity: 0.6;
-	}
-	.colour {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		color: var(--muted);
-		font-size: 13px;
+	/* The button's invisible edge is not a gap. */
+	.more {
+		margin-left: -11px;
 	}
 	.find {
 		position: relative;
-		/* Narrow enough to leave room for Reset view on one line at 1100 px with Rotation shown. */
-		flex: 1 1 160px;
-		max-width: 320px;
-	}
-	.find input {
-		width: 100%;
+		flex: 0 1 280px;
+		min-width: 180px;
 	}
 	.matches {
 		position: absolute;
-		z-index: 5;
-		top: calc(100% + 4px);
+		z-index: var(--z-tip);
+		top: calc(100% + var(--space-4));
 		left: 0;
 		right: 0;
-		margin: 0;
-		padding: 4px;
-		list-style: none;
+		padding: var(--space-4);
 		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius);
 		background: var(--panel);
-		box-shadow: 0 8px 24px var(--shadow);
+		box-shadow: var(--shadow-pop);
+		font-size: var(--fs-control);
 	}
-	.matches button {
-		display: block;
-		width: 100%;
-		padding: 6px 8px;
-		border: 0;
-		border-radius: 5px;
-		background: none;
-		text-align: left;
-		font-size: 13px;
+	.matches ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
 	}
-	.matches button:hover {
-		background: var(--panel2);
+	.matches p {
+		margin: 0;
+		padding: var(--space-6) var(--space-12);
+		color: var(--muted);
 	}
 	.main {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 300px;
-		gap: 20px;
-		align-items: start;
+		gap: var(--space-16);
 	}
 	.left {
 		display: flex;
 		flex-direction: column;
-		gap: 18px;
+		gap: var(--space-12);
 		min-width: 0;
 	}
 	.mapbox {
 		height: max(420px, calc(100dvh - 300px));
 	}
-	.facts {
-		margin: 18px 0 0;
-		display: flex;
-		flex-direction: column;
-		gap: 14px;
-	}
-	.facts dd {
-		margin: 4px 0 0;
-		font-size: 13.5px;
-	}
-	.modal-actions {
-		margin-top: 22px;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 12px;
-	}
-	.muted {
-		color: var(--muted);
-		font-size: 13px;
-	}
-	@media (max-width: 900px) {
+	@media (max-width: 1000px) {
 		.main {
 			grid-template-columns: minmax(0, 1fr);
 		}
 		.mapbox {
 			height: max(320px, 60dvh);
+		}
+	}
+	@media (max-width: 480px) {
+		.find {
+			flex-basis: 100%;
 		}
 	}
 </style>

@@ -2,14 +2,17 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { Exemplar, FeedbackResult, TasteStatus } from '#lib/api/types.ts';
-	import Button from '#lib/ui/Button.svelte';
+	import Badge from '#lib/ui/Badge.svelte';
+	import Chip from '#lib/ui/Chip.svelte';
+	import FactList from '#lib/ui/FactList.svelte';
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import SearchField from '#lib/ui/SearchField.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import PosterTile from './PosterTile.svelte';
 	import StopLearning from './StopLearning.svelte';
-	import Badge from '#lib/ui/Badge.svelte';
 	import {
 		filterCount,
 		filterFor,
@@ -144,59 +147,52 @@
 			: null
 	);
 
-	/** A removal was recorded: the panel says so, and the grid and the page read again. */
+	/** A removal was recorded: the grid shows it, the panel too while it is still on that
+	 *  poster, and the page reads again. */
 	function removed(result: FeedbackResult) {
-		const ended = result.exemplars.ended.find((row) => row.id === picked?.id);
-		if (!ended) return;
-		picked = ended;
-		items = (items ?? []).map((row) => (row.id === ended.id ? ended : row));
+		const ended = new Map(result.exemplars.ended.map((row) => [row.id, row]));
+		if (picked) picked = ended.get(picked.id) ?? picked;
+		items = items?.map((row) => ended.get(row.id) ?? row) ?? null;
 		onChanged();
 	}
 
 	onDestroy(() => clearTimeout(timer));
 </script>
 
-<Modal label="Training posters" {onClose} maxWidth="1120px" testid="posters-dialog">
-	<ModalHead label="Training posters" term="exemplars" {onClose} />
+<Modal label="Training posters" {onClose} maxWidth="1120px" flush testid="posters-dialog">
+	{#snippet head()}<ModalHead label="Training posters" term="exemplars" {onClose} />{/snippet}
 	<div class="tools">
-		<label class="search">
-			<span class="sr-only">Search by title</span>
-			<input
-				class="control"
-				type="search"
-				placeholder="Search by title"
-				maxlength="100"
+		<div class="search">
+			<SearchField
+				size="sm"
+				label="Search by title"
+				maxlength={100}
 				bind:value={typed}
 				oninput={onInput}
 				data-testid="poster-search"
 			/>
-		</label>
+		</div>
 		<div class="chips" role="group" aria-label="Filter">
 			{#each chips as chip (chip.key)}
-				<button
-					type="button"
-					class="chip"
-					class:on={filter === chip.key}
-					aria-pressed={filter === chip.key}
+				<Chip
+					small
+					on={filter === chip.key}
+					count={chip.n}
 					onclick={() => (filter = chip.key)}
-					data-testid="chip-{chip.key}"
+					testid="chip-{chip.key}">{chip.label}</Chip
 				>
-					{chip.label}{#if chip.n !== null}<span class="n">{chip.n}</span>{/if}
-				</button>
 			{/each}
 		</div>
 	</div>
 
-	<div class="body" class:picked={picked !== null}>
+	<div class="panes" class:picked={picked !== null}>
 		<div class="scroll">
 			{#if error && items === null}
-				<Notice tone="bad" message="Failed to load: {error}">
-					{#snippet action()}<Button onclick={() => load(true)}>Try again</Button>{/snippet}
-				</Notice>
+				<Notice plain tone="bad" message="Failed to load: {error}" onRetry={() => load(true)} />
 			{:else if items === null}
-				<Notice tone="loading" message="Loading…" />
+				<Notice plain tone="loading" message="Loading…" />
 			{:else if items.length === 0}
-				<Notice message={q || filter !== 'active' ? 'No matches.' : 'No posters.'} />
+				<Notice plain message={q || filter !== 'active' ? 'No matches' : 'No training posters'} />
 			{:else}
 				<ul class="grid" data-testid="exemplars" aria-busy={loading}>
 					{#each items as exemplar (exemplar.id)}
@@ -210,7 +206,7 @@
 					{/each}
 				</ul>
 				{#if error}
-					<Notice tone="bad" message="Failed to load more: {error}" />
+					<Notice plain tone="bad" message="Failed to load more: {error}" />
 				{/if}
 				{#if more}
 					<LoadMore busy={loading} paused={error !== null} onMore={() => load(false)} />
@@ -218,52 +214,52 @@
 			{/if}
 		</div>
 
-		{#if picked}
-			<aside class="side" aria-label="Selected poster" data-testid="poster-detail">
-				<img
-					src="{picked.image_url}?width=320"
-					alt="Poster of {picked.title}"
-					width="320"
-					height="480"
-				/>
-				<div class="name">
-					{picked.title}
-					{#if picked.year}<span class="year">{picked.year}</span>{/if}
-				</div>
-				{#if picked.polarity === 'negative'}<span class="marker"
-						><Badge tone="bad">Disliked</Badge></span
-					>{/if}
-				{#if facts}
-					<dl class="facts" data-testid="poster-facts">
-						<dt>Source</dt>
-						<dd data-testid="poster-source">{facts.source}</dd>
-						<dt>Status</dt>
-						<dd data-testid="poster-status">{facts.status}</dd>
-					</dl>
-				{/if}
-				<StopLearning
-					exemplar={{
-						id: picked.id,
-						title: picked.title,
-						state: picked.state,
-						liked: picked.polarity === 'positive'
-					}}
-					onRemoved={removed}
-				/>
-				<div class="links">
-					<a class="link" href="/movies/{picked.movie_id}">Open movie</a>
-					{#if seeAnswer}<a class="link" href={seeAnswer}>View answer</a>{/if}
-				</div>
-				<details>
-					<summary>Details</summary>
-					<dl>
-						<dt>Weight</dt>
-						<dd>{picked.weight.toFixed(2)}</dd>
-						<dt>Hash</dt>
-						<dd><code title={picked.sha256}>{picked.sha256.slice(0, 12)}</code></dd>
-					</dl>
-				</details>
-			</aside>
+		{#if picked && facts}
+			{#key picked.id}
+				<aside class="side" aria-label="Selected poster" data-testid="poster-detail">
+					<img
+						src="{picked.image_url}?width=320"
+						alt="Poster of {picked.title}"
+						width="320"
+						height="480"
+					/>
+					<div class="about">
+						<div class="name">
+							{picked.title}
+							{#if picked.year}<span class="year">{picked.year}</span>{/if}
+						</div>
+						{#if picked.polarity === 'negative'}<span><Badge tone="bad">Disliked</Badge></span>{/if}
+						<FactList
+							testid="poster-facts"
+							facts={[
+								{ label: 'Learned from', value: facts.source, testid: 'poster-source' },
+								{ label: 'Status', value: facts.status, testid: 'poster-status' }
+							]}
+						/>
+						<div class="links">
+							<TextLink href="/movies/{picked.movie_id}">Open movie</TextLink>
+							{#if seeAnswer}<TextLink href={seeAnswer}>View in Review</TextLink>{/if}
+						</div>
+						<details>
+							<summary>Details</summary>
+							{#snippet hash()}<span title={picked?.sha256}>{picked?.sha256.slice(0, 12)}</span
+								>{/snippet}
+							<FactList
+								facts={[
+									{ label: 'Weight', value: picked.weight.toFixed(2) },
+									{ label: 'Hash', value: hash, mono: true }
+								]}
+							/>
+						</details>
+						<div class="removal">
+							<StopLearning
+								exemplar={{ id: picked.id, title: picked.title, state: picked.state }}
+								onRemoved={removed}
+							/>
+						</div>
+					</div>
+				</aside>
+			{/key}
 		{/if}
 	</div>
 </Modal>
@@ -274,74 +270,42 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 12px 16px;
-		padding: 16px 22px;
+		gap: var(--space-8) var(--space-16);
+		padding: var(--space-12) var(--modal-pad);
 		border-bottom: 1px solid var(--line);
 	}
-	.search input {
+	.search {
 		width: 220px;
-		min-height: 34px;
-		border-radius: var(--radius-pill);
-		padding: 0 14px;
 	}
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		min-height: 32px;
-		padding: 0 13px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		background: none;
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.chip:hover {
-		color: var(--text);
-	}
-	.chip.on {
-		background: var(--panel2);
-		border-color: var(--faint);
-		color: var(--text);
-		font-weight: 600;
-	}
-	.n {
-		color: var(--faint);
-		font-weight: 400;
-		font-variant-numeric: tabular-nums;
-	}
-	.chip.on .n {
-		color: var(--muted);
+		gap: var(--space-8);
 	}
 	/* One height whatever the search finds, so the popup does not jump as the owner types. */
-	.body {
+	.panes {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		min-height: 0;
 		height: min(680px, calc(100dvh - 190px));
-		flex: 1 1 auto;
+		flex: 0 1 auto;
 	}
-	.body.picked {
-		grid-template-columns: minmax(0, 1fr) 240px;
+	.panes.picked {
+		grid-template-columns: minmax(0, 1fr) 260px;
 	}
 	.scroll {
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		padding: 20px 22px 22px;
+		padding: var(--space-16) var(--modal-pad) var(--space-20);
 	}
 	.grid {
 		list-style: none;
-		margin: 0;
-		padding: 2px;
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-		gap: 20px 16px;
+		gap: var(--space-20) var(--space-16);
+		margin: 0;
+		padding: var(--space-4);
 	}
 	li {
 		min-width: 0;
@@ -349,81 +313,73 @@
 	.side {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: var(--space-12);
 		min-height: 0;
 		overflow-y: auto;
-		padding: 20px 22px;
+		overscroll-behavior: contain;
+		padding: var(--space-16) var(--space-20) var(--space-20);
 		border-left: 1px solid var(--line);
-		font-size: 13.5px;
+		font-size: var(--fs-control);
 	}
 	.side img {
-		width: 140px;
+		flex: none;
+		width: 100%;
 		height: auto;
 		aspect-ratio: 2 / 3;
 		object-fit: cover;
 		border-radius: var(--radius-sm);
 		background: var(--panel2);
 	}
+	.about {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-12);
+		min-width: 0;
+	}
 	.name {
+		font-size: var(--fs-card);
 		font-weight: 600;
-		font-size: 14.5px;
+		overflow-wrap: anywhere;
 	}
 	.year {
+		margin-left: var(--space-4);
 		color: var(--muted);
 		font-weight: 400;
-		margin-left: 4px;
-	}
-	.marker {
-		align-self: flex-start;
-	}
-	.side .facts {
-		margin: 0;
-		font-size: 13px;
 	}
 	.links {
 		display: flex;
-		flex-direction: column;
-		gap: 8px;
-	}
-	.link,
-	summary {
-		color: var(--gold-copy);
+		flex-wrap: wrap;
+		gap: var(--space-8) var(--space-16);
 	}
 	summary {
-		cursor: pointer;
 		width: max-content;
+		color: var(--gold-copy);
+		cursor: pointer;
 	}
-	dl {
-		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 6px 14px;
-		margin: 10px 0 0;
-		color: var(--muted);
-		font-size: 12.5px;
+	details[open] summary {
+		margin-bottom: var(--space-8);
 	}
-	dd {
-		margin: 0;
-		color: var(--text);
-	}
-	code {
-		font-family: var(--font-mono);
-		font-size: 12px;
+	/* What removes stands apart from what opens. */
+	.removal {
+		padding-top: var(--space-12);
+		border-top: 1px solid var(--line);
 	}
 	@media (max-width: 720px) {
-		.body.picked {
+		.panes.picked {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: minmax(0, 1fr) auto;
 		}
-		.side {
-			border-left: 0;
-			border-top: 1px solid var(--line);
-			max-height: 45dvh;
-		}
-		.search input {
+		.search {
 			width: 100%;
 		}
-		.search {
-			flex: 1 1 100%;
+		/* Under the grid, the poster is small and its facts stand beside it. */
+		.side {
+			display: grid;
+			grid-template-columns: 96px minmax(0, 1fr);
+			align-items: start;
+			max-height: 45dvh;
+			border-top: 1px solid var(--line);
+			border-left: 0;
 		}
 	}
 </style>

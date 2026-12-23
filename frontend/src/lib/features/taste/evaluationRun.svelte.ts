@@ -10,12 +10,14 @@ import { toast } from '#lib/stores/toast.ts';
 export class EvaluationRun {
 	running = $state<Evaluation | null>(null);
 	batch = $state<Job | null>(null);
+	/** What failed: a request that was refused, or a job that could not be read. */
 	note = $state<string | null>(null);
 	busy = $state(false);
 	confirming = $state(false);
 	#fromStatus = $state<Evaluation | null>(null);
 	#following: number | null = null;
 	#stop: () => void = () => {};
+	#gone = false;
 	#onFinished: () => void;
 
 	constructor(onFinished: () => void) {
@@ -55,6 +57,7 @@ export class EvaluationRun {
 			item.job_id,
 			(job) => {
 				this.batch = job;
+				this.note = null;
 				if (!isFinal(job.state)) {
 					void this.#refresh(item.id);
 					return;
@@ -69,26 +72,31 @@ export class EvaluationRun {
 				);
 				this.#onFinished();
 			},
-			(message) => (this.note = message)
+			(message) => (this.note = `Failed to load: ${message}`)
 		);
 	}
 
 	/** Ask before starting, once a run may start at all. */
 	async ask() {
+		if (this.busy) return;
 		this.busy = true;
+		this.note = null;
 		const allowed = await mayRun();
 		this.busy = false;
 		if (allowed) this.confirming = true;
 	}
 
 	async start() {
+		if (this.busy) return;
 		this.busy = true;
 		this.note = null;
 		const result = await call(api.POST('/api/taste/evaluations', { body: {} }));
+		// The page that asked is gone: nothing there to follow it.
+		if (this.#gone) return;
 		this.busy = false;
 		this.confirming = false;
 		if (!result.ok) {
-			this.note = result.message;
+			this.note = `Not queued: ${result.message}`;
 			return;
 		}
 		this.running = result.data.evaluation;
@@ -96,7 +104,9 @@ export class EvaluationRun {
 		this.#follow(result.data.evaluation);
 	}
 
+	/** The page is gone. */
 	stop() {
+		this.#gone = true;
 		this.#stop();
 	}
 }

@@ -97,18 +97,26 @@ describe('the evaluation in words', () => {
 			progressLine(
 				evaluation({ state: 'running', results: 11, progress: { succeeded: 11, running: 1 } })
 			)
-		).toBe('11 of 147 movies · 1 running');
+		).toBe('Movies: 11 of 147 · Running: 1');
 		expect(progressLine(evaluation({ state: 'running', progress: { succeeded: 3 } }))).toBe(
-			'3 of 147 movies'
+			'Movies: 3 of 147'
 		);
 		expect(stateLine(evaluation({ state: 'cancelled', not_run: 40 }))).toBe(
-			'Canceled: 40 movies not evaluated.'
+			'Canceled · Movies not evaluated: 40'
+		);
+		const failed = { seed: tally(), feedback: tally(), all: tally({ failed: 3 }) };
+		expect(stateLine(evaluation({ state: 'failed', summary: failed }))).toBe(
+			'Failed runs: 3 of 147'
 		);
 		expect(stateLine(evaluation())).toBeNull();
 		expect(duration(147)).toBe('~49 min');
 		expect(duration(225)).toBe('~1 h 15 min');
-		expect(chosenLine({ evaluated: 1, same_design: 1 })).toBe('1 poster, 1 top pick match');
-		expect(chosenLine({ evaluated: 3, same_design: 0 })).toBe('3 posters, 0 top pick match');
+		expect(chosenLine({ evaluated: 1, same_design: 1 })).toBe(
+			'From answers · Posters: 1 · Top pick match: 1'
+		);
+		expect(chosenLine({ evaluated: 3, same_design: 0 })).toBe(
+			'From answers · Posters: 3 · Top pick match: 0'
+		);
 		expect(duration(1)).toBe('~1 min');
 	});
 
@@ -129,19 +137,23 @@ describe('the evaluation in words', () => {
 			token: '--land-top'
 		});
 		expect(outcomeBadge(result({ same_design: true, card: 1 })).label).toBe(
-			'Top pick, other variant'
+			'Top pick · Other variant'
 		);
 		expect(outcomeBadge(result({ outcome: 'gated', stage: 'ocr', reason: 'text_heavy' }))).toEqual({
 			label: 'Excess text',
 			token: '--land-gated',
 			note: null,
-			title: 'Text gate'
+			title: 'Rejected at: Text'
 		});
 		expect(
 			outcomeBadge(result({ outcome: 'gated', stage: 'resolution', reason: 'too_small' }))
-		).toMatchObject({ label: 'too_small', title: 'Resolution gate' });
+		).toMatchObject({ label: 'too_small', title: 'Rejected at: Resolution' });
+		expect(outcomeBadge(result({ outcome: 'gated', stage: null, reason: null }))).toMatchObject({
+			label: 'Reason not recorded',
+			title: null
+		});
 		expect(outcomeBadge(result({ outcome: 'not_offered', best_cosine: 0.912 }))).toEqual({
-			label: 'Not on TMDB',
+			label: 'Not offered',
 			token: '--land-none',
 			note: 'Closest similarity: 0.91',
 			title: null
@@ -158,6 +170,8 @@ describe('the evaluation in words', () => {
 		expect(gateLabel('off_style_floor')).toBe('Style mismatch');
 		expect(gateLabel('fan_junk_combo')).toBe('Below the quality floor');
 		expect(gateLabel('download_error: timed out')).toBe('Processing failed');
+		expect(gateLabel('ocr_rejected')).toBe('Text check');
+		expect(gateLabel('missing_required')).toBe('Required text missing');
 		expect(gateLabel('something_new')).toBe('something_new');
 	});
 });
@@ -271,8 +285,9 @@ describe('the figures', () => {
 	it('gives a percent, and the change since the previous evaluation in points', () => {
 		expect(percentOf(77, 147)).toBe(52);
 		expect(percentOf(1, 0)).toBeNull();
-		expect(changeSince(52, 36, 4)).toEqual({ text: '↑ 16 since evaluation 4', tone: 'good' });
-		expect(changeSince(33, 36, 4)).toEqual({ text: '↓ 3 since evaluation 4', tone: 'low' });
+		expect(changeSince(52, 36, 4)).toEqual({ text: '+16 points since evaluation 4', tone: 'good' });
+		expect(changeSince(33, 36, 4)).toEqual({ text: '−3 points since evaluation 4', tone: 'low' });
+		expect(changeSince(37, 36, 4).text).toBe('+1 point since evaluation 4');
 		expect(changeSince(36, 36, 4)).toEqual({
 			text: 'No change since evaluation 4',
 			tone: 'muted'
@@ -297,13 +312,13 @@ describe('where the posters landed', () => {
 			['Top pick', 77],
 			['Designs 2–3', 32],
 			['Designs 4–5', 12],
-			['Lower', 14],
-			['Gated', 11],
-			['Not on TMDB', 1]
+			['Designs 6+', 14],
+			['Rejected', 11],
+			['Not offered', 1]
 		]);
 		expect(segments.reduce((sum, s) => sum + s.share, 0)).toBeCloseTo(1);
 		expect(outcomeLabel(segments)).toBe(
-			'Top pick: 77, Designs 2–3: 32, Designs 4–5: 12, Lower: 14, Gated: 11, Not on TMDB: 1'
+			'Top pick: 77, Designs 2–3: 32, Designs 4–5: 12, Designs 6+: 14, Rejected: 11, Not offered: 1'
 		);
 	});
 
@@ -311,7 +326,7 @@ describe('where the posters landed', () => {
 		const segments = outcomeSegments(
 			tally({ evaluated: 3, ranked: 1, top3: 1, top5: 1, gated: 2 })
 		);
-		expect(outcomeLabel(segments)).toBe('Designs 2–3: 1, Gated: 2');
+		expect(outcomeLabel(segments)).toBe('Designs 2–3: 1, Rejected: 2');
 	});
 
 	it('keeps an empty outcome in the segments, and "Failed" only when a run failed', () => {
@@ -330,13 +345,15 @@ describe('where the posters landed', () => {
 				'gate: aesthetic_floor': 4,
 				'ocr: text_heavy': 5,
 				'ocr: no_text': 2,
-				'resolution: too_small': 2
+				'resolution: too_small': 2,
+				'?: ?': 1
 			})
 		).toEqual([
 			{ label: 'Excess text', term: 'text_heavy', count: 5 },
 			{ label: 'Below the quality floor', term: 'aesthetic_floor', count: 4 },
 			{ label: 'No text found', term: 'no_text', count: 2 },
-			{ label: 'resolution: too_small', term: null, count: 2 }
+			{ label: 'resolution: too_small', term: null, count: 2 },
+			{ label: 'Reason not recorded', term: null, count: 1 }
 		]);
 		expect(
 			gateRows({ 'ocr: no_title': 1, 'final: format_blocklist': 1 }).map((r) => r.label)
@@ -368,8 +385,8 @@ describe('where the posters landed', () => {
 				evaluation({ id: 5 })
 			])
 		).toEqual([
-			{ id: 3, text: 'evaluation 3 (canceled)' },
-			{ id: 6, text: 'evaluation 6 (failed)' }
+			{ id: 3, text: 'Evaluation 3 (Canceled)' },
+			{ id: 6, text: 'Evaluation 6 (Failed)' }
 		]);
 	});
 });

@@ -22,6 +22,7 @@ test('every way to start a run says that no taste profile exists, and queues not
 	await page.goto('/');
 	await page.getByRole('button', { name: /^Run missing/ }).click();
 	await expect(dialog(page)).toContainText('No taste profile');
+	await expect(dialog(page)).toContainText('Not queued. Build a taste profile first.');
 	await dialog(page).getByRole('button', { name: 'Close' }).click();
 	await expect(dialog(page)).toHaveCount(0);
 
@@ -58,13 +59,16 @@ test('the dialog leads to the Taste page, which builds the profile from the libr
 	await signIn(page);
 	await page.goto('/movies/2');
 	await page.getByRole('button', { name: /^Run/ }).first().click();
-	await dialog(page).getByRole('button', { name: 'Go to Taste' }).click();
+	await dialog(page).getByRole('button', { name: 'Open Taste' }).click();
 	await expect(page).toHaveURL(/\/taste$/);
 
-	await expect(page.getByTestId('taste-status')).toContainText('No taste profile');
+	await expect(page.getByTestId('taste-status')).toContainText('Taste profile: Not built');
+	await expect(page.getByTestId('build-profile')).toContainText(
+		'Required before any run · Built from: Library posters'
+	);
 	await expect(page.getByTestId('build-profile-count')).toHaveText(/^[1-9]\d*$/);
 	await page.getByTestId('build-profile-start').click();
-	await expect(page.getByTestId('build-profile-job')).toBeVisible();
+	await expect(page.getByTestId('build-profile-job')).toContainText(/^Build: .+ · Job \d+/);
 	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
 	await expect(page.getByTestId('taste-status')).toContainText('Taste profile');
 
@@ -81,7 +85,7 @@ test('a profile that was lost is built again from the posters it learned from', 
 	await resetBackend({ profile: 'lost' });
 	await signIn(page);
 	await page.goto('/taste');
-	await expect(page.getByTestId('build-profile')).toContainText('the posters you like');
+	await expect(page.getByTestId('build-profile')).toContainText('Built from: Liked posters');
 	await page.getByTestId('build-profile-start').click();
 	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
 });
@@ -100,10 +104,10 @@ test('a rebuild with too few posters keeps its reason on the page', async ({ pag
 	await resetBackend({ rebuildSkipped: true });
 	await signIn(page);
 	await page.goto('/taste');
-	await page.getByRole('button', { name: 'Rebuild', exact: true }).click();
+	await page.getByRole('button', { name: 'Rebuild profile', exact: true }).click();
 	await expect(
 		page.getByText(
-			'Not rebuilt: Liked posters: 12 of the 50 a rebuild needs; the current profile stays.'
+			'Not rebuilt: Liked posters: 12 of the 50 a rebuild needs; the current profile stays'
 		)
 	).toBeVisible({ timeout: 10_000 });
 	await expect(page.getByTestId('taste-status')).toContainText('Taste profile');

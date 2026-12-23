@@ -37,7 +37,7 @@ describe('events', () => {
 			'Undo of answer 7'
 		);
 		expect(eventLine({ ...base, action: 'remove', chosen_source_file: null, context: {} })).toBe(
-			'Stopped learning from a poster'
+			'Training poster removed'
 		);
 	});
 

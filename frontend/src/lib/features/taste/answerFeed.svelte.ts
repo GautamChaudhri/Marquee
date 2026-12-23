@@ -33,6 +33,8 @@ export class AnswerFeed {
 		this.#generation += 1;
 		this.#pages = 0;
 		this.loading = false;
+		// What failed was said of the rows that stood here before.
+		this.undoError = null;
 		await this.#load(this.#generation, true);
 	}
 
@@ -83,6 +85,7 @@ export class AnswerFeed {
 	 *  back when the undone action could have deployed one. `onChanged` runs once the list
 	 *  has been read again. */
 	async undo(item: FeedbackListItem, onChanged: () => void) {
+		if (this.busy !== null) return;
 		this.busy = item.id;
 		this.note = null;
 		this.undoError = null;
@@ -95,7 +98,7 @@ export class AnswerFeed {
 			return;
 		}
 		this.note = {
-			text: `Answer ${item.id} on ${movieLabel(item)} undone. Folder poster unchanged.`,
+			text: `Answer ${item.id}: Undone · ${movieLabel(item)} · Current poster: Unchanged`,
 			movieId: item.movie_id,
 			canRestore: item.action !== 'reject' && item.action !== 'remove'
 		};

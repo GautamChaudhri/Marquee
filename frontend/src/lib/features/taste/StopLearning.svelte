@@ -1,21 +1,24 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { FeedbackResult, Job } from '#lib/api/types.ts';
-	import { describeJob, followJob } from '#lib/features/jobs/jobs.ts';
+	import { followJob } from '#lib/features/jobs/jobs.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { randomUuid } from '#lib/uuid.ts';
-	import { REMOVE_CONFIRMATION, removedLine } from './taste';
+	import { rebuildLine, REMOVE_CONFIRMATION, removedLine } from './taste';
 
-	/** "Stop learning from this" for one poster the profile learns from: the button (only
-	 *  while it is active), the confirmation, and what was recorded, with the rebuild it
-	 *  queued followed to its end. `onRemoved` runs once the removal is recorded. */
+	/** "Remove from training" for one training poster: the button (only while it is in use),
+	 *  the confirmation, and what was recorded, with the rebuild it queued followed to its end.
+	 *  `onRemoved` runs once the removal is recorded. It belongs to one poster: put it in a
+	 *  `{#key}` of the poster's id, so what was said of one never stands under another. */
 	let {
 		exemplar,
 		onRemoved
 	}: {
-		exemplar: { id: number; title: string; state: string; liked: boolean };
+		exemplar: { id: number; title: string; state: string };
 		onRemoved: (result: FeedbackResult) => void;
 	} = $props();
 
@@ -24,17 +27,9 @@
 	let error = $state<string | null>(null);
 	let done = $state<{ result: FeedbackResult; status: number } | null>(null);
 	let rebuild = $state<Job | null>(null);
+	let outcome = $state<HTMLElement>();
 	// One key per confirmation, so a second press of the same one is the same removal.
 	let key = randomUuid();
-
-	// Another poster selected: start afresh (a new object for the same poster is not one).
-	const id = $derived(exemplar.id);
-	$effect(() => {
-		void id;
-		asking = false;
-		error = null;
-		done = null;
-	});
 
 	$effect(() => {
 		rebuild = null;
@@ -43,6 +38,7 @@
 	});
 
 	async function remove() {
+		if (busy) return;
 		busy = true;
 		error = null;
 		const result = await call(
@@ -60,33 +56,36 @@
 		key = randomUuid();
 		done = { result: result.data, status: result.status };
 		onRemoved(result.data);
+		// The button is gone, and the focus with it: it goes to what took its place.
+		await tick();
+		outcome?.focus();
 	}
 </script>
 
 {#if done}
-	<div class="result" role="status" data-testid="removed-result">
+	<div class="result" role="status" tabindex="-1" bind:this={outcome} data-testid="removed-result">
 		<p>{removedLine(done.result.event, done.status)}</p>
 		{#if done.result.jobs.rebuild}
 			<p class="job" data-testid="removed-rebuild">
-				Rebuild job {done.result.jobs.rebuild}: {rebuild ? describeJob(rebuild) : 'Loading…'}
-				<a href="/activity?job={done.result.jobs.rebuild}">View in Activity</a>
+				{rebuildLine(done.result.jobs.rebuild, rebuild)}
+				<TextLink inline href="/activity?job={done.result.jobs.rebuild}">View in Activity</TextLink>
 			</p>
 		{/if}
 	</div>
 {:else if exemplar.state === 'active'}
-	<Button onclick={() => (asking = true)} data-testid="stop-learning"
-		>Stop learning from this</Button
+	<Button variant="danger" onclick={() => (asking = true)} data-testid="stop-learning"
+		>Remove from training</Button
 	>
 {/if}
 {#if error}
-	<Notice tone="bad" message="Failed: {error}" />
+	<Notice tone="bad" message="Not removed: {error}" />
 {/if}
 
 <ConfirmDialog
 	open={asking}
-	title="Stop learning from {exemplar.title}'s {exemplar.liked ? '' : 'disliked '}poster?"
+	title="Remove {exemplar.title} from training posters?"
 	message={REMOVE_CONFIRMATION}
-	confirmLabel="Stop learning from this"
+	confirmLabel="Remove from training"
 	tone="bad"
 	{busy}
 	onConfirm={remove}
@@ -97,19 +96,14 @@
 	.result {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-		font-size: 13px;
-		color: var(--muted);
+		gap: var(--space-4);
+		border-radius: var(--radius-xs);
+		font-size: var(--fs-control);
 	}
-	.result p {
+	p {
 		margin: 0;
-		line-height: 1.5;
 	}
-	.result p:first-child {
-		color: var(--text);
-	}
-	.job a {
-		color: var(--gold-copy);
-		margin-left: 4px;
+	.job {
+		color: var(--muted);
 	}
 </style>

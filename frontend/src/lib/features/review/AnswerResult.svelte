@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { FeedbackResult, Job } from '#lib/api/types.ts';
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
+	import { rebuildLine } from '#lib/features/taste/taste.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
@@ -70,9 +71,8 @@
 	const wrote = $derived(result.jobs.deploy ? deployJob?.state === 'succeeded' : false);
 </script>
 
-{#snippet followed(name: string, id: number, job: Job | null)}
-	{name}
-	{id}: {job ? describeJob(job) : 'Loading…'}
+{#snippet followed(line: string, id: number)}
+	{line}
 	<TextLink inline href="/activity?job={id}">View in Activity</TextLink>
 {/snippet}
 
@@ -80,14 +80,17 @@
 	{#each lines as line (line)}<p class="lead">{line}</p>{/each}
 	{#if result.jobs.deploy}
 		<p class="job" data-testid="deploy-job">
-			{@render followed('Deploy job', result.jobs.deploy, deployJob)}
+			{@render followed(
+				`Deploy job ${result.jobs.deploy}: ${deployJob ? describeJob(deployJob) : 'Loading…'}`,
+				result.jobs.deploy
+			)}
 		</p>
 	{:else}
 		<p data-testid="answer-folder">{folder}</p>
 	{/if}
 	{#if result.jobs.rebuild}
 		<p class="job" data-testid="rebuild-job">
-			{@render followed('Taste rebuild job', result.jobs.rebuild, rebuildJob)}
+			{@render followed(rebuildLine(result.jobs.rebuild, rebuildJob), result.jobs.rebuild)}
 		</p>
 	{/if}
 	<ExemplarChanges changes={result.exemplars} />
@@ -102,7 +105,7 @@
 			</p>
 			{#if undone.jobs.rebuild}
 				<p class="job">
-					{@render followed('Taste rebuild job', undone.jobs.rebuild, undoRebuild)}
+					{@render followed(rebuildLine(undone.jobs.rebuild, undoRebuild), undone.jobs.rebuild)}
 				</p>
 			{/if}
 			<ExemplarChanges changes={undone.exemplars} />

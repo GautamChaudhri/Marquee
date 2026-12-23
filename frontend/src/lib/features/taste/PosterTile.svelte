@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Exemplar } from '#lib/api/types.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import { exemplarMarker } from './taste';
 
 	/** One poster the profile learns from: its picture and title, and a marker only where it
@@ -15,7 +16,7 @@
 	const ended = $derived(exemplar.state !== 'active');
 	const ENDINGS: Record<string, string> = {
 		superseded: ', replaced',
-		revoked: ', revoked',
+		revoked: ', undone',
 		removed: ', removed'
 	};
 	const ending = $derived(ENDINGS[exemplar.state] ?? '');
@@ -41,7 +42,9 @@
 			height="240"
 			loading="lazy"
 		/>
-		{#if marker}<span class="marker" class:bad={marker === 'Disliked'}>{marker}</span>{/if}
+		{#if marker}<span class="marker"
+				><Badge filled tone={marker === 'Disliked' ? 'bad' : 'neutral'}>{marker}</Badge></span
+			>{/if}
 	</span>
 	<span class="title">{exemplar.title}</span>
 </button>
@@ -50,7 +53,7 @@
 	.tile {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: var(--space-8);
 		width: 100%;
 		min-width: 0;
 		padding: 0;
@@ -70,7 +73,7 @@
 		outline-offset: 2px;
 	}
 	.tile:hover .frame {
-		outline-color: var(--line2);
+		outline-color: var(--faint);
 	}
 	.tile.selected .frame {
 		outline-color: var(--gold);
@@ -87,23 +90,12 @@
 	}
 	.marker {
 		position: absolute;
-		left: 6px;
-		bottom: 6px;
-		padding: 1px 7px;
-		border-radius: var(--radius-pill);
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-		font-size: 11px;
-		font-weight: 600;
-		backdrop-filter: blur(6px);
-		box-shadow: 0 0 0 1px var(--poster-shade);
-	}
-	.marker.bad {
-		background: color-mix(in srgb, var(--bad) 18%, var(--panel));
-		color: var(--bad);
+		left: var(--space-6);
+		bottom: var(--space-6);
+		display: grid;
 	}
 	.title {
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 		color: var(--muted);
 		white-space: nowrap;
 		overflow: hidden;

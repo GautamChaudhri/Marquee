@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { TrendPoint } from './evaluation';
 
-	/** Every evaluation that succeeded, oldest to newest: "top pick match" as a line and "in
-	 *  first three" as a fainter one. Each point carries its figures as a tooltip; with eight
+	/** Every evaluation that succeeded, oldest to newest: "Top pick match" as a line and "First
+	 *  3 designs" as a fainter one. Each point carries its figures as a tooltip; with eight
 	 *  points or fewer they are printed beside it, otherwise only the newest point's. The
 	 *  evaluation numbers along the bottom open that evaluation's results. */
 	let { points }: { points: TrendPoint[] } = $props();
@@ -38,7 +38,7 @@
 		let top = y(p.top) - 6;
 		if (Math.abs(top3 - top) < APART) {
 			const mid = (top3 + top) / 2;
-			// "In first three" is never lower than "top pick match", so it goes above.
+			// "First 3 designs" is never lower than "top pick match", so it goes above.
 			top3 = mid - APART / 2;
 			top = mid + APART / 2;
 		}
@@ -46,7 +46,7 @@
 	}
 
 	function tip(p: TrendPoint): string {
-		return `Evaluation ${p.id}: top pick match ${p.top}%, first 3 designs ${p.top3}%`;
+		return `Evaluation ${p.id} · Top pick match: ${p.top}% · First 3 designs: ${p.top3}%`;
 	}
 
 	const label = $derived(points.map(tip).join('; '));
@@ -85,6 +85,7 @@
 </figure>
 
 <style>
+	/* The top pick's own colour, as in the bar above the chart, and a paler mix of it. */
 	.trend {
 		margin: 0;
 	}
@@ -101,7 +102,7 @@
 	.axis,
 	.id,
 	.value {
-		font-size: 11px;
+		font-size: var(--fs-count);
 		font-family: var(--font-sans);
 		font-variant-numeric: tabular-nums;
 	}
@@ -116,7 +117,7 @@
 		text-decoration: underline;
 	}
 	a:focus-visible {
-		outline: 2px solid var(--text);
+		outline: 2px solid var(--focus-ring);
 	}
 	/* A halo in the panel's colour, so a figure stays readable where a line runs under it. */
 	.value {
@@ -138,39 +139,39 @@
 		stroke-linejoin: round;
 	}
 	polyline.top {
-		stroke: var(--good);
+		stroke: var(--land-top);
 	}
 	polyline.top3 {
-		stroke: color-mix(in srgb, var(--good) 40%, var(--panel));
+		stroke: color-mix(in srgb, var(--land-top) 40%, var(--panel));
 	}
 	circle.top {
-		fill: var(--good);
+		fill: var(--land-top);
 	}
 	circle.top3 {
-		fill: color-mix(in srgb, var(--good) 40%, var(--panel));
+		fill: color-mix(in srgb, var(--land-top) 40%, var(--panel));
 	}
 	figcaption {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px 18px;
-		margin-top: 10px;
-		font-size: 12.5px;
+		gap: var(--space-6) var(--space-16);
+		margin-top: var(--space-8);
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
 	figcaption > span {
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
+		gap: var(--space-6);
 	}
 	.key {
 		width: 14px;
 		height: 3px;
-		border-radius: 2px;
+		border-radius: calc(var(--radius-xs) / 2);
 	}
 	.key.top {
-		background: var(--good);
+		background: var(--land-top);
 	}
 	.key.top3 {
-		background: color-mix(in srgb, var(--good) 40%, var(--panel));
+		background: color-mix(in srgb, var(--land-top) 40%, var(--panel));
 	}
 </style>

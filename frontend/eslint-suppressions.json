@@ -59,11 +59,6 @@
       "count": 1
     }
   },
-  "src/lib/features/taste/PostersDialog.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 2
-    }
-  },
   "src/lib/features/taste/map/MapDetail.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
@@ -71,22 +66,12 @@
   },
   "src/lib/features/taste/map/MapLegend.svelte": {
     "svelte/no-restricted-html-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "src/routes/activity/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 1
-    }
-  },
-  "src/routes/taste/+page.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 4
-    }
-  },
-  "src/routes/taste/map/+page.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 7
     }
   }
 }

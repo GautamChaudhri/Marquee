@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Button from '#lib/ui/Button.svelte';
 	import type { ColourClass } from './colour';
 
 	/** The taste map's legend: one entry per class `colourise` returned, as it returned it.
@@ -49,20 +50,20 @@
 		{/each}
 		{#if lit !== null}
 			<li>
-				<button type="button" class="all" onclick={onShowAll}>Show all</button>
+				<Button variant="dashed" onclick={onShowAll}>Show all</Button>
 			</li>
 		{/if}
 	</ul>
 	{#if disliked || hasRing}
 		<p class="shapes">
-			<span class="shape disc" aria-hidden="true"></span> Liked poster
+			<span class="key"><span class="shape disc" aria-hidden="true"></span>Liked poster</span>
 			{#if disliked}
-				<span class="shape diamond" aria-hidden="true"></span> Disliked poster
+				<span class="key"
+					><span class="shape diamond" aria-hidden="true"></span>Disliked poster</span
+				>
 			{/if}
 			{#if hasRing}
-				<span class="ring-note"
-					><span class="shape hollow" aria-hidden="true"></span> Hollow: no value</span
-				>
+				<span class="key"><span class="shape hollow" aria-hidden="true"></span>No value</span>
 			{/if}
 		</p>
 	{/if}
@@ -72,56 +73,55 @@
 	.legend {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
+		gap: var(--space-8);
 	}
 	.caption {
 		margin: 0;
 		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 	}
 	ul {
 		list-style: none;
-		margin: 0;
-		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: var(--space-6);
+		margin: 0;
+		padding: 0;
 	}
-	.entry,
-	.all {
+	/* The size and shape of a filter chip, but no gold when it is on: the entry carries a colour
+	   of the data's own, which a fill would fight. */
+	.entry {
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
-		min-height: 30px;
-		padding: 3px 11px;
+		gap: var(--space-8);
+		min-height: var(--control-h);
+		padding: 0 var(--space-12);
 		border: 1px solid var(--line2);
 		border-radius: var(--radius-pill);
 		background: var(--panel);
 		color: var(--text);
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 		white-space: nowrap;
 	}
-	.entry:hover,
-	.all:hover {
+	.entry:hover {
 		border-color: var(--faint);
 	}
 	.entry[aria-pressed='true'] {
 		border-color: var(--text);
-		font-weight: 600;
 	}
 	.entry.off {
 		color: var(--faint);
 	}
-	.all {
-		color: var(--gold-copy);
-		border-style: dashed;
+	.swatch,
+	.disc,
+	.hollow {
+		border-radius: var(--radius-pill);
 	}
 	.swatch {
+		flex: none;
 		width: 10px;
 		height: 10px;
-		border-radius: 50%;
 		background: var(--swatch);
-		flex: none;
 	}
 	.swatch.ring {
 		background: transparent;
@@ -131,35 +131,29 @@
 		opacity: 0.35;
 	}
 	.shapes {
-		margin: 0;
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px 8px;
+		gap: var(--space-6) var(--space-16);
+		margin: 0;
 		color: var(--faint);
-		font-size: 12px;
+		font-size: var(--fs-note);
 	}
-	.ring-note {
+	/* A shape never leaves its words. */
+	.key {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
+		gap: var(--space-6);
+		white-space: nowrap;
 	}
 	.shape {
-		display: inline-block;
 		width: 9px;
 		height: 9px;
-		margin-left: 6px;
 		background: var(--muted);
 	}
-	.shape.disc {
-		border-radius: 50%;
-		margin-left: 0;
-	}
-	.shape.diamond {
+	.diamond {
 		transform: rotate(45deg) scale(0.85);
 	}
-	.shape.hollow {
-		border-radius: 50%;
+	.hollow {
 		background: transparent;
 		box-shadow: inset 0 0 0 1.5px var(--muted);
 	}

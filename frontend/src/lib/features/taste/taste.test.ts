@@ -8,12 +8,12 @@ import {
 	apartRows,
 	buildReason,
 	exemplarCounts,
-	exemplarEnding,
 	exemplarFacts,
 	exemplarMarker,
 	exemplarSentence,
-	exemplarSource,
 	learningFigure,
+	reasonText,
+	rebuildLine,
 	REMOVE_CONFIRMATION,
 	removedLine
 } from './taste';
@@ -43,11 +43,11 @@ describe('agreement', () => {
 
 	it('keeps reviews that were not blind apart, one row a group', () => {
 		expect(apartRows(agreement(tally(1, 1, 1), tally(3, 3, 3), tally(1, 0, 0)))).toEqual([
-			'Not blind: 3 reviews, top pick kept in 3',
-			'Unregistered profile: 1 review, top pick kept in 0'
+			'Not blind · Top pick kept: 3 of 3',
+			'Blind status unknown · Top pick kept: 0 of 1'
 		]);
 		expect(apartRows(agreement(tally(1, 1, 1), tally(0, 0, 0), tally(2, 1, 1)))).toEqual([
-			'Unregistered profile: 2 reviews, top pick kept in 1'
+			'Blind status unknown · Top pick kept: 1 of 2'
 		]);
 	});
 });
@@ -56,22 +56,33 @@ describe('the residual and exemplars', () => {
 	it('counts exemplars by state and polarity', () => {
 		expect(
 			exemplarCounts({ superseded: { positive: 1 }, active: { positive: 148, negative: 2 } })
-		).toBe('Active: 148 liked, 2 disliked · Superseded: 1 liked, 0 disliked');
+		).toBe('In use: 148 liked, 2 disliked · Replaced: 1 liked, 0 disliked');
 		expect(exemplarCounts({})).toBe('None');
-		expect(exemplarCounts({ removed: { positive: 1 }, active: { positive: 2 } })).toBe(
-			'Active: 2 liked, 0 disliked · Removed: 1 liked, 0 disliked'
+		expect(
+			exemplarCounts({
+				removed: { positive: 1 },
+				revoked: { negative: 1 },
+				active: { positive: 2 }
+			})
+		).toBe(
+			'In use: 2 liked, 0 disliked · Undone: 0 liked, 1 disliked · Removed: 1 liked, 0 disliked'
 		);
 	});
 
 	it('says where an exemplar came from and what ended it', () => {
-		expect(exemplarSource({ source: 'seed', event_id: null })).toBe('From your library');
-		expect(exemplarSource({ source: 'feedback', event_id: 4 })).toBe('From answer 4');
-		expect(exemplarEnding({ state: 'active', ended_by_event_id: null })).toBeNull();
-		expect(exemplarEnding({ state: 'superseded', ended_by_event_id: 7 })).toBe(
-			'Replaced by answer 7'
-		);
-		expect(exemplarEnding({ state: 'revoked', ended_by_event_id: null })).toBe('Revoked');
-		expect(exemplarEnding({ state: 'removed', ended_by_event_id: 9 })).toBe('Removed by you');
+		const library = { source: 'seed', event_id: null } as const;
+		const answer = { source: 'feedback', event_id: 4 } as const;
+		const active = { state: 'active', ended_by_event_id: null } as const;
+		expect(exemplarFacts({ ...library, ...active })).toEqual({
+			source: 'Library',
+			status: 'In use'
+		});
+		expect(exemplarFacts({ ...answer, ...active }).source).toBe('Answer 4');
+		const status = (state: 'superseded' | 'revoked' | 'removed', by: number | null) =>
+			exemplarFacts({ ...library, state, ended_by_event_id: by }).status;
+		expect(status('superseded', 7)).toBe('Replaced by answer 7');
+		expect(status('revoked', null)).toBe('Undone');
+		expect(status('removed', 9)).toBe('Removed');
 	});
 });
 
@@ -91,7 +102,7 @@ describe('a poster on the page', () => {
 				state: 'active',
 				ended_by_event_id: null
 			})
-		).toBe('Liked. From your library. In use.');
+		).toBe('Liked · Learned from: Library · In use');
 		expect(
 			exemplarSentence({
 				polarity: 'negative',
@@ -100,7 +111,7 @@ describe('a poster on the page', () => {
 				state: 'revoked',
 				ended_by_event_id: 4
 			})
-		).toBe('Disliked. From answer 3. Revoked by answer 4.');
+		).toBe('Disliked · Learned from: Answer 3 · Undone by answer 4');
 		expect(
 			exemplarSentence({
 				polarity: 'positive',
@@ -109,7 +120,7 @@ describe('a poster on the page', () => {
 				state: 'removed',
 				ended_by_event_id: 6
 			})
-		).toBe('Liked. From your library. Removed by you.');
+		).toBe('Liked · Learned from: Library · Removed');
 	});
 
 	it('gives the popup its source and status', () => {
@@ -118,7 +129,7 @@ describe('a poster on the page', () => {
 		).toEqual({ source: 'Library', status: 'In use' });
 		expect(
 			exemplarFacts({ source: 'feedback', event_id: 3, state: 'revoked', ended_by_event_id: 4 })
-		).toEqual({ source: 'Answer 3', status: 'Revoked by answer 4' });
+		).toEqual({ source: 'Answer 3', status: 'Undone by answer 4' });
 		expect(
 			exemplarFacts({ source: 'seed', event_id: null, state: 'superseded', ended_by_event_id: 7 })
 		).toEqual({ source: 'Library', status: 'Replaced by answer 7' });
@@ -154,23 +165,23 @@ describe('what an answer did and changed', () => {
 
 	it('says what was done in a few words', () => {
 		const item = { context: {}, revokes_event_id: null };
-		expect(answerAction({ ...item, action: 'approval' })).toBe('Kept top pick');
-		expect(answerAction({ ...item, action: 'override' })).toBe('Chose another poster');
+		expect(answerAction({ ...item, action: 'approval' })).toBe('Top pick kept');
+		expect(answerAction({ ...item, action: 'override' })).toBe('Other poster chosen');
 		expect(answerAction({ ...item, action: 'rank', context: { order: ['a', 'b', 'c'] } })).toBe(
-			'Ranked 3 designs'
+			'Ranked: 3 designs'
 		);
-		expect(answerAction({ ...item, action: 'rank' })).toBe('Ranked designs');
-		expect(answerAction({ ...item, action: 'reject' })).toBe('Rejected all');
+		expect(answerAction({ ...item, action: 'rank' })).toBe('Ranked');
+		expect(answerAction({ ...item, action: 'reject' })).toBe('All designs disliked');
 		expect(answerAction({ ...item, action: 'revoke', revokes_event_id: 2 })).toBe(
 			'Undo of answer 2'
 		);
 		expect(answerAction({ ...item, action: 'remove', context: { polarity: 'positive' } })).toBe(
-			'Stopped learning'
+			'Training poster removed'
 		);
 		expect(answerAction({ ...item, action: 'remove', context: { polarity: 'negative' } })).toBe(
-			'Stopped learning (disliked)'
+			'Disliked training poster removed'
 		);
-		expect(answerAction({ ...item, action: 'remove' })).toBe('Stopped learning');
+		expect(answerAction({ ...item, action: 'remove' })).toBe('Training poster removed');
 	});
 
 	it('reads what changed from the movie’s exemplars, as badges', () => {
@@ -186,7 +197,7 @@ describe('what an answer did and changed', () => {
 				ex({ event_id: 2 }),
 				ex({ event_id: 1, state: 'superseded', ended_by_event_id: 2 })
 			])
-		).toEqual(['Replaced earlier choice']);
+		).toEqual(["Replaced earlier answer's poster"]);
 		expect(answerChange(answer, [ex({ event_id: 2 })])).toEqual(['Added']);
 		expect(
 			answerChange({ id: 5, action: 'rank' }, [
@@ -194,14 +205,14 @@ describe('what an answer did and changed', () => {
 				ex({ event_id: 5, polarity: 'negative' }),
 				ex({ event_id: 5, polarity: 'negative' })
 			])
-		).toEqual(['Added', '2 disliked added']);
+		).toEqual(['Added', 'Disliked added: 2']);
 		expect(
 			answerChange({ id: 6, action: 'rank' }, [
 				ex({ event_id: 6 }),
 				ex({ event_id: 6, polarity: 'negative' }),
 				ex({ source: 'seed', state: 'superseded', ended_by_event_id: 6 })
 			])
-		).toEqual(['Replaced library poster', '1 disliked added']);
+		).toEqual(['Replaced library poster', 'Disliked added: 1']);
 		expect(answerChange({ id: 3, action: 'approval' }, [ex({ source: 'seed' })])).toEqual([
 			'No change'
 		]);
@@ -212,33 +223,31 @@ describe('what an answer did and changed', () => {
 			answerChange({ id: 4, action: 'revoke' }, [
 				ex({ event_id: 2, state: 'revoked', ended_by_event_id: 4 })
 			])
-		).toEqual(['1 removed']);
+		).toEqual(['Removed: 1']);
 		expect(answerChange({ id: 4, action: 'revoke' }, [])).toEqual(['No change']);
 		expect(
 			answerChange({ id: 8, action: 'revoke', context: { reactivated: [3, 5] } }, [ex({})])
-		).toEqual(['2 restored']);
+		).toEqual(['Restored: 2']);
 	});
 
-	it('says what a removal changed', () => {
+	it('adds nothing to a removal, whose own words say what changed', () => {
 		const removed = ex({ source: 'seed', state: 'removed', ended_by_event_id: 7 });
-		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toEqual(['Removed']);
-		// Undone: the poster is back, and the struck-through row still says what it did.
-		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toEqual([
-			'Removed'
-		]);
+		expect(answerChange({ id: 7, action: 'remove' }, [removed])).toEqual([]);
+		// Undone: the poster is back, and the row still says nothing twice.
+		expect(answerChange({ id: 7, action: 'remove' }, [ex({ source: 'seed' })])).toEqual([]);
 	});
 });
 
-describe('stop learning from this', () => {
+describe('removing a training poster', () => {
 	it('asks first in label style', () => {
 		expect(REMOVE_CONFIRMATION).toBe(
-			'Rebuilds the profile without this poster. Folder poster unchanged. Can be undone in Your answers.'
+			'The taste profile is rebuilt without this poster. The current poster is not changed. This can be undone in Your answers.'
 		);
 	});
 
 	it('says what was recorded, and a key used before', () => {
 		expect(removedLine({ id: 4 }, 201)).toBe('Answer 4 recorded');
-		expect(removedLine({ id: 4 }, 200)).toBe('Already recorded: answer 4');
+		expect(removedLine({ id: 4 }, 200)).toBe('Already recorded: Answer 4');
 	});
 });
 
@@ -322,5 +331,21 @@ describe('why nothing was built', () => {
 		expect(buildReason(job('succeeded', { result: { skipped: null } }))).toBeNull();
 		expect(buildReason(job('succeeded', { result: { skipped: 'too few' } }))).toBe('too few');
 		expect(buildReason(job('failed', { error: 'no memory' }))).toBe('no memory');
+		expect(buildReason(job('failed'))).toBe('Reason not recorded');
+		expect(buildReason(job('cancelled'))).toBe('Canceled');
+	});
+});
+
+describe('lines about a job', () => {
+	it('names the taste rebuild an answer queued, before and after its job is read', () => {
+		expect(rebuildLine(12, null)).toBe('Taste rebuild: Loading… · Job 12');
+		const job = { id: 12, state: 'succeeded', progress: null, error: null, result: {} } as never;
+		expect(rebuildLine(12, job)).toBe('Taste rebuild: Done · Job 12');
+	});
+
+	it('starts a reason with a capital and leaves its end as it is', () => {
+		expect(reasonText('too few liked posters')).toBe('Too few liked posters');
+		expect(reasonText('Set it in Settings.')).toBe('Set it in Settings.');
+		expect(reasonText('')).toBe('');
 	});
 });

@@ -19,31 +19,16 @@
 
 {#if $noTasteProfile}
 	<Modal label="No taste profile" onClose={close} maxWidth="440px" testid="no-profile-dialog">
-		<ModalHead label="No taste profile" onClose={close} />
-		<div class="body">
-			<p>A run ranks posters by the taste profile, and none exists. No run was queued.</p>
-			<div class="foot">
-				<Button variant="primary" onclick={toTaste}>Go to Taste</Button>
-			</div>
-		</div>
+		{#snippet head()}<ModalHead label="No taste profile" onClose={close} />{/snippet}
+		{#snippet foot()}<Button variant="primary" onclick={toTaste}>Open Taste</Button>{/snippet}
+		<p>Not queued. Build a taste profile first.</p>
 	</Modal>
 {/if}
 
 <style>
-	.body {
-		display: flex;
-		flex-direction: column;
-		gap: 18px;
-		padding: 20px 22px 22px;
-	}
 	p {
 		margin: 0;
 		color: var(--muted);
-		font-size: 13.5px;
-		line-height: 1.5;
-	}
-	.foot {
-		display: flex;
-		justify-content: flex-end;
+		font-size: var(--fs-body);
 	}
 </style>

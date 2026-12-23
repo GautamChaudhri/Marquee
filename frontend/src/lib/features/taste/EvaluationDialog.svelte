@@ -3,19 +3,23 @@
 	import { api, call } from '#lib/api/client.ts';
 	import type { Evaluation, TasteStatus } from '#lib/api/types.ts';
 	import { formatDay } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import GroupHeading from '#lib/ui/GroupHeading.svelte';
 	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { chosenLine, gateRows, notCharted, stateLine, trendPoints } from './evaluation';
 	import type { EvaluationRun } from './evaluationRun.svelte.ts';
 	import OutcomeBar from './OutcomeBar.svelte';
 	import RunningLine from './RunningLine.svelte';
 	import TrendChart from './TrendChart.svelte';
 
-	/** The newest blind evaluation in full: where every hand pick landed, why gates removed
-	 *  some, the trend across evaluations, and the link to every result. */
+	/** The newest blind evaluation in full: where every library poster placed, why some
+	 *  were rejected, the trend across evaluations, and the link to every result. */
 	let {
 		evaluation,
 		run,
@@ -23,10 +27,9 @@
 	}: { evaluation: TasteStatus['evaluation']; run: EvaluationRun; onClose: () => void } = $props();
 
 	const HOW =
-		'Re-runs each movie without its own poster in the profile and checks where your poster ' +
-		'ranked. Library files are unchanged.';
-	const COMPARABLE =
-		'Evaluations made with different profiles or settings are not strictly comparable.';
+		'Each movie is run again without its own poster in the profile. Placement is the rank your ' +
+		'poster received. Library files are not changed.';
+	const COMPARABLE = 'Evaluations are comparable only with the same profile and settings.';
 
 	const latest = $derived(evaluation.latest);
 
@@ -54,68 +57,79 @@
 	const gates = $derived(latest ? gateRows(latest.summary.seed.gated_by ?? {}) : []);
 	const term = $derived(
 		latest
-			? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)} · ${latest.scorer} scorer`
+			? `blind evaluation ${latest.id} · ${formatDay(latest.finished_at ?? latest.created_at)} · scorer: ${latest.scorer}`
 			: 'blind evaluation'
 	);
 </script>
 
-<Modal label="Where your posters landed" {onClose} maxWidth="760px" testid="evaluation-dialog">
-	<ModalHead label="Where your posters landed" {term} tip={HOW} {onClose} />
+{#snippet heading()}
+	<ModalHead label="Placement of your posters" {term} tip={HOW} {onClose} />
+{/snippet}
+{#snippet results()}
+	{#if latest}
+		<Button href="/taste/evaluations/{latest.id}">All {latest.summary.all.evaluated} results</Button
+		>
+	{/if}
+{/snippet}
+
+<Modal
+	label="Placement of your posters"
+	{onClose}
+	maxWidth="760px"
+	testid="evaluation-dialog"
+	head={heading}
+	foot={latest ? results : undefined}
+>
 	<div class="body" data-testid="evaluation">
 		<RunningLine {run} />
 
 		{#if latest}
 			<section>
-				{#if stateLine(latest)}<p class="warn">{stateLine(latest)}</p>{/if}
+				{#if stateLine(latest)}<Note tone="warn">{stateLine(latest)}</Note>{/if}
 				<OutcomeBar tally={latest.summary.seed} table />
 				{#if gates.length > 0}
 					<div class="gates">
-						<span class="faint">Gate reasons</span>
+						<span>Rejection reasons</span>
 						<ul data-testid="evaluation-gates">
 							{#each gates as gate (gate.label)}
-								<li class="chip" title={gate.term}>
-									{gate.label}<span class="n">{gate.count}</span>
+								<li>
+									<Badge token="--land-gated" title={gate.term}
+										>{gate.label}<span class="n">{gate.count}</span></Badge
+									>
 								</li>
 							{/each}
 						</ul>
 					</div>
 				{/if}
 				{#if latest.summary.feedback.evaluated > 0}
-					<p class="muted" data-testid="evaluation-feedback">
-						From reviews: {chosenLine(latest.summary.feedback)}
-					</p>
+					<p data-testid="evaluation-feedback">{chosenLine(latest.summary.feedback)}</p>
 				{/if}
 			</section>
 
-			<section class="across">
+			<section class="trend">
 				<div class="heading">
-					<h3>Across evaluations</h3>
+					<div class="title"><GroupHeading title="Trend" as="h3" /></div>
 					<InfoTip label="About comparing evaluations" text={COMPARABLE} span />
 				</div>
 				{#if error}
-					<Notice tone="bad" message="Failed to load: {error}">
-						{#snippet action()}<Button onclick={load}>Try again</Button>{/snippet}
-					</Notice>
+					<Notice plain tone="bad" message="Failed to load: {error}" onRetry={load} />
 				{:else if all === null}
-					<Notice tone="loading" message="Loading…" />
+					<Notice plain tone="loading" message="Loading…" />
 				{:else}
 					<TrendChart {points} />
 					{#if skipped.length > 0}
-						<p class="faint" data-testid="not-charted">
+						<p data-testid="not-charted">
 							Not charted:
-							{#each skipped as item, i (item.id)}{i > 0 ? ', ' : ''}<a
-									href="/taste/evaluations/{item.id}">{item.text}</a
+							{#each skipped as item, i (item.id)}{i > 0 ? ', ' : ''}<TextLink
+									inline
+									href="/taste/evaluations/{item.id}">{item.text}</TextLink
 								>{/each}
 						</p>
 					{/if}
 				{/if}
 			</section>
-
-			<a class="all" href="/taste/evaluations/{latest.id}"
-				>All {latest.summary.all.evaluated} results</a
-			>
 		{:else if !run.current}
-			<Notice message="No blind evaluations." />
+			<Notice plain message="No blind evaluations" />
 		{/if}
 	</div>
 </Modal>
@@ -124,86 +138,47 @@
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: 28px;
-		padding: 22px;
-		overflow-y: auto;
-		font-size: 13.5px;
+		gap: var(--space-24);
+		font-size: var(--fs-control);
 	}
 	section {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: var(--space-12);
 	}
 	p {
 		margin: 0;
-	}
-	h3 {
-		margin: 0;
-		font-size: 12.5px;
-		font-weight: 500;
 		color: var(--muted);
-	}
-	.muted {
-		color: var(--muted);
-	}
-	.faint {
-		color: var(--faint);
-		font-size: 12.5px;
-	}
-	.warn {
-		color: var(--warn-copy);
-	}
-	a {
-		color: var(--gold-copy);
 	}
 	.gates {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 12px;
-		margin-top: 4px;
+		align-items: baseline;
+		gap: var(--space-8) var(--space-12);
+		color: var(--muted);
 	}
-	.gates ul {
+	ul {
 		list-style: none;
-		margin: 0;
-		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		min-height: 28px;
-		padding: 0 12px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-pill);
-		color: var(--text);
-		font-size: 12.5px;
-		cursor: default;
-	}
-	/* A gate reason is an outcome too: it carries the gate's colour. */
-	.chip::before {
-		content: '';
-		width: 8px;
-		height: 8px;
-		border-radius: 2px;
-		background: var(--land-gated);
+		gap: var(--space-6);
+		margin: 0;
+		padding: 0;
 	}
 	.n {
-		color: var(--muted);
+		color: var(--muted-strong);
 		font-variant-numeric: tabular-nums;
 	}
-	.across {
+	/* The heading's "i" opens its bubble across the section. */
+	.trend {
 		position: relative;
 	}
 	.heading {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 	}
-	.all {
-		align-self: flex-start;
+	.title {
+		flex: 1;
 	}
 </style>

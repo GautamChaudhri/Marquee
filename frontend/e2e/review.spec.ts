@@ -412,7 +412,9 @@ test('Use this poster on another design sends that design, and always writes it'
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Other poster chosen');
 	await expect(result.getByTestId('deploy-job')).toContainText('Done', { timeout: 10_000 });
-	await expect(result.getByTestId('rebuild-job')).toContainText('Done', { timeout: 10_000 });
+	await expect(result.getByTestId('rebuild-job')).toContainText(/^Taste rebuild: Done · Job \d+/, {
+		timeout: 10_000
+	});
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Added');
 	await expect(result.getByTestId('exemplar-changes')).toContainText('Removed');
 	expect(await lastBody()).toEqual({

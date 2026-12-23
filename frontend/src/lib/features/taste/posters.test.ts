@@ -5,10 +5,10 @@ describe('the posters popup’s chips', () => {
 	it('asks the list for one filter at a time', () => {
 		expect(POSTER_FILTERS.map((f) => f.label)).toEqual([
 			'In use',
-			'From your answers',
+			'From answers',
 			'Disliked',
 			'Replaced',
-			'Revoked',
+			'Undone',
 			'Removed'
 		]);
 		expect(filterQuery('active')).toEqual({ state: 'active' });

@@ -2,7 +2,7 @@
 	import type { EvaluationTally } from '#lib/api/types.ts';
 	import { outcomeLabel, outcomeSegments, percentOf } from './evaluation';
 
-	/** Where the owner's hand-picked posters landed, as one stacked bar and a legend that says
+	/** Where the owner's library posters placed, as one stacked bar and a legend that says
 	 *  every count in words, so colour never carries a number alone. An outcome that counts
 	 *  nothing is left out of the legend. `table` lays the legend out in two columns with each
 	 *  outcome's percent (the popup); with `fill` as well, each outcome is one unit of label,
@@ -54,7 +54,7 @@
 		border-radius: var(--radius-sm);
 		overflow: hidden;
 		background: var(--panel2);
-		gap: 2px;
+		gap: var(--space-2);
 	}
 	.segment {
 		display: block;
@@ -62,18 +62,18 @@
 	}
 	.legend {
 		list-style: none;
-		margin: 14px 0 0;
+		margin: var(--space-12) 0 0;
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px 20px;
-		font-size: 13px;
+		gap: var(--space-8) var(--space-20);
+		font-size: var(--fs-control);
 		color: var(--muted);
 	}
 	li {
 		display: inline-flex;
 		align-items: center;
-		gap: 7px;
+		gap: var(--space-6);
 		white-space: nowrap;
 	}
 	.table {
@@ -82,22 +82,22 @@
 		/* Down the first column, then the second: the ranked outcomes read together. */
 		grid-template-rows: repeat(var(--rows), auto);
 		grid-auto-flow: column;
-		column-gap: 32px;
-		margin: 14px 0 0;
-		font-size: 13.5px;
+		column-gap: var(--space-24);
+		margin: var(--space-12) 0 0;
+		font-size: var(--fs-control);
 	}
 	.row {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 44px 48px;
 		align-items: baseline;
-		padding: 7px 0;
+		padding: var(--space-6) 0;
 		border-bottom: 1px solid var(--line);
 		font-variant-numeric: tabular-nums;
 	}
 	dt {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 		min-width: 0;
 	}
 	dd {
@@ -109,11 +109,11 @@
 	}
 	.swatch {
 		flex: none;
-		width: 9px;
-		height: 9px;
-		border-radius: 2px;
+		width: 8px;
+		height: 8px;
+		border-radius: calc(var(--radius-xs) / 2);
 	}
-	/* The same tokens the taste map colours "where it landed" with (app.css). */
+	/* The same tokens the taste map colours the placement with (app.css). */
 	.top {
 		background: var(--land-top);
 	}
@@ -141,17 +141,17 @@
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 		grid-template-rows: none;
 		grid-auto-flow: row;
-		column-gap: 28px;
+		column-gap: var(--space-24);
 	}
 	.fill .row {
 		grid-template-columns: auto auto auto;
 		justify-content: start;
-		column-gap: 10px;
+		column-gap: var(--space-8);
 	}
 	.fill dd {
 		text-align: left;
 	}
-	@media (max-width: 560px) {
+	@media (max-width: 480px) {
 		.table,
 		.table.fill {
 			grid-template-columns: minmax(0, 1fr);
