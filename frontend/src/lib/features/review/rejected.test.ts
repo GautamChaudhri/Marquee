@@ -83,15 +83,37 @@ describe('the rejected sections', () => {
 describe('the preview', () => {
 	it('opens on the top pick, else the first removed poster', () => {
 		expect(
-			initialPreview({ groups, candidates: [candidate(3, 'ranked', 2), candidate(1, 'ranked', 1)] })
+			initialPreview({
+				run_type: 'ranked',
+				groups,
+				candidates: [candidate(3, 'ranked', 2), candidate(1, 'ranked', 1)]
+			})
 		).toBe(1);
 		expect(
 			initialPreview({
+				run_type: 'ranked',
 				groups,
 				candidates: [candidate(2, 'other_text'), candidate(4, 'duplicate')]
 			})
 		).toBe(4);
-		expect(initialPreview({ groups: [], candidates: [] })).toBeNull();
+		expect(initialPreview({ run_type: 'ranked', groups: [], candidates: [] })).toBeNull();
+	});
+
+	it('opens on an unranked run’s first poster, and never on one it skipped', () => {
+		const run = { run_type: 'unranked' as const, groups: [] };
+		const skipped = candidate(1, 'too_small');
+		expect(
+			initialPreview({
+				...run,
+				candidates: [skipped, candidate(5, 'shown'), candidate(2, 'shown')]
+			})
+		).toBe(5);
+		expect(initialPreview({ ...run, candidates: [skipped] })).toBeNull();
+	});
+
+	it('gives an unranked poster no place, and no section of rejected ones', () => {
+		expect(previewCaption(candidate(1, 'shown'), 3)).toBe('Preview');
+		expect(sectionsOf({ groups: [], candidates: [candidate(1, 'shown')] })).toEqual([]);
 	});
 
 	it('says what it shows', () => {

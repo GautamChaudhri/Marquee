@@ -1,10 +1,13 @@
 /** The rank panel's logic: cards from a run's candidates, the owner's order and disliked designs,
- *  and the four answers' request bodies. No component state lives here, so every rule can be
+ *  and the answers' request bodies. No component state lives here, so every rule can be
  *  tested on its own.
  *
  *  One card is one design: a run's ranked candidates grouped by design stack (`3B` is stack 3,
  *  variant B). A card shows its stack's best-ranked variant until the owner picks another,
- *  and an answer names one candidate per card: the variant the card shows. */
+ *  and an answer names one candidate per card: the variant the card shows.
+ *
+ *  An unranked run's cards are its designs too, in the order the API gives its posters: no
+ *  card has a rank or a score. */
 import type { Candidate } from '#lib/api/types.ts';
 
 /** The API keeps at most this many shown candidates per event. */
@@ -15,11 +18,17 @@ export interface Card {
 	key: string;
 	/** The design stack's number, or null for a candidate with none. */
 	stack: number | null;
-	/** The stack's ranked variants, best first. */
-	variants: RankedCandidate[];
+	/** The stack's ranked variants, best first; in an unranked run, in the sources' order. */
+	variants: Candidate[];
 }
 
-export type RankedCandidate = Candidate & { rank: number };
+type RankedCandidate = Candidate & { rank: number };
+
+/** A poster an unranked run shows: neither checked nor ranked, so it has no place and no
+ *  score to say. */
+export function isUnranked(candidate: Pick<Candidate, 'group'>): boolean {
+	return candidate.group === 'shown';
+}
 
 /** The design stack's number in a label such as `3B`, or null. */
 export function stackNumber(stack: string | null | undefined): number | null {
@@ -27,14 +36,15 @@ export function stackNumber(stack: string | null | undefined): number | null {
 	return match ? Number(match[1]) : null;
 }
 
-/** A run's ranked candidates as cards, in rank order of each card's best variant. */
+/** A run's ranked candidates as cards, in rank order of each card's best variant; an unranked
+ *  run's posters as cards, in the order they come. */
 export function groupIntoCards(candidates: Candidate[]): Card[] {
 	const ranked = candidates
 		.filter((c): c is RankedCandidate => c.rank !== null && c.rank !== undefined)
 		.sort((a, b) => a.rank - b.rank || a.id - b.id);
 	const cards: Card[] = [];
 	const byStack = new Map<number, Card>();
-	for (const candidate of ranked) {
+	for (const candidate of [...ranked, ...candidates.filter(isUnranked)]) {
 		const stack = stackNumber(candidate.stack);
 		if (stack === null) {
 			cards.push({ key: `c${candidate.id}`, stack: null, variants: [candidate] });
@@ -60,7 +70,7 @@ export function initialShown(cards: Card[]): Shown {
 }
 
 /** The variant a card shows. */
-export function shownVariant(card: Card, shown: Shown): RankedCandidate {
+export function shownVariant(card: Card, shown: Shown): Candidate {
 	return card.variants.find((v) => v.id === shown[card.key]) ?? card.variants[0]!;
 }
 
@@ -80,7 +90,8 @@ export interface Closeup {
 	id: number;
 	/** The run's large copy when it kept one, else the 500 px file. */
 	src: string;
-	score: number | null;
+	/** Undefined for a poster nothing scored: the view then says none. */
+	score?: number | null;
 	/** Its place among its design's variants, from 1, and how many there are. */
 	place: number;
 	of: number;
@@ -96,7 +107,7 @@ export function closeups(card: Card): Closeup[] {
 			{
 				id: variant.id,
 				src,
-				score: variant.final_score ?? null,
+				score: isUnranked(variant) ? undefined : (variant.final_score ?? null),
 				place: i + 1,
 				of: card.variants.length
 			}
@@ -164,9 +175,9 @@ export function rankingLine(ranking: Ranking, cards: Card[], saved = false): str
 	return hated ? `Ranking changed · Disliked: ${hated}` : 'Ranking changed';
 }
 
-// ── The four answers ──────────────────────────────────────────────────────
+// ── The answers ───────────────────────────────────────────────────────────
 
-export type Action = 'approval' | 'override' | 'rank' | 'reject';
+export type Action = 'approval' | 'override' | 'rank' | 'reject' | 'select' | 'dismiss';
 
 /** An answer as the page builds it; `withKey` adds its idempotency key. */
 export interface Answer {
@@ -174,7 +185,8 @@ export interface Answer {
 	candidate_id?: number;
 	order?: number[];
 	hated?: number[];
-	shown: number[];
+	/** What a ranked run's page showed; an unranked run's answers name none. */
+	shown?: number[];
 	deploy?: boolean;
 }
 
@@ -263,6 +275,16 @@ export function useAnswer(
 /** "Dislike all": the API dislikes every shown candidate and keeps the best-ranked 8. */
 export function rejectAnswer(cards: Card[], shown: Shown): Answer {
 	return { action: 'reject', shown: shownIds(cards, shown) };
+}
+
+/** "Use this poster" on an unranked run: the poster is deployed, and taste learns nothing. */
+export function selectAnswer(candidateId: number): Answer {
+	return { action: 'select', candidate_id: candidateId };
+}
+
+/** "Dismiss" on an unranked run: no poster is wanted from it. */
+export function dismissAnswer(): Answer {
+	return { action: 'dismiss' };
 }
 
 /** Why "Save ranking" is off, or null when it can. */

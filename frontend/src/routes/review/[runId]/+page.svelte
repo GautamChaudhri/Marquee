@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
 	import type {
+		Candidate,
 		FeedbackEvent,
 		FeedbackRequest,
 		FeedbackResult,
@@ -19,15 +20,17 @@
 		answerable,
 		closeups,
 		differsFromEngine,
+		dismissAnswer,
 		groupIntoCards,
 		initialRanking,
 		initialShown,
+		isUnranked,
 		rejectAnswer,
+		selectAnswer,
 		useAnswer,
 		withKey,
 		worthRetrying,
 		type Answer,
-		type Closeup,
 		type Ranking,
 		type Shown
 	} from '#lib/features/review/panel.ts';
@@ -43,6 +46,7 @@
 		type Tab
 	} from '#lib/features/review/rejected.ts';
 	import {
+		DISMISS_CONFIRMATION,
 		nextRun,
 		rankConfirmation,
 		rejectConfirmation,
@@ -50,6 +54,7 @@
 		runMeta,
 		undoneLine
 	} from '#lib/features/review/review.ts';
+	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
@@ -87,6 +92,8 @@
 	let eventsError = $state<string | null>(null);
 
 	const cards = $derived(run ? groupIntoCards(run.candidates) : []);
+	/** Nothing was checked or ranked: the page is one grid to choose a poster from. */
+	const unranked = $derived(run?.run_type === 'unranked');
 	let shown = $state<Shown>({});
 	let ranking = $state<Ranking>({ order: [], hated: [] });
 	/** The owner saved their ranking: it is locked, and sent with the poster they use. */
@@ -95,8 +102,9 @@
 	let dragging = $state(false);
 	/** The design open in the popup, by its card's key. */
 	let opened = $state<string | null>(null);
-	/** A poster shown large from the preview. */
-	let closeup = $state<{ items: Closeup[]; start: number; title: string } | null>(null);
+	/** The poster opened large, by candidate id. Its variants come from the run as it stands, so
+	 *  a large copy that arrives while it is open takes the small one's place. */
+	let closeup = $state<number | null>(null);
 
 	// ── The preview and the tabs ─────────────────────────────────────────
 
@@ -117,7 +125,9 @@
 	const unsaved = $derived(!rankingSaved && differsFromEngine(ranking, cards));
 	/** The source picked in the filter; null shows every source. */
 	let source = $state<string | null>(null);
-	const sources = $derived(run ? sourceCounts(run.candidates) : []);
+	const sources = $derived(
+		run ? sourceCounts(unranked ? run.candidates.filter(isUnranked) : run.candidates) : []
+	);
 	/** The sources a run left out (not asked, or failed), each with why. */
 	const leftOut = $derived(
 		Object.entries((run?.providers ?? {}) as Record<string, ProviderReport>)
@@ -135,6 +145,8 @@
 	const rankedTotal = $derived(cards.length);
 	const rejectedTotal = $derived(sections.reduce((sum, s) => sum + s.candidates.length, 0));
 	const tab = $derived(tabFrom(page.url.searchParams, run === null || rankedTotal > 0));
+	/** The designs are in sight: an unranked run has no other list. */
+	const designsOpen = $derived(unranked || tab === 'ranked');
 
 	async function setTab(next: Tab) {
 		if (next === tab) return;
@@ -144,6 +156,7 @@
 	/** Preview a poster; a click on a narrow screen brings the preview into view. */
 	function preview(candidateId: number, clicked = false) {
 		previewId = candidateId;
+		void fetchLarge(candidateId);
 		if (clicked && window.matchMedia('(max-width: 720px)').matches) bring(previewBox, 'start');
 	}
 
@@ -161,7 +174,7 @@
 				? 'Read-only: No completed run'
 				: 'Read-only: Not the latest completed run';
 		}
-		if (cards.length === 0) return 'Read-only: No ranked posters';
+		if (cards.length === 0 && !unranked) return 'Read-only: No ranked posters';
 		return null;
 	});
 
@@ -224,6 +237,8 @@
 		closeup = null;
 		confirming = null;
 		previewId = null;
+		largeAsked = {};
+		largeProblems = {};
 		movie = null;
 		latest = undefined;
 		events = null;
@@ -244,6 +259,39 @@
 		void loadRun(id);
 		void loadEvents(id);
 	});
+
+	// ── Large copies of an unranked run ──────────────────────────────────
+
+	/** The posters whose large copy was asked for: one request each, unless it failed. */
+	let largeAsked: Record<number, boolean> = {};
+	/** Why a copy could not be had, by candidate id. */
+	let largeProblems = $state<Record<number, string>>({});
+
+	/** An unranked run keeps its 500 px files alone. A poster's large copy is fetched the first
+	 *  time it is looked at (previewed or opened large), and the small file stands in meanwhile. */
+	async function fetchLarge(candidateId: number) {
+		const id = runId;
+		const candidate = run?.candidates.find((c) => c.id === candidateId);
+		if (!candidate || !isUnranked(candidate) || candidate.large_image_url) return;
+		if (largeAsked[candidateId]) return;
+		largeAsked[candidateId] = true;
+		delete largeProblems[candidateId];
+		const result = await call(
+			api.POST('/api/runs/{run_id}/candidates/{candidate_id}/large', {
+				params: { path: { run_id: id, candidate_id: candidateId } }
+			})
+		);
+		if (id !== runId) return;
+		if (result.ok) {
+			const now = run?.candidates.find((c) => c.id === candidateId);
+			if (now) now.large_image_url = result.data.large_image_url;
+			return;
+		}
+		largeAsked[candidateId] = false;
+		largeProblems[candidateId] = /^Large copy\b/.test(result.message)
+			? result.message
+			: `Large copy not fetched: ${result.message}`;
+	}
 
 	/** Bring what came of a press into view, once, when it comes: on a phone the preview's
 	 *  words stand between the buttons and what is said under them, and a popup or a key can be
@@ -305,7 +353,7 @@
 		title: string;
 		message: string;
 		label: string;
-		tone: 'good' | 'bad';
+		tone: 'good' | 'bad' | 'gold';
 		answer: Answer;
 	} | null>(null);
 
@@ -348,10 +396,7 @@
 	}
 
 	/** Send now, or ask first when the decision says to. */
-	function ask(
-		next: Answer,
-		confirmation: { title: string; message: string; label: string; tone: 'good' | 'bad' } | null
-	) {
+	function ask(next: Answer, confirmation: Omit<NonNullable<typeof confirming>, 'answer'> | null) {
 		if (!confirmation) {
 			void send(next);
 			return;
@@ -362,9 +407,11 @@
 	/** "Use this poster", from the preview or from a design's popup: the plain choice, or
 	 *  with a saved ranking that ranking with the chosen poster first. */
 	function useThis(candidateId: number) {
-		const used = useAnswer(cards, shown, candidateId, rankingSaved ? ranking : null);
+		const used = unranked
+			? { answer: selectAnswer(candidateId), shown, moved: false }
+			: useAnswer(cards, shown, candidateId, rankingSaved ? ranking : null);
 		shown = used.shown;
-		previewId = candidateId;
+		preview(candidateId);
 		if (used.answer.action === 'rank') {
 			ask(used.answer, {
 				title: 'Use this poster and the saved ranking?',
@@ -396,11 +443,11 @@
 		if (failure?.retry?.action === 'rank') failure = null;
 	}
 
-	/** Open a design's popup, which belongs to the Ranked tab. That tab is shown first: a popup
-	 *  in a hidden panel is not seen and cannot take the focus. */
+	/** Open a design's popup, which belongs to the Ranked tab where the run has tabs. That tab is
+	 *  shown first: a popup in a hidden panel is not seen and cannot take the focus. */
 	async function openDesign(key: string) {
 		const id = runId;
-		await setTab('ranked');
+		if (!unranked) await setTab('ranked');
 		await tick();
 		if (id === runId) opened = key;
 	}
@@ -414,6 +461,10 @@
 		});
 	}
 
+	function dismiss() {
+		ask(dismissAnswer(), { ...DISMISS_CONFIRMATION, tone: 'gold' });
+	}
+
 	/** Where a card stands in the owner's ranking or disliked designs, as its title says it. */
 	function designTitle(key: string): string {
 		const hatedAt = ranking.hated.indexOf(key);
@@ -422,22 +473,20 @@
 			: `Design ${ranking.order.indexOf(key) + 1}`;
 	}
 
-	/** The magnifier on the preview: the poster's design, or the one removed poster. */
-	function zoom(candidateId: number) {
-		const card = cards.find((c) => c.variants.some((v) => v.id === candidateId));
-		if (card) {
-			closeup = { items: closeups(card), start: candidateId, title: designTitle(card.key) };
-			return;
-		}
-		const one = run?.candidates.find((c) => c.id === candidateId);
+	/** What a magnifier opened: the poster's design, or the one removed poster. */
+	const large = $derived.by(() => {
+		if (closeup === null) return null;
+		const id = closeup;
+		const card = cards.find((c) => c.variants.some((v) => v.id === id));
+		if (card) return { items: closeups(card), title: designTitle(card.key) };
+		const one = run?.candidates.find((c) => c.id === id);
 		const src = one ? (one.large_image_url ?? one.image_url) : null;
-		if (!one || !src) return;
-		closeup = {
+		if (!one || !src) return null;
+		return {
 			items: [{ id: one.id, src, score: one.final_score ?? null, place: 1, of: 1 }],
-			start: one.id,
 			title: 'Rejected poster'
 		};
-	}
+	});
 
 	// ── Undo and Next ────────────────────────────────────────────────────
 
@@ -490,7 +539,7 @@
 			return;
 		}
 		historyNote = undoneLine(event.id);
-		historyCanRestore = event.action !== 'reject' && event.action !== 'remove';
+		historyCanRestore = !['reject', 'remove', 'dismiss'].includes(event.action);
 		if (answer?.result.event.id === event.id) {
 			answer.undone = result.data;
 			undoError = null;
@@ -558,6 +607,11 @@
 		'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, ' +
 		'[role="dialog"], [role="tablist"], [role="radiogroup"], [role="listbox"], [role="menu"]';
 
+	/** Whether a poster can be chosen where it stands: a ranked one, or any of an unranked run. */
+	function usable(candidate: Candidate): boolean {
+		return candidate.group === 'ranked' || isUnranked(candidate);
+	}
+
 	function isTaken(e: KeyboardEvent): boolean {
 		if (!(e.target instanceof Element)) return false;
 		if (e.target.closest(OWN_KEYS)) return true;
@@ -581,21 +635,21 @@
 			return;
 		}
 		if (!run) return;
-		if (e.key === 'ArrowRight' && tab === 'ranked') {
+		if (e.key === 'ArrowRight' && designsOpen) {
 			e.preventDefault();
 			stepDesign(1);
-		} else if (e.key === 'ArrowLeft' && tab === 'ranked') {
+		} else if (e.key === 'ArrowLeft' && designsOpen) {
 			e.preventDefault();
 			stepDesign(-1);
 		} else if (e.key === ' ' && previewed) {
 			e.preventDefault();
-			zoom(previewed.id);
+			closeup = previewed.id;
 		} else if (
 			e.key === 'Enter' &&
 			!readOnly &&
 			sending === null &&
 			previewed &&
-			previewed.group === 'ranked' &&
+			usable(previewed) &&
 			answerable(previewed)
 		) {
 			e.preventDefault();
@@ -631,22 +685,25 @@
 				profileBeside
 			)}
 		</span>
+		{#if unranked}<UnrankedBadge />{/if}
 	{/if}
 	{#snippet actions()}
 		{#if run}
-			{#key run.movie_id}
-				<MovieTextSettings
-					mode="button"
-					movieId={run.movie_id}
-					movieTitle={movie?.title ?? 'Movie'}
-					bind:open={textOpen}
-					bind:named={buttonProfile}
-					onResorted={() => {
-						void loadRun(runId);
-						void loadEvents(runId);
-					}}
-				/>
-			{/key}
+			{#if !unranked}
+				{#key run.movie_id}
+					<MovieTextSettings
+						mode="button"
+						movieId={run.movie_id}
+						movieTitle={movie?.title ?? 'Movie'}
+						bind:open={textOpen}
+						bind:named={buttonProfile}
+						onResorted={() => {
+							void loadRun(runId);
+							void loadEvents(runId);
+						}}
+					/>
+				{/key}
+			{/if}
 			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
 				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
 				Rerun
@@ -708,8 +765,10 @@
 			candidate={previewed}
 			position={previewedPosition}
 			deployed={movie?.poster ?? null}
+			problem={previewId === null ? null : (largeProblems[previewId] ?? null)}
+			onRetry={() => previewId !== null && void fetchLarge(previewId)}
 			onShow={(id) => preview(id, true)}
-			onZoom={zoom}
+			onZoom={(id) => (closeup = id)}
 			actions={readOnly ? undefined : actionRow}
 		/>
 	</div>
@@ -765,18 +824,67 @@
 				{/if}
 			</div>
 		{/if}
-		<Tabs
-			tabs={[
-				{ key: 'ranked', label: 'Ranked', count: rankedTotal },
-				{ key: 'rejected', label: 'Rejected', count: rejectedTotal }
-			]}
-			active={tab}
-			label="Run posters"
-			idPrefix="run-tabs"
-			onChange={(next) => void setTab(next)}
-		/>
+		{#if !unranked}
+			<Tabs
+				tabs={[
+					{ key: 'ranked', label: 'Ranked', count: rankedTotal },
+					{ key: 'rejected', label: 'Rejected', count: rejectedTotal }
+				]}
+				active={tab}
+				label="Run posters"
+				idPrefix="run-tabs"
+				onChange={(next) => void setTab(next)}
+			/>
+		{/if}
 	</div>
 
+	{#if unranked}
+		<section aria-label="Posters" data-testid="unranked-panel">
+			{#if cards.length > 0}
+				<DesignGrid
+					runId={run.id}
+					{cards}
+					bind:shown
+					bind:opened
+					previewed={previewId}
+					{source}
+					disabled={sending !== null}
+					onPreview={(id) => preview(id, true)}
+					onZoom={(id) => (closeup = id)}
+					onUse={readOnly ? undefined : useThis}
+				/>
+			{:else}
+				<Notice message="No posters" />
+			{/if}
+		</section>
+	{:else}
+		{@render rankedAndRejected(run)}
+	{/if}
+
+	<!-- Below the posters: the answers are the run's, whichever tab is open. -->
+	{#if eventsError}
+		<div class="history">
+			<Notice tone="bad" message="Failed to load answers: {eventsError}" />
+		</div>
+	{:else if events && events.length > 0}
+		<div class="history">
+			<Card labelledby="previous-answers">
+				<CardHead id="previous-answers" title="Previous answers" />
+				{#if historyNote}
+					<p class="note" role="status">
+						{historyNote}
+						{#if historyCanRestore}
+							<TextLink inline href="/movies/{run.movie_id}">View poster history</TextLink>
+						{/if}
+					</p>
+				{/if}
+				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
+			</Card>
+		</div>
+	{/if}
+{/if}
+
+{#snippet rankedAndRejected(run: RunDetail)}
 	<div
 		role="tabpanel"
 		id="run-tabs-panel-ranked"
@@ -811,6 +919,7 @@
 				previewed={previewId}
 				{source}
 				onPreview={(id) => preview(id, true)}
+				onZoom={(id) => (closeup = id)}
 			/>
 		{/if}
 	</div>
@@ -836,38 +945,16 @@
 			/>
 		{/if}
 	</div>
-
-	<!-- Below both panels: the answers are the run's, whichever tab is open. -->
-	{#if eventsError}
-		<div class="history">
-			<Notice tone="bad" message="Failed to load answers: {eventsError}" />
-		</div>
-	{:else if events && events.length > 0}
-		<div class="history">
-			<Card labelledby="previous-answers">
-				<CardHead id="previous-answers" title="Previous answers" />
-				{#if historyNote}
-					<p class="note" role="status">
-						{historyNote}
-						{#if historyCanRestore}
-							<TextLink inline href="/movies/{run.movie_id}">View poster history</TextLink>
-						{/if}
-					</p>
-				{/if}
-				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
-			</Card>
-		</div>
-	{/if}
-{/if}
+{/snippet}
 
 {#snippet actionRow()}
-	{@const canUse = previewed?.group === 'ranked'}
+	{@const canUse = previewed !== null && usable(previewed)}
 	<div class="act">
 		{#if previewed && canUse}
 			{@const chosenId = previewed.id}
 			<Button
 				variant="good"
-				busy={sending !== null && sending !== 'reject'}
+				busy={sending !== null && sending !== 'reject' && sending !== 'dismiss'}
 				disabled={sending !== null || !answerable(previewed)}
 				title={answerable(previewed) ? undefined : 'File not downloaded'}
 				onclick={() => useThis(chosenId)}
@@ -881,12 +968,21 @@
 			>
 		{/if}
 		<span class="end">
-			<Button
-				variant="danger"
-				busy={sending === 'reject'}
-				disabled={sending !== null || cards.length === 0}
-				onclick={dislikeAll}>Dislike all</Button
-			>
+			{#if unranked}
+				<Button
+					busy={sending === 'dismiss'}
+					disabled={sending !== null}
+					onclick={dismiss}
+					data-testid="dismiss-run">Dismiss</Button
+				>
+			{:else}
+				<Button
+					variant="danger"
+					busy={sending === 'reject'}
+					disabled={sending !== null || cards.length === 0}
+					onclick={dislikeAll}>Dislike all</Button
+				>
+			{/if}
 		</span>
 	</div>
 	{#if unsaved}
@@ -896,11 +992,13 @@
 	{/if}
 {/snippet}
 
-{#if closeup}
+{#if large && closeup !== null}
 	<Lightbox
-		items={closeup.items}
-		start={closeup.start}
-		title={closeup.title}
+		items={large.items}
+		start={closeup}
+		title={large.title}
+		problems={largeProblems}
+		onLook={(id) => void fetchLarge(id)}
 		onClose={() => (closeup = null)}
 	/>
 {/if}

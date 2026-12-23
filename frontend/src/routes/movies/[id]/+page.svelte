@@ -7,10 +7,12 @@
 	import { describeJob, followJob, isFinal } from '#lib/features/jobs/jobs.ts';
 	import PosterHistory from '#lib/features/library/PosterHistory.svelte';
 	import { originLabel, thumbnailUrl } from '#lib/features/library/poster.ts';
+	import { groupIntoCards } from '#lib/features/review/panel.ts';
 	import DesignRow from '#lib/features/review/DesignRow.svelte';
 	import SourceLine from '#lib/features/review/SourceLine.svelte';
 	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
 	import { restoreQuestion, runSummary } from '#lib/features/runs/runs.ts';
+	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatBytes, formatDuration, formatWhen } from '#lib/format.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
@@ -279,8 +281,13 @@
 					{/if}
 				</div>
 				{#if origin}<span class="origin" data-testid="poster-origin">{origin}</span>{/if}
-				{#if writer?.provider}
-					<SourceLine provider={writer.provider} creator={writer.creator} wrap />
+				{#if writer?.provider || movie.poster_unranked}
+					<div class="came-from">
+						{#if writer?.provider}
+							<SourceLine provider={writer.provider} creator={writer.creator} wrap />
+						{/if}
+						{#if movie.poster_unranked}<UnrankedBadge />{/if}
+					</div>
 				{/if}
 			</div>
 			<Card pad="even">
@@ -302,6 +309,7 @@
 		<Card pad="even" labelledby="latest-run">
 			<div data-testid={shownRun ? 'run-meta' : undefined}>
 				<CardHead id="latest-run" title="Latest run">
+					{#if shownRun?.run_type === 'unranked'}<UnrankedBadge />{/if}
 					{#if shownRun?.state === 'completed'}
 						<Badge tone={shownRun.reviewed ? 'good' : 'gold'}
 							>{shownRun.reviewed ? 'Reviewed' : 'Awaiting review'}</Badge
@@ -335,7 +343,7 @@
 				<Notice plain message="No runs" />
 			{:else if !shownRun}
 				<Notice plain tone="loading" message="Loading…" />
-			{:else if shownRun.candidates.some((c) => c.rank !== null)}
+			{:else if groupIntoCards(shownRun.candidates).length > 0}
 				<DesignRow
 					candidates={shownRun.candidates}
 					href={shownRun.state === 'completed' ? `/review/${shownRun.id}` : undefined}
@@ -431,6 +439,13 @@
 	.origin {
 		font-size: var(--fs-note);
 		color: var(--muted);
+	}
+	/* Where the poster came from, and that it was not ranked, on one line where both fit. */
+	.came-from {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-4) var(--space-8);
 	}
 	.run {
 		margin: 0 0 var(--space-16);

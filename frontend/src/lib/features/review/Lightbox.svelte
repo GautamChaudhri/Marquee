@@ -8,11 +8,13 @@
 	/** One poster as large as the window allows, with nothing else on screen. It shows the
 	 *  run's large copy when it kept one, else the 500 px file, and says under it how many
 	 *  pixels the file shown has. The arrows, on screen and on the keyboard, step through the
-	 *  other variants of its design. */
+	 *  other variants of its design. A poster nothing scored has no score under it. */
 	let {
 		items,
 		start,
 		title,
+		problems = {},
+		onLook,
 		onClose
 	}: {
 		items: Closeup[];
@@ -20,6 +22,10 @@
 		start: number;
 		/** What the posters are, e.g. "Design 4". */
 		title: string;
+		/** Why a poster's large copy could not be had, by candidate id. */
+		problems?: Record<number, string>;
+		/** A poster is on screen: the page may fetch its large copy, and swap `src`. */
+		onLook?: (candidateId: number) => void;
 		onClose: () => void;
 	} = $props();
 
@@ -39,6 +45,11 @@
 	const resolution = $derived(
 		item && loaded?.id === item.id ? `${loaded.width} × ${loaded.height} px` : null
 	);
+
+	$effect(() => {
+		const id = item?.id;
+		if (id !== undefined) untrack(() => onLook?.(id));
+	});
 
 	function measure(id: number, e: Event) {
 		const image = e.currentTarget as HTMLImageElement;
@@ -97,7 +108,9 @@
 			{/if}
 			<p class="caption" role="status" data-testid="lightbox-caption">
 				<b>{title}{many ? ` · Variant ${item.place} of ${item.of}` : ''}</b>
-				· Score: {formatScore(item.score)}{resolution ? ` · ${resolution}` : ''}
+				{#if item.score !== undefined}· Score: {formatScore(item.score)}{/if}
+				{resolution ? `· ${resolution}` : ''}
+				{problems[item.id] ? `· ${problems[item.id]}` : ''}
 			</p>
 		</div>
 	</Modal>

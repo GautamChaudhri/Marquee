@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
-	import type { PendingReview } from '#lib/api/types.ts';
+	import type { Candidate, PendingReview } from '#lib/api/types.ts';
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
-	import type { RankedCandidate } from '#lib/features/review/panel.ts';
-	import { topDesigns } from '#lib/features/review/queue.ts';
+	import { posterCount, topDesigns } from '#lib/features/review/queue.ts';
+	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import Badge from '#lib/ui/Badge.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
@@ -15,9 +15,11 @@
 
 	// The queue item carries up to 6 top design thumbnails directly. Only fall back to
 	// fetching the full run when the server omitted design_image_urls.
-	let fetchedDesigns = $state<RankedCandidate[] | null>(null);
+	let fetchedDesigns = $state<Candidate[] | null>(null);
 
-	const nothing = $derived((item.ranked ?? 0) === 0);
+	const unranked = $derived(item.run_type === 'unranked');
+	const posters = $derived(posterCount(item));
+	const nothing = $derived(posters === 0);
 	const serverUrls = $derived(item.design_image_urls ?? []);
 
 	onMount(() => {
@@ -33,7 +35,13 @@
 	/** Between the facts; the spaces are where a narrow card may break the line. */
 	const SEP = ' · ';
 
-	type Shown = { key: string; url: string | null; label: string; extra: boolean };
+	/** A design's place under its poster; an unranked run's designs have none. */
+	function place(i: number): string | null {
+		if (unranked) return null;
+		return i === 0 ? 'Top pick' : `#${i + 1}`;
+	}
+
+	type Shown = { key: string; url: string | null; label: string | null; extra: boolean };
 	const shown = $derived<Shown[]>(
 		nothing
 			? []
@@ -41,7 +49,7 @@
 				? serverUrls.map((url, i) => ({
 						key: `d${i}`,
 						url: url ?? null,
-						label: i === 0 ? 'Top pick' : `#${i + 1}`,
+						label: place(i),
 						// The sixth design shows only on a card wide enough for seven posters.
 						extra: i >= 5
 					}))
@@ -49,16 +57,16 @@
 					? fetchedDesigns.map((design, i) => ({
 							key: `c${design.id}`,
 							url: design.image_url ?? null,
-							label: i === 0 ? 'Top pick' : `#${i + 1}`,
+							label: place(i),
 							extra: i >= 5
 						}))
-					: [{ key: 'pick', url: item.pick_image_url ?? null, label: 'Top pick', extra: false }]
+					: [{ key: 'pick', url: item.pick_image_url ?? null, label: place(0), extra: false }]
 	);
 </script>
 
 <!-- One run in the list: its facts and the Review button on top, then a row of small posters:
      the one in the folder now (Current), and the run's best designs in rank order, from the
-     left. -->
+     left. An unranked run's first designs stand there without a word under them. -->
 <li class="card" data-testid="review-row">
 	<div class="head">
 		<div class="facts">
@@ -69,12 +77,13 @@
 			{#if !nothing}
 				<p class="meta" data-testid="queue-meta">
 					<span class="pair">Designs: {item.designs}</span>{SEP}<span class="pair"
-						>Posters: {item.ranked}</span
+						>Posters: {posters}</span
 					>
 				</p>
 			{/if}
-			{#if item.blind || item.policy_deployed}
+			{#if unranked || item.blind || item.policy_deployed}
 				<p class="marks">
+					{#if unranked}<UnrankedBadge />{/if}
 					{#if item.blind}<Badge tone="good">Blind</Badge>{/if}
 					{#if item.policy_deployed}<Badge tone="warn">Deployed by: Deploy policy</Badge>{/if}
 				</p>
@@ -112,11 +121,15 @@
 					{:else}
 						<PosterPlaceholder small label="File not downloaded" />
 					{/if}
-					<figcaption class:pick={design.label === 'Top pick'}>{design.label}</figcaption>
+					{#if design.label}
+						<figcaption class:pick={design.label === 'Top pick'}>{design.label}</figcaption>
+					{/if}
 				</figure>
 			{/each}
 		</a>
-		{#if nothing}<p class="nothing" data-testid="queue-nothing">No ranked posters</p>{/if}
+		{#if nothing}<p class="nothing" data-testid="queue-nothing">
+				{unranked ? 'No posters' : 'No ranked posters'}
+			</p>{/if}
 	</div>
 </li>
 

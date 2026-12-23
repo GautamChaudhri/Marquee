@@ -4,6 +4,8 @@ import { blindLabel, deploymentSummary, restoreQuestion, restoreTarget, runSumma
 describe('runs', () => {
 	it('summarise a run', () => {
 		const done = {
+			run_type: 'ranked' as const,
+			counts: {},
 			state: 'completed' as const,
 			candidate_count: 40,
 			ranked_count: 12,
@@ -23,9 +25,25 @@ describe('runs', () => {
 		expect(blindLabel(null)).toBe('Blind: unknown');
 	});
 
+	it('give an unranked run’s posters and designs, and how one that failed ended', () => {
+		const done = {
+			run_type: 'unranked' as const,
+			counts: { posters: 83, designs: 31 },
+			state: 'completed' as const,
+			candidate_count: 90,
+			ranked_count: null,
+			error: null,
+			engine_status: 'completed'
+		};
+		expect(runSummary(done)).toBe('Posters: 83 · Designs: 31');
+		expect(runSummary({ ...done, counts: null })).toBe('Posters: 0 · Designs: 0');
+		expect(runSummary({ ...done, state: 'cancelled' })).toBe('Canceled');
+	});
+
 	it('say what a deployment did and what restoring it puts back', () => {
 		const deploy = {
 			action: 'deploy' as const,
+			run_type: 'ranked' as const,
 			initiated_by: 'owner' as const,
 			new_sha256: 'a'.repeat(64),
 			previous_sha256: 'b'.repeat(64),
@@ -34,6 +52,8 @@ describe('runs', () => {
 			restores_deployment_id: null
 		};
 		expect(deploymentSummary(deploy)).toBe('Deployed: Marquee pick');
+		expect(deploymentSummary({ ...deploy, run_type: null })).toBe('Deployed: Marquee pick');
+		expect(deploymentSummary({ ...deploy, run_type: 'unranked' })).toBe('Deployed: Chosen poster');
 		expect(deploymentSummary({ ...deploy, initiated_by: 'policy' })).toBe(
 			'Deployed: Marquee pick · Chosen by: Deploy policy'
 		);

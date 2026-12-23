@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Candidate } from '#lib/api/types.ts';
-import { asQueueView, QUEUE_VIEWS, topDesigns } from './queue';
+import { asQueueView, posterCount, QUEUE_VIEWS, topDesigns } from './queue';
 
 describe('the review queue’s view', () => {
 	it('is the gallery only when the gallery was chosen', () => {
@@ -41,5 +41,13 @@ describe('a run’s top designs', () => {
 			1
 		]);
 		expect(topDesigns([candidate(1, null, null)])).toEqual([]);
+	});
+});
+
+describe('how many posters a run offers', () => {
+	it('are those it ranked, or all an unranked run shows', () => {
+		expect(posterCount({ run_type: 'ranked', ranked: 12, posters: null })).toBe(12);
+		expect(posterCount({ run_type: 'ranked', ranked: null, posters: null })).toBe(0);
+		expect(posterCount({ run_type: 'unranked', ranked: null, posters: 83 })).toBe(83);
 	});
 });

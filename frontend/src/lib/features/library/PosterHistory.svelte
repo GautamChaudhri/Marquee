@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Deployment } from '#lib/api/types.ts';
 	import { deploymentSummary, restoreTarget } from '#lib/features/runs/runs.ts';
+	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatWhen } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
 
@@ -44,7 +45,8 @@
 					<span
 						class="summary"
 						title={deployment.source_file ? `File: ${deployment.source_file}` : undefined}
-						>{deploymentSummary(deployment)}</span
+						>{deploymentSummary(deployment)}
+						{#if deployment.run_type === 'unranked'}<UnrankedBadge />{/if}</span
 					>
 					<span class="meta">
 						Deployment {deployment.id} · {formatWhen(deployment.created_at)} · Previous: {restoreTarget(

@@ -8,21 +8,26 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import EvidenceList from './EvidenceList.svelte';
 	import { boxesOf, loadEvidence } from './evidence';
+	import { isUnranked } from './panel';
 	import RegionOverlay from './RegionOverlay.svelte';
 	import { previewCaption, type Frame } from './rejected';
 	import ScoreBlock from './ScoreBlock.svelte';
+	import { sizeText } from './source.ts';
 	import SourceLine from './SourceLine.svelte';
 
 	/** The review page's preview: the poster in the movie's folder (when there is one), a
 	 *  thin line, the previewed poster with the reader's boxes over it, and on the right its
 	 *  score (a ranked poster) or why it was removed, then what the reader read. `actions`
 	 *  is the row of buttons under it, where a poster is chosen. In a narrow card the posters
-	 *  sit side by side, the buttons right under them, and the words below. */
+	 *  sit side by side, the buttons right under them, and the words below. A poster of an
+	 *  unranked run was neither scored nor read: its source and its size are all there is. */
 	let {
 		runId,
 		candidate,
 		position = null,
 		deployed,
+		problem = null,
+		onRetry,
 		onShow,
 		onZoom,
 		actions
@@ -33,6 +38,9 @@
 		position?: number | null;
 		/** The poster in the movie's folder; null when it has none. */
 		deployed: Poster | null;
+		/** Why the poster's large copy could not be fetched, and what fetches it again. */
+		problem?: string | null;
+		onRetry?: () => void;
 		onShow: (candidateId: number) => void;
 		/** Look closer at the previewed poster. */
 		onZoom?: (candidateId: number) => void;
@@ -48,6 +56,7 @@
 	const picture = $derived(candidate ? (candidate.large_image_url ?? candidate.image_url) : null);
 	const caption = $derived(candidate ? previewCaption(candidate, position) : '');
 	const ranked = $derived(candidate?.group === 'ranked');
+	const unranked = $derived(candidate !== null && isUnranked(candidate));
 	const currentCaption = $derived(
 		deployed?.origin === 'library'
 			? 'Current poster · Origin: Yours'
@@ -69,7 +78,7 @@
 
 	$effect(() => {
 		const id = candidate?.id;
-		if (id === undefined) return;
+		if (id === undefined || unranked) return;
 		void load(id);
 	});
 
@@ -167,7 +176,12 @@
 					testid="preview-source"
 				/>
 			{/if}
-			{#if candidate && failed}
+			{#if candidate && unranked}
+				{#if candidate.size}
+					<p class="size" data-testid="preview-size">{sizeText(candidate.size)}</p>
+				{/if}
+				{#if problem}<Notice plain tone="bad" message={problem} {onRetry} />{/if}
+			{:else if candidate && failed}
 				<Notice
 					tone="bad"
 					message="Failed to load evidence: {failed}"
@@ -282,6 +296,13 @@
 	.score {
 		padding-bottom: var(--space-12);
 		border-bottom: 1px solid var(--line);
+	}
+	/* The source's own line, and the size under it: one short list of facts. */
+	.size {
+		margin: calc(-1 * var(--space-8)) 0 0;
+		color: var(--muted);
+		font-size: var(--fs-note);
+		font-variant-numeric: tabular-nums;
 	}
 	.details :global([role='switch']) {
 		align-self: flex-start;

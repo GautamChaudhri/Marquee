@@ -111,6 +111,8 @@ describe('confirmations', () => {
 describe('the line under a run page’s title', () => {
 	const run = {
 		id: 786,
+		run_type: 'ranked' as const,
+		counts: {},
 		state: 'completed' as const,
 		error: null,
 		engine_status: 'completed',
@@ -132,6 +134,20 @@ describe('the line under a run page’s title', () => {
 		// Not known to be blind is not blind.
 		expect(runMeta({ ...run, blind: null, text_profile: null }, when, '14 s')).toBe(
 			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s'
+		);
+	});
+
+	it('gives an unranked run’s posters and designs, which no tab counts', () => {
+		const unranked = {
+			...run,
+			run_type: 'unranked' as const,
+			counts: { posters: 83, designs: 31 },
+			ranked_count: null,
+			text_profile: null,
+			blind: null
+		};
+		expect(runMeta(unranked, when, '6 s')).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 6 s · Posters: 83 · Designs: 31'
 		);
 	});
 

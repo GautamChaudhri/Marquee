@@ -2,9 +2,10 @@
 	import type { Snippet } from 'svelte';
 	import { formatScore } from '#lib/format.ts';
 	import Badge from '#lib/ui/Badge.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	import CountDot from '#lib/ui/CountDot.svelte';
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
-	import { shownVariant, type Card, type Shown } from './panel';
+	import { isUnranked, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
 	import SourceLine from './SourceLine.svelte';
 
@@ -12,9 +13,13 @@
 	 *  score, what the score is made of, and where the shown poster came from (and who made it).
 	 *  Every card has the same rows, so every card is the same height.
 	 *
+	 *  A design of an unranked run has no place and no score: its card is the poster and its
+	 *  source alone.
+	 *
 	 *  By itself it only shows. With `onOpen` the poster is a button, named by what it does: it
 	 *  previews a lone poster and opens a design with variants. The ranking adds its handle over
-	 *  the poster (`handle`) and its buttons under the rest (`buttons`); see ReviewCard. */
+	 *  the poster (`handle`) and its buttons under the rest (`buttons`); see ReviewCard. With
+	 *  `onZoom` the poster has a magnifier. */
 	let {
 		card,
 		shown,
@@ -25,6 +30,7 @@
 		rankTip = undefined,
 		testid = 'design-card',
 		onOpen,
+		onZoom,
 		handle,
 		buttons
 	}: {
@@ -41,11 +47,14 @@
 		rankTip?: string;
 		testid?: string;
 		onOpen?: () => void;
+		/** Look closer at the poster the card shows. */
+		onZoom?: (candidateId: number) => void;
 		handle?: Snippet;
 		buttons?: Snippet;
 	} = $props();
 
 	const variant = $derived(shownVariant(card, shown));
+	const unranked = $derived(isUnranked(variant));
 	const many = $derived(card.variants.length > 1);
 	const name = $derived(hated ? `disliked design ${position}` : `design ${position}`);
 </script>
@@ -89,16 +98,31 @@
 		{/if}
 		{#if variant.is_pick}<span class="mark"><Badge tone="gold" filled>Top pick</Badge></span>{/if}
 		{@render handle?.()}
-	</div>
-	<div class="facts">
-		{#if hated}
-			<span class="rank faded">Disliked</span>
-		{:else}
-			<span class="rank" title={rankTip} data-testid="design-rank">#{position}</span>
+		{#if onZoom && variant.image_url}
+			<span class="zoom">
+				<Button
+					size="sm"
+					icon="zoom-in"
+					look="overlay"
+					onclick={() => onZoom(variant.id)}
+					aria-label="Zoom {name}"
+					title="Zoom"
+					data-testid="card-zoom"
+				/>
+			</span>
 		{/if}
-		<span class="score">Score: {formatScore(variant.final_score)}</span>
 	</div>
-	<ScoreBar parts={variant.score_parts} />
+	{#if !unranked}
+		<div class="facts">
+			{#if hated}
+				<span class="rank faded">Disliked</span>
+			{:else}
+				<span class="rank" title={rankTip} data-testid="design-rank">#{position}</span>
+			{/if}
+			<span class="score">Score: {formatScore(variant.final_score)}</span>
+		</div>
+		<ScoreBar parts={variant.score_parts} />
+	{/if}
 	<SourceLine provider={variant.provider} creator={variant.creator} stacked />
 	{@render buttons?.()}
 </article>
@@ -168,6 +192,23 @@
 		left: var(--space-6);
 		display: flex;
 		pointer-events: none;
+	}
+	.zoom {
+		position: absolute;
+		right: var(--space-6);
+		bottom: var(--space-6);
+	}
+	/* With a mouse the magnifier shows only while the pointer is on its poster, or while it has
+	   the keyboard's focus. A touch screen has no hover, so there it stays. */
+	@media (hover: hover) {
+		.zoom {
+			opacity: 0;
+			transition: opacity 0.18s ease;
+		}
+		.frame:hover .zoom,
+		.zoom:focus-within {
+			opacity: 1;
+		}
 	}
 	.facts {
 		display: flex;

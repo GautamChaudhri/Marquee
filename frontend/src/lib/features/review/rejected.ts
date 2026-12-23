@@ -4,6 +4,7 @@
  *
  *  Every heading and reason comes from the API; nothing here knows an engine code. */
 import type { Candidate, RunDetail } from '#lib/api/types.ts';
+import { groupIntoCards, isUnranked } from './panel.ts';
 
 export type Tab = 'ranked' | 'rejected';
 export const TABS: readonly Tab[] = ['ranked', 'rejected'];
@@ -26,7 +27,7 @@ export function sectionsOf(run: Pick<RunDetail, 'groups' | 'candidates'>): Secti
 	const byKey = new Map(sections.map((section) => [section.key, section]));
 	const stray: Candidate[] = [];
 	for (const candidate of run.candidates) {
-		if (candidate.group === 'ranked') continue;
+		if (candidate.group === 'ranked' || isUnranked(candidate)) continue;
 		const section = byKey.get(candidate.group);
 		if (section) section.candidates.push(candidate);
 		else stray.push(candidate);
@@ -43,8 +44,13 @@ export function rejectedInOrder(sections: Section[]): Candidate[] {
 }
 
 /** The poster the preview opens on: the top pick, else the best ranked, else the first
- *  removed one; null for a run with no candidates. */
-export function initialPreview(run: Pick<RunDetail, 'groups' | 'candidates'>): number | null {
+ *  removed one; null for a run with no candidates. An unranked run opens on its first poster. */
+export function initialPreview(
+	run: Pick<RunDetail, 'run_type' | 'groups' | 'candidates'>
+): number | null {
+	if (run.run_type === 'unranked') {
+		return groupIntoCards(run.candidates)[0]?.variants[0]?.id ?? null;
+	}
 	const ranked = run.candidates
 		.filter((c) => c.group === 'ranked' && c.rank !== null && c.rank !== undefined)
 		.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
@@ -53,13 +59,15 @@ export function initialPreview(run: Pick<RunDetail, 'groups' | 'candidates'>): n
 	return rejectedInOrder(sectionsOf(run))[0]?.id ?? null;
 }
 
-/** "Preview: Top pick", "Preview: #4", or "Preview: Rejected". `position` is
+/** "Preview: Top pick", "Preview: #4", or "Preview: Rejected"; "Preview" alone for a poster
+ *  of an unranked run. `position` is
  *  the design's number in the list beside it, which counts designs and follows the owner's own
  *  order; the engine's rank counts posters, so the two would disagree. */
 export function previewCaption(
 	candidate: Pick<Candidate, 'is_pick' | 'rank' | 'group'>,
 	position: number | null = null
 ): string {
+	if (isUnranked(candidate)) return 'Preview';
 	if (candidate.group !== 'ranked') return 'Preview: Rejected';
 	if (candidate.is_pick || candidate.rank === 1) return 'Preview: Top pick';
 	return position === null ? 'Preview' : `Preview: #${position}`;

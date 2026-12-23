@@ -105,6 +105,13 @@ export function rankConfirmation(facts: {
 		.join(' ');
 }
 
+/** What "Dismiss" asks before it takes an unranked run off the list. */
+export const DISMISS_CONFIRMATION = {
+	title: 'Dismiss this run?',
+	message: 'The deployed poster stays.',
+	label: 'Dismiss'
+} as const;
+
 /** The confirmation for "Dislike all". */
 export function rejectConfirmation(): string {
 	return 'The current poster is not changed. The 8 best-ranked designs in ranks 1–10 are learned as disliked.';
@@ -122,18 +129,21 @@ export function replaceConfirmation(
 
 /** The line under a run page's title: the run, when it ran, its run time, its text profile,
  *  and Blind and Reviewed only when they are true. How many posters it ranked and removed is
- *  the tabs' to say; a run that did not complete says how it ended. `when` and `took` come
+ *  the tabs' to say; an unranked run has none, so the line gives its posters and designs. A
+ *  run that did not complete says how it ended. `when` and `took` come
  *  formatted; `took` is null while the run has no end. `profileBeside`: the page's own
  *  "Text profile: {name}" button names the run's profile, so the line does not. */
 export function runMeta(
 	run: Pick<
 		RunDetail,
 		| 'id'
+		| 'run_type'
 		| 'state'
 		| 'error'
 		| 'engine_status'
 		| 'candidate_count'
 		| 'ranked_count'
+		| 'counts'
 		| 'text_profile'
 		| 'blind'
 		| 'reviewed'
@@ -146,7 +156,7 @@ export function runMeta(
 		`Run ${run.id}`,
 		when,
 		took === null ? null : `Run time: ${took}`,
-		run.state === 'completed' ? null : runSummary(run),
+		run.state === 'completed' && run.run_type !== 'unranked' ? null : runSummary(run),
 		run.text_profile && !profileBeside ? `Text profile: ${run.text_profile}` : null,
 		run.blind === true ? 'Blind' : null,
 		run.reviewed ? 'Reviewed' : null

@@ -5,7 +5,7 @@
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import EvidencePanel from './EvidencePanel.svelte';
-	import { answerable, shownVariant, type Card, type Shown } from './panel';
+	import { answerable, isUnranked, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBlock from './ScoreBlock.svelte';
 	import SourceLine from './SourceLine.svelte';
@@ -19,7 +19,10 @@
 	 *  Its buttons: Dislike (or Return to ranking) set apart at the left, Preview (puts the
 	 *  variant in the page's preview and records nothing), and Use this poster (the preview's
 	 *  own act, for this variant). A run that cannot be answered gives no `onHate`, `onBringBack`,
-	 *  or `onUse`, and the popup then has Preview alone. */
+	 *  or `onUse`, and the popup then has Preview alone.
+	 *
+	 *  A design of an unranked run has no scores and nothing read: beside the selected variant
+	 *  stands its source alone. */
 	let {
 		runId,
 		card,
@@ -56,6 +59,7 @@
 	} = $props();
 
 	const selected = $derived(shownVariant(card, shown));
+	const unranked = $derived(isUnranked(selected));
 	const place = $derived(card.variants.findIndex((v) => v.id === selected.id) + 1);
 	const many = $derived(card.variants.length > 1);
 	const ok = $derived(answerable(selected));
@@ -101,7 +105,11 @@
 	{#snippet head()}<ModalHead label={title} {onClose} />{/snippet}
 
 	<div class="body">
-		<section class="detail" aria-label="Selected poster and score" data-testid="design-detail">
+		<section
+			class="detail"
+			aria-label={unranked ? 'Selected poster' : 'Selected poster and score'}
+			data-testid="design-detail"
+		>
 			<div class="hero">
 				<div class="frame">
 					{#if picture}
@@ -141,7 +149,16 @@
 				<p class="resolution" data-testid="poster-resolution">{resolution ?? '\u00a0'}</p>
 			</div>
 			<div class="scores" data-testid="design-scores">
-				<ScoreBlock candidate={selected} sourceTestid="design-source" />
+				{#if unranked}
+					<SourceLine
+						provider={selected.provider}
+						creator={selected.creator}
+						wrap
+						testid="design-source"
+					/>
+				{:else}
+					<ScoreBlock candidate={selected} sourceTestid="design-source" />
+				{/if}
 			</div>
 		</section>
 
@@ -186,11 +203,13 @@
 								</span>
 							{/if}
 						</div>
-						<div class="facts">
-							<span class="rank" title="Variant rank">#{i + 1}</span>
-							<span class="score">Score: {formatScore(variant.final_score)}</span>
-						</div>
-						<ScoreBar parts={variant.score_parts} />
+						{#if !unranked}
+							<div class="facts">
+								<span class="rank" title="Variant rank">#{i + 1}</span>
+								<span class="score">Score: {formatScore(variant.final_score)}</span>
+							</div>
+							<ScoreBar parts={variant.score_parts} />
+						{/if}
 						<SourceLine
 							provider={variant.provider}
 							creator={variant.creator}
@@ -202,7 +221,7 @@
 			</ul>
 		{/if}
 
-		<EvidencePanel {runId} candidateId={selected.id} />
+		{#if !unranked}<EvidencePanel {runId} candidateId={selected.id} />{/if}
 	</div>
 
 	{#snippet foot()}

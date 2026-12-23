@@ -21,6 +21,11 @@ export function sourceText(provider: string | null | undefined, creator?: string
 	return creator ? `${source} · Creator: ${creator}` : source;
 }
 
+/** "Size: 2000 × 3000", the poster's pixels at its source. */
+export function sizeText(size: { width: number; height: number }): string {
+	return `Size: ${size.width} × ${size.height}`;
+}
+
 /** The sources present among a run's candidates, in Marquee's order, with how many each. */
 export function sourceCounts(
 	items: { provider?: string | null }[]

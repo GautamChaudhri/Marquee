@@ -7,6 +7,7 @@ import {
 	bringBack,
 	closeups,
 	differsFromEngine,
+	dismissAnswer,
 	groupIntoCards,
 	hate,
 	initialRanking,
@@ -18,6 +19,7 @@ import {
 	rankProblem,
 	rankingLine,
 	rejectAnswer,
+	selectAnswer,
 	shownIds,
 	shownVariant,
 	showVariant,
@@ -60,6 +62,33 @@ const RUN = [
 	candidate(15, 5, '2B'),
 	candidate(17, null, null)
 ];
+
+describe('an unranked run’s cards', () => {
+	const shown = (id: number, stack: string): Candidate => ({
+		...candidate(id, null, stack),
+		group: 'shown',
+		reason: null
+	});
+	const POSTERS = [shown(9, '1A'), shown(4, '1B'), shown(7, '2A'), candidate(2, null, null)];
+
+	it('are its designs in the order they come, without the posters it skipped', () => {
+		const cards = groupIntoCards(POSTERS);
+		expect(cards.map((c) => c.key)).toEqual(['s1', 's2']);
+		expect(cards.map((c) => c.variants.map((v) => v.id))).toEqual([[9, 4], [7]]);
+	});
+
+	it('are looked at large without a score', () => {
+		expect(closeups(groupIntoCards(POSTERS)[0]!).map((c) => c.score)).toEqual([
+			undefined,
+			undefined
+		]);
+	});
+
+	it('are answered by a poster or a dismissal alone', () => {
+		expect(selectAnswer(4)).toEqual({ action: 'select', candidate_id: 4 });
+		expect(dismissAnswer()).toEqual({ action: 'dismiss' });
+	});
+});
 
 describe('cards', () => {
 	it('reads the stack number from its label', () => {

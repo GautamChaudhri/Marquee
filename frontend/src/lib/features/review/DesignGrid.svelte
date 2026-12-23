@@ -2,12 +2,12 @@
 	import './design-grid.css';
 	import DesignCard from './DesignCard.svelte';
 	import DesignDialog from './DesignDialog.svelte';
-	import Lightbox from './Lightbox.svelte';
-	import { closeups, showVariant, shownVariant, type Card, type Shown } from './panel';
+	import { isUnranked, showVariant, shownVariant, type Card, type Shown } from './panel';
 
-	/** The designs of a run that cannot be answered, best first. They open as they do in the
-	 *  ranking: a lone poster goes into the page's preview, and a design with variants opens in
-	 *  a popup, whose Preview puts one of them there. Nothing here answers the review. */
+	/** A run's designs with nothing to order: those of a run that cannot be answered, best first,
+	 *  or those of an unranked run. They open as they do in the ranking: a lone poster goes into
+	 *  the page's preview, and a design with variants opens in a popup, whose Preview puts one of
+	 *  them there. `onUse` gives the popup "Use this poster", for a run that can be answered. */
 	let {
 		runId,
 		cards,
@@ -15,7 +15,10 @@
 		opened = $bindable(null),
 		previewed = null,
 		source = null,
-		onPreview
+		disabled = false,
+		onPreview,
+		onZoom,
+		onUse
 	}: {
 		runId: number;
 		cards: Card[];
@@ -26,13 +29,16 @@
 		previewed?: number | null;
 		/** A source picked in the page's filter: designs with no poster from it are dimmed. */
 		source?: string | null;
+		/** An answer is being sent. */
+		disabled?: boolean;
 		onPreview: (candidateId: number) => void;
+		/** Look at a poster large, with the other variants of its design. */
+		onZoom: (candidateId: number) => void;
+		onUse?: (candidateId: number) => void;
 	} = $props();
 
 	const openedAt = $derived(cards.findIndex((card) => card.key === opened));
 	const openedCard = $derived(cards[openedAt]);
-	/** The poster shown large, of the design in the popup. */
-	let closeup = $state<number | null>(null);
 
 	function open(card: Card) {
 		if (card.variants.length > 1) opened = card.key;
@@ -50,6 +56,7 @@
 				selected={card.variants.some((v) => v.id === previewed)}
 				dimmed={source !== null && !card.variants.some((v) => v.provider === source)}
 				onOpen={() => open(card)}
+				onZoom={isUnranked(card.variants[0]!) ? onZoom : undefined}
 			/>
 		</li>
 	{/each}
@@ -68,17 +75,16 @@
 			opened = null;
 			onPreview(id);
 		}}
-		onZoom={(id) => (closeup = id)}
+		canUse={!disabled}
+		onUse={onUse
+			? (id) => {
+					opened = null;
+					onUse(id);
+				}
+			: undefined}
+		{onZoom}
 		onClose={() => (opened = null)}
 	/>
-	{#if closeup !== null}
-		<Lightbox
-			items={closeups(card)}
-			start={closeup}
-			title="Design {openedAt + 1}"
-			onClose={() => (closeup = null)}
-		/>
-	{/if}
 {/if}
 
 <style>

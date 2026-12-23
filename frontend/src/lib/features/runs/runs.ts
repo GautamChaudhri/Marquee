@@ -7,12 +7,23 @@ export function blindLabel(blind: boolean | null | undefined): string {
 	return 'Blind: unknown';
 }
 
+function countOf(counts: RunDetail['counts'], name: string): number {
+	const value = counts?.[name];
+	return typeof value === 'number' ? value : 0;
+}
+
 export function runSummary(
-	run: Pick<RunDetail, 'state' | 'candidate_count' | 'ranked_count' | 'error' | 'engine_status'>
+	run: Pick<
+		RunDetail,
+		'run_type' | 'state' | 'candidate_count' | 'ranked_count' | 'counts' | 'error' | 'engine_status'
+	>
 ): string {
 	if (run.state === 'running') return 'Running';
 	if (run.state === 'failed') return run.error ? `Failed: ${run.error}` : 'Failed';
 	if (run.state === 'cancelled') return 'Canceled';
+	if (run.run_type === 'unranked') {
+		return `Posters: ${countOf(run.counts, 'posters')} · Designs: ${countOf(run.counts, 'designs')}`;
+	}
 	const ranked = run.ranked_count ?? 0;
 	const considered = run.candidate_count ?? 0;
 	if (run.engine_status === 'flagged_manual') return `Ranked: 0 of ${considered}`;
@@ -24,6 +35,7 @@ export function deploymentSummary(
 	d: Pick<
 		Deployment,
 		| 'action'
+		| 'run_type'
 		| 'initiated_by'
 		| 'new_sha256'
 		| 'previous_sha256'
@@ -39,7 +51,9 @@ export function deploymentSummary(
 				: `Removed: Poster (none before deployment ${d.restores_deployment_id})`
 			: d.action === 'recover'
 				? 'Restored: Missing poster'
-				: 'Deployed: Marquee pick';
+				: d.run_type === 'unranked'
+					? 'Deployed: Chosen poster'
+					: 'Deployed: Marquee pick';
 	const by = d.initiated_by === 'policy' ? ' · Chosen by: Deploy policy' : '';
 	return `${wrote}${by}`;
 }
