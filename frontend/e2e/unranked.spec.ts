@@ -132,6 +132,11 @@ test('A design with variants opens as a gallery to choose from', async ({ page }
 	await expect(popup.getByTestId('variant')).toHaveCount(3);
 	for (const words of [/Score/, /#\d/, /Dislike/, /Detected text/])
 		await expect(popup.getByText(words)).toHaveCount(0);
+	// Each variant with its size at the source, not that of the small copy shown.
+	await expect(popup.getByTestId('design-size')).toHaveText('Size: 2000 × 3000');
+	await expect(popup.getByTestId('poster-resolution')).toHaveCount(0);
+	await popup.getByRole('button', { name: 'Select variant 2' }).click();
+	await expect(popup.getByTestId('design-size')).toHaveText('Size: 1000 × 1500');
 	await popup.getByRole('button', { name: 'Select variant 3' }).click();
 	await expect(popup.getByTestId('design-source')).toHaveText('Source: Mediux · Creator: sexten');
 	await popup.getByTestId('select-variant').click();

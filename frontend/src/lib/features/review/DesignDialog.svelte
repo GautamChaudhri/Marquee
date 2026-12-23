@@ -8,6 +8,7 @@
 	import { answerable, isUnranked, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
 	import ScoreBlock from './ScoreBlock.svelte';
+	import { sizeText } from './source.ts';
 	import SourceLine from './SourceLine.svelte';
 
 	/** A design with variants, opened. On top the selected variant, larger, with its place and
@@ -146,7 +147,9 @@
 						Selected variant: {place} of {card.variants.length}
 					</p>
 				{/if}
-				<p class="resolution" data-testid="poster-resolution">{resolution ?? '\u00a0'}</p>
+				{#if !unranked}
+					<p class="resolution" data-testid="poster-resolution">{resolution ?? '\u00a0'}</p>
+				{/if}
 			</div>
 			<div class="scores" data-testid="design-scores">
 				{#if unranked}
@@ -156,6 +159,10 @@
 						wrap
 						testid="design-source"
 					/>
+					<!-- The poster's own size: the file shown here is a 500 px copy of it. -->
+					{#if selected.size}
+						<p class="size" data-testid="design-size">{sizeText(selected.size)}</p>
+					{/if}
 				{:else}
 					<ScoreBlock candidate={selected} sourceTestid="design-source" />
 				{/if}
@@ -270,6 +277,12 @@
 	.resolution {
 		margin-top: var(--space-2);
 		color: var(--muted);
+	}
+	.size {
+		margin: var(--space-6) 0 0;
+		color: var(--muted);
+		font-size: var(--fs-note);
+		font-variant-numeric: tabular-nums;
 	}
 	.gallery {
 		list-style: none;
