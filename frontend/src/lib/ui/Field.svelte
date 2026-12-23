@@ -11,11 +11,9 @@
 		label,
 		for: target,
 		note = null,
-		noteTestid,
 		error = null,
 		errorTestid,
 		large = false,
-		testid,
 		children
 	}: {
 		label: string;
@@ -23,11 +21,9 @@
 		for?: string;
 		/** Words, or a snippet for a note with more in it than words. */
 		note?: string | Snippet | null;
-		noteTestid?: string;
 		error?: string | null;
 		errorTestid?: string;
 		large?: boolean;
-		testid?: string;
 		children: Snippet<[{ id: string; describedby: string | undefined; invalid: boolean }]>;
 	} = $props();
 
@@ -54,11 +50,11 @@
 	});
 </script>
 
-<div class="field" class:large data-testid={testid}>
+<div class="field" class:large>
 	<label for={field.target ?? id} id="{id}-label">{label}</label>
 	{@render children({ id, describedby, invalid: !!error })}
 	{#if note}
-		<p class="note" id="{id}-note" data-testid={noteTestid}>
+		<p class="note" id="{id}-note">
 			{#if typeof note === 'function'}{@render note()}{:else}{note}{/if}
 		</p>
 	{/if}

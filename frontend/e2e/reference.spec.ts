@@ -160,6 +160,29 @@ test('Badges, cards, tables, and links are drawn as the standard says', async ({
 	await expect(links.nth(1)).toHaveCSS('text-decoration-line', 'underline');
 });
 
+test('The navigation, the top bar, and a grouped choice are shown, and only to look at', async ({
+	page
+}) => {
+	await resetBackend();
+	await signIn(page);
+	await developerMode(page);
+	await page.goto('/reference');
+	const shell = page.getByTestId('ref-shell');
+	await expect(shell.getByText('Review', { exact: true })).toBeVisible();
+	await expect(shell.locator('nav').getByText('Awaiting review: 4')).toBeAttached();
+	await expect(shell.getByTestId('nav-alert')).toBeVisible();
+	await expect(shell.getByText('Sign out')).toBeVisible();
+	// The page still has one navigation, and nothing in the example can be reached.
+	await expect(page.getByRole('navigation')).toHaveCount(1);
+	await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(1);
+	await expect(shell).toHaveAttribute('inert');
+
+	const grouped = page.getByLabel('Choice, grouped');
+	await expect(grouped.locator('optgroup')).toHaveAttribute('label', 'Movie');
+	await grouped.selectOption('year');
+	await expect(page.getByLabel('Choice', { exact: true })).toHaveValue('year');
+});
+
 async function violations(page: Page): Promise<string[]> {
 	const result = await new AxeBuilder({ page }).analyze();
 	return result.violations.map(
@@ -209,6 +232,7 @@ for (const theme of ['dark', 'light'] as const) {
 		await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
 		for (const opener of [
 			'Open popup',
+			'Open panes',
 			'Open picture',
 			'Main action',
 			'Poster choice',

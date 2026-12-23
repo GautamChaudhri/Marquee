@@ -10,19 +10,17 @@
 		label,
 		pill = false,
 		live = false,
-		title,
 		testid
 	}: {
 		tone: 'good' | 'info' | 'warn' | 'bad' | 'muted';
 		label: string;
 		pill?: boolean;
 		live?: boolean;
-		title?: string;
 		testid?: string;
 	} = $props();
 </script>
 
-<span class="status {tone}" class:pill class:live {title} data-testid={testid}
+<span class="status {tone}" class:pill class:live data-testid={testid}
 	><StatusDot inline quiet {label} {tone} />{label}</span
 >
 

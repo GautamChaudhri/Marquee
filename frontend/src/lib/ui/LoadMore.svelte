@@ -10,13 +10,11 @@
 		onMore,
 		busy = false,
 		paused = false,
-		label = 'Load more',
 		rootMargin = undefined
 	}: {
 		onMore: () => void;
 		busy?: boolean;
 		paused?: boolean;
-		label?: string;
 		rootMargin?: string;
 	} = $props();
 
@@ -38,7 +36,7 @@
 </script>
 
 <div class="more" bind:this={element} data-testid="load-more">
-	<Button {busy} onclick={onMore}>{label}</Button>
+	<Button {busy} onclick={onMore}>Load more</Button>
 </div>
 
 <style>

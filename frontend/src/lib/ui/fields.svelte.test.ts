@@ -161,26 +161,23 @@ describe('SearchField', () => {
 		expect(values().search).toBe('ali');
 	});
 
-	it('can say something else in its placeholder', () => {
-		render(SearchField, { label: 'Search titles', placeholder: 'Title or year', disabled: true });
-		const search = screen.getByRole('searchbox', { name: 'Search titles' });
-		expect(search).toHaveAttribute('placeholder', 'Title or year');
-		expect(search).toBeDisabled();
+	it('can be out of use', () => {
+		render(SearchField, { label: 'Search titles', disabled: true });
+		expect(screen.getByRole('searchbox', { name: 'Search titles' })).toBeDisabled();
 	});
 });
 
 describe('A field with more than words beneath it', () => {
-	it('takes a snippet as its note; the note and the error each have a test id', () => {
+	it('takes a snippet as its note; the error has a test id', () => {
 		render(Field, {
 			label: 'Bypass',
 			for: 'bypass',
 			note: markup('<span>Format: <code>*.example.org</code></span>'),
-			noteTestid: 'format',
 			error: 'Host name required.',
 			errorTestid: 'refused',
 			children: markup('<input id="bypass" aria-describedby="bypass-note bypass-error">')
 		});
-		expect(screen.getByTestId('format').querySelector('code')).toHaveTextContent('*.example.org');
+		expect(screen.getByText('*.example.org').tagName).toBe('CODE');
 		expect(screen.getByRole('alert')).toBe(screen.getByTestId('refused'));
 		expect(screen.getByRole('textbox', { name: 'Bypass' })).toHaveAccessibleDescription(
 			'Format: *.example.org Host name required.'

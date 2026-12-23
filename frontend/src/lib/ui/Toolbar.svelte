@@ -6,15 +6,11 @@
 	 *  own as one. Everything stands on one base line, so a filter with a label above it lines
 	 *  up with the buttons. The left group takes the room the right one leaves, so what is in it
 	 *  may fill the line. */
-	let {
-		label,
-		testid,
-		actions,
-		children
-	}: { label?: string; testid?: string; actions?: Snippet; children?: Snippet } = $props();
+	let { testid, actions, children }: { testid?: string; actions?: Snippet; children?: Snippet } =
+		$props();
 </script>
 
-<div class="bar" role={label ? 'group' : undefined} aria-label={label} data-testid={testid}>
+<div class="bar" data-testid={testid}>
 	{#if children}<div class="side">{@render children()}</div>{/if}
 	{#if actions}<div class="side end">{@render actions()}</div>{/if}
 </div>

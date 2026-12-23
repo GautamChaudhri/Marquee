@@ -24,6 +24,7 @@
 	import LoadMore from '#lib/ui/LoadMore.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import Nav, { type NavItem } from '#lib/ui/Nav.svelte';
 	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -43,6 +44,7 @@
 	import TextField from '#lib/ui/TextField.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
 	import Toolbar from '#lib/ui/Toolbar.svelte';
+	import TopBar from '#lib/ui/TopBar.svelte';
 
 	let asked = $state(false);
 	let failed = $state<string | null>(null);
@@ -54,6 +56,19 @@
 		asked = true;
 	}
 	onMount(() => void load());
+
+	const NAV: NavItem[] = [
+		{ href: '/', label: 'Library', icon: 'film', active: true },
+		{ href: '/review', label: 'Review', icon: 'eye', active: false, count: 4 },
+		{ href: '/taste', label: 'Taste', icon: 'taste', active: false },
+		{
+			href: '/settings',
+			label: 'Settings',
+			icon: 'settings',
+			active: false,
+			alert: 'Radarr: Unreachable'
+		}
+	];
 
 	const VARIANTS = [
 		{ variant: 'secondary', label: 'Secondary' },
@@ -422,6 +437,15 @@
 					</Field>
 					<Field label="Disabled"><TextField disabled value="Alien" /></Field>
 					<Field label="Choice"><Select options={SORTS} bind:value={sort} /></Field>
+					<Field label="Choice, grouped">
+						<Select bind:value={sort}>
+							<optgroup label="Movie">
+								{#each SORTS as option (option.value)}
+									<option value={option.value}>{option.label}</option>
+								{/each}
+							</optgroup>
+						</Select>
+					</Field>
 					<Field label="Choice, refused" error="Choice: no longer available.">
 						<Select options={SORTS} bind:value={sort} />
 					</Field>
@@ -454,25 +478,31 @@
 			<Card>
 				<CardHead as="h3" title="SearchField" />
 				<Row label="Default">
-					<SearchField label="Search titles" bind:value={search} width="min(100%, 320px)" />
+					<div class="search"><SearchField label="Search titles" bind:value={search} /></div>
 				</Row>
 				<Row label="Small">
-					<SearchField
-						label="Search titles, small"
-						placeholder="Search titles"
-						size="sm"
-						width="min(100%, 240px)"
-						bind:value={search}
-					/>
+					<div class="search">
+						<SearchField label="Search titles, small" size="sm" bind:value={search} />
+					</div>
 				</Row>
 				<Row label="Disabled">
-					<SearchField label="Search, disabled" disabled width="min(100%, 320px)" />
+					<div class="search"><SearchField label="Search, disabled" disabled /></div>
 				</Row>
 			</Card>
 		</section>
 
 		<section aria-labelledby="ref-layout">
 			<GroupHeading id="ref-layout" title="Layout" />
+			<Card>
+				<CardHead as="h3" title="Nav and TopBar" />
+				<!-- Only to look at: the working ones are around this page, and a page has one of each. -->
+				<div class="shell" inert aria-hidden="true" data-testid="ref-shell">
+					<Nav items={NAV} />
+					<TopBar title="Library">
+						{#snippet actions()}<Status pill tone="info" label="Running" />{/snippet}
+					</TopBar>
+				</div>
+			</Card>
 			<Card>
 				<CardHead as="h3" title="CardHead with a term" term="engine term">
 					{#snippet actions()}<Button variant="link">Details</Button>{/snippet}
@@ -537,8 +567,8 @@
 			<Card>
 				<CardHead as="h3" title="Toolbar" />
 				<div class="block">
-					<Toolbar label="Example toolbar">
-						<SearchField label="Search the example" placeholder="Search titles" width="220px" />
+					<Toolbar testid="ref-toolbar">
+						<div class="search"><SearchField label="Search the example" /></div>
 						<Field label="Sort"><Select options={SORTS} bind:value={sort} /></Field>
 						<Checkbox bind:checked={unticked} label="Unavailable" />
 						{#snippet actions()}
@@ -793,13 +823,13 @@
 			<Card>
 				<CardHead as="h3" title="LoadMore" />
 				<LoadMore paused onMore={() => toast('Pressed.')} />
-				<LoadMore busy label="Loading" onMore={() => {}} />
-				<LoadMore paused rootMargin="600px 0px" label="Early" onMore={() => toast('Pressed.')} />
+				<LoadMore busy onMore={() => {}} />
 			</Card>
 			<div class="stack">
-				<GroupHeading as="h3" title="ModalHead, with a count, and while it cannot be closed" />
+				<GroupHeading as="h3" title="ModalHead" />
 				<Card pad="none">
 					<ModalHead label="Training posters" count="149" onClose={() => {}} />
+					<ModalHead label="Learned correction" tip="What the popup measures." onClose={() => {}} />
 					<ModalHead label="Rebuild" term="taste profile" closable={false} onClose={() => {}} />
 				</Card>
 			</div>
@@ -910,6 +940,24 @@
 {/if}
 
 <style>
+	.search {
+		width: min(100%, 320px);
+	}
+	.shell {
+		display: grid;
+		grid-template-columns: 215px minmax(0, 1fr);
+		align-items: start;
+		margin: var(--space-12) 0;
+		overflow: hidden;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
+		background: var(--ink);
+	}
+	@media (max-width: 720px) {
+		.shell {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 	.phone {
 		max-width: 320px;
 	}

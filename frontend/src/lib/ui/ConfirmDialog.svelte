@@ -17,7 +17,6 @@
 		tone = 'gold',
 		busy = false,
 		confirmDisabled = false,
-		maxWidth = '440px',
 		onConfirm,
 		onCancel,
 		children
@@ -30,7 +29,6 @@
 		tone?: 'gold' | 'good' | 'bad';
 		busy?: boolean;
 		confirmDisabled?: boolean;
-		maxWidth?: string;
 		onConfirm: () => void;
 		onCancel: () => void;
 		children?: Snippet;
@@ -57,7 +55,7 @@
 {#if open}
 	<!-- A key pressed in here is this popup's own: nothing around it hears it. -->
 	<div class="layer" role="presentation" onkeydown={(e) => e.stopPropagation()}>
-		<Modal label={title} onClose={cancel} {maxWidth} above>
+		<Modal label={title} onClose={cancel} maxWidth="440px" above>
 			{#snippet head()}<ModalHead label={title} closable={!busy} onClose={cancel} />{/snippet}
 			<div class="content">
 				{#if message}<p>{message}</p>{/if}

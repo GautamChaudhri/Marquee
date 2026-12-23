@@ -66,7 +66,6 @@
 		opened = $bindable(null),
 		dragging = $bindable(false),
 		disabled = false,
-		canUse = true,
 		saved = false,
 		answered = false,
 		previewed = null,
@@ -89,8 +88,6 @@
 		source?: string | null;
 		/** An answer is being sent. */
 		disabled?: boolean;
-		/** The run can be answered: the popup offers "Use this poster". */
-		canUse?: boolean;
 		/** The owner saved this ranking; moves are locked until they edit it. */
 		saved?: boolean;
 		/** The page shows an answer's result, whose "Next run" is then the gold button. */
@@ -344,7 +341,7 @@
 		position={at.position}
 		hated={at.hated}
 		disabled={locked}
-		canUse={canUse && !disabled}
+		canUse={!disabled}
 		onSelect={(id) => (shown = showVariant(shown, card, id))}
 		onPreview={(id) => {
 			shown = showVariant(shown, card, id);

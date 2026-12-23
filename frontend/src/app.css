@@ -1,5 +1,5 @@
-/* Marquee design tokens + base — from design/MARQUEE_HANDOFF.md §1.
-   Dark-first; [data-theme="light"] overrides on the <html> root. */
+/* The design tokens and the page's base. Dark first; [data-theme="light"] on <html> overrides.
+   Sizes, corners, and colours come from here: `npm run lint` fails on one written out elsewhere. */
 
 :root {
 	color-scheme: dark;
@@ -39,29 +39,18 @@
 	--warn-copy: #fbbf24;
 	--low: #fb923c;
 	--bad: #f87171;
-	--review: #b794f6;
 	--info: #5ca8fb;
 	--queue: #4a78ad;
-	--dovi: #b794f6;
 	--teal: #39d5c4;
 	--magenta: #ed8df5;
-	/* Library-scale counts. Same hue as --review/--dovi, kept separate because
-	   those two carry a meaning ("in review", "Dolby Vision") this does not. */
 	--purple: #b794f6;
 	--on-good: #10151c;
 	--on-warn: #16120a;
 	--on-info: #10151c;
 	--on-queue: #ffffff;
-	--on-dovi: #17101d;
-	--on-teal: #10191a;
-	--on-magenta: #1a101c;
 	--on-bad: #1a1010;
 	--on-low: #1a1008;
 	--on-purple: #17101d;
-
-	/* system */
-	--cpu: #4a8cf0;
-	--gpu: #5ad17a;
 
 	--shadow: rgba(0, 0, 0, 0.7);
 	--poster-shade: rgba(0, 0, 0, 0.34);
@@ -192,7 +181,6 @@
 	--modal-pad: 22px;
 
 	--sidebar-w: 220px;
-	--sidebar-w-collapsed: 52px;
 	--header-h: 56px;
 }
 
@@ -223,19 +211,14 @@
 	--warn-copy: #7a5200;
 	--low: #9d5613;
 	--bad: #bd302a;
-	--review: #7c52e0;
 	--info: #2766c3;
 	--queue: #356493;
-	--dovi: #7c52e0;
 	--teal: #108f84;
 	--magenta: #b13bbb;
 	--purple: #7448de;
 	--on-good: #ffffff;
 	--on-warn: #16120a;
 	--on-info: #ffffff;
-	--on-dovi: #ffffff;
-	--on-teal: #ffffff;
-	--on-magenta: #ffffff;
 	--on-bad: #ffffff;
 	--on-low: #ffffff;
 	--on-purple: #ffffff;
@@ -243,8 +226,6 @@
 	--field-bg: var(--panel);
 	--count-fill: 6%;
 	--count-ring: 26%;
-	--cpu: #2f6fd6;
-	--gpu: #1f9d57;
 	--map-cat-1: #2a6fd4;
 	--map-cat-2: #c4501a;
 	--map-cat-3: #12855a;
@@ -337,7 +318,7 @@ code {
 	outline-offset: 2px;
 }
 
-/* thin scrollbars to match the mockup's dense surfaces */
+/* Thin scrollbars. */
 * {
 	scrollbar-width: thin;
 	scrollbar-color: var(--line2) transparent;
@@ -353,7 +334,7 @@ code {
 	background-clip: content-box;
 }
 
-/* ── motion (handoff §7) ───────────────────────────────────────── */
+/* Motion: a popup or toast that arrives, and a place still loading. */
 @keyframes mq-rise {
 	from {
 		opacity: 0;

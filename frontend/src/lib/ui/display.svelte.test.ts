@@ -155,11 +155,11 @@ describe('Page parts', () => {
 
 	it('keeps filters and actions in two groups', () => {
 		render(Toolbar, {
-			label: 'Library',
+			testid: 'bar',
 			children: markup('<input aria-label="Search">'),
 			actions: markup('<button>Sync now</button>')
 		});
-		const bar = screen.getByRole('group', { name: 'Library' });
+		const bar = screen.getByTestId('bar');
 		expect(bar.children).toHaveLength(2);
 		expect(within(bar.children[1] as HTMLElement).getByRole('button')).toHaveTextContent(
 			'Sync now'
@@ -355,9 +355,9 @@ describe('LoadMore', () => {
 		const onMore = vi.fn();
 		render(LoadMore, { onMore, rootMargin: '600px 0px' });
 		expect(made[0].margin).toBe('600px 0px');
-		render(LoadMore, { onMore, paused: true, label: 'Again' });
+		const { container } = render(LoadMore, { onMore, paused: true });
 		expect(made).toHaveLength(1);
-		await userEvent.click(screen.getByRole('button', { name: 'Again' }));
+		await userEvent.click(within(container).getByRole('button', { name: 'Load more' }));
 		expect(onMore).toHaveBeenCalledTimes(1);
 	});
 });

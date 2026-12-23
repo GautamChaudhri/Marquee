@@ -3,13 +3,11 @@
 	import Icon from './Icon.svelte';
 
 	/** A search field: a pill with a magnifier. `label` names it for a screen reader, and is
-	 *  its placeholder too unless `placeholder` says otherwise. `width` narrows it. */
+	 *  its placeholder too. */
 	let {
 		value = $bindable(''),
 		label,
-		placeholder = undefined,
 		size = 'md',
-		width = undefined,
 		element = $bindable(),
 		...rest
 	}: Omit<
@@ -18,14 +16,12 @@
 	> & {
 		value?: string;
 		label: string;
-		placeholder?: string;
 		size?: 'sm' | 'md';
-		width?: string;
 		element?: HTMLInputElement | null;
 	} = $props();
 </script>
 
-<span class="search {size}" class:off={rest.disabled} style:width>
+<span class="search {size}" class:off={rest.disabled}>
 	<span class="glass" aria-hidden="true"><Icon name="search" size={14} /></span>
 	<input
 		{...rest}
@@ -33,7 +29,7 @@
 		bind:value
 		type="search"
 		aria-label={label}
-		placeholder={placeholder ?? label}
+		placeholder={label}
 	/>
 </span>
 
