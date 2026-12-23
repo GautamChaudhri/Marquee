@@ -86,7 +86,7 @@ describe('cards', () => {
 	});
 });
 
-describe('the order and the hate pile', () => {
+describe('the order and the disliked designs', () => {
 	const cards = groupIntoCards(RUN);
 
 	it('moves a card up and down, never past either end', () => {
@@ -149,7 +149,7 @@ describe('the four answers', () => {
 		});
 	});
 
-	it('Save this ranking sends the cards not hated in order, the hate pile, and shown', () => {
+	it('Save this ranking sends the cards not disliked in order, the disliked, and shown', () => {
 		const ranking = hate(moveUp(initialRanking(cards), 's3'), 's1');
 		expect(withKey(rankAnswer(cards, shown, ranking, true), 'k3')).toEqual({
 			action: 'rank',
@@ -288,7 +288,7 @@ describe('Use this poster', () => {
 		expect(next.s1).toBe(102);
 	});
 
-	it('sends a saved ranking with the chosen poster first, out of the hate pile', () => {
+	it('sends a saved ranking with the chosen poster first, out of the disliked', () => {
 		const saved = { order: ['c104', 's1'], hated: ['s2'] };
 		const first = useAnswer(cards, shown, 104, saved);
 		expect(first.answer).toEqual({

@@ -366,7 +366,7 @@ test('the design popup shows the evidence, and Use this poster sends the shown v
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Preview: #2');
 });
 
-test('Select in the popup puts the variant in the preview and records nothing', async ({
+test('Preview in the popup puts the variant in the preview and records nothing', async ({
 	page
 }) => {
 	await page.goto('/review/12');

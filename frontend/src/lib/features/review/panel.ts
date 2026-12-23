@@ -1,4 +1,4 @@
-/** The rank panel's logic: cards from a run's candidates, the owner's order and hate pile,
+/** The rank panel's logic: cards from a run's candidates, the owner's order and disliked designs,
  *  and the four answers' request bodies. No component state lives here, so every rule can be
  *  tested on its own.
  *
@@ -104,9 +104,9 @@ export function closeups(card: Card): Closeup[] {
 	});
 }
 
-// ── The owner's order and the hate pile ───────────────────────────────────
+// ── The owner's order and the disliked designs ───────────────────────────────────
 
-/** Card keys: the owner's order, best first, and the hate pile, in the order hated. */
+/** Card keys: the owner's order, best first, and the disliked designs, in the order disliked. */
 export interface Ranking {
 	order: string[];
 	hated: string[];
@@ -135,19 +135,19 @@ export function moveDown(ranking: Ranking, key: string): Ranking {
 		: ranking;
 }
 
-/** Send a card from the order to the hate pile. */
+/** Send a card from the order to the disliked designs. */
 export function hate(ranking: Ranking, key: string): Ranking {
 	if (!ranking.order.includes(key)) return ranking;
 	return { order: ranking.order.filter((k) => k !== key), hated: [...ranking.hated, key] };
 }
 
-/** Bring a card back from the hate pile, to the end of the order. */
+/** Bring a card back from the disliked designs, to the end of the order. */
 export function bringBack(ranking: Ranking, key: string): Ranking {
 	if (!ranking.hated.includes(key)) return ranking;
 	return { order: [...ranking.order, key], hated: ranking.hated.filter((k) => k !== key) };
 }
 
-/** Whether the owner's order or hate pile differs from the engine's ranking. */
+/** Whether the owner's order or disliked designs differ from the engine's ranking. */
 export function differsFromEngine(ranking: Ranking, cards: Card[]): boolean {
 	if (ranking.hated.length > 0) return true;
 	return ranking.order.some((key, i) => key !== cards[i]?.key);
@@ -217,7 +217,7 @@ export function overrideAnswer(
 	return { action: 'override', candidate_id: candidateId, shown: shownIds(cards, shown), deploy };
 }
 
-/** A ranking: the cards not hated, in the owner's order, and the hate pile. */
+/** A ranking: the cards not disliked, in the owner's order, and the disliked designs. */
 export function rankAnswer(cards: Card[], shown: Shown, ranking: Ranking, deploy: boolean): Answer {
 	return {
 		action: 'rank',
@@ -231,7 +231,7 @@ export function rankAnswer(cards: Card[], shown: Shown, ranking: Ranking, deploy
 /** "Use this poster", on the poster in the preview or in a design's popup. Without a saved
  *  ranking it is the plain choice: keeping the top pick when it is the pick, else choosing
  *  that poster. With a saved ranking it is that ranking with the chosen poster's design at
- *  the top (taken out of the hate pile if it was there). The chosen poster becomes the one
+ *  the top (taken out of the disliked designs if it was there). The chosen poster becomes the one
  *  its card shows, so the answer names it. `moved`: its design was not at the top of the
  *  saved order. Everything it writes is written (`deploy`). */
 export function useAnswer(

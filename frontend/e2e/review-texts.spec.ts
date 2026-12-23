@@ -57,6 +57,8 @@ test('a card and the score say what they mean on hover', async ({ page }) => {
 		['Metadata', 'TMDB rating, official artwork, and language']
 	] as const)
 		await expect(score.getByTitle(about, { exact: true })).toHaveText(label);
+	// Each part of the bar says its share.
+	await expect(score.getByTitle('Taste: 0.37', { exact: true })).toBeVisible();
 	// Design 3's first variant has a learned part as well.
 	await page
 		.getByTestId('order-list')
@@ -70,6 +72,10 @@ test('a card and the score say what they mean on hover', async ({ page }) => {
 	const popup = page.getByTestId('design-dialog');
 	await popup.getByRole('button', { name: 'Zoom variant 2' }).click();
 	await expect(page.getByTestId('lightbox-image')).toHaveAttribute('alt', 'Design 3, variant 2');
+	// Beside the poster is a way out too, by the name of what it does.
+	await expect(
+		page.getByTestId('lightbox').getByRole('button', { name: 'Close', exact: true })
+	).toHaveCount(2);
 });
 
 test('a disliked design that was never downloaded keeps the ranking from being saved', async ({
@@ -171,4 +177,25 @@ test('all designs disliked is among the previous answers', async ({ page }) => {
 	await page.getByRole('dialog').getByRole('button', { name: 'Dislike all' }).click();
 	const before = page.getByRole('region', { name: 'Previous answers' });
 	await expect(before.getByTestId('run-events')).toContainText('All designs disliked');
+});
+
+test('a run with no posters at all previews none', async ({ page }) => {
+	await answers(page, '**/api/runs/12', (run) => (run.candidates = []));
+	await page.goto('/review/12');
+	await expect(page.getByTestId('preview-no-file')).toHaveText('No poster');
+	await expect(page.getByTestId('preview-poster').getByRole('img')).toHaveCount(0);
+});
+
+test('a read-only grid names its figures, and a poster with no file', async ({ page }) => {
+	await answers(page, '**/api/runs/20', (run) => {
+		const second = run.candidates.find((c: { rank: number }) => c.rank === 2);
+		Object.assign(second, { image_url: null, large_image_url: null, stack: '2A' });
+	});
+	await page.goto('/review/20');
+	const grid = page.getByTestId('ranked-panel');
+	await expect(grid.getByTitle('Score', { exact: true }).first()).toHaveText(/^0\.\d+$/);
+	await expect(grid.getByTitle('Design', { exact: true }).filter({ hasText: '2A' })).toBeVisible();
+	await expect(grid.getByRole('button', { name: 'Preview poster ranked 2' })).toContainText(
+		'File not downloaded'
+	);
 });
