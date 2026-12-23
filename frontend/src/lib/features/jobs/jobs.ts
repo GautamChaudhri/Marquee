@@ -195,11 +195,14 @@ export function followJob(
 	onError: (message: string) => void = () => {},
 	intervalMs = 2000
 ): () => void {
+	let stopped = false;
 	let stop: () => void = () => {};
 	stop = poll(async () => {
 		const result = await call(
 			api.GET('/api/jobs/{job_id}', { params: { path: { job_id: jobId } } })
 		);
+		// Stopped while this answer was on its way: nobody follows the job any more.
+		if (stopped) return;
 		if (!result.ok) {
 			onError(result.message);
 			return;
@@ -207,5 +210,8 @@ export function followJob(
 		onUpdate(result.data);
 		if (isFinal(result.data.state)) stop();
 	}, intervalMs);
-	return () => stop();
+	return () => {
+		stopped = true;
+		stop();
+	};
 }
