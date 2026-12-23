@@ -3,15 +3,15 @@
 	import { describeJob, followJob } from '#lib/features/jobs/jobs.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import ExemplarChanges from './ExemplarChanges.svelte';
-	import { canUndo, folderLine, recordedLine } from './review';
+	import { canUndo, folderLine, recordedLine, undoneLine } from './review';
 
 	/** What an answer did, kept on the page until the owner moves on: the event, the
-	 *  exemplars, the deploy and the rebuild followed to their end, and Undo and Next. */
+	 *  exemplars, the deploy and the rebuild followed to their end, and Undo and Next run. */
 	let {
 		result,
 		status,
-		asked,
 		movieId,
 		undone = null,
 		undoBusy = false,
@@ -23,13 +23,13 @@
 	}: {
 		result: FeedbackResult;
 		status: number;
-		asked: string;
 		movieId: number;
 		undone?: FeedbackResult | null;
 		undoBusy?: boolean;
 		undoError?: string | null;
 		nextBusy?: boolean;
-		nextNote?: string | null;
+		/** Why "Next run" opened nothing. */
+		nextNote?: { tone: 'info' | 'bad'; message: string } | null;
 		onUndo: () => void;
 		onNext: () => void;
 	} = $props();
@@ -58,100 +58,94 @@
 		return stop;
 	});
 
-	const lines = $derived(recordedLine(result.event, status, asked));
+	const lines = $derived(recordedLine(result.event, status));
 	const folder = $derived(folderLine(result.event.action, result.jobs.deploy, result.deploy_note));
 	/** Whether this answer's poster was written, so an undo has one to restore. */
 	const wrote = $derived(result.jobs.deploy ? deployJob?.state === 'succeeded' : false);
 </script>
 
-<section class="result" aria-label="What your answer did" data-testid="answer-result">
+{#snippet followed(name: string, id: number, job: Job | null)}
+	{name}
+	{id}: {job ? describeJob(job) : 'Loading…'}
+	<TextLink inline href="/activity?job={id}">View in Activity</TextLink>
+{/snippet}
+
+<section class="result" aria-label="Answer result" data-testid="answer-result">
 	{#each lines as line (line)}<p class="lead">{line}</p>{/each}
-	{#if !result.jobs.deploy}
-		<p data-testid="answer-folder">{folder}</p>
-	{/if}
 	{#if result.jobs.deploy}
 		<p class="job" data-testid="deploy-job">
-			Deploy job {result.jobs.deploy}: {deployJob ? describeJob(deployJob) : 'Loading…'}
-			<a href="/activity?job={result.jobs.deploy}">View in Activity</a>
+			{@render followed('Deploy job', result.jobs.deploy, deployJob)}
 		</p>
+	{:else}
+		<p data-testid="answer-folder">{folder}</p>
 	{/if}
 	{#if result.jobs.rebuild}
 		<p class="job" data-testid="rebuild-job">
-			Taste rebuild job {result.jobs.rebuild}: {rebuildJob ? describeJob(rebuildJob) : 'Loading…'}
-			<a href="/activity?job={result.jobs.rebuild}">View in Activity</a>
+			{@render followed('Taste rebuild job', result.jobs.rebuild, rebuildJob)}
 		</p>
-	{:else}
-		<p class="job">Taste rebuild: Not needed</p>
 	{/if}
 	<ExemplarChanges changes={result.exemplars} />
 
 	{#if undone}
 		<div class="undone" data-testid="undo-result">
 			<p class="lead">
-				Answer {result.event.id} undone. Folder poster unchanged.
+				{undoneLine(result.event.id)}
 				{#if wrote}
-					<a href="/movies/{movieId}">Restore from poster history</a>
+					<TextLink inline href="/movies/{movieId}">View poster history</TextLink>
 				{/if}
 			</p>
 			{#if undone.jobs.rebuild}
 				<p class="job">
-					Taste rebuild job {undone.jobs.rebuild}: {undoRebuild
-						? describeJob(undoRebuild)
-						: 'Loading…'}
-					<a href="/activity?job={undone.jobs.rebuild}">View in Activity</a>
+					{@render followed('Taste rebuild job', undone.jobs.rebuild, undoRebuild)}
 				</p>
 			{/if}
 			<ExemplarChanges changes={undone.exemplars} />
 		</div>
 	{/if}
-	{#if undoError}<Notice tone="bad" message="Undo failed: {undoError}" />{/if}
-	{#if nextNote}<p class="note" role="status">{nextNote}</p>{/if}
+	{#if undoError}<Notice tone="bad" message="Not undone: {undoError}" />{/if}
+	{#if nextNote}<Notice tone={nextNote.tone} message={nextNote.message} testid="next-note" />{/if}
 
 	<div class="buttons">
 		{#if !undone && canUndo(result.event)}
 			<Button busy={undoBusy} onclick={onUndo}>Undo</Button>
 		{/if}
-		<Button variant="primary" busy={nextBusy} onclick={onNext}>Next</Button>
+		<Button variant="primary" busy={nextBusy} onclick={onNext}>Next run</Button>
 	</div>
 </section>
 
 <style>
+	/* In gold, so what the answer did is seen right after it was sent. */
 	.result {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		padding: 14px 16px;
-		border-radius: var(--radius);
+		gap: var(--space-8);
+		padding: var(--space-16);
 		border: 1px solid var(--gold-deep);
+		border-radius: var(--radius);
 		background: var(--gold-soft);
-		font-size: 13px;
+		font-size: var(--fs-control);
 	}
 	p {
 		margin: 0;
+		overflow-wrap: anywhere;
 	}
 	.lead {
-		font-weight: 550;
+		font-weight: 600;
 	}
-	.job,
-	.note {
-		color: var(--muted);
-	}
-	.job a,
-	.undone a {
-		color: var(--gold-copy);
-		margin-left: 4px;
+	.job {
+		color: var(--muted-strong);
 	}
 	.undone {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		padding-top: 8px;
+		gap: var(--space-8);
+		padding-top: var(--space-8);
 		border-top: 1px solid var(--line2);
 	}
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-		margin-top: 4px;
+		gap: var(--space-8);
+		margin-top: var(--space-4);
 	}
 </style>

@@ -48,7 +48,7 @@ export interface ProviderReport {
 export function reportLine(provider: string, report: ProviderReport): string {
 	const name = providerLabel(provider);
 	if (report.state === 'skipped')
-		return `${name}: Not asked${report.reason ? ` (${report.reason})` : ''}`;
+		return `${name}: Skipped${report.reason ? ` (${report.reason})` : ''}`;
 	if (report.state === 'failed')
 		return `${name}: Failed${report.reason ? ` (${report.reason})` : ''}`;
 	const errors = report.errors ? ` · Errors: ${report.errors}` : '';

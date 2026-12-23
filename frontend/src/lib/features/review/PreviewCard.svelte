@@ -2,24 +2,22 @@
 	import type { Snippet } from 'svelte';
 	import type { Candidate, CandidateEvidence, Poster } from '#lib/api/types.ts';
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
-	import { formatScore } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import EvidenceList from './EvidenceList.svelte';
 	import { boxesOf, loadEvidence } from './evidence';
 	import RegionOverlay from './RegionOverlay.svelte';
 	import { previewCaption, type Frame } from './rejected';
-	import ScoreBar from './ScoreBar.svelte';
-	import ScoreBreakdown from './ScoreBreakdown.svelte';
+	import ScoreBlock from './ScoreBlock.svelte';
 	import SourceLine from './SourceLine.svelte';
 
 	/** The review page's preview: the poster in the movie's folder (when there is one), a
 	 *  thin line, the previewed poster with the reader's boxes over it, and on the right its
 	 *  score (a ranked poster) or why it was removed, then what the reader read. `actions`
-	 *  is the row of buttons under it, where a poster is chosen. On a phone the posters sit
-	 *  side by side above the words. */
+	 *  is the row of buttons under it, where a poster is chosen. In a narrow card the posters
+	 *  sit side by side, the buttons right under them, and the words below. */
 	let {
 		runId,
 		candidate,
@@ -52,10 +50,10 @@
 	const ranked = $derived(candidate?.group === 'ranked');
 	const currentCaption = $derived(
 		deployed?.origin === 'library'
-			? 'Current · Yours'
+			? 'Current poster · Origin: Yours'
 			: deployed?.origin === 'marquee'
-				? 'Current · Marquee'
-				: 'Current'
+				? 'Current poster · Origin: Marquee'
+				: 'Current poster'
 	);
 
 	const shownFrame = $derived(candidate && shown?.id === candidate.id ? shown.frame : null);
@@ -89,122 +87,132 @@
 </script>
 
 <section class="preview" aria-label="Preview" data-testid="preview">
-	<div class="posters" class:pair={deployed !== null}>
-		{#if deployed}
-			<figure class="deployed" data-testid="preview-deployed">
-				{#if !deployedBroken}
-					<img
-						src={thumbnailUrl(deployed, 640)}
-						width="640"
-						height="960"
-						alt="Current poster"
-						onerror={() => (deployedBroken = true)}
-					/>
-				{:else}
-					<div class="none">Poster unavailable</div>
-				{/if}
-				<figcaption>{currentCaption}</figcaption>
-			</figure>
-			<div class="rule" aria-hidden="true"></div>
-		{/if}
-		<figure class="previewed" data-testid="preview-poster">
-			<div class="frame">
-				{#if candidate && picture}
-					{#key candidate.id}
-						<img
-							src={picture}
-							alt="Previewed poster"
-							width="500"
-							height="750"
-							data-candidate={candidate.id}
-							onload={(e) => candidate && measure(candidate.id, e)}
-						/>
-					{/key}
-					{#if evidence && boxesOn && evidence.candidate_id === candidate.id}
-						<RegionOverlay {evidence} shown={shownFrame} />
-					{/if}
-					{#if onZoom}
-						{@const id = candidate.id}
-						<button
-							class="zoom"
-							type="button"
-							onclick={() => onZoom(id)}
-							aria-label="Zoom previewed poster"
-							title="Zoom"
-							data-testid="preview-zoom"
-						>
-							<Icon name="zoom-in" size={16} />
-						</button>
-					{/if}
-				{:else}
-					<div class="none" data-testid="preview-no-file">
-						{candidate ? 'File not downloaded' : 'Nothing to preview'}
+	<div class="card" class:acts={actions !== undefined}>
+		<div class="posters">
+			{#if deployed}
+				<figure data-testid="preview-deployed">
+					<div class="frame current">
+						{#if !deployedBroken}
+							<img
+								src={thumbnailUrl(deployed, 640)}
+								width="640"
+								height="960"
+								alt="Current poster"
+								onerror={() => (deployedBroken = true)}
+							/>
+						{:else}
+							<div class="hold"><PosterPlaceholder fill label="Poster not loaded" /></div>
+						{/if}
 					</div>
-				{/if}
-			</div>
-			<figcaption data-testid="preview-caption">{caption}</figcaption>
-		</figure>
-	</div>
-
-	<div class="details">
-		<p class="sr-only" aria-live="polite" data-testid="preview-announce">
-			{candidate ? `${caption}${candidate.reason ? `: ${candidate.reason}` : ''}` : ''}
-		</p>
-		{#if candidate}
-			<SourceLine
-				provider={candidate.provider}
-				creator={candidate.creator}
-				testid="preview-source"
-			/>
-		{/if}
-		{#if candidate && ranked}
-			<div class="score" data-testid="preview-score">
-				<div class="big">
-					<span class="label">Score:</span>
-					{formatScore(candidate.final_score)}
-				</div>
-				<ScoreBar parts={candidate.score_parts} large />
-				<ScoreBreakdown parts={candidate.score_parts} />
-			</div>
-		{/if}
-		{#if !candidate}
-			<Notice message="No poster to preview." />
-		{:else if failed}
-			<Notice tone="bad" message="Evidence failed to load: {failed}">
-				{#snippet action()}
-					<Button onclick={() => candidate && load(candidate.id)}>Try again</Button>
-				{/snippet}
-			</Notice>
-		{:else if !evidence}
-			<Notice tone="loading" message="Loading…" />
-		{:else}
-			<EvidenceList {evidence} {onShow} />
-			{#if boxesOf(evidence).length > 0}
-				<Switch bind:checked={boxesOn} label="Show text boxes" testid="boxes-toggle" />
+					<figcaption>{currentCaption}</figcaption>
+				</figure>
+				<div class="rule" aria-hidden="true"></div>
 			{/if}
+			<figure class="previewed" data-testid="preview-poster">
+				<div class="frame ring">
+					{#if candidate && picture}
+						{#key candidate.id}
+							<img
+								src={picture}
+								alt="Previewed poster"
+								width="500"
+								height="750"
+								data-candidate={candidate.id}
+								onload={(e) => candidate && measure(candidate.id, e)}
+							/>
+						{/key}
+						{#if evidence && boxesOn && evidence.candidate_id === candidate.id}
+							<RegionOverlay {evidence} shown={shownFrame} />
+						{/if}
+						{#if onZoom}
+							{@const id = candidate.id}
+							<span class="zoom">
+								<Button
+									icon="zoom-in"
+									look="overlay"
+									onclick={() => onZoom(id)}
+									aria-label="Zoom previewed poster"
+									title="Zoom"
+									data-testid="preview-zoom"
+								/>
+							</span>
+						{/if}
+					{:else}
+						<div class="hold">
+							<PosterPlaceholder
+								fill
+								label={candidate ? 'File not downloaded' : 'No poster'}
+								testid="preview-no-file"
+							/>
+						</div>
+					{/if}
+				</div>
+				<figcaption data-testid="preview-caption">{caption}</figcaption>
+			</figure>
+		</div>
+
+		{#if actions}
+			<div class="actions" data-testid="preview-actions">{@render actions()}</div>
 		{/if}
+
+		<div class="details">
+			<p class="sr-only" aria-live="polite" data-testid="preview-announce">
+				{candidate ? `${caption}${candidate.reason ? ` · ${candidate.reason}` : ''}` : ''}
+			</p>
+			{#if candidate && ranked}
+				<div class="score" data-testid="preview-score">
+					<ScoreBlock {candidate} sourceTestid="preview-source" />
+				</div>
+			{:else if candidate}
+				<SourceLine
+					provider={candidate.provider}
+					creator={candidate.creator}
+					testid="preview-source"
+				/>
+			{/if}
+			{#if candidate && failed}
+				<Notice
+					tone="bad"
+					message="Failed to load evidence: {failed}"
+					onRetry={() => candidate && void load(candidate.id)}
+				/>
+			{:else if candidate && !evidence}
+				<Notice tone="loading" message="Loading…" />
+			{:else if evidence}
+				<EvidenceList {evidence} {onShow} />
+				{#if boxesOf(evidence).length > 0}
+					<Switch bind:checked={boxesOn} label="Show text boxes" testid="boxes-toggle" />
+				{/if}
+			{/if}
+		</div>
 	</div>
-	{#if actions}
-		<div class="actions" data-testid="preview-actions">{@render actions()}</div>
-	{/if}
 </section>
 
 <style>
+	/* Everything in here is measured against the card itself, so it fits whatever stands
+	   beside it. */
 	.preview {
-		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 22px;
-		align-items: start;
-		padding: 16px;
-		border-radius: var(--radius);
+		container-type: inline-size;
 		border: 1px solid var(--line);
+		border-radius: var(--radius);
 		background: var(--panel);
-		scroll-margin-top: calc(var(--header-h) + 12px);
+		scroll-margin-top: calc(var(--header-h) + var(--space-12));
 	}
-	/* The two posters are one height (--poster-h), whatever the window; each is as wide as
-	   its own shape makes it. */
+	/* The posters and the words side by side, and the buttons across the card under both. */
+	.card {
+		--poster-h: min(390px, 40cqw);
+		display: grid;
+		grid-template: 'posters details' auto / max-content minmax(0, 1fr);
+		align-items: start;
+		gap: var(--space-16) var(--space-24);
+		padding: var(--space-16);
+	}
+	.card.acts {
+		grid-template-areas: 'posters details' 'actions actions';
+	}
+	/* The two posters are one height (--poster-h); each is as wide as its own shape makes it. */
 	.posters {
-		--poster-h: 390px;
+		grid-area: posters;
 		display: flex;
 		align-items: flex-start;
 		gap: 14px;
@@ -216,18 +224,7 @@
 		margin: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
-	}
-	.deployed img,
-	.deployed .none {
-		height: var(--poster-h);
-		width: auto;
-		max-width: none;
-		aspect-ratio: 2 / 3;
-		object-fit: cover;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line);
-		background: var(--panel2);
+		gap: var(--space-6);
 	}
 	.rule {
 		align-self: stretch;
@@ -236,11 +233,14 @@
 	}
 	.frame {
 		position: relative;
-		border-radius: var(--radius-sm);
-		outline: 2px solid var(--gold);
-		outline-offset: 2px;
-		background: var(--panel2);
 		overflow: hidden;
+		border-radius: var(--radius-sm);
+		background: var(--panel2);
+	}
+	/* Blue marks what the preview shows, here and on the posters below it. */
+	.ring {
+		outline: 2px solid var(--info);
+		outline-offset: 2px;
 	}
 	/* The picture keeps its own shape, so the boxes drawn over it land where they were read. */
 	.frame img {
@@ -249,108 +249,66 @@
 		width: auto;
 		max-width: none;
 	}
+	.current img {
+		aspect-ratio: 2 / 3;
+		object-fit: cover;
+	}
+	.hold {
+		position: relative;
+		height: var(--poster-h);
+		aspect-ratio: 2 / 3;
+	}
 	.zoom {
 		position: absolute;
-		right: 8px;
-		bottom: 8px;
-		width: 32px;
-		height: 32px;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line2);
-		background: color-mix(in srgb, var(--panel) 88%, transparent);
-		color: var(--text);
-		cursor: zoom-in;
-	}
-	.zoom:hover {
-		border-color: var(--gold-deep);
-		color: var(--gold-copy);
-	}
-	.zoom:focus-visible {
-		outline: 2px solid var(--text);
-		outline-offset: 2px;
-	}
-	.none {
-		display: grid;
-		place-items: center;
-		height: var(--poster-h);
-		width: auto;
-		aspect-ratio: 2 / 3;
-		padding: 10px;
-		color: var(--faint);
-		font-size: 12px;
-		text-align: center;
+		right: var(--space-8);
+		bottom: var(--space-8);
 	}
 	figcaption {
-		font-size: 12px;
 		color: var(--muted);
+		font-size: var(--fs-note);
 	}
 	.previewed figcaption {
 		color: var(--text);
 		font-weight: 600;
 	}
 	.details {
+		grid-area: details;
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: var(--space-12);
 		min-width: 0;
 	}
 	.score {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding-bottom: 12px;
+		padding-bottom: var(--space-12);
 		border-bottom: 1px solid var(--line);
-	}
-	.big {
-		font-size: 26px;
-		font-weight: 700;
-		line-height: 1.1;
-		font-variant-numeric: tabular-nums;
-	}
-	/* "Score:" beside the number, smaller and quieter than the number itself. */
-	.big .label {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--muted);
 	}
 	.details :global([role='switch']) {
 		align-self: flex-start;
 	}
-	/* The row of buttons spans the card under the posters and the words. */
 	.actions {
-		grid-column: 1 / -1;
-		padding-top: 14px;
+		grid-area: actions;
+		padding-top: var(--space-16);
 		border-top: 1px solid var(--line);
 	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		margin: -1px;
-		padding: 0;
-		overflow: hidden;
-		clip-path: inset(50%);
-		white-space: nowrap;
-	}
-	@media (max-width: 1000px) {
-		.posters {
-			--poster-h: 300px;
+	/* Too narrow for the words beside the posters: the two posters and the line between them
+	   share the card's width, and the buttons come before the words, in sight. */
+	@container (max-width: 859px) {
+		.card {
+			--poster-h: min(340px, calc((100cqw - 56px) * 0.71));
+			grid-template: 'posters' 'details' / minmax(0, 1fr);
+			padding: var(--space-12);
 		}
-	}
-	/* A phone: the posters side by side on one row, the words below. */
-	@media (max-width: 720px) {
-		.preview {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 16px;
-			padding: 12px;
+		.card.acts {
+			grid-template-areas: 'posters' 'actions' 'details';
 		}
-		/* Two posters and the line between them fit across the card. */
 		.posters {
-			--poster-h: min(300px, calc((100vw - 96px) * 0.72));
 			gap: 10px;
+		}
+		.actions {
+			padding-top: 0;
+			padding-bottom: var(--space-16);
+			border-top: 0;
+			border-bottom: 1px solid var(--line);
 		}
 	}
 </style>

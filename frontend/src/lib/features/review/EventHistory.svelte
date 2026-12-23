@@ -4,7 +4,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import { canUndo, eventLine } from './review';
 
-	/** A run's earlier answers, newest first, each with Undo unless it was undone or is
+	/** A run's previous answers, newest first, each with Undo unless it was undone or is
 	 *  itself an undo. */
 	let {
 		events,
@@ -22,13 +22,18 @@
 <ol class="events" data-testid="run-events">
 	{#each newestFirst as event (event.id)}
 		<li class:revoked={event.revoked_by}>
-			<span class="what">{eventLine(event)}</span>
-			<span class="when">Answer {event.id} · {formatWhen(event.created_at)}</span>
-			{#if event.revoked_by}<span class="undone">Undone by answer {event.revoked_by}</span>{/if}
+			<div class="words">
+				<span class="what">{eventLine(event)}</span>
+				<span class="when">Answer {event.id} · {formatWhen(event.created_at)}</span>
+				{#if event.revoked_by}<span class="when">Undone by answer {event.revoked_by}</span>{/if}
+			</div>
 			{#if canUndo(event)}
-				<Button busy={busyId === event.id} disabled={busyId !== null} onclick={() => onUndo(event)}>
-					Undo
-				</Button>
+				<Button
+					size="sm"
+					busy={busyId === event.id}
+					disabled={busyId !== null}
+					onclick={() => onUndo(event)}>Undo</Button
+				>
 			{/if}
 		</li>
 	{/each}
@@ -39,34 +44,36 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
 	}
+	/* Undo keeps the row's end however many lines the words take. */
 	li {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
+		gap: var(--space-12);
+		min-height: var(--row-h);
+		padding: var(--space-8) 0;
+		font-size: var(--fs-control);
+	}
+	li + li {
+		border-top: 1px solid var(--line);
+	}
+	.words {
+		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 12px;
-		padding: 8px 10px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line);
-		background: var(--panel);
-		font-size: 13px;
+		align-items: baseline;
+		gap: var(--space-2) var(--space-12);
+		min-width: 0;
+	}
+	.what {
+		overflow-wrap: anywhere;
 	}
 	li.revoked .what {
 		text-decoration: line-through;
 		color: var(--muted);
 	}
-	.what {
-		overflow-wrap: anywhere;
-	}
-	.when,
-	.undone {
+	.when {
 		color: var(--muted);
-		font-size: 12px;
-	}
-	li :global(button) {
-		margin-left: auto;
+		font-size: var(--fs-note);
 	}
 </style>

@@ -9,7 +9,9 @@
 	}: { parts: readonly ScorePart[] | null | undefined; large?: boolean } = $props();
 
 	const bar = $derived(segments(parts));
-	const label = $derived(bar.length > 0 ? `Score parts: ${barLabel(bar)}` : 'No score breakdown');
+	const label = $derived(
+		bar.length > 0 ? `Score breakdown: ${barLabel(bar)}` : 'No score breakdown'
+	);
 </script>
 
 <div
@@ -25,7 +27,7 @@
 		<span
 			class="seg {segment.family}"
 			style:width="{(segment.share * 100).toFixed(2)}%"
-			title="{segment.label} {segment.amount.toFixed(2)}"
+			title="{segment.label}: {segment.amount.toFixed(2)}"
 		></span>
 	{/each}
 </div>
@@ -35,13 +37,12 @@
 		display: flex;
 		gap: 1px;
 		height: 5px;
-		border-radius: 3px;
+		border-radius: var(--radius-pill);
 		background: var(--panel2);
 		overflow: hidden;
 	}
 	.bar.large {
 		height: 9px;
-		border-radius: 5px;
 	}
 	.bar.empty {
 		background: repeating-linear-gradient(90deg, var(--panel2) 0 6px, transparent 6px 10px);

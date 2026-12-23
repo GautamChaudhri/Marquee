@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import {
 		moveSelection,
 		posterName,
@@ -39,31 +40,32 @@
 <div class="sections" bind:this={root} data-testid="rejected-sections">
 	{#each sections as section (section.key)}
 		<section class="section" data-testid="rejected-section" data-key={section.key}>
-			<h3>
+			<h2>
 				{section.label}
 				<span class="count" data-testid="section-count">{section.candidates.length}</span>
-			</h3>
+			</h2>
 			<ul class="grid">
 				{#each section.candidates as candidate, i (candidate.id)}
 					{@const on = candidate.id === selected}
 					<li>
-						<button
-							type="button"
-							class="poster"
-							class:on
-							aria-pressed={on}
-							aria-label={posterName(section, i, candidate.reason)}
-							data-candidate={candidate.id}
-							tabindex={on || (!hasSelected && candidate.id === firstId) ? 0 : -1}
-							onclick={() => onSelect(candidate.id, true)}
-							onkeydown={(e) => keydown(e, candidate.id)}
-						>
-							{#if candidate.image_url}
-								<img src={candidate.image_url} alt="" loading="lazy" width="500" height="750" />
-							{:else}
-								<span class="none">No file</span>
-							{/if}
-						</button>
+						<div class="frame" class:on>
+							<button
+								type="button"
+								class="poster"
+								aria-pressed={on}
+								aria-label={posterName(section, i, candidate.reason)}
+								data-candidate={candidate.id}
+								tabindex={on || (!hasSelected && candidate.id === firstId) ? 0 : -1}
+								onclick={() => onSelect(candidate.id, true)}
+								onkeydown={(e) => keydown(e, candidate.id)}
+							>
+								{#if candidate.image_url}
+									<img src={candidate.image_url} alt="" loading="lazy" width="500" height="750" />
+								{:else}
+									<PosterPlaceholder fill small label="File not downloaded" />
+								{/if}
+							</button>
+						</div>
 						{#if candidate.reason && showsReasons(section)}
 							<span class="reason">{candidate.reason}</span>
 						{/if}
@@ -78,89 +80,91 @@
 	.sections {
 		display: flex;
 		flex-direction: column;
-		gap: 26px;
+		gap: var(--space-24);
 	}
 	.section {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
+		gap: 10px;
 	}
-	h3 {
-		margin: 0;
+	h2 {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		font-size: 14px;
+		gap: var(--space-8);
+		min-height: var(--control-h);
+		margin: 0;
+		font-size: var(--fs-card);
+		font-weight: 600;
 	}
+	/* A tab's count, on a heading. */
 	.count {
-		min-width: 22px;
-		padding: 1px 7px;
+		min-width: 20px;
+		padding: 1px var(--space-6);
 		border-radius: var(--radius-pill);
-		background: var(--panel2);
-		border: 1px solid var(--line);
+		background: color-mix(in srgb, currentColor var(--count-fill), transparent);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor var(--count-ring), transparent);
 		color: var(--muted);
-		font-size: 11.5px;
+		font-size: var(--fs-label);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
 	}
 	.grid {
 		list-style: none;
 		margin: 0;
-		padding: 3px;
+		/* Room for the ring of the first and the last poster. */
+		padding: var(--space-4);
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-		gap: 12px 10px;
+		gap: var(--space-12);
 	}
 	li {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: var(--space-4);
 		min-width: 0;
+	}
+	.frame {
+		position: relative;
+		aspect-ratio: 2 / 3;
+		overflow: hidden;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
+		background: var(--panel2);
+	}
+	.frame:hover {
+		border-color: var(--faint);
+	}
+	/* Shown in the preview. */
+	.frame.on {
+		outline: 2px solid var(--info);
+		outline-offset: 2px;
 	}
 	.poster {
 		display: block;
 		width: 100%;
+		height: 100%;
 		padding: 0;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--panel2);
-		overflow: hidden;
-		cursor: pointer;
-		outline: 2px solid transparent;
-		outline-offset: 2px;
+		border: 0;
+		background: none;
 	}
-	.poster:hover {
-		border-color: var(--line2);
-	}
-	.poster.on {
-		outline-color: var(--gold);
-	}
+	/* Inside the frame, which cuts off what is outside it. */
 	.poster:focus-visible {
-		outline-color: var(--text);
+		outline-offset: -2px;
 	}
-	img,
-	.none {
+	img {
 		display: block;
 		width: 100%;
-		height: auto;
-		aspect-ratio: 2 / 3;
+		height: 100%;
 		object-fit: cover;
-	}
-	.none {
-		display: grid;
-		place-items: center;
-		color: var(--faint);
-		font-size: 11.5px;
 	}
 	.reason {
 		color: var(--muted);
-		font-size: 11.5px;
+		font-size: var(--fs-label);
 		overflow-wrap: anywhere;
 	}
 	@media (max-width: 720px) {
 		.grid {
 			grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
-			gap: 10px 8px;
 		}
 	}
 </style>

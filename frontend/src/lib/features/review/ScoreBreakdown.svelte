@@ -1,4 +1,5 @@
 <script lang="ts">
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { breakdown, FAMILIES, SHORT_LIST, shownRows, signed, type ScorePart } from './score';
 
 	/** One poster's score part by part, the largest first: what each part added (the number)
@@ -18,7 +19,7 @@
 </script>
 
 {#if rows.length === 0}
-	<p class="none" data-testid="score-breakdown-none">No score breakdown.</p>
+	<p class="none" data-testid="score-breakdown-none">No score breakdown</p>
 {:else}
 	<ul class="legend" aria-label="Score categories">
 		{#each families as family (family.key)}
@@ -50,23 +51,21 @@
 		</tbody>
 	</table>
 	{#if rows.length > SHORT_LIST}
-		<button
-			type="button"
-			class="more"
-			aria-expanded={open}
-			aria-controls="{uid}-rows"
-			data-testid="score-breakdown-more"
-			onclick={() => (open = !open)}
-		>
-			{open ? 'Show fewer' : `Show all ${rows.length}`}
-		</button>
+		<p class="more">
+			<TextLink
+				aria-expanded={open}
+				aria-controls="{uid}-rows"
+				data-testid="score-breakdown-more"
+				onclick={() => (open = !open)}>{open ? 'Show fewer' : `Show all ${rows.length}`}</TextLink
+			>
+		</p>
 	{/if}
 {/if}
 
 <style>
 	.none {
 		margin: 0;
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 		color: var(--muted);
 	}
 	.legend {
@@ -75,24 +74,24 @@
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 12px;
-		font-size: 11.5px;
+		gap: var(--space-4) var(--space-12);
+		font-size: var(--fs-label);
 		color: var(--muted);
 	}
 	.legend li {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		gap: var(--space-6);
 	}
 	.swatch {
 		width: 9px;
 		height: 9px;
-		border-radius: 2px;
+		border-radius: calc(var(--radius-xs) / 2);
 	}
 	.rows {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 	}
 	th,
 	td {
@@ -112,14 +111,14 @@
 	.meter {
 		display: block;
 		height: 6px;
-		border-radius: 3px;
+		border-radius: var(--radius-pill);
 		background: var(--panel2);
 		overflow: hidden;
 	}
 	.fill {
 		display: block;
 		height: 100%;
-		border-radius: 3px;
+		border-radius: var(--radius-pill);
 	}
 	.amount {
 		padding-left: 10px;
@@ -130,18 +129,9 @@
 	.amount.minus {
 		color: var(--bad);
 	}
-	/* A small text button under the list, not a second action beside the page's own. */
 	.more {
-		align-self: flex-start;
-		margin: 2px 0 0;
-		padding: 2px 0;
-		border: 0;
-		background: none;
-		color: var(--gold-copy);
-		font-size: 12px;
-	}
-	.more:hover {
-		text-decoration: underline;
+		margin: 0;
+		font-size: var(--fs-control);
 	}
 	.taste {
 		background: var(--gold);

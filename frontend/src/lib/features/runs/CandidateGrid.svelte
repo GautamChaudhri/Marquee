@@ -7,51 +7,50 @@
 
 	/** A run's ranked candidates, best first, read-only: choosing one is the Review page's.
 	 *  With `onSelect`, each poster is a button that hands its candidate to the page (the
-	 *  review page previews it). */
+	 *  review page previews it), and `selected` is the one it shows. */
 	let {
 		candidates,
 		onSelect,
-		scoreTip = 'Final score',
-		stackTip = 'Design stack'
+		selected = null
 	}: {
 		candidates: Candidate[];
 		onSelect?: (candidateId: number) => void;
-		/** The score's and the design label's tooltips; the movie page names them shorter. */
-		scoreTip?: string;
-		stackTip?: string;
+		selected?: number | null;
 	} = $props();
 	const ranked = $derived(rankedCandidates(candidates));
 </script>
 
 <ol class="candidates" data-testid="candidates">
 	{#each ranked as candidate (candidate.id)}
-		<li class:pick={candidate.is_pick}>
+		{@const on = candidate.id === selected}
+		<li class:pick={candidate.is_pick} class:on>
 			<div class="frame">
 				{#if onSelect}
 					<button
 						type="button"
 						class="select"
-						aria-label="Preview rank {candidate.rank}"
+						aria-label="Preview poster ranked {candidate.rank}"
+						aria-pressed={on}
 						onclick={() => onSelect(candidate.id)}
 					>
 						{#if candidate.image_url}
 							<img src={candidate.image_url} alt="" loading="lazy" />
 						{:else}
-							<PosterPlaceholder fill label="No image" />
+							<PosterPlaceholder fill label="File not downloaded" />
 						{/if}
 					</button>
 				{:else if candidate.image_url}
 					<img src={candidate.image_url} alt="Poster ranked {candidate.rank}" loading="lazy" />
 				{:else}
-					<PosterPlaceholder fill label="No image" />
+					<PosterPlaceholder fill label="File not downloaded" />
 				{/if}
 				{#if candidate.is_pick}<span class="mark"><Badge tone="gold" filled>Top pick</Badge></span
 					>{/if}
 			</div>
 			<div class="facts">
 				<span class="rank">#{candidate.rank}</span>
-				<span class="score" title={scoreTip}>{formatScore(candidate.final_score)}</span>
-				{#if candidate.stack}<span class="stack" title={stackTip}>{candidate.stack}</span>{/if}
+				<span class="score" title="Score">{formatScore(candidate.final_score)}</span>
+				{#if candidate.stack}<span class="stack" title="Design">{candidate.stack}</span>{/if}
 			</div>
 		</li>
 	{/each}
@@ -83,6 +82,17 @@
 	/* Outside the frame, so the picture is as large as its neighbours. */
 	.pick .frame {
 		outline: 2px solid var(--gold);
+	}
+	.frame:has(.select:hover) {
+		border-color: var(--faint);
+	}
+	/* Shown in the preview: blue, and the top pick keeps its gold on the frame's own edge. */
+	.on .frame {
+		outline: 2px solid var(--info);
+		outline-offset: 2px;
+	}
+	.pick.on .frame {
+		border-color: var(--gold);
 	}
 	img {
 		width: 100%;

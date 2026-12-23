@@ -24,7 +24,7 @@ describe('poster sources', () => {
 
 	it('words each source report once', () => {
 		expect(reportLine('fanart', { state: 'skipped', reason: 'No project key' })).toBe(
-			'fanart.tv: Not asked (No project key)'
+			'fanart.tv: Skipped (No project key)'
 		);
 		expect(reportLine('mediux', { state: 'failed', reason: 'Mediux answered HTTP 503' })).toBe(
 			'Mediux: Failed (Mediux answered HTTP 503)'

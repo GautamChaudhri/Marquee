@@ -31,7 +31,7 @@ function runLine(popup: Locator): Locator {
 	return popup.getByTestId('run-line');
 }
 
-test('Movie text: the button sits directly left of "Rerun this movie" and names the profile', async ({
+test('Movie text: the button sits directly left of "Rerun" and names the profile', async ({
 	page
 }) => {
 	await resetBackend();
@@ -397,7 +397,7 @@ test('Movie text: the open popup passes the axe check', async ({ page }) => {
 	expect(result.violations.map((v) => v.id)).toEqual([]);
 });
 
-test('Movie text: at 390 px the button takes the line below "Rerun this movie"', async ({
+test('Movie text: at 390 px the button and "Rerun" share the line below the title', async ({
 	page
 }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -407,8 +407,10 @@ test('Movie text: at 390 px the button takes the line below "Rerun this movie"',
 	await expect(page.getByTestId('preview')).toBeVisible();
 	const own = (await page.getByTestId('movie-text-button').boundingBox())!;
 	const rerun = (await page.getByTestId('rerun-movie').boundingBox())!;
-	expect(own.y).toBeGreaterThan(rerun.y + rerun.height - 1);
-	expect(own.x + own.width).toBeLessThanOrEqual(390);
+	const title = (await page.getByRole('heading', { name: 'Film 05' }).boundingBox())!;
+	expect(own.y).toBeGreaterThan(title.y + title.height - 1);
+	expect(Math.abs(own.y - rerun.y)).toBeLessThan(2);
+	expect(rerun.x + rerun.width).toBeLessThanOrEqual(390);
 	const sideways = await page.evaluate(
 		() => document.documentElement.scrollWidth > window.innerWidth + 1
 	);

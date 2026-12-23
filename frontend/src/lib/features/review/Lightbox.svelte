@@ -63,7 +63,8 @@
 {#if item}
 	<Modal label={title} {onClose} bare testid="lightbox">
 		<div class="stage">
-			<button class="close" onclick={onClose} aria-label="Close"><Icon name="x" size={20} /></button
+			<button class="close" onclick={onClose} aria-label="Close" data-testid="lightbox-close"
+				><Icon name="x" size={20} /></button
 			>
 			{#if many}
 				<button class="nav prev" onclick={() => step(-1)} aria-label="Previous variant">
@@ -75,14 +76,14 @@
 				class="picture"
 				role="button"
 				tabindex="-1"
-				aria-label="Dismiss"
+				aria-label="Close"
 				onclick={(e) => e.target === e.currentTarget && onClose()}
 				onkeydown={(e) => e.target === e.currentTarget && e.key === 'Enter' && onClose()}
 			>
 				{#key item.id}
 					<img
 						src={item.src}
-						alt="{title}{many ? `, variant ${item.place}` : ''}, large"
+						alt="{title}{many ? `, variant ${item.place}` : ''}"
 						data-testid="lightbox-image"
 						data-candidate={item.id}
 						onload={(e) => measure(item.id, e)}
@@ -111,7 +112,7 @@
 		grid-template-columns: 64px minmax(0, 1fr) 64px;
 		grid-template-rows: minmax(0, 1fr) auto;
 		align-items: center;
-		padding: 16px 0 10px;
+		padding: var(--space-16) 0 var(--space-12);
 	}
 	/* The cell's size comes from the window alone, never from the picture in it: left to
 	   itself it grows to the file's own height, and a 1500 px copy runs off the screen. */
@@ -150,8 +151,7 @@
 	}
 	.nav:hover,
 	.close:hover {
-		border-color: var(--gold-deep);
-		color: var(--gold-copy);
+		border-color: var(--faint);
 	}
 	.nav {
 		grid-row: 1;
@@ -172,10 +172,10 @@
 	.caption {
 		grid-column: 1 / -1;
 		grid-row: 2;
-		margin: 10px 12px 0;
+		margin: 10px var(--space-12) 0;
 		text-align: center;
 		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 	}
 	.caption b {
 		color: var(--text);
@@ -184,10 +184,6 @@
 	@media (max-width: 720px) {
 		.stage {
 			grid-template-columns: 48px minmax(0, 1fr) 48px;
-		}
-		.nav {
-			width: 38px;
-			height: 38px;
 		}
 	}
 </style>

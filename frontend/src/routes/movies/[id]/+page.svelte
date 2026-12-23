@@ -313,7 +313,7 @@
 			{:else if !shownRun}
 				<Notice plain tone="loading" message="Loading…" />
 			{:else if shownRun.candidates.some((c) => c.rank !== null)}
-				<CandidateGrid candidates={shownRun.candidates} scoreTip="Score" stackTip="Design" />
+				<CandidateGrid candidates={shownRun.candidates} />
 			{/if}
 		</Card>
 

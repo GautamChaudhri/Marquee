@@ -168,7 +168,7 @@ test('the results page lists every poster, filters, and opens a masked run', asy
 	await expect(rows).toHaveCount(4);
 	await rows.filter({ hasText: 'Heat' }).getByRole('link', { name: 'Run 20' }).click();
 	await expect(page).toHaveURL('/review/20');
-	await expect(page.getByText('Blind evaluation run: read-only.', { exact: false })).toBeVisible();
+	await expect(page.getByTestId('read-only')).toContainText('Read-only: Blind evaluation run');
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
 	await expect(page.getByTestId('answers')).toHaveCount(0);
 });

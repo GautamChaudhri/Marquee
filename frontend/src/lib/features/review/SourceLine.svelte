@@ -33,8 +33,9 @@
 	data-testid={testid}
 	data-provider={provider ?? 'tmdb'}
 >
-	<span class="fact">Source: {providerLabel(provider)}</span>{#if creator}<span class="sep"
-			>{SEPARATOR}</span
+	<span class="fact">Source: {providerLabel(provider)}</span>{#if creator}<span
+			class="sep"
+			class:sr-only={stacked}>{SEPARATOR}</span
 		><span class="fact">Creator: <span class="creator">{creator}</span></span>{/if}
 </p>
 
@@ -44,7 +45,7 @@
 		margin: 0;
 		overflow: hidden;
 		color: var(--muted);
-		font-size: 12px;
+		font-size: var(--fs-note);
 		line-height: 1.4;
 		white-space: nowrap;
 		text-overflow: ellipsis;
@@ -61,13 +62,6 @@
 		overflow-wrap: anywhere;
 	}
 	/* Stacked, the separator is not seen but is still read and copied. */
-	.stacked .sep {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
 	.sep {
 		color: var(--faint);
 	}

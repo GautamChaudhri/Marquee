@@ -14,23 +14,27 @@ import {
 	replaceConfirmation,
 	rerunAllConfirmation,
 	rerunEstimate,
-	RUN_SECONDS
+	RUN_SECONDS,
+	undoneLine
 } from './review';
 
 const base = { chosen_source_file: 'a.jpg', revokes_event_id: null, revoked_by: null };
 
 describe('events', () => {
 	it('says what each act did', () => {
-		expect(eventLine({ ...base, action: 'approval', context: {} })).toBe('Kept top pick');
-		expect(eventLine({ ...base, action: 'override', context: {} })).toBe('Chose another poster');
+		expect(eventLine({ ...base, action: 'approval', context: {} })).toBe('Top pick kept');
+		expect(eventLine({ ...base, action: 'override', context: {} })).toBe('Other poster chosen');
 		expect(
 			eventLine({ ...base, action: 'rank', context: { order: ['a.jpg', 'b.jpg'], hated: ['c'] } })
-		).toBe('Ranked 2 designs; 1 hated design');
+		).toBe('Ranked: 2 designs · Disliked: 1');
+		expect(eventLine({ ...base, action: 'rank', context: { order: ['a.jpg'], hated: [] } })).toBe(
+			'Ranked: 1 design · Disliked: 0'
+		);
 		expect(
 			eventLine({ ...base, action: 'reject', chosen_source_file: null, context: { hated: [] } })
-		).toBe('Rejected all designs; 0 hated designs');
+		).toBe('All designs disliked');
 		expect(eventLine({ ...base, action: 'revoke', revokes_event_id: 7, context: {} })).toBe(
-			'Undid answer 7'
+			'Undo of answer 7'
 		);
 		expect(eventLine({ ...base, action: 'remove', chosen_source_file: null, context: {} })).toBe(
 			'Stopped learning from a poster'
@@ -46,37 +50,48 @@ describe('events', () => {
 
 	it('shows the event the API returned, and a key used before', () => {
 		const event = { ...base, id: 12, action: 'approval' as const, context: {} };
-		expect(recordedLine(event, 201, 'approval')).toEqual(['Answer 12 recorded: kept top pick.']);
-		expect(recordedLine(event, 201, 'override')).toContain('Recorded as Kept top pick.');
-		expect(recordedLine(event, 200, 'approval')).toContain('Already recorded; no change.');
+		expect(recordedLine(event, 201)).toEqual(['Answer 12 recorded · Top pick kept']);
+		expect(recordedLine(event, 200)).toEqual([
+			'Answer 12 recorded · Top pick kept',
+			'Already recorded · No change'
+		]);
 	});
 });
 
 describe('the folder', () => {
 	it('says what happens to the movie’s folder', () => {
-		expect(folderLine('reject', null, null)).toBe('Folder unchanged.');
+		expect(folderLine('reject', null, null)).toBe('Current poster: Unchanged');
 		expect(folderLine('rank', 41, null)).toBe('Deploy job: 41');
-		expect(folderLine('override', null, 'the movie has no folder')).toBe(
-			'Not written: the movie has no folder'
+		// The API's note says "not deployed" itself; the page says it once.
+		expect(folderLine('override', null, 'not deployed: the movie has no folder')).toBe(
+			'Not deployed: the movie has no folder'
 		);
-		expect(folderLine('approval', null, null)).toBe('Deploy: None');
+		expect(folderLine('override', null, 'the movie has no folder')).toBe(
+			'Not deployed: the movie has no folder'
+		);
+		expect(folderLine('approval', null, null)).toBe('Current poster: Unchanged');
+	});
+
+	it('says an undo leaves the poster where it is', () => {
+		expect(undoneLine(7)).toBe('Answer 7: Undone · Current poster: Unchanged');
 	});
 });
 
 describe('confirmations', () => {
-	it('says which poster is written and what the hate pile becomes', () => {
-		expect(rankConfirmation('the poster you chose', 2, true)).toBe(
-			'Writes the poster you chose to the movie folder (current poster backed up). Hated designs in ranks 1–10 become negative examples (max 8 per movie).'
+	it('says what a poster used with a saved ranking does, each part only while it is true', () => {
+		const replaces =
+			'Replaces the current poster with the selected poster. The current poster is backed up first.';
+		const disliked = 'Disliked designs in ranks 1–10 are learned as disliked, 8 per movie at most.';
+		const moved = 'The selected poster becomes #1 in the saved ranking.';
+		expect(rankConfirmation({ replaces: true, disliked: 2, moved: true })).toBe(
+			`${replaces} ${disliked} ${moved}`
 		);
-		// Nothing hated: nothing said about the hate pile.
-		expect(rankConfirmation('the poster you chose', 0, true)).toBe(
-			'Writes the poster you chose to the movie folder (current poster backed up).'
-		);
-		expect(rankConfirmation('the poster you chose', 0, false)).toBe(
-			'Records the poster you chose as the choice; folder unchanged.'
-		);
+		expect(rankConfirmation({ replaces: true, disliked: 0, moved: false })).toBe(replaces);
+		// No poster in the folder: nothing is replaced or backed up.
+		expect(rankConfirmation({ replaces: false, disliked: 1, moved: false })).toBe(disliked);
+		expect(rankConfirmation({ replaces: false, disliked: 0, moved: false })).toBe('');
 		expect(rejectConfirmation()).toBe(
-			'Folder unchanged. The best-ranked 8 designs among ranks 1–10 become negative examples.'
+			'The current poster is not changed. The 8 best-ranked designs in ranks 1–10 are learned as disliked.'
 		);
 	});
 
@@ -136,11 +151,11 @@ describe('running movies again', () => {
 	it('asks with the number of movies, and says how long and where they come back', () => {
 		expect(rerunAllConfirmation(21)).toEqual({
 			title: 'Rerun all 21 movies?',
-			message: 'Estimated time: ~7 min. Movies return to this list as their runs finish.'
+			message: 'Estimated time: ~7 min · Results: Back in this list as each run finishes'
 		});
 		expect(rerunAllConfirmation(1)).toEqual({
 			title: 'Rerun 1 movie?',
-			message: 'Estimated time: ~1 min. Movies return to this list as their runs finish.'
+			message: 'Estimated time: ~1 min · Results: Back in this list as each run finishes'
 		});
 	});
 

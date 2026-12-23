@@ -19,20 +19,20 @@ function plural(n: number, one: string, many = `${one}s`): string {
 
 /** One line for an act of feedback. */
 export function eventLine(event: EventLike): string {
-	const hated = list(event.context ?? {}, 'hated').length;
+	const disliked = list(event.context ?? {}, 'hated').length;
 	switch (event.action) {
 		case 'approval':
-			return 'Kept top pick';
+			return 'Top pick kept';
 		case 'override':
-			return 'Chose another poster';
+			return 'Other poster chosen';
 		case 'rank': {
 			const order = list(event.context ?? {}, 'order').length;
-			return `Ranked ${plural(order, 'design')}; ${plural(hated, 'hated design')}`;
+			return `Ranked: ${plural(order, 'design')} · Disliked: ${disliked}`;
 		}
 		case 'reject':
-			return `Rejected all designs; ${plural(hated, 'hated design')}`;
+			return 'All designs disliked';
 		case 'revoke':
-			return `Undid answer ${event.revokes_event_id ?? ''}`.trim();
+			return `Undo of answer ${event.revokes_event_id ?? ''}`.trim();
 		case 'remove':
 			return 'Stopped learning from a poster';
 	}
@@ -43,18 +43,13 @@ export function canUndo(event: Pick<EventLike, 'action' | 'revoked_by'>): boolea
 	return event.action !== 'revoke' && (event.revoked_by === null || event.revoked_by === undefined);
 }
 
-/** What the page says once an answer was recorded. `asked` is the action the page sent. */
+/** What the page says once an answer was recorded. */
 export function recordedLine(
 	event: Pick<FeedbackEvent, 'id' | 'action'> & Partial<EventLike>,
-	status: number,
-	asked: string
+	status: number
 ): string[] {
-	const said = eventLine({ ...blank, ...event });
-	const lines = [`Answer ${event.id} recorded: ${said.charAt(0).toLowerCase()}${said.slice(1)}.`];
-	if (asked === 'override' && event.action === 'approval') {
-		lines.push('Recorded as Kept top pick.');
-	}
-	if (status === 200) lines.push('Already recorded; no change.');
+	const lines = [`Answer ${event.id} recorded · ${eventLine({ ...blank, ...event })}`];
+	if (status === 200) lines.push('Already recorded · No change');
 	return lines;
 }
 
@@ -66,35 +61,53 @@ const blank: EventLike = {
 	revoked_by: null
 };
 
-/** What the page says about the folder after an answer (a poster used is always written). */
+/** What the page says about the folder after an answer (a poster used is always written). The
+ *  API's note starts with its own "not deployed:". */
 export function folderLine(
 	action: string,
 	deployJob: number | null | undefined,
 	deployNote: string | null | undefined
 ): string {
-	if (action === 'reject') return 'Folder unchanged.';
+	if (action === 'reject') return UNCHANGED;
 	if (deployJob) return `Deploy job: ${deployJob}`;
-	if (deployNote) return `Not written: ${deployNote}`;
-	return 'Deploy: None';
+	if (deployNote) return `Not deployed: ${deployNote.replace(/^not deployed:\s*/i, '')}`;
+	return UNCHANGED;
 }
 
-/** The confirmation for using a poster with a saved ranking. `first` is the poster used, in
- *  words ("the poster you chose"); how many designs are hated is on the page beside it. */
-export function rankConfirmation(first: string, hated: number, deploy: boolean): string {
-	const folder = deploy
-		? `Writes ${first} to the movie folder (current poster backed up).`
-		: `Records ${first} as the choice; folder unchanged.`;
-	return hated === 0
-		? folder
-		: `${folder} Hated designs in ranks 1–10 become negative examples (max 8 per movie).`;
+const UNCHANGED = 'Current poster: Unchanged';
+
+/** What the page says once answer `id` was undone. */
+export function undoneLine(id: number): string {
+	return `Answer ${id}: Undone · ${UNCHANGED}`;
 }
 
-/** The confirmation for "Reject all". */
+/** The confirmation for using a poster with a saved ranking, each part only while it is true:
+ *  the folder has a poster to replace (`replaces`), the ranking dislikes designs, and the
+ *  poster used was not first in it (`moved`). */
+export function rankConfirmation(facts: {
+	replaces: boolean;
+	disliked: number;
+	moved: boolean;
+}): string {
+	return [
+		facts.replaces
+			? 'Replaces the current poster with the selected poster. The current poster is backed up first.'
+			: null,
+		facts.disliked > 0
+			? 'Disliked designs in ranks 1–10 are learned as disliked, 8 per movie at most.'
+			: null,
+		facts.moved ? 'The selected poster becomes #1 in the saved ranking.' : null
+	]
+		.filter((part) => part !== null)
+		.join(' ');
+}
+
+/** The confirmation for "Dislike all". */
 export function rejectConfirmation(): string {
-	return 'Folder unchanged. The best-ranked 8 designs among ranks 1–10 become negative examples.';
+	return 'The current poster is not changed. The 8 best-ranked designs in ranks 1–10 are learned as disliked.';
 }
 
-/** The confirmation for "Keep the top pick" or "Use this one" when it replaces the owner's own
+/** The confirmation for "Use this poster" when it replaces the owner's own
  *  poster; null when no confirmation is needed. */
 export function replaceConfirmation(
 	deploy: boolean,
@@ -155,7 +168,7 @@ export function rerunEstimate(n: number): string {
 export function rerunAllConfirmation(n: number): { title: string; message: string } {
 	return {
 		title: n === 1 ? 'Rerun 1 movie?' : `Rerun all ${n} movies?`,
-		message: `Estimated time: ${rerunEstimate(n)}. Movies return to this list as their runs finish.`
+		message: `Estimated time: ${rerunEstimate(n)} · Results: Back in this list as each run finishes`
 	};
 }
 

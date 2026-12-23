@@ -9,14 +9,19 @@ export type ScorePart = NonNullable<Candidate['score_parts']>[number];
 
 export type Family = 'taste' | 'look' | 'content' | 'source' | 'residual' | 'other';
 
-/** The families in the order a bar stacks them, with what each one means. */
-export const FAMILIES: readonly { key: Family; label: string; about: string }[] = [
-	{ key: 'taste', label: 'Taste', about: 'How close it is to the posters you chose' },
-	{ key: 'look', label: 'Look', about: 'How the image itself looks' },
-	{ key: 'content', label: 'Content', about: 'What is on it: faces, and little extra text' },
-	{ key: 'source', label: 'Source', about: 'Where it comes from' },
-	{ key: 'residual', label: 'Learned correction', about: 'Adjustment learned from your answers' },
-	{ key: 'other', label: 'Other', about: 'Other features' }
+/** The families in the order a bar stacks them, with what each one means (`other`
+ *  holds what this page does not know). */
+export const FAMILIES: readonly { key: Family; label: string; about?: string }[] = [
+	{ key: 'taste', label: 'Taste', about: 'Similarity to the posters you liked' },
+	{
+		key: 'look',
+		label: 'Appearance',
+		about: 'Aesthetic, title color, sharpness, file quality, and resolution'
+	},
+	{ key: 'content', label: 'Content', about: 'Faces and minimal extra text' },
+	{ key: 'source', label: 'Metadata', about: 'TMDB rating, official artwork, and language' },
+	{ key: 'residual', label: 'Learned correction', about: 'Correction learned from your answers' },
+	{ key: 'other', label: 'Other' }
 ];
 
 const FEATURES: Record<string, { label: string; family: Family }> = {
@@ -90,7 +95,7 @@ export function segments(parts: readonly ScorePart[] | null | undefined): Segmen
 
 /** A stacked bar in words, for a reader who cannot see it. */
 export function barLabel(bar: readonly Segment[]): string {
-	return bar.map((segment) => `${segment.label} ${segment.amount.toFixed(2)}`).join(', ');
+	return bar.map((segment) => `${segment.label}: ${segment.amount.toFixed(2)}`).join(' · ');
 }
 
 export interface Row {

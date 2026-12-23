@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { CandidateEvidence } from '#lib/api/types.ts';
-	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import EvidenceList from './EvidenceList.svelte';
 	import { loadEvidence } from './evidence';
@@ -27,11 +26,11 @@
 
 <div class="panel" data-testid="design-evidence">
 	{#if failed}
-		<Notice tone="bad" message="Evidence failed to load: {failed}">
-			{#snippet action()}
-				<Button onclick={() => load(candidateId)}>Try again</Button>
-			{/snippet}
-		</Notice>
+		<Notice
+			tone="bad"
+			message="Failed to load evidence: {failed}"
+			onRetry={() => void load(candidateId)}
+		/>
 	{:else if !evidence}
 		<Notice tone="loading" message="Loading…" />
 	{:else}
@@ -41,7 +40,7 @@
 
 <style>
 	.panel {
-		padding-top: 12px;
+		padding-top: var(--space-12);
 		border-top: 1px solid var(--line);
 	}
 </style>

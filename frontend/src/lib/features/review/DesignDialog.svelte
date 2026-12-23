@@ -1,22 +1,24 @@
 <script lang="ts">
 	import { formatScore } from '#lib/format.ts';
 	import Button from '#lib/ui/Button.svelte';
-	import Icon from '#lib/ui/Icon.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
+	import ModalHead from '#lib/ui/ModalHead.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import EvidencePanel from './EvidencePanel.svelte';
 	import { answerable, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
-	import ScoreBreakdown from './ScoreBreakdown.svelte';
+	import ScoreBlock from './ScoreBlock.svelte';
 	import SourceLine from './SourceLine.svelte';
 
-	/** A design with variants, opened. On top the selected variant, larger, with its file's
-	 *  size under it, and beside it its score, part by part, and what the reader read; along
-	 *  the bottom a row of the design's variants, numbered within the design (a long row
-	 *  scrolls sideways). Selecting a variant makes it the one the card shows, so a saved
-	 *  ranking names it.
+	/** A design with variants, opened. On top the selected variant, larger, with its place and
+	 *  its file's size under it, and beside it its score, part by part; then a row of the
+	 *  design's variants, numbered within the design (a long row scrolls sideways), and what
+	 *  the reader read on the selected one. Selecting a variant makes it the one the card
+	 *  shows, so a saved ranking names it.
 	 *
-	 *  Its buttons: Hate (or Bring back), Select (puts the variant in the page's preview and
-	 *  records nothing), and Use this poster (the preview's own act, for this variant). */
+	 *  Its buttons: Dislike (or Return to ranking) set apart at the left, Preview (puts the
+	 *  variant in the page's preview and records nothing), and Use this poster (the preview's
+	 *  own act, for this variant). */
 	let {
 		runId,
 		card,
@@ -36,7 +38,7 @@
 		runId: number;
 		card: Card;
 		shown: Shown;
-		/** The design's place in the owner's order, or in the hate pile, from 1. */
+		/** The design's place in the owner's ranking, or among the disliked, from 1. */
 		position: number;
 		hated?: boolean;
 		/** Moves are off: an answer is being sent, or the ranking is saved. */
@@ -56,7 +58,7 @@
 	const place = $derived(card.variants.findIndex((v) => v.id === selected.id) + 1);
 	const many = $derived(card.variants.length > 1);
 	const ok = $derived(answerable(selected));
-	const title = $derived(hated ? `Hated design ${position}` : `Design ${position}`);
+	const title = $derived(hated ? `Disliked design ${position}` : `Design ${position}`);
 	// The larger view shows the run's large copy when it kept one, else the 500 px file.
 	const picture = $derived(selected.large_image_url ?? selected.image_url);
 
@@ -75,10 +77,7 @@
 </script>
 
 <Modal label={title} {onClose} maxWidth="860px" testid="design-dialog">
-	<header class="head">
-		<h2>{title}</h2>
-		<button class="close" onclick={onClose} aria-label="Close"><Icon name="x" size={18} /></button>
-	</header>
+	{#snippet head()}<ModalHead label={title} {onClose} />{/snippet}
 
 	<div class="body">
 		<section class="detail" aria-label="Selected poster and score" data-testid="design-detail">
@@ -98,36 +97,30 @@
 							/>
 						{/key}
 					{:else}
-						<span class="poster none">File not downloaded</span>
+						<div class="poster"><PosterPlaceholder fill label="File not downloaded" /></div>
 					{/if}
-					<button
-						class="zoom"
-						onclick={() => onZoom(selected.id)}
-						disabled={!picture}
-						aria-label="Zoom selected poster"
-						title="Zoom"
-						data-testid="zoom"
-					>
-						<Icon name="zoom-in" size={16} />
-					</button>
+					{#if picture}
+						<span class="zoom">
+							<Button
+								icon="zoom-in"
+								look="overlay"
+								onclick={() => onZoom(selected.id)}
+								aria-label="Zoom selected poster"
+								title="Zoom"
+								data-testid="zoom"
+							/>
+						</span>
+					{/if}
 				</div>
+				{#if many}
+					<p class="say" role="status" data-testid="design-selection">
+						Selected variant: {place} of {card.variants.length}
+					</p>
+				{/if}
 				<p class="resolution" data-testid="poster-resolution">{resolution ?? '\u00a0'}</p>
 			</div>
 			<div class="scores" data-testid="design-scores">
-				<div>
-					<div class="big">
-						<span class="label">Score:</span>
-						{formatScore(selected.final_score)}
-					</div>
-				</div>
-				<SourceLine
-					provider={selected.provider}
-					creator={selected.creator}
-					testid="design-source"
-				/>
-				<ScoreBar parts={selected.score_parts} large />
-				<ScoreBreakdown parts={selected.score_parts} />
-				<EvidencePanel {runId} candidateId={selected.id} />
+				<ScoreBlock candidate={selected} sourceTestid="design-source" />
 			</div>
 		</section>
 
@@ -138,6 +131,7 @@
 					<li class="tile" class:on data-testid="variant" data-candidate={variant.id}>
 						<div class="frame">
 							<button
+								type="button"
 								class="choose"
 								aria-pressed={on}
 								aria-label="Select variant {i + 1}"
@@ -153,19 +147,23 @@
 										loading="lazy"
 									/>
 								{:else}
-									<span class="poster none">File not downloaded</span>
+									<span class="poster"
+										><PosterPlaceholder fill small label="File not downloaded" /></span
+									>
 								{/if}
 							</button>
-							{#if on}<span class="tick"><Icon name="check" size={13} stroke={3} /></span>{/if}
-							<button
-								class="zoom"
-								onclick={() => onZoom(variant.id)}
-								disabled={!variant.image_url}
-								aria-label="Zoom variant {i + 1}"
-								title="Zoom"
-							>
-								<Icon name="zoom-in" size={15} />
-							</button>
+							{#if variant.image_url}
+								<span class="zoom">
+									<Button
+										size="sm"
+										icon="zoom-in"
+										look="overlay"
+										onclick={() => onZoom(variant.id)}
+										aria-label="Zoom variant {i + 1}"
+										title="Zoom"
+									/>
+								</span>
+							{/if}
 						</div>
 						<div class="facts">
 							<span class="rank" title="Variant rank">#{i + 1}</span>
@@ -182,120 +180,77 @@
 				{/each}
 			</ul>
 		{/if}
+
+		<EvidencePanel {runId} candidateId={selected.id} />
 	</div>
 
-	<footer class="foot">
-		<p class="say" role="status" data-testid="design-selection">
-			{#if !ok}
-				File not downloaded
-			{:else if many}
-				Variant {place} of {card.variants.length} selected
-			{:else}
-				Single poster in this design
-			{/if}
-		</p>
+	{#snippet footStart()}
 		{#if hated}
-			<Button onclick={onBringBack} {disabled}>Bring back</Button>
+			<Button onclick={onBringBack} {disabled}>Return to ranking</Button>
 		{:else}
 			<Button
 				variant="danger"
 				onclick={onHate}
 				disabled={disabled || !ok}
-				aria-label="Hate this design">Hate</Button
+				title={ok ? undefined : 'File not downloaded'}
+				aria-label="Dislike this design">Dislike</Button
 			>
 		{/if}
-		<Button variant="primary" onclick={() => onPreview(selected.id)} data-testid="select-variant"
-			>Select</Button
-		>
+	{/snippet}
+	{#snippet foot()}
+		<Button onclick={() => onPreview(selected.id)} data-testid="select-variant">Preview</Button>
 		{#if canUse}
 			<Button
 				variant="good"
 				onclick={() => onUse(selected.id)}
 				disabled={!ok}
+				title={ok ? undefined : 'File not downloaded'}
 				data-testid="use-this-one">Use this poster</Button
 			>
 		{/if}
-	</footer>
+	{/snippet}
 </Modal>
 
 <style>
-	.head {
-		display: flex;
-		align-items: baseline;
-		gap: 10px;
-		padding: 14px 18px;
-		border-bottom: 1px solid var(--line);
-	}
-	h2 {
-		margin: 0;
-		font-size: 15px;
-	}
-	.close {
-		margin-left: auto;
-		align-self: center;
-		display: grid;
-		place-items: center;
-		width: 30px;
-		height: 30px;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: none;
-		color: var(--muted);
-	}
-	.close:hover {
-		background: var(--panel2);
-		color: var(--text);
-	}
-	/* The selected poster and its details on top, the variants in a row along the bottom.
-	   What does not fit scrolls: the details beside the poster downwards, the row sideways,
-	   and on a short window the body as a whole. */
+	/* The popup's body scrolls as a whole, and the row of variants sideways. The row comes
+	   before the long part, so it is in sight beside the poster it changes. */
 	.body {
 		display: flex;
 		flex-direction: column;
-		gap: 14px;
-		padding: 15px;
-		min-height: 0;
-		overflow-y: auto;
-		overscroll-behavior: contain;
+		gap: var(--space-16);
+		min-width: 0;
 	}
 	.detail {
-		--hero-w: 200px;
 		display: flex;
 		align-items: flex-start;
-		gap: 20px;
+		gap: var(--space-20);
 		min-width: 0;
-		padding: 3px;
 	}
 	.hero {
 		flex: none;
-		width: var(--hero-w);
+		width: 200px;
 	}
 	.scores {
 		flex: 1 1 0;
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
 		min-width: 0;
-		/* As tall as the poster beside it; a long breakdown scrolls inside. */
-		max-height: calc(var(--hero-w) * 1.5 + 24px);
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		padding-right: 4px;
+	}
+	.say,
+	.resolution {
+		margin: var(--space-6) 0 0;
+		font-size: var(--fs-note);
+		font-variant-numeric: tabular-nums;
 	}
 	.resolution {
-		margin: 6px 0 0;
-		color: var(--faint);
-		font-size: 12px;
-		font-variant-numeric: tabular-nums;
+		margin-top: var(--space-2);
+		color: var(--muted);
 	}
 	.gallery {
 		list-style: none;
 		margin: 0;
 		/* Room for the selected poster's ring, which the scroll box would cut off. */
-		padding: 3px 3px 6px;
+		padding: var(--space-4) var(--space-4) var(--space-6);
 		display: flex;
-		gap: 12px;
+		gap: var(--space-12);
 		flex: none;
 		min-width: 0;
 		overflow-x: auto;
@@ -306,19 +261,21 @@
 		width: 96px;
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: var(--space-6);
 		min-width: 0;
 	}
 	.frame {
 		position: relative;
-		border-radius: var(--radius-sm);
 		overflow: hidden;
+		border-radius: var(--radius-sm);
 		background: var(--panel2);
-		outline: 2px solid transparent;
-		outline-offset: 1px;
+	}
+	.tile .frame:hover {
+		box-shadow: 0 0 0 1px var(--faint);
 	}
 	.tile.on .frame {
-		outline-color: var(--gold);
+		outline: 2px solid var(--gold);
+		outline-offset: 1px;
 	}
 	.choose {
 		display: block;
@@ -327,62 +284,23 @@
 		border: 0;
 		background: none;
 		color: inherit;
-		cursor: pointer;
 	}
+	/* Inside the frame, which cuts off what is outside it. */
 	.choose:focus-visible {
-		outline: 2px solid var(--text);
 		outline-offset: -2px;
 	}
 	.poster {
+		position: relative;
 		display: block;
 		width: 100%;
 		height: auto;
 		aspect-ratio: 2 / 3;
 		object-fit: cover;
 	}
-	.none {
-		display: grid;
-		place-items: center;
-		padding: 8px;
-		color: var(--faint);
-		font-size: 12px;
-		text-align: center;
-	}
-	.tick {
-		position: absolute;
-		top: 6px;
-		right: 6px;
-		width: 22px;
-		height: 22px;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius-pill);
-		background: var(--gold);
-		color: var(--on-gold);
-		pointer-events: none;
-	}
 	.zoom {
 		position: absolute;
-		right: 6px;
-		bottom: 6px;
-		width: 30px;
-		height: 30px;
-		padding: 0;
-		display: grid;
-		place-items: center;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--line2);
-		background: color-mix(in srgb, var(--panel) 88%, transparent);
-		color: var(--text);
-		cursor: zoom-in;
-	}
-	.zoom:hover:not(:disabled) {
-		border-color: var(--gold-deep);
-		color: var(--gold-copy);
-	}
-	.zoom:disabled {
-		opacity: 0.45;
-		cursor: not-allowed;
+		right: var(--space-6);
+		bottom: var(--space-6);
 	}
 	/* With a mouse a magnifier shows only while the pointer is on its poster, or while it has
 	   the keyboard's focus. A touch screen has no hover, so there it stays. */
@@ -392,70 +310,32 @@
 			transition: opacity 0.18s ease;
 		}
 		.frame:hover .zoom,
-		.zoom:focus-visible {
+		.zoom:focus-within {
 			opacity: 1;
-		}
-		.frame:hover .zoom:disabled {
-			opacity: 0.45;
 		}
 	}
 	.facts {
 		display: flex;
 		align-items: baseline;
-		gap: 8px;
+		gap: var(--space-8);
 		font-variant-numeric: tabular-nums;
 	}
 	.rank {
-		font-size: 14px;
-		font-weight: 650;
+		font-weight: 600;
 	}
 	.score {
 		color: var(--muted);
-		font-size: 12px;
-	}
-	.big {
-		font-size: 26px;
-		font-weight: 700;
-		line-height: 1.1;
-		font-variant-numeric: tabular-nums;
-	}
-	/* "Score:" beside the number, smaller and quieter than the number itself. */
-	.big .label {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--muted);
-	}
-	.foot {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px;
-		padding: 12px 18px;
-		border-top: 1px solid var(--line);
-	}
-	.say {
-		margin: 0 auto 0 0;
-		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 	}
 	/* On a phone the poster stands over its details, the row of variants under them. */
-	@media (max-width: 760px) {
-		.body {
-			padding: 11px;
-		}
+	@media (max-width: 720px) {
 		.detail {
 			flex-direction: column;
 			align-items: stretch;
 		}
 		.hero {
 			align-self: center;
-		}
-		.scores {
-			max-height: none;
-			overflow: visible;
-		}
-		.tile {
-			width: 84px;
+			width: 150px;
 		}
 	}
 </style>

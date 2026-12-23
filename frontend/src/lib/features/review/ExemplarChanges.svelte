@@ -21,7 +21,7 @@
 </script>
 
 {#if groups.length === 0}
-	<p class="none">No profile changes.</p>
+	<p class="none">No profile changes</p>
 {:else}
 	<dl class="changes" data-testid="exemplar-changes">
 		{#each groups as group (group.label)}
@@ -43,18 +43,18 @@
 <style>
 	.none {
 		margin: 0;
-		font-size: 12.5px;
-		color: var(--muted);
+		font-size: var(--fs-note);
+		color: var(--muted-strong);
 	}
 	.changes {
 		display: grid;
 		grid-template-columns: max-content minmax(0, 1fr);
-		gap: 6px 12px;
+		gap: var(--space-6) var(--space-12);
 		margin: 0;
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 	}
 	dt {
-		color: var(--muted);
+		color: var(--muted-strong);
 	}
 	dd {
 		margin: 0;
@@ -65,12 +65,12 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: var(--space-4);
 	}
 	li {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-8);
 		min-width: 0;
 	}
 	li span {
@@ -78,9 +78,10 @@
 	}
 	img {
 		width: 28px;
-		height: 42px;
+		height: auto;
+		aspect-ratio: 2 / 3;
 		object-fit: cover;
-		border-radius: 3px;
+		border-radius: var(--radius-xs);
 		flex: none;
 		background: var(--panel2);
 	}

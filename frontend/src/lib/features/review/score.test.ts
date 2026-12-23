@@ -49,7 +49,7 @@ describe('the stacked score bar', () => {
 		expect(bar.map((segment) => segment.family)).toEqual(['taste', 'look', 'content', 'source']);
 		expect(bar[0]!.amount).toBeCloseTo(0.3);
 		expect(bar.reduce((sum, segment) => sum + segment.share, 0)).toBeCloseTo(0.5);
-		expect(barLabel(bar)).toBe('Taste 0.30, Look 0.05, Content 0.10, Source 0.05');
+		expect(barLabel(bar)).toBe('Taste: 0.30 · Appearance: 0.05 · Content: 0.10 · Metadata: 0.05');
 	});
 
 	it('still ends at the score when a part took something away', () => {

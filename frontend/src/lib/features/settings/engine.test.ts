@@ -45,9 +45,9 @@ const FIGURES = { top_pick: 77, first_three: 109, first_five: 121, total: 147 };
 describe('the weights', () => {
 	it('lists all eleven under the Review page families and labels', () => {
 		const groups = weightGroups();
-		expect(groups.map((g) => g.family)).toEqual(['Taste', 'Look', 'Content', 'Source']);
+		expect(groups.map((g) => g.family)).toEqual(['Taste', 'Appearance', 'Content', 'Metadata']);
 		expect(groups.flatMap((g) => g.rows.map((r) => r.key)).sort()).toEqual([...WEIGHT_KEYS].sort());
-		const source = groups.find((g) => g.family === 'Source')!;
+		const source = groups.find((g) => g.family === 'Metadata')!;
 		expect(source.rows.map((r) => r.label)).toEqual(['Official artwork', 'TMDB rating']);
 	});
 

@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { CandidateEvidence } from '#lib/api/types.ts';
+	import Badge from '#lib/ui/Badge.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { KIND_LABELS, kindsInUse, regionKind } from './evidence';
 
 	/** One candidate's evidence in words. For a removed poster: one badge, the name of the
@@ -87,7 +89,7 @@
 		{@render lines()}
 	{:else}
 		<div class="tagline">
-			<span class="tag" data-testid="evidence-tag">{evidence.heading}</span>
+			<Badge tone="bad" wrap testid="evidence-tag">{evidence.heading}</Badge>
 		</div>
 		{#if evidence.sentence}
 			<p class="sentence" data-testid="evidence-sentence">{evidence.sentence}</p>
@@ -95,7 +97,7 @@
 		{@render lines()}
 		{#if evidence.same_as !== null && onShow}
 			{@const same = evidence.same_as}
-			<button class="link" type="button" onclick={() => onShow(same)}>Show kept poster</button>
+			<p class="kept"><TextLink onclick={() => onShow(same)}>Preview kept poster</TextLink></p>
 		{/if}
 		{@render regions()}
 	{/if}
@@ -117,38 +119,28 @@
 	.evidence {
 		display: flex;
 		flex-direction: column;
-		gap: 12px;
+		gap: var(--space-12);
 		min-width: 0;
 	}
 	/* The badge alone on its line; the sentence under it. */
 	.tagline {
 		display: flex;
 	}
-	.tag {
-		padding: 3px 10px;
-		border-radius: var(--radius-pill);
-		background: var(--gold-soft);
-		border: 1px solid var(--gold-deep);
-		color: var(--gold-copy);
-		font-size: 12.5px;
-		font-weight: 650;
-	}
 	.sentence {
 		margin: 0;
-		font-size: 14px;
 		line-height: 1.5;
 		overflow-wrap: anywhere;
 	}
 	.lines {
 		margin: 0;
 		display: grid;
-		gap: 5px;
-		font-size: 12.5px;
+		gap: var(--space-4);
+		font-size: var(--fs-control);
 	}
 	.lines div {
 		display: grid;
 		grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
-		gap: 12px;
+		gap: var(--space-12);
 	}
 	dt {
 		color: var(--muted);
@@ -159,8 +151,8 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.subhead {
-		margin: 0 0 6px;
-		font-size: 12.5px;
+		margin: 0 0 var(--space-6);
+		font-size: var(--fs-note);
 		color: var(--muted);
 		font-weight: 600;
 	}
@@ -170,18 +162,18 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 5px;
-		font-size: 12.5px;
+		gap: var(--space-4);
+		font-size: var(--fs-control);
 	}
 	/* What each swatch means, when the list uses more than one kind. */
 	.legend {
 		list-style: none;
-		margin: 0 0 8px;
+		margin: 0 0 var(--space-8);
 		padding: 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px 14px;
-		font-size: 12px;
+		gap: var(--space-4) var(--space-12);
+		font-size: var(--fs-note);
 		color: var(--muted);
 	}
 	.legend li {
@@ -197,8 +189,8 @@
 		margin: 0;
 		padding: 0;
 		columns: 2 180px;
-		column-gap: 24px;
-		font-size: 12.5px;
+		column-gap: var(--space-24);
+		font-size: var(--fs-control);
 	}
 	/* One row: the swatch, the text, then its kind and percentage together on the text's first
 	 * line, right after the text when it fits; a long text wraps in its own column and the kind
@@ -230,10 +222,10 @@
 	}
 	/* One row: "Counted: 2 · Allowed: 0", the dot drawn between the items. */
 	.summary {
-		margin: 6px 0 0;
+		margin: var(--space-6) 0 0;
 		display: flex;
 		flex-wrap: wrap;
-		font-size: 12.5px;
+		font-size: var(--fs-control);
 	}
 	.summary .item + .item::before {
 		content: '·';
@@ -262,7 +254,7 @@
 		flex: none;
 		width: 10px;
 		height: 10px;
-		border-radius: 2px;
+		border-radius: calc(var(--radius-xs) / 2);
 		border: 2px solid var(--ocr-other);
 		align-self: center;
 	}
@@ -279,19 +271,13 @@
 	.muted {
 		margin: 0;
 		color: var(--muted);
-		font-size: 12.5px;
+		font-size: var(--fs-note);
 	}
 	.missing li {
 		color: var(--faint);
 	}
-	.link {
-		align-self: flex-start;
-		padding: 0;
-		border: 0;
-		background: none;
-		color: var(--gold-copy);
-		font-size: 12.5px;
-		cursor: pointer;
-		text-decoration: underline;
+	.kept {
+		margin: 0;
+		font-size: var(--fs-control);
 	}
 </style>

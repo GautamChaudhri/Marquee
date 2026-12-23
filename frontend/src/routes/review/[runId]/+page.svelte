@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
@@ -45,7 +46,8 @@
 		rankConfirmation,
 		rejectConfirmation,
 		replaceConfirmation,
-		runMeta
+		runMeta,
+		undoneLine
 	} from '#lib/features/review/review.ts';
 	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
@@ -59,17 +61,24 @@
 	} from '#lib/features/review/source.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import Button from '#lib/ui/Button.svelte';
+	import Card from '#lib/ui/Card.svelte';
+	import CardHead from '#lib/ui/CardHead.svelte';
 	import Chip from '#lib/ui/Chip.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
+	import Note from '#lib/ui/Note.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
 	import { randomUuid } from '#lib/uuid.ts';
 
 	const runId = $derived(Number(page.params.runId));
 
 	let run = $state<RunDetail | null>(null);
 	let runError = $state<string | null>(null);
+	/** There is no such run: trying again would not find one. */
+	let notFound = $state(false);
 	let movie = $state<Movie | null>(null);
 	/** The movie's latest completed run: undefined while it is read. */
 	let latest = $state<number | null | undefined>(undefined);
@@ -81,6 +90,8 @@
 	let ranking = $state<Ranking>({ order: [], hated: [] });
 	/** The owner saved their ranking: it is locked, and sent with the poster they use. */
 	let rankingSaved = $state(false);
+	/** A design of the ranking is picked up: the keys are the drag's. */
+	let dragging = $state(false);
 	/** The design open in the popup, by its card's key. */
 	let opened = $state<string | null>(null);
 	/** A poster shown large from the preview. */
@@ -91,6 +102,8 @@
 	/** The poster the preview shows, by candidate id. */
 	let previewId = $state<number | null>(null);
 	let previewBox = $state<HTMLDivElement | null>(null);
+	let noticesBox = $state<HTMLDivElement | null>(null);
+	let afterBox = $state<HTMLDivElement | null>(null);
 	const previewed = $derived(run?.candidates.find((c) => c.id === previewId) ?? null);
 	const previewedCard = $derived(
 		previewId === null ? undefined : cards.find((c) => c.variants.some((v) => v.id === previewId))
@@ -130,26 +143,24 @@
 	/** Preview a poster; a click on a narrow screen brings the preview into view. */
 	function preview(candidateId: number, clicked = false) {
 		previewId = candidateId;
-		if (clicked && previewBox && window.matchMedia('(max-width: 720px)').matches) {
-			const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-			previewBox.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
-		}
+		if (clicked && window.matchMedia('(max-width: 720px)').matches) bring(previewBox, 'start');
+	}
+
+	function bring(box: HTMLElement | null, block: ScrollLogicalPosition) {
+		const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		box?.scrollIntoView({ block, behavior: still ? 'auto' : 'smooth' });
 	}
 
 	const readOnly = $derived.by(() => {
 		if (!run) return null;
-		if (run.masked) {
-			return 'Blind evaluation run: read-only.';
-		}
-		if (run.state !== 'completed') {
-			return `Run state: ${run.state.charAt(0).toUpperCase()}${run.state.slice(1)}. Only completed runs can be answered.`;
-		}
+		if (run.masked) return 'Read-only: Blind evaluation run';
+		if (run.state !== 'completed') return 'Read-only: Run not completed';
 		if (latest !== undefined && latest !== run.id) {
-			return latest === null ? 'No completed run to review.' : 'Not the latest completed run.';
+			return latest === null
+				? 'Read-only: No completed run'
+				: 'Read-only: Not the latest completed run';
 		}
-		if (cards.length === 0) {
-			return 'No ranked posters.';
-		}
+		if (cards.length === 0) return 'Read-only: No ranked posters';
 		return null;
 	});
 
@@ -158,7 +169,8 @@
 		const result = await call(api.GET('/api/runs/{run_id}', { params: { path: { run_id: id } } }));
 		if (id !== runId) return;
 		if (!result.ok) {
-			runError = result.status === 404 ? 'Run not found.' : result.message;
+			if (result.status === 404) notFound = true;
+			else runError = result.message;
 			return;
 		}
 		run = result.data;
@@ -202,6 +214,9 @@
 	$effect(() => {
 		const id = runId;
 		run = null;
+		runError = null;
+		notFound = false;
+		dragging = false;
 		previewId = null;
 		movie = null;
 		latest = undefined;
@@ -213,14 +228,23 @@
 		rerunBusy = false;
 		rerunError = null;
 		if (!Number.isInteger(id) || id < 1) {
-			runError = 'Run not found.';
+			notFound = true;
 			return;
 		}
 		void loadRun(id);
 		void loadEvents(id);
 	});
 
-	// ── Rerun this movie ─────────────────────────────────────────────────
+	// What came of a press is brought into view: on a phone the preview's words stand between
+	// the buttons and what is said under them, and a popup or a key can be used from anywhere.
+	$effect(() => {
+		if (failure || answer?.result) bring(afterBox, 'nearest');
+	});
+	$effect(() => {
+		if (nextNote && !untrack(() => answer)) bring(noticesBox, 'nearest');
+	});
+
+	// ── Rerun ────────────────────────────────────────────────────────────
 
 	let rerunBusy = $state(false);
 	let rerunError = $state<string | null>(null);
@@ -255,7 +279,6 @@
 	let answer = $state<{
 		result: FeedbackResult;
 		status: number;
-		asked: string;
 		undone: FeedbackResult | null;
 	} | null>(null);
 	let failure = $state<{ message: string; retry: Answer | null } | null>(null);
@@ -284,9 +307,12 @@
 			answer = {
 				result: result.data,
 				status: result.status,
-				asked: next.action,
 				undone: null
 			};
+			// What was said about the answer before this one is over.
+			undoError = null;
+			historyNote = null;
+			nextNote = null;
 			void loadEvents(runId);
 			void refreshPendingReviews();
 			return;
@@ -318,14 +344,14 @@
 		shown = used.shown;
 		previewId = candidateId;
 		if (used.answer.action === 'rank') {
-			const message = rankConfirmation(
-				'the poster you chose',
-				used.answer.hated?.length ?? 0,
-				true
-			);
 			ask(used.answer, {
-				title: 'Use this poster with your ranking?',
-				message: used.moved ? `${message} It moves to the top of your saved order.` : message,
+				title: 'Use this poster and the saved ranking?',
+				message: rankConfirmation({
+					// Not known to be missing is there.
+					replaces: movie === null || movie.poster !== null,
+					disliked: used.answer.hated?.length ?? 0,
+					moved: used.moved
+				}),
 				label: 'Use this poster',
 				tone: 'good'
 			});
@@ -340,20 +366,33 @@
 		);
 	}
 
-	function rejectAll() {
+	/** Open the saved ranking again. An answer that failed with it is no longer the one to
+	 *  send, so its "Try again" goes too. */
+	function editRanking() {
+		rankingSaved = false;
+		if (failure?.retry?.action === 'rank') failure = null;
+	}
+
+	/** Open a design's popup, which belongs to the Ranked tab: hidden with it on the other. */
+	function openDesign(key: string) {
+		setTab('ranked');
+		opened = key;
+	}
+
+	function dislikeAll() {
 		ask(rejectAnswer(cards, shown), {
-			title: 'Reject all?',
+			title: 'Dislike all designs?',
 			message: rejectConfirmation(),
-			label: 'Reject all',
+			label: 'Dislike all',
 			tone: 'bad'
 		});
 	}
 
-	/** Where a card stands in the owner's order or hate pile, as its title says it. */
+	/** Where a card stands in the owner's ranking or disliked designs, as its title says it. */
 	function designTitle(key: string): string {
 		const hatedAt = ranking.hated.indexOf(key);
 		return hatedAt >= 0
-			? `Hated design ${hatedAt + 1}`
+			? `Disliked design ${hatedAt + 1}`
 			: `Design ${ranking.order.indexOf(key) + 1}`;
 	}
 
@@ -382,7 +421,8 @@
 	let historyNote = $state<string | null>(null);
 	let historyCanRestore = $state(false);
 	let nextBusy = $state(false);
-	let nextNote = $state<string | null>(null);
+	/** Why the next or previous run was not opened. */
+	let nextNote = $state<{ tone: 'info' | 'bad'; message: string } | null>(null);
 	let shortcutsOpen = $state(false);
 
 	async function revoke(eventId: number) {
@@ -412,15 +452,20 @@
 		const result = await revoke(event.id);
 		historyBusy = null;
 		if (!result.ok) {
-			toast(result.message, 'bad');
+			toast(`Not undone: ${result.message}`, 'bad');
 			return;
 		}
-		historyNote = `Answer ${event.id} undone. Folder poster unchanged.`;
+		historyNote = undoneLine(event.id);
 		historyCanRestore = event.action !== 'reject' && event.action !== 'remove';
-		if (answer?.result.event.id === event.id) answer.undone = result.data;
+		if (answer?.result.event.id === event.id) {
+			answer.undone = result.data;
+			undoError = null;
+		}
 		void loadEvents(runId);
 		void refreshPendingReviews();
 	}
+
+	const NO_OTHERS = { tone: 'info', message: 'No other runs awaiting review' } as const;
 
 	async function stepQueue(direction: 1 | -1) {
 		nextBusy = true;
@@ -428,7 +473,7 @@
 		const result = await call(api.GET('/api/review'));
 		nextBusy = false;
 		if (!result.ok) {
-			nextNote = result.message;
+			nextNote = { tone: 'bad', message: `Failed to load: ${result.message}` };
 			return;
 		}
 		const items = result.data.items;
@@ -436,7 +481,7 @@
 			const idx = items.findIndex((item) => item.run_id === runId);
 			const next = idx >= 0 ? (items[idx + 1] ?? items[0]) : nextRun(items, runId);
 			if (next && next.run_id !== runId) await goto(`/review/${next.run_id}`);
-			else nextNote = 'No other runs to review.';
+			else nextNote = NO_OTHERS;
 		} else {
 			const idx = items.findIndex((item) => item.run_id === runId);
 			const prev =
@@ -446,7 +491,7 @@
 						? items[items.length - 1]
 						: nextRun(items, runId);
 			if (prev && prev.run_id !== runId) await goto(`/review/${prev.run_id}`);
-			else nextNote = 'No other runs to review.';
+			else nextNote = NO_OTHERS;
 		}
 	}
 
@@ -466,26 +511,25 @@
 		preview(orderedIds[nextIdx]!, false);
 	}
 
-	function isInteractiveTarget(target: EventTarget | null): boolean {
-		if (!(target instanceof HTMLElement)) return false;
-		const tag = target.tagName;
-		if (
-			tag === 'INPUT' ||
-			tag === 'TEXTAREA' ||
-			tag === 'SELECT' ||
-			tag === 'BUTTON' ||
-			tag === 'A'
-		) {
-			return true;
-		}
-		if (target.isContentEditable) return true;
-		return Boolean(target.closest('button, a, [role="button"], [role="tab"], dialog'));
+	/** Where a key is the reader's own: text they type, a list they choose from, and what
+	 *  moves by its own keys (tabs, a group of options, a popup). */
+	const OWN_KEYS =
+		'input, textarea, select, [contenteditable]:not([contenteditable="false"]), dialog, ' +
+		'[role="dialog"], [role="tablist"], [role="radiogroup"], [role="listbox"], [role="menu"]';
+	/** What Enter and Space press while it has the focus; every other key passes it by. */
+	const PRESSED = 'button, a, summary, [role="button"], [role="switch"]';
+
+	function isTaken(e: KeyboardEvent): boolean {
+		if (!(e.target instanceof Element)) return false;
+		if (e.target.closest(OWN_KEYS)) return true;
+		return (e.key === 'Enter' || e.key === ' ') && e.target.closest(PRESSED) !== null;
 	}
 
 	function onKeydown(e: KeyboardEvent) {
-		if (e.metaKey || e.ctrlKey || e.altKey) return;
-		if (opened !== null || closeup !== null || confirming !== null || textOpen) return;
-		if (isInteractiveTarget(e.target)) return;
+		// Something on the page has taken the key already.
+		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+		if (opened !== null || closeup !== null || confirming !== null || textOpen || dragging) return;
+		if (isTaken(e)) return;
 		if (e.key === '?') {
 			e.preventDefault();
 			shortcutsOpen = !shortcutsOpen;
@@ -531,89 +575,91 @@
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
 </svelte:head>
 
-<div class="top">
-	<a class="back" href="/review">← Review</a>
+<PageHeader
+	title={run ? (movie?.title ?? `Run ${run.id}`) : null}
+	href={movie ? `/movies/${movie.id}` : undefined}
+	back={{ href: '/review', label: 'Review' }}
+>
 	{#if run}
-		<div class="top-actions">
-			<Button
-				onclick={() => (shortcutsOpen = !shortcutsOpen)}
-				aria-expanded={shortcutsOpen}
-				title="Keyboard shortcuts (?)"
-				data-testid="shortcuts-toggle">?</Button
-			>
-			<span class="text-entry">
-				{#key run.movie_id}
-					<MovieTextSettings
-						mode="button"
-						movieId={run.movie_id}
-						movieTitle={movie?.title ?? 'Movie'}
-						bind:open={textOpen}
-						onResorted={() => {
-							void loadRun(runId);
-							void loadEvents(runId);
-						}}
-					/>
-				{/key}
-			</span>
-			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
-				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
-				Rerun this movie
-			</Button>
-		</div>
-	{/if}
-</div>
-{#if shortcutsOpen}
-	<p class="shortcuts" role="region" aria-label="Keyboard shortcuts" data-testid="shortcuts-legend">
-		<span><kbd>←</kbd>/<kbd>→</kbd> Design</span>
-		<span><kbd>Space</kbd> Zoom</span>
-		<span><kbd>Enter</kbd> Use poster</span>
-		<span><kbd>n</kbd>/<kbd>p</kbd> Next/prev run</span>
-		<span><kbd>?</kbd> Toggle help</span>
-	</p>
-{/if}
-{#if rerunError}
-	<div class="rerun-failed">
-		<Notice tone="bad" message="Rerun failed: {rerunError}" />
-	</div>
-{/if}
-
-{#if runError}
-	<Notice tone="bad" message={runError}>
-		{#snippet action()}
-			<Button onclick={() => loadRun(runId)}>Try again</Button>
-		{/snippet}
-	</Notice>
-{:else if !run}
-	<Notice tone="loading" message="Loading…" />
-{:else}
-	<section class="head">
-		<h1>
-			{#if movie}
-				<a href="/movies/{movie.id}">{movie.title}</a>
-				<span class="year">{movie.year ?? ''}</span>
-			{:else}
-				Run {run.id}
-			{/if}
-		</h1>
-		<p class="run-meta" data-testid="review-run-meta">
+		{#if movie?.year}<span>{movie.year}</span>{/if}
+		<span data-testid="review-run-meta">
 			{runMeta(
 				run,
 				formatWhen(run.started_at),
 				run.finished_at ? formatDuration(run.started_at, run.finished_at) : null
 			)}
-		</p>
-	</section>
+		</span>
+	{/if}
+	{#snippet actions()}
+		{#if run}
+			{#key run.movie_id}
+				<MovieTextSettings
+					mode="button"
+					movieId={run.movie_id}
+					movieTitle={movie?.title ?? 'Movie'}
+					bind:open={textOpen}
+					onResorted={() => {
+						void loadRun(runId);
+						void loadEvents(runId);
+					}}
+				/>
+			{/key}
+			<Button onclick={rerunThis} busy={rerunBusy} data-testid="rerun-movie">
+				{#if !rerunBusy}<Icon name="refresh" size={14} />{/if}
+				Rerun
+			</Button>
+			<Button
+				icon="keyboard"
+				aria-label="Keyboard shortcuts"
+				aria-expanded={shortcutsOpen}
+				title="Keyboard shortcuts (?)"
+				onclick={() => (shortcutsOpen = !shortcutsOpen)}
+				data-testid="shortcuts-toggle"
+			/>
+		{/if}
+	{/snippet}
+</PageHeader>
 
-	{#if readOnly}
-		<div class="readonly">
-			<Notice message={readOnly} />
-			{#if latest && latest !== run.id}
-				<p class="note"><a href="/review/{latest}">Latest run: {latest}</a></p>
+{#if notFound}
+	<Notice tone="bad" message="Run not found" />
+{:else if runError}
+	<Notice tone="bad" message="Failed to load: {runError}" onRetry={() => void loadRun(runId)} />
+{:else if !run}
+	<Notice tone="loading" message="Loading…" />
+{:else}
+	{#if shortcutsOpen || rerunError || readOnly || (nextNote && !answer)}
+		<div class="notices" bind:this={noticesBox}>
+			{#if shortcutsOpen}
+				<p
+					class="shortcuts"
+					role="region"
+					aria-label="Keyboard shortcuts"
+					data-testid="shortcuts-legend"
+				>
+					<span><kbd>←</kbd>/<kbd>→</kbd> Previous or next design</span>
+					<span><kbd>Space</kbd> Zoom</span>
+					<span><kbd>Enter</kbd> Use this poster</span>
+					<span><kbd>n</kbd>/<kbd>p</kbd> Next or previous run</span>
+					<span><kbd>?</kbd> Show or hide shortcuts</span>
+				</p>
+			{/if}
+			{#if rerunError}<Notice tone="bad" message="Not queued: {rerunError}" />{/if}
+			{#if readOnly}
+				<Notice message={readOnly} testid="read-only">
+					{#snippet action()}
+						{#if latest && latest !== run?.id}
+							<TextLink inline href="/review/{latest}">Latest run: {latest}</TextLink>
+						{/if}
+					{/snippet}
+				</Notice>
+			{/if}
+			{#if nextNote && !answer}
+				<Notice tone={nextNote.tone} message={nextNote.message} testid="next-note" />
 			{/if}
 		</div>
 	{/if}
 
-	<div class="preview-box" bind:this={previewBox}>
+	<div bind:this={previewBox}>
 		<PreviewCard
 			runId={run.id}
 			candidate={previewed}
@@ -625,58 +671,56 @@
 		/>
 	</div>
 
-	{#if failure}
-		<Notice tone="bad" message="Answer not recorded: {failure.message}">
-			{#snippet action()}
-				{#if failure?.retry}
-					{@const retry = failure.retry}
-					<Button onclick={() => send(retry, true)}>Try again</Button>
-				{/if}
-			{/snippet}
-		</Notice>
-	{/if}
-	{#if answer}
-		<div class="answered">
-			<AnswerResult
-				result={answer.result}
-				status={answer.status}
-				asked={answer.asked}
-				movieId={run.movie_id}
-				undone={answer.undone}
-				{undoBusy}
-				{undoError}
-				{nextBusy}
-				{nextNote}
-				onUndo={undoAnswer}
-				onNext={goNext}
-			/>
-		</div>
-	{/if}
-
-	{#if sources.length > 1 || leftOut.length > 0}
-		<div class="sources" data-testid="source-filter">
-			{#if sources.length > 1}
-				<div class="chips" role="group" aria-label="Source">
-					<Chip on={source === null} onclick={() => (source = null)} testid="source-all"
-						>All sources</Chip
-					>
-					{#each sources as item (item.provider)}
-						<Chip
-							on={source === item.provider}
-							count={item.count}
-							onclick={() => (source = source === item.provider ? null : item.provider)}
-							testid="source-{item.provider}">{providerLabel(item.provider)}</Chip
-						>
-					{/each}
-				</div>
+	{#if failure || answer}
+		<div class="after" bind:this={afterBox}>
+			{#if failure}
+				{@const retry = failure.retry}
+				<Notice
+					tone="bad"
+					message="Not recorded: {failure.message}"
+					onRetry={retry ? () => void send(retry, true) : undefined}
+				/>
 			{/if}
-			{#each leftOut as line (line)}
-				<p class="note" data-testid="source-left-out">{line}</p>
-			{/each}
+			{#if answer}
+				<AnswerResult
+					result={answer.result}
+					status={answer.status}
+					movieId={run.movie_id}
+					undone={answer.undone}
+					{undoBusy}
+					{undoError}
+					{nextBusy}
+					{nextNote}
+					onUndo={undoAnswer}
+					onNext={goNext}
+				/>
+			{/if}
 		</div>
 	{/if}
 
-	<div class="tabs">
+	<div class="bar">
+		{#if sources.length > 1 || leftOut.length > 0}
+			<div class="sources" data-testid="source-filter">
+				{#if sources.length > 1}
+					<div class="chips" role="group" aria-label="Source">
+						<Chip on={source === null} onclick={() => (source = null)} testid="source-all"
+							>All sources</Chip
+						>
+						{#each sources as item (item.provider)}
+							<Chip
+								on={source === item.provider}
+								count={item.count}
+								onclick={() => (source = source === item.provider ? null : item.provider)}
+								testid="source-{item.provider}">{providerLabel(item.provider)}</Chip
+							>
+						{/each}
+					</div>
+				{/if}
+				{#if leftOut.length > 0}
+					<Note testid="source-left-out">{leftOut.join(' · ')}</Note>
+				{/if}
+			</div>
+		{/if}
 		<Tabs
 			tabs={[
 				{ key: 'ranked', label: 'Ranked', count: rankedTotal },
@@ -696,51 +740,31 @@
 		hidden={tab !== 'ranked'}
 		data-testid="ranked-panel"
 	>
-		{#if eventsError}
-			<Notice tone="bad" message="Failed to load answers: {eventsError}" />
-		{:else if events && events.length > 0}
-			<section class="block">
-				<h2>Earlier answers</h2>
-				{#if historyNote}
-					<p class="note" role="status">
-						{historyNote}
-						{#if historyCanRestore}
-							<a href="/movies/{run.movie_id}">Restore from poster history</a>
-						{/if}
-					</p>
-				{/if}
-				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
-			</section>
+		{#if !readOnly}
+			<RankPanel
+				runId={run.id}
+				{cards}
+				bind:shown
+				bind:ranking
+				bind:opened
+				bind:dragging
+				disabled={sending !== null}
+				saved={rankingSaved}
+				answered={answer !== null}
+				previewed={previewId}
+				{source}
+				onUse={useThis}
+				onPreview={(id) => preview(id, true)}
+				onSave={() => (rankingSaved = true)}
+				onEdit={editRanking}
+			/>
+		{:else if cards.length > 0}
+			<CandidateGrid
+				candidates={run.candidates.filter(matches)}
+				selected={previewId}
+				onSelect={(id) => preview(id, true)}
+			/>
 		{/if}
-
-		<section class="block">
-			{#if readOnly}
-				{#if cards.length > 0}
-					<CandidateGrid
-						candidates={run.candidates.filter(matches)}
-						onSelect={(id) => preview(id)}
-					/>
-				{:else}
-					<p class="note">No ranked posters.</p>
-				{/if}
-			{:else}
-				<RankPanel
-					runId={run.id}
-					{cards}
-					bind:shown
-					bind:ranking
-					bind:opened
-					disabled={sending !== null}
-					saved={rankingSaved}
-					previewed={previewId}
-					{source}
-					onUse={useThis}
-					onPreview={(id) => preview(id, true)}
-					onSave={() => (rankingSaved = true)}
-					onEdit={() => (rankingSaved = false)}
-				/>
-			{/if}
-		</section>
 	</div>
 
 	<div
@@ -759,11 +783,33 @@
 		{:else}
 			<Notice
 				message={source === null
-					? 'No rejected posters.'
-					: `No rejected posters from ${providerLabel(source)}.`}
+					? 'No rejected posters'
+					: `No rejected posters from ${providerLabel(source)}`}
 			/>
 		{/if}
 	</div>
+
+	<!-- Below both panels: the answers are the run's, whichever tab is open. -->
+	{#if eventsError}
+		<div class="history">
+			<Notice tone="bad" message="Failed to load answers: {eventsError}" />
+		</div>
+	{:else if events && events.length > 0}
+		<div class="history">
+			<Card labelledby="previous-answers">
+				<CardHead id="previous-answers" title="Previous answers" />
+				{#if historyNote}
+					<p class="note" role="status">
+						{historyNote}
+						{#if historyCanRestore}
+							<TextLink inline href="/movies/{run.movie_id}">View poster history</TextLink>
+						{/if}
+					</p>
+				{/if}
+				<EventHistory {events} busyId={historyBusy} onUndo={undoEvent} />
+			</Card>
+		</div>
+	{/if}
 {/if}
 
 {#snippet actionRow()}
@@ -782,7 +828,7 @@
 		{/if}
 		{#if previewedCard && previewedCard.variants.length > 1}
 			{@const key = previewedCard.key}
-			<Button onclick={() => (opened = key)} data-testid="see-variants"
+			<Button onclick={() => openDesign(key)} data-testid="see-variants"
 				>View variants ({previewedCard.variants.length})</Button
 			>
 		{/if}
@@ -791,14 +837,14 @@
 				variant="danger"
 				busy={sending === 'reject'}
 				disabled={sending !== null || cards.length === 0}
-				onclick={rejectAll}>Reject all</Button
+				onclick={dislikeAll}>Dislike all</Button
 			>
 		</span>
 	</div>
-	{#if rankingSaved}
-		<p class="note" data-testid="ranking-note">Saved ranking included.</p>
-	{:else if unsaved}
-		<p class="note" data-testid="ranking-note">Order changes not saved; they will not be sent.</p>
+	{#if unsaved}
+		<div class="unsaved">
+			<Note testid="ranking-note">Unsaved ranking changes are not sent.</Note>
+		</div>
 	{/if}
 {/snippet}
 
@@ -822,154 +868,80 @@
 />
 
 <style>
-	/* The page's first row: the way back, and the page's own action at its right. */
-	.top {
+	.notices,
+	.after {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 14px;
-		margin-bottom: 14px;
+		flex-direction: column;
+		gap: var(--space-12);
+		scroll-margin: calc(var(--header-h) + var(--space-12)) 0 var(--space-12);
 	}
-	.top :global(.btn) {
-		flex: none;
+	.notices {
+		margin-bottom: var(--space-16);
 	}
-	/* On a narrow screen the buttons wrap; "Rerun this movie" keeps the top right and the
-	   others move to a line below it. */
-	.top-actions {
-		display: flex;
-		flex-wrap: wrap-reverse;
-		justify-content: flex-end;
-		align-items: center;
-		gap: 8px;
-		min-width: 0;
-	}
-	.text-entry {
-		display: inline-flex;
-		min-width: 0;
-		max-width: 100%;
-	}
-	/* Narrow: the text profile button takes a line of its own, the page's full width, below
-	   "← Review", "?", and "Rerun this movie". */
-	@media (max-width: 640px) {
-		.top {
-			flex-wrap: wrap;
-			row-gap: 8px;
-		}
-		.top-actions {
-			display: contents;
-		}
-		.back {
-			margin-right: auto;
-		}
-		.text-entry {
-			order: 1;
-			flex-basis: 100%;
-			justify-content: flex-end;
-		}
+	.after {
+		margin-top: var(--space-16);
 	}
 	.shortcuts {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px 14px;
-		margin: 0 0 14px;
-		padding: 8px 12px;
-		border-radius: var(--radius-sm);
+		gap: var(--space-6) var(--space-16);
+		margin: 0;
+		padding: var(--space-12) 14px;
 		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
 		background: var(--panel);
-		font-size: 12px;
 		color: var(--muted);
+		font-size: var(--fs-note);
 	}
-	.shortcuts kbd {
+	kbd {
 		padding: 1px 5px;
-		border-radius: 4px;
 		border: 1px solid var(--line2);
+		border-radius: var(--radius-xs);
 		background: var(--panel2);
 		color: var(--text);
 		font-family: var(--font-mono);
-		font-size: 11px;
+		font-size: var(--fs-label);
 	}
-	.back {
-		display: inline-block;
-		white-space: nowrap;
-		color: var(--muted);
-		font-size: 13px;
-	}
-	.rerun-failed {
-		margin-bottom: 14px;
-	}
-	.head {
-		margin-bottom: 16px;
-	}
-	.readonly {
+	/* The posters below: which source, and which of the two lists. */
+	.bar {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		margin-bottom: 16px;
+		align-items: flex-start;
+		gap: var(--space-16);
+		margin: var(--space-24) 0 var(--space-16);
 	}
 	.sources {
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		margin-top: 22px;
+		gap: var(--space-8);
 	}
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.tabs {
-		margin: 22px 0 6px;
+		gap: var(--space-8);
 	}
 	[role='tabpanel'] {
 		min-width: 0;
 	}
-	h1 {
-		margin: 0 0 6px;
-		font-size: 21px;
-	}
-	h1 a {
-		color: var(--text);
-	}
-	.year {
-		color: var(--muted);
-		font-weight: 400;
-	}
-	.run-meta {
-		margin: 0;
-		font-size: 12.5px;
-		color: var(--muted);
-	}
-	.block {
-		margin-top: 22px;
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-	}
-	h2 {
-		margin: 0;
-		font-size: 15px;
-	}
-	.act {
-		display: flex;
-		align-items: center;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.act .end {
-		margin-left: auto;
-	}
-	.act + .note {
-		margin-top: 8px;
-	}
-	.answered {
-		margin-top: 14px;
+	.history {
+		margin-top: var(--space-24);
 	}
 	.note {
 		margin: 0;
-		font-size: 12.5px;
 		color: var(--muted);
+		font-size: var(--fs-control);
 	}
-	.note a {
-		color: var(--gold-copy);
+	.act {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-8);
+	}
+	/* Far from "Use this poster", so neither is pressed for the other. */
+	.act .end {
+		margin-left: auto;
+	}
+	.unsaved {
+		margin-top: var(--space-8);
 	}
 </style>

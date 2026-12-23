@@ -154,14 +154,14 @@ export function differsFromEngine(ranking: Ranking, cards: Card[]): boolean {
 }
 
 /** One line for the panel: how the owner's ranking compares with the engine's; nothing while
- *  it is the engine's. Beside "Ranking saved" the changed order goes without saying. */
+ *  it is the engine's. Beside "Saved" the changed order goes without saying. */
 export function rankingLine(ranking: Ranking, cards: Card[], saved = false): string {
 	const kept = cards.map((card) => card.key).filter((key) => ranking.order.includes(key));
 	const moved = !saved && ranking.order.some((key, i) => key !== kept[i]);
 	const hated = ranking.hated.length;
 	if (!moved && hated === 0) return '';
-	if (!moved) return `Hated: ${hated}`;
-	return hated ? `Order changed · Hated: ${hated}` : 'Order changed';
+	if (!moved) return `Disliked: ${hated}`;
+	return hated ? `Ranking changed · Disliked: ${hated}` : 'Ranking changed';
 }
 
 // ── The four answers ──────────────────────────────────────────────────────
@@ -260,23 +260,23 @@ export function useAnswer(
 	};
 }
 
-/** "Reject all": the API hates every shown candidate and keeps the best-ranked 8. */
+/** "Dislike all": the API dislikes every shown candidate and keeps the best-ranked 8. */
 export function rejectAnswer(cards: Card[], shown: Shown): Answer {
 	return { action: 'reject', shown: shownIds(cards, shown) };
 }
 
-/** Why "Save this ranking" cannot be sent now, or null when it can. */
+/** Why "Save ranking" is off, or null when it can. */
 export function rankProblem(cards: Card[], shown: Shown, ranking: Ranking): string | null {
 	const lookup = byKey(cards);
 	const first = lookup.get(ranking.order[0] ?? '');
-	if (!first) return 'Keep at least one design out of the hate pile.';
+	if (!first) return 'At least one design must stay in the ranking.';
 	if (!answerable(shownVariant(first, shown))) {
-		return 'Top design was not downloaded. Move another design to #1.';
+		return '#1: File not downloaded. Move another design to #1.';
 	}
 	for (const key of ranking.hated) {
 		const card = lookup.get(key);
 		if (card && !answerable(shownVariant(card, shown))) {
-			return 'A hated design was not downloaded and cannot be hated.';
+			return "A disliked design's file was not downloaded. Return it to the ranking.";
 		}
 	}
 	return null;

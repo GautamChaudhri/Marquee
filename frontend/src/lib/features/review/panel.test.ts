@@ -117,12 +117,12 @@ describe('the order and the hate pile', () => {
 		expect(rankingLine(start, cards)).toBe('');
 		const hated = hate(start, 's2');
 		expect(differsFromEngine(hated, cards)).toBe(true);
-		expect(rankingLine(hated, cards)).toBe('Hated: 1');
+		expect(rankingLine(hated, cards)).toBe('Disliked: 1');
 		const moved = moveUp(start, 'c16');
 		expect(differsFromEngine(moved, cards)).toBe(true);
-		expect(rankingLine(moved, cards)).toBe('Order changed');
+		expect(rankingLine(moved, cards)).toBe('Ranking changed');
 		expect(rankingLine(moved, cards, true)).toBe('');
-		expect(rankingLine(hate(hate(moved, 's1'), 's2'), cards)).toBe('Order changed · Hated: 2');
+		expect(rankingLine(hate(hate(moved, 's1'), 's2'), cards)).toBe('Ranking changed · Disliked: 2');
 	});
 });
 
@@ -178,9 +178,15 @@ describe('the four answers', () => {
 		const oddShown = initialShown(odd);
 		const start = initialRanking(odd);
 		expect(rankProblem(odd, oddShown, start)).toBeNull();
-		expect(rankProblem(odd, oddShown, moveUp(start, 's2'))).toMatch(/not downloaded/);
-		expect(rankProblem(odd, oddShown, hate(start, 's2'))).toMatch(/cannot be hated/);
-		expect(rankProblem(odd, oddShown, hate(hate(start, 's1'), 's2'))).toMatch(/At least one/i);
+		expect(rankProblem(odd, oddShown, moveUp(start, 's2'))).toBe(
+			'#1: File not downloaded. Move another design to #1.'
+		);
+		expect(rankProblem(odd, oddShown, hate(start, 's2'))).toBe(
+			"A disliked design's file was not downloaded. Return it to the ranking."
+		);
+		expect(rankProblem(odd, oddShown, hate(hate(start, 's1'), 's2'))).toBe(
+			'At least one design must stay in the ranking.'
+		);
 	});
 });
 
