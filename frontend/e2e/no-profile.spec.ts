@@ -71,7 +71,7 @@ test('the dialog leads to the Taste page, which builds the profile from the libr
 	await page.getByTestId('build-profile-start').click();
 	await expect(page.getByTestId('build-profile-job')).toContainText(/^Build: .+ · Job \d+/);
 	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
-	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/);
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile\s+Up to date/);
 
 	await page.goto('/movies/2');
 	const before = await runs();
@@ -109,7 +109,7 @@ test('a rebuild with too few posters keeps its reason on the page', async ({ pag
 	await expect(
 		page.getByText('Not rebuilt: Liked posters: 12 of 50 required · Current profile kept')
 	).toBeVisible({ timeout: 10_000 });
-	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/);
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile\s+Up to date/);
 });
 
 test('the map’s card is read again once the first profile is built', async ({ page }) => {
@@ -124,7 +124,7 @@ test('the map’s card is read again once the first profile is built', async ({ 
 	await expect(line).toHaveText('Taste profile: Not built');
 	built = true;
 	await page.getByTestId('build-profile-start').click();
-	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile \d+/, {
+	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile\s+Up to date/, {
 		timeout: 15_000
 	});
 	await expect(line).toHaveText('Map: Not built');
