@@ -109,7 +109,7 @@ async def test_a_check_runs_its_api_half_here_and_its_gpu_half_as_a_job(
         "Path mapping",
         "failed",
     )
-    assert first["line"] == "Radarr folders do not map to local paths."
+    assert first["line"] == "Radarr folders do not map to local paths"
     assert SECRET_PATH not in started.text + str(body)
 
     # The worker's job writes its half.
@@ -214,7 +214,8 @@ def test_the_api_half_loads_no_model() -> None:
 def test_every_check_has_a_plain_name_and_a_line() -> None:
     assert set(health_check.PAGE) == set(health_check._ORDER)
     for name, line in health_check.PAGE.values():
-        assert name and line.endswith(".")
+        # One phrase has no full stop; two sentences each end with one.
+        assert name and line.endswith(".") == (". " in line)
         assert "/" not in line
 
 

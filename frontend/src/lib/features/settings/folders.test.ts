@@ -105,7 +105,7 @@ describe('the line under a row', () => {
 			'Not a folder',
 			'Not readable',
 			'Movie folders found: 410 of 412 · Writable',
-			'Movie folders found: 412 of 412 · Read-only: Posters cannot be written'
+			'Movie folders found: 412 of 412 · Read-only: Posters cannot be deployed'
 		]);
 		expect(new Set(lines.map((line) => line.text)).size).toBe(lines.length);
 	});

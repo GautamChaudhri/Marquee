@@ -41,7 +41,7 @@ GPU_NAMES = CHILD_NAMES | {"Library folders"}
 """The rows the worker's half writes: the GPU child's checks, and the library folders'
 writability (judged by the worker, which writes posters)."""
 
-NOT_SET_LINE = "Library folders are not set."
+NOT_SET_LINE = "Not set"
 
 State = Literal["passed", "warning", "failed", "not_checked", "waiting"]
 _STATE_OF = {"PASS": "passed", "WARN": "warning", "FAIL": "failed"}
@@ -50,59 +50,59 @@ RESTART = "Restart the Marquee container."
 
 PAGE: dict[str, tuple[str, str]] = {
     "Python": ("Python", "Requires Python 3.12. Reinstall the image or environment."),
-    "Settings": ("Settings", "Missing or invalid setting in the environment (.env)."),
-    "Developer mode": ("Developer mode", "Developer mode: authentication is off."),
+    "Settings": ("Settings", "Missing or invalid setting in the environment (.env)"),
+    "Developer mode": ("Developer mode", "Authentication: Off"),
     "Data directory": (
         "Data folder",
-        "Data folder is not writable.",
+        "Not writable",
     ),
     "Backups": (
         "Poster backups",
-        "Poster backup folder is not writable.",
+        "Folder not writable",
     ),
-    "Core models": ("Model files", f"Model file missing. {RESTART}"),
-    "Style models": ("Style models", f"Style model file missing. {RESTART}"),
+    "Core models": ("Model files", f"File missing. {RESTART}"),
+    "Style models": ("Style models", f"File missing. {RESTART}"),
     "Model manifest": (
         "Model checksums",
-        f"Model checksum mismatch. {RESTART}",
+        f"Mismatch. {RESTART}",
     ),
     "Taste profile": (
         "Taste profile",
-        "Taste profile missing or out of date. Build it on the Taste page.",
+        "Missing or out of date. Build it on the Taste page.",
     ),
-    "ONNX Runtime": ("Model inference", "Models are not running on the chosen processor."),
-    "GPU": ("GPU", "The Processor setting chooses an NVIDIA GPU the worker cannot see."),
-    "OCR": ("Text reader", "Text reader is not running on the chosen processor."),
+    "ONNX Runtime": ("Model inference", "Not running on the chosen processor"),
+    "GPU": ("GPU", "Chosen NVIDIA GPU not visible to the worker"),
+    "OCR": ("Text reader", "Not running on the chosen processor"),
     "CUDA kernel cache": (
         "CUDA kernel cache",
         "Near driver cache limit. Increase CUDA_CACHE_MAXSIZE to avoid slowdowns.",
     ),
     "Database": (
         "Database",
-        f"Database unreachable or schema behind. {RESTART}",
+        f"Unreachable or schema behind. {RESTART}",
     ),
     "Backup tools": (
         "Backup tools",
-        "pg_dump missing or version mismatch.",
+        "pg_dump missing or version mismatch",
     ),
     "Database dumps": (
-        "Database dumps",
-        "Newest dump is stale or missing.",
+        "Database backups",
+        "Newest backup overdue or missing",
     ),
-    "Worker": ("Worker", "Worker stopped; runs, syncs, and backups are paused."),
+    "Worker": ("Worker", "Stopped · Runs, syncs, and backups: Paused"),
     "Media roots": (
         "Movie folders",
-        "Movie folder unreadable or not writable by the worker.",
+        "Unreadable or not writable by the worker",
     ),
     "Library folders": (
         "Library folders",
-        "Library folder missing or not writable by the worker.",
+        "Missing or not writable by the worker",
     ),
-    "TMDB": ("TMDB", "TMDB unreachable or token refused."),
-    "Radarr": ("Radarr", "Radarr unreachable or API key refused."),
+    "TMDB": ("TMDB", "Unreachable or token refused"),
+    "Radarr": ("Radarr", "Unreachable or API key refused"),
     "Path mapping": (
         "Path mapping",
-        "Radarr folders do not map to local paths.",
+        "Radarr folders do not map to local paths",
     ),
 }
 """A check's plain name, and the line its row shows when it is a problem."""
@@ -159,7 +159,7 @@ class View:
 
 
 def _row(check: str, state: State, line: str | None = None) -> Row:
-    name, problem = PAGE.get(check, (check, "Check not passed."))
+    name, problem = PAGE.get(check, (check, "Not passed"))
     if line is None and state in ("failed", "warning"):
         line = problem
     return Row(check, name, state, line)
@@ -225,8 +225,8 @@ async def view(session: AsyncSession, row: HealthCheck, now: datetime | None = N
         elif not worker.running:
             state, line = "not_checked", "Worker stopped"
         elif job is not None and job.state in ("failed", "cancelled"):
-            label = "canceled" if job.state == "cancelled" else job.state
-            state, line = "not_checked", f"Job {job.id} {label}"
+            label = "Canceled" if job.state == "cancelled" else "Failed"
+            state, line = "not_checked", f"Job {job.id}: {label}"
         else:
             state, line = "not_checked", None
         rows += [_row(check, state, line) for check in _gpu_names()]

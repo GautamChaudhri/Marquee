@@ -39,7 +39,7 @@ LOOK_LIMIT_S = 5.0
 MOUNTED_LIBRARY = Path("/media/movies")
 """Where compose.yaml mounts the library in the container."""
 NOT_SET = "Not set. Step 2 sets the library folders."
-READ_ONLY = "Read-only. Posters cannot be written."
+READ_ONLY = "Read-only. Posters cannot be deployed."
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ async def _processor(session: AsyncSession) -> Row:
     if info.error is not None:
         return Row("Processor", "warning", f"Not usable: {info.error}", blocking=False)
     if info.effective is None:
-        return Row("Processor", "warning", "Unknown until the worker starts.", blocking=False)
+        return Row("Processor", "warning", "Unknown until the worker starts", blocking=False)
     return Row("Processor", "passed", info.effective, blocking=False)
 
 
@@ -97,10 +97,10 @@ def _judge(folders: Sequence[Path], root_folders: bool) -> Row:
     states = [folder_report.state_of(folder) for folder in folders]
     if root_folders and "not_found" in states:
         here = sum(state != "not_found" for state in states)
-        line = f"Radarr's root folders found: {here} of {len(states)}."
+        line = f"Radarr root folders found: {here} of {len(states)}"
         return Row(LIBRARY, "warning", line, blocking=False)
     if any(state != "found" for state in states):
-        return Row(LIBRARY, "warning", "Not readable from this container.", blocking=False)
+        return Row(LIBRARY, "warning", "Not readable from this container", blocking=False)
     if any(library_folders.writable_blocker(folder) is not None for folder in folders):
         return Row(LIBRARY, "warning", READ_ONLY, blocking=False)
     return Row(LIBRARY, "passed", "Readable and writable", blocking=False)
@@ -161,7 +161,7 @@ async def run(session: AsyncSession, head: str) -> list[Row]:
         rows.append(await _library(session))
     except Exception:  # noqa: BLE001 - a check reports, never raises
         logger.warning("SETUP | the library folders could not be read", exc_info=True)
-        rows.append(Row(LIBRARY, "warning", "Not readable from this container.", False))
+        rows.append(Row(LIBRARY, "warning", "Not readable from this container", False))
     return rows
 
 

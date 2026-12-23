@@ -269,7 +269,7 @@ function setupChecksState(mode) {
 			row('Database', 'passed', 'Connected', true),
 			row('Worker', 'failed', 'Not running. Restart the Marquee container.', true),
 			row('Model files', 'warning', 'Missing. Restart the Marquee container.', false),
-			row('Processor', 'warning', 'Unknown until the worker starts.', false),
+			row('Processor', 'warning', 'Unknown until the worker starts', false),
 			row('Library mount', 'warning', 'Not set. Step 2 sets the library folders.', false)
 		];
 	}
@@ -695,7 +695,7 @@ const HEALTH_ORDER = [
 	['CUDA kernel cache', 'CUDA kernel cache'],
 	['Database', 'Database'],
 	['Backup tools', 'Backup tools'],
-	['Database dumps', 'Database dumps'],
+	['Database dumps', 'Database backups'],
 	['Worker', 'Worker'],
 	['Media roots', 'Movie folders'],
 	['TMDB', 'TMDB'],
@@ -717,7 +717,7 @@ function healthView() {
 		let line = null;
 		if (key === 'Worker') {
 			rowState = workerUp ? 'passed' : 'failed';
-			line = workerUp ? null : 'Worker stopped; runs, syncs, and backups are paused.';
+			line = workerUp ? null : 'Stopped · Runs, syncs, and backups: Paused';
 		} else if (GPU_CHECKS.has(key) && !workerUp) {
 			rowState = 'not_checked';
 			line = 'Worker stopped';

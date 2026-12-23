@@ -132,7 +132,7 @@ async def test_the_processor_row_follows_the_setting_and_the_workers_detection(
     no_gpu = Detection(usable=False, device_name=None, reason="no NVIDIA GPU visible")
     sessions = create_session_factory(db_engine)
 
-    assert await row() == ("warning", "Unknown until the worker starts.")
+    assert await row() == ("warning", "Unknown until the worker starts")
     async with sessions() as session:
         await processor.record_detection(session, {"nvidia": gpu, "cpu": cpu})
     assert await row() == ("passed", "NVIDIA GPU (GeForce RTX 3070)")
@@ -159,7 +159,7 @@ async def test_the_library_row_looks_at_the_folders_without_naming_them(
     checks = (await client.get("/api/setup/checks")).json()["checks"]
     mount = next(check for check in checks if check["name"] == "Library mount")
     assert mount["state"] == "warning"
-    assert mount["line"] == "Not readable from this container."
+    assert mount["line"] == "Not readable from this container"
 
 
 async def test_the_library_row_warns_that_posters_cannot_be_written(
@@ -180,11 +180,11 @@ async def test_the_library_row_warns_that_posters_cannot_be_written(
     async with create_session_factory(db_engine)() as session:
         await library_folders.save(session, [library_folders.RootMapping("/movies", library)])
     # The mapped folder is there and readable, and neither root folder is in it.
-    assert await row() == ("warning", "Radarr's root folders found: 0 of 2.", False)
+    assert await row() == ("warning", "Radarr root folders found: 0 of 2", False)
     (library / "4K").mkdir()
     (library / "1080p").mkdir(mode=0o555)
     try:
-        assert await row() == ("warning", "Read-only. Posters cannot be written.", False)
+        assert await row() == ("warning", "Read-only. Posters cannot be deployed.", False)
     finally:
         (library / "1080p").chmod(0o755)
     assert await row() == ("passed", "Readable and writable", False)
@@ -204,7 +204,7 @@ async def test_before_the_folders_are_set_a_read_only_mount_is_said(
     tmp_path.chmod(0o555)
     try:
         assert await line() == (
-            "Read-only. Posters cannot be written. Not set. Step 2 sets the library folders."
+            "Read-only. Posters cannot be deployed. Not set. Step 2 sets the library folders."
         )
     finally:
         tmp_path.chmod(0o755)

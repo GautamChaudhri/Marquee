@@ -41,7 +41,7 @@ test('Library folders: each failure says what is wrong', async ({ page }) => {
 		'Not found in this container · Library mount in compose.yaml: /media/movies'
 	);
 	await expect(rows.nth(1).getByTestId('folder-status')).toContainText(
-		'Movie folders found: 92 of 94 · Read-only: Posters cannot be written'
+		'Movie folders found: 92 of 94 · Read-only: Posters cannot be deployed'
 	);
 });
 

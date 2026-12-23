@@ -120,7 +120,7 @@ export function statusLine(root: LibraryRootFolder | null, inContainer: boolean)
 		return {
 			...line,
 			tone: 'bad',
-			text: `${line.text} · Read-only: Posters cannot be written`
+			text: `${line.text} · Read-only: Posters cannot be deployed`
 		};
 	}
 	if (root.writable === true) return { ...line, text: `${line.text} · Writable` };
