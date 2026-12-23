@@ -140,7 +140,7 @@ test('a movie page keeps its own run when the one of the movie before answers la
 	await expect(meta).toContainText('Run 11 ·');
 });
 
-test('a movie page queues nothing once another movie is open', async ({ page }) => {
+test('a movie page queues the movie its button was pressed for', async ({ page }) => {
 	await resetBackend();
 	await signIn(page, '/movies/5');
 	await expect(page.getByRole('heading', { name: 'Film 05' })).toBeVisible();
@@ -156,7 +156,9 @@ test('a movie page queues nothing once another movie is open', async ({ page }) 
 	await expect(run).toBeEnabled();
 	await answer();
 	await settle(page);
-	expect(posts).toEqual([]);
+	expect(posts).toEqual(['/api/movies/5/run']);
+	// The movie opened meanwhile says nothing of it.
+	await expect(run).toBeEnabled();
 	await expect(page.getByTestId('run-job')).toHaveCount(0);
 });
 

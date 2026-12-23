@@ -28,13 +28,13 @@ it('lets a run through when the status cannot be read: the API decides', async (
 	expect(get(noTasteProfile)).toBe(false);
 });
 
-/** Answer the profile's status only once `answer` is called: there is no profile. */
-function heldStatus() {
+/** Answer the profile's status only once `answer` is called. */
+function heldStatus(ready = false) {
 	let answer = () => {};
 	const held = new Promise<void>((resolve) => (answer = resolve));
 	vi.spyOn(api, 'GET').mockImplementation((async () => {
 		await held;
-		return { data: { profile_ready: false }, response: new Response(null, { status: 200 }) };
+		return { data: { profile_ready: ready }, response: new Response(null, { status: 200 }) };
 	}) as never);
 	return answer;
 }
@@ -56,9 +56,19 @@ it('says so where the run was asked for, and nowhere else', async () => {
 	expect(get(noTasteProfile)).toBe(false);
 });
 
+it('still starts a run that was asked for on a page left since', async () => {
+	vi.stubGlobal('location', { pathname: '/review/12' });
+	const answer = heldStatus(true);
+	const asked = mayRun();
+	vi.stubGlobal('location', { pathname: '/review/13' });
+	answer();
+	expect(await asked).toBe(true);
+	expect(get(noTasteProfile)).toBe(false);
+});
+
 it('opens nothing and starts nothing once the run is no longer wanted', async () => {
 	let wanted = true;
-	const answer = heldStatus();
+	const answer = heldStatus(true);
 	const asked = mayRun(() => wanted);
 	wanted = false;
 	answer();
