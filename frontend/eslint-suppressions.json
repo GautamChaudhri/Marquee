@@ -94,11 +94,6 @@
       "count": 1
     }
   },
-  "src/routes/review/+page.svelte": {
-    "svelte/no-restricted-html-elements": {
-      "count": 1
-    }
-  },
   "src/routes/taste/+page.svelte": {
     "svelte/no-restricted-html-elements": {
       "count": 4

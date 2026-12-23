@@ -6,6 +6,9 @@
 	import type { RankedCandidate } from '#lib/features/review/panel.ts';
 	import { topDesigns } from '#lib/features/review/queue.ts';
 	import { formatWhen } from '#lib/format.ts';
+	import Badge from '#lib/ui/Badge.svelte';
+	import Button from '#lib/ui/Button.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 
 	let { item }: { item: PendingReview } = $props();
 
@@ -55,7 +58,7 @@
 </script>
 
 <!-- One run in the list: its facts and the Review button on top, then a row of small posters:
-     the one in the folder now (Deployed), and the run's best designs in rank order, from the
+     the one in the folder now (Current), and the run's best designs in rank order, from the
      left. -->
 <li class="card" data-testid="review-row">
 	<div class="head">
@@ -73,14 +76,12 @@
 			</p>
 			{#if item.blind || item.policy_deployed}
 				<p class="marks">
-					{#if item.blind}<span class="mark blind">Blind</span>{/if}
-					{#if item.policy_deployed}
-						<span class="mark policy">Deployed by policy</span>
-					{/if}
+					{#if item.blind}<Badge tone="good">Blind</Badge>{/if}
+					{#if item.policy_deployed}<Badge tone="warn">Deployed by: Deploy policy</Badge>{/if}
 				</p>
 			{/if}
 		</div>
-		<a class="go" {href}>Review</a>
+		<Button {href}>Review</Button>
 	</div>
 	<!-- The posters open the review too. Keyboard and screen-reader users reach it through the
 	     title and the button, so the pictures are neither a third stop nor a third link read
@@ -100,9 +101,9 @@
 						decoding="async"
 					/>
 				{:else}
-					<div class="none">None</div>
+					<PosterPlaceholder small label="None" />
 				{/if}
-				<figcaption class="current">Current</figcaption>
+				<figcaption>Current</figcaption>
 			</figure>
 			<span class="rule" aria-hidden="true"></span>
 			{#each shown as design (design.key)}
@@ -110,7 +111,7 @@
 					{#if design.url}
 						<img src={design.url} alt="" width="500" height="750" loading="lazy" decoding="async" />
 					{:else}
-						<div class="none">File not downloaded</div>
+						<PosterPlaceholder small label="File not downloaded" />
 					{/if}
 					<figcaption class:pick={design.label === 'Top pick'}>{design.label}</figcaption>
 				</figure>
@@ -127,18 +128,18 @@
 		display: grid;
 		grid-row: span 2;
 		grid-template-rows: subgrid;
-		row-gap: 12px;
-		padding: 14px;
-		border-radius: var(--radius);
-		border: 1px solid var(--line);
-		background: var(--panel);
+		row-gap: var(--space-12);
 		min-width: 0;
+		padding: 14px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--panel);
 	}
 	.head {
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
-		gap: 12px;
+		gap: var(--space-12);
 		min-width: 0;
 	}
 	.facts {
@@ -146,12 +147,14 @@
 	}
 	.title {
 		margin: 0;
-		font-size: 14.5px;
+		font-size: var(--fs-card);
 		font-weight: 600;
 		line-height: 1.35;
+		overflow-wrap: anywhere;
 	}
-	.title a {
-		color: var(--text);
+	.title a:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.year {
 		color: var(--muted);
@@ -159,9 +162,9 @@
 	}
 	.meta,
 	.marks {
-		margin: 4px 0 0;
-		font-size: 12px;
+		margin: var(--space-4) 0 0;
 		color: var(--muted);
+		font-size: var(--fs-note);
 	}
 	.pair {
 		white-space: nowrap;
@@ -169,33 +172,8 @@
 	.marks {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
-	}
-	.mark {
-		padding: 1px 8px;
-		border-radius: var(--radius-pill);
-		font-size: 11px;
-		border: 1px solid var(--line2);
-	}
-	.mark.blind {
-		color: var(--good);
-		border-color: color-mix(in srgb, var(--good) 45%, transparent);
-	}
-	.mark.policy {
-		color: var(--warn-copy);
-		border-color: color-mix(in srgb, var(--warn) 45%, transparent);
-	}
-	.go {
-		flex: none;
-		padding: 6px 14px;
-		border-radius: var(--radius-sm);
-		border: 1px solid var(--gold-deep);
-		color: var(--gold-copy);
-		font-size: 13px;
-		white-space: nowrap;
-	}
-	.go:hover {
-		background: var(--gold-soft);
+		gap: var(--space-6);
+		margin-top: var(--space-6);
 	}
 
 	/* Slots of one width (the current poster and the designs), so a run with fewer designs
@@ -203,13 +181,13 @@
 	   apart from the run's designs. Six slots, or seven on a card wide enough to keep them
 	   near full size; the width is capped so a very wide card stays compact. */
 	.pictures {
-		--gap: 8px;
+		--gap: var(--space-8);
 		--rule: 1px;
 		container-type: inline-size;
 		display: flex;
 		align-items: flex-start;
-		gap: var(--gap);
 		align-self: start;
+		gap: var(--gap);
 	}
 	.open {
 		display: contents;
@@ -217,17 +195,17 @@
 	.nothing {
 		margin: 0;
 		align-self: center;
-		font-size: 12px;
 		color: var(--muted);
+		font-size: var(--fs-note);
 	}
 	figure {
 		--slots: 6;
 		flex: 0 0 min(96px, calc((100% - var(--slots) * var(--gap) - var(--rule)) / var(--slots)));
-		margin: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
+		gap: var(--space-4);
 		min-width: 0;
+		margin: 0;
 	}
 	figure.extra {
 		display: none;
@@ -245,47 +223,34 @@
 		align-self: stretch;
 		background: var(--line2);
 	}
-	img,
-	.none {
+	img {
 		display: block;
 		width: 100%;
 		height: auto;
 		aspect-ratio: 2 / 3;
 		object-fit: cover;
-		border-radius: 5px;
 		border: 1px solid var(--line);
+		border-radius: var(--radius-xs);
 		background: var(--panel2);
 	}
 	.open:hover img,
-	.open:hover .none {
+	.open:hover :global(.none) {
 		border-color: var(--faint);
 	}
-	.none {
-		display: grid;
-		place-items: center;
-		padding: 2px;
-		color: var(--faint);
-		font-size: 10.5px;
-		line-height: 1.2;
-		text-align: center;
-	}
 	figcaption {
-		font-size: 11px;
 		color: var(--muted);
+		font-size: var(--fs-label);
 		text-align: center;
 	}
 	figcaption.pick {
 		color: var(--gold-copy);
 	}
-	figcaption.current {
-		color: var(--purple);
-	}
-	@media (max-width: 760px) {
+	@media (max-width: 720px) {
 		.card {
-			padding: 12px;
+			padding: var(--space-12);
 		}
 		.pictures {
-			--gap: 6px;
+			--gap: var(--space-6);
 		}
 	}
 </style>

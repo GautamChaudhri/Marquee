@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { PendingReview } from '#lib/api/types.ts';
+	import Badge from '#lib/ui/Badge.svelte';
+	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 
 	let { item }: { item: PendingReview } = $props();
 
@@ -26,7 +28,7 @@
 		{/if}
 		<span class="frame">
 			{#if nothing}
-				<span class="none">No ranked posters</span>
+				<PosterPlaceholder fill label="No ranked posters" />
 			{:else if item.pick_image_url}
 				<img
 					src={item.pick_image_url}
@@ -37,13 +39,13 @@
 					decoding="async"
 				/>
 			{:else}
-				<span class="none">File not downloaded</span>
+				<PosterPlaceholder fill label="File not downloaded" />
 			{/if}
 			{#if item.blind || item.policy_deployed}
 				<span class="marks">
-					{#if item.blind}<span class="mark blind">Blind</span>{/if}
+					{#if item.blind}<Badge tone="good" filled>Blind</Badge>{/if}
 					{#if item.policy_deployed}
-						<span class="mark policy">Deployed by policy</span>
+						<Badge tone="warn" filled wrap>Deployed by: Deploy policy</Badge>
 					{/if}
 				</span>
 			{/if}
@@ -55,19 +57,18 @@
 	.tile {
 		display: flex;
 		flex-direction: column;
-		gap: 7px;
+		gap: var(--space-6);
 		min-width: 0;
-		color: var(--text);
 	}
 	.frame {
 		order: 0;
 		position: relative;
 		display: block;
 		aspect-ratio: 2 / 3;
-		border-radius: var(--radius-sm);
 		overflow: hidden;
-		background: var(--panel2);
 		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
+		background: var(--panel2);
 	}
 	.tile:hover .frame {
 		border-color: var(--faint);
@@ -78,51 +79,25 @@
 		height: 100%;
 		object-fit: cover;
 	}
-	.none {
-		display: grid;
-		place-items: center;
-		height: 100%;
-		padding: 6px;
-		color: var(--faint);
-		font-size: 12px;
-		text-align: center;
-	}
 	.marks {
 		position: absolute;
-		left: 6px;
-		right: 6px;
-		bottom: 6px;
+		inset: auto var(--space-6) var(--space-6);
 		display: flex;
 		flex-wrap: wrap;
-		gap: 4px;
-	}
-	.mark {
-		padding: 1px 8px;
-		border-radius: var(--radius-pill);
-		font-size: 11px;
-		border: 1px solid var(--line2);
-		background: var(--panel);
-	}
-	.mark.blind {
-		color: var(--good);
-		border-color: color-mix(in srgb, var(--good) 45%, transparent);
-	}
-	.mark.policy {
-		color: var(--warn-copy);
-		border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+		gap: var(--space-4);
 	}
 	/* Two quiet tints, so the two numbers read apart without pulling the eye off the poster. */
 	.counts {
 		order: 1;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0 6px;
-		font-size: 11.5px;
+		gap: 0 var(--space-6);
+		font-size: var(--fs-label);
 		line-height: 1.3;
 		font-variant-numeric: tabular-nums;
 	}
 	.designs {
-		color: color-mix(in srgb, var(--gold) 62%, var(--muted));
+		color: color-mix(in srgb, var(--gold-copy) 62%, var(--muted));
 	}
 	.posters {
 		color: color-mix(in srgb, var(--info) 62%, var(--muted));
@@ -134,10 +109,9 @@
 		order: 2;
 		display: flex;
 		flex-direction: column;
-		gap: 1px;
-		font-size: 12.5px;
-		line-height: 1.3;
 		min-width: 0;
+		font-size: var(--fs-control);
+		line-height: 1.3;
 	}
 	.name {
 		font-weight: 600;
@@ -145,6 +119,6 @@
 	}
 	.year {
 		color: var(--muted);
-		font-size: 11.5px;
+		font-size: var(--fs-note);
 	}
 </style>

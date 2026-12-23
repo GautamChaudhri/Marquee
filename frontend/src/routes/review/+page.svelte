@@ -15,6 +15,9 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
+	import TextLink from '#lib/ui/TextLink.svelte';
+	import Toolbar from '#lib/ui/Toolbar.svelte';
 
 	/** While movies are being run again, the list is read again this often, so each comes back
 	 *  without a reload when its run finishes. */
@@ -105,65 +108,55 @@
 
 <h1 class="sr-only">Review</h1>
 
+<!-- One row: the text profile runs use, how the list is shown, and the page's own action. How
+     many runs wait is the side menu's number beside Review, on this screen too. -->
 <div class="top">
-	<div class="lead">
+	<Toolbar testid="review-toolbar">
 		<TextProfileButton labelled onApplied={() => void load(true)} />
-		<p class="intro">Each answer trains the taste profile.</p>
-	</div>
-	{#if items && items.length > 0}
-		<Button onclick={askRerunAll} data-testid="rerun-all">
-			<Icon name="refresh" size={14} />
-			Rerun all
-		</Button>
-	{/if}
+		{#snippet actions()}
+			{#if items && items.length > 0}
+				<Segmented
+					buttons
+					label="View"
+					options={QUEUE_VIEWS}
+					value={view}
+					onchange={(next) => queueView.set(next)}
+				/>
+				<Button onclick={askRerunAll} data-testid="rerun-all">
+					<Icon name="refresh" size={14} />
+					Rerun all
+				</Button>
+			{/if}
+		{/snippet}
+	</Toolbar>
 </div>
 
 {#if beingRun > 0}
 	<div class="away" data-testid="being-run">
 		<Notice message={beingRunLine(beingRun)}>
-			{#snippet action()}<a href="/activity">View in Activity</a>{/snippet}
+			{#snippet action()}<TextLink inline href="/activity">View in Activity</TextLink>{/snippet}
 		</Notice>
 	</div>
 {/if}
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}">
-		{#snippet action()}<Button onclick={() => load()}>Try again</Button>{/snippet}
-	</Notice>
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={() => void load()} />
 {:else if items === null}
 	<Notice tone="loading" message="Loading…" />
 {:else if items.length === 0}
-	{#if beingRun === 0}<Notice message="No runs awaiting review." />{/if}
+	{#if beingRun === 0}<Notice message="No runs awaiting review" />{/if}
+{:else if view === 'gallery'}
+	<ul class="gallery" data-testid="review-gallery">
+		{#each items as item (item.run_id)}
+			<QueueTile {item} />
+		{/each}
+	</ul>
 {:else}
-	<!-- How many runs wait is the side menu's number beside Review, on this screen too. -->
-	<div class="bar">
-		<div class="views" role="group" aria-label="View">
-			{#each QUEUE_VIEWS as option (option.value)}
-				<button
-					type="button"
-					aria-pressed={view === option.value}
-					onclick={() => queueView.set(option.value)}
-				>
-					<Icon name={option.icon} size={14} />
-					{option.label}
-				</button>
-			{/each}
-		</div>
-	</div>
-
-	{#if view === 'gallery'}
-		<ul class="gallery" data-testid="review-gallery">
-			{#each items as item (item.run_id)}
-				<QueueTile {item} />
-			{/each}
-		</ul>
-	{:else}
-		<ul class="queue" data-testid="review-queue">
-			{#each items as item (item.run_id)}
-				<QueueCard {item} />
-			{/each}
-		</ul>
-	{/if}
+	<ul class="queue" data-testid="review-queue">
+		{#each items as item (item.run_id)}
+			<QueueCard {item} />
+		{/each}
+	</ul>
 {/if}
 
 <ConfirmDialog
@@ -176,108 +169,42 @@
 	onCancel={() => (asking = false)}
 >
 	{#if rerunError}
-		<Notice tone="bad" message="Rerun failed: {rerunError}" />
+		<Notice tone="bad" message="Not queued: {rerunError}" />
 	{/if}
 </ConfirmDialog>
 
 <style>
-	/* The page's first row: the text profile runs use and what the list is, and the page's
-	   own action at its right. */
 	.top {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 14px;
-		margin-bottom: 14px;
-	}
-	.lead {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px 14px;
-		min-width: 0;
-	}
-	.top :global(.btn) {
-		flex: none;
-	}
-	.intro {
-		margin: 0;
-		font-size: 13px;
-		color: var(--muted);
-		max-width: 70ch;
+		margin-bottom: var(--space-16);
 	}
 	.away {
-		margin-bottom: 12px;
+		margin-bottom: var(--space-12);
 	}
-	.away a {
-		font-size: 13px;
-		color: var(--gold-copy);
-	}
-	.away a:hover {
-		text-decoration: underline;
-	}
-	/* The list's own controls: the view switch, at the right under the page's action. */
-	.bar {
-		display: flex;
-		justify-content: flex-end;
-		margin-bottom: 12px;
-	}
-
-	/* The view switch: two buttons in one outline, the chosen one lit. */
-	.views {
-		display: inline-flex;
-		padding: 2px;
-		gap: 2px;
-		border: 1px solid var(--line2);
-		border-radius: var(--radius-sm);
-		background: var(--panel);
-	}
-	.views button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		min-height: 28px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: 5px;
-		background: transparent;
-		color: var(--muted);
-		font: inherit;
-		font-size: 12.5px;
-		cursor: pointer;
-	}
-	.views button:hover {
-		color: var(--text);
-	}
-	.views button[aria-pressed='true'] {
-		background: var(--gold-soft);
-		color: var(--gold-copy);
-	}
-
 	ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 	}
-	/* List: two columns of cards; each card spans two of these rows (QueueCard). */
+	/* List: two columns of cards, or one where two would leave their posters too small to
+	   judge; each card spans two of these rows (QueueCard). */
 	.queue {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
+		grid-template-columns: repeat(
+			auto-fill,
+			minmax(min(100%, max(440px, calc(50% - var(--space-6)))), 1fr)
+		);
+		gap: var(--space-12);
 	}
 	/* Gallery: one tile per run, showing only its pick. */
 	.gallery {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-		gap: 18px 14px;
+		gap: var(--space-20) var(--space-16);
 	}
-	@media (max-width: 760px) {
-		.queue {
-			grid-template-columns: minmax(0, 1fr);
-		}
+	@media (max-width: 720px) {
 		.gallery {
 			grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-			gap: 14px 10px;
+			gap: var(--space-16) var(--space-12);
 		}
 	}
 </style>
