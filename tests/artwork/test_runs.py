@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import json
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select, text
@@ -708,3 +710,74 @@ def _folder_of(run: PosterRun, rows: list[dict]) -> runs.RunFolder:
         {k: v for k, v in IMAGES.items() if any(r["orig_filename"] == k for r in rows)},
     )
     return runs.read_run_folder(folder)
+
+
+# ── An unranked run ───────────────────────────────────────────────────────
+
+
+def test_an_unranked_folder_gives_designs_and_no_ranking(
+    tmp_path: Path, unranked_folder: Callable[..., None]
+) -> None:
+    unranked_folder(tmp_path / "run")
+    read = runs.read_run_folder(tmp_path / "run", "unranked")
+    by_name = {row.source_file: row for row in read.candidates}
+    assert (by_name["one-b.jpg"].stack_rank, by_name["one-b.jpg"].stack_label) == (1, "B")
+    assert by_name["fanart-7.jpg"].provider == "fanart"
+    assert by_name["small.jpg"].sha256 is None and by_name["one-a.jpg"].sha256 is not None
+    assert by_name["small.jpg"].rejection_reason == "resolution"
+    assert all(
+        (row.rank, row.final_score, row.gate_decision) == (None, None, None)
+        for row in read.candidates
+    )
+    assert read.ranked_total == 0 and read.ranked == []
+    assert runs.read_poster_sizes(tmp_path / "run")["one-a.jpg"] == (2000, 3000)
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]", '{"candidates": [1]}'])
+def test_an_unreadable_unranked_record_is_an_error_and_gives_no_sizes(
+    tmp_path: Path, content: str | None
+) -> None:
+    if content is not None:
+        (tmp_path / runs.UNRANKED_ARCHIVE).write_text(content)
+    with pytest.raises(runs.RunRecordError, match="Run record unreadable"):
+        runs.read_run_folder(tmp_path, "unranked")
+    assert runs.read_poster_sizes(tmp_path) == {}
+
+
+@pytest.mark.db
+async def test_an_unranked_run_is_recorded_without_a_pick_in_the_order_it_is_shown(
+    db_session: AsyncSession, unranked_run: Callable[..., Any]
+) -> None:
+    movie = await _with_movie(db_session)
+    made = await unranked_run(db_session, movie.id)
+
+    run = await db_session.get(PosterRun, made["run"])
+    assert run is not None and run.state == "completed"
+    assert run.run_type == "unranked"
+    assert run.ranked_count is None and run.candidate_count == 5
+    assert (run.scorer_name, run.ai_model, run.profile_sha256) == (None, None, None)
+    assert run.counts == {"posters": 3, "designs": 2}
+    rows = await runs.candidates_of(db_session, run.id)
+    assert [row.source_file for row in rows if runs.is_shown(row)] == [
+        "one-a.jpg",
+        "one-b.jpg",
+        "fanart-7.jpg",
+    ]
+    assert [row.source_file for row in rows[3:]] == ["small.jpg", "twin.jpg"]
+    assert await runs.pick_of(db_session, run.id) is None
+
+
+@pytest.mark.db
+async def test_a_second_attempt_runs_as_the_setting_says_by_then(db_session: AsyncSession) -> None:
+    movie = await _with_movie(db_session)
+    job_id = await _job(db_session, 40)
+    first = await runs.start(db_session, job_id=job_id, movie=movie, run_type="unranked")
+    assert first.run_type == "unranked"
+    again = await runs.start(db_session, job_id=job_id, movie=movie)
+    assert again.id == first.id and again.run_type == "ranked"
+
+
+def test_a_designs_variants_past_z_keep_their_order() -> None:
+    labels = ["AA", "B", "Z", "A", "AB"]
+    rows = [RunCandidate(source_file=name, stack_rank=1, stack_label=name) for name in labels]
+    assert [row.stack_label for row in sorted(rows, key=runs.place)] == ["A", "B", "Z", "AA", "AB"]

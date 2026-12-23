@@ -762,6 +762,27 @@ async def test_single_failed_batch_run_includes_reason_and_single_review_include
     assert ready.body == "Ranked: 7"
 
 
+async def test_an_unranked_run_is_announced_by_its_designs_and_posters(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _target(session)
+    await switches.save(session, {"ready_for_review": True})
+    movies = [await _movie(session, n, title) for n, title in enumerate(("Dune", "Heat"), 1)]
+    from marquee.jobs.handlers.poster_run import POSTER_RUN
+
+    monkeypatch.setattr(notifications, "_in_review", _all_in_review)
+    result = {"run_type": "unranked", "posters": 83, "designs": 31, "ranked_total": 0}
+    for movie, given in zip(movies, (result, {**result, "posters": 0, "designs": 0}), strict=True):
+        job, _ = await queue.enqueue(session, POSTER_RUN, {"movie_id": movie})
+        await session.execute(update(Job).where(Job.id == job.id).values(state="running"))
+        await session.commit()
+        await queue.succeed(session, job.id, given)
+
+    (ready,) = await _messages(session)  # nothing to choose from is not announced
+    assert ready.title == "Ready for review: Dune (1995)"
+    assert ready.body == "Designs: 31 · Posters: 83"
+
+
 async def test_key_unreadable_connection_notification_uses_specific_label(
     session: AsyncSession,
 ) -> None:

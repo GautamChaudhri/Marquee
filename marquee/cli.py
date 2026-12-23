@@ -862,7 +862,9 @@ async def _jobs_async(args: argparse.Namespace) -> int:
                     return _fail(command, f"no job {args.id}")
                 _print_job(job, await queries.job_events(session, args.id))
             elif args.jobs_command == "enqueue":
-                if args.kind in (poster_run.POSTER_RUN.name, poster_run.POSTER_RUN_MASKED.name):
+                if args.kind == poster_run.POSTER_RUN.name:
+                    await poster_run.require_profile_for_runs(session)
+                elif args.kind == poster_run.POSTER_RUN_MASKED.name:
                     await poster_run.require_profile()
                 job, created = await queue.enqueue(
                     session, kinds[args.kind], payload, priority=args.priority
@@ -1088,6 +1090,9 @@ def _print_stages(stages: list[dict[str, Any]]) -> None:
 
 def _print_run_summary(summary: dict[str, Any]) -> None:
     counts = ", ".join(f"{name} {value}" for name, value in summary["counts"].items())
+    unranked = summary.get("run_type") == "unranked"
+    if unranked:
+        print("type      unranked: nothing was checked or ranked; choose a poster in Review")
     print(f"status    {summary['status']}")
     print(f"counts    {counts}")
     ranked = summary["ranked"]
@@ -1102,7 +1107,7 @@ def _print_run_summary(summary: dict[str, Any]) -> None:
             f"pick      {pick['stack']} {pick['file']} (score {_score(pick)}; "
             f"candidate {pick['candidate_id']})"
         )
-    else:
+    elif not unranked:
         print("pick      none (no candidate survived every gate)")
     print(f"run       {summary['run_id']}, in {summary['run_dir']}")
     print(f"took      {summary['seconds']:.0f} s")
@@ -1241,6 +1246,7 @@ def _print_runs(page: Any) -> None:
         print(
             f"{run.id:>6}  {run.movie_id:>6}  {run.state:<10} {ranked:>6}  "
             f"{_when(run.started_at):<19}  {run.run_folder}{'  (masked)' if run.masked else ''}"
+            f"{'  (unranked)' if run.run_type == 'unranked' else ''}"
         )
     print(f"{len(page.items)} of {page.total} run(s)")
 
@@ -1249,6 +1255,7 @@ def _run_dict(run: Any) -> dict[str, Any]:
     return {
         "id": run.id,
         "movie_id": run.movie_id,
+        "run_type": run.run_type,
         "job_id": run.job_id,
         "state": run.state,
         "run_folder": run.run_folder,
@@ -1285,6 +1292,8 @@ def _print_run(run: Any, candidates: list[Any]) -> None:
     print(f"run       {run.id} of movie {run.movie_id} (job {run.job_id})")
     if run.masked:
         print("masked    a blind evaluation's run, without the movie's own exemplars")
+    if run.run_type == "unranked":
+        print("type      unranked: every poster by design, none checked or ranked")
     print(f"state     {run.state}{f' ({run.engine_status})' if run.engine_status else ''}")
     if run.scorer_name:
         residual = f" (training {run.residual_id})" if run.residual_id else ""

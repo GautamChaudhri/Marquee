@@ -14,7 +14,9 @@ A run belongs to one ``poster_run`` job and is made in four steps, each safe to 
    :func:`fail` or :func:`cancel` ends the run instead.
 
 The archive (``pipeline_run.json``) stays the full record of a run; the tables hold what is
-queried. Nothing here imports the engine, so the worker can use it without loading a model.
+queried. An unranked run (:mod:`marquee.pipeline.unranked`) goes through the same steps; its
+archive is ``run.json``, and a poster it shows has its design's number and its position there
+instead of a rank and a score. Nothing here imports the engine, so the worker can use it without loading a model.
 """
 
 from __future__ import annotations
@@ -46,7 +48,9 @@ from marquee.db.models.run import (
     RUN_CANCELLED,
     RUN_COMPLETED,
     RUN_FAILED,
+    RUN_RANKED,
     RUN_STATES,
+    RUN_UNRANKED,
     in_product_loop,
 )
 from marquee.db.models.taste import ACTION_REMOVE, ACTION_REVOKE, PreferenceEvent
@@ -63,6 +67,8 @@ WRITE_LOCK_CLASS = int.from_bytes(b"mqwr", "big")
 write and a re-sort of its run take it, so the two never interleave."""
 """The archive's name, as ``marquee.pipeline.single_run`` writes it (not imported: the engine
 would load with it)."""
+UNRANKED_ARCHIVE = "run.json"
+"""An unranked run's archive, as ``marquee.pipeline.unranked`` writes it (not imported either)."""
 STAGE_FOLDERS = (
     "1-sha256-rejected",
     "2-ocr-rejected",
@@ -249,8 +255,9 @@ class ChildResult:
     stages: list[dict[str, Any]]
     scorer: str | None
     engine_run_id: str
-    ai_model: str
-    profile_sha256: str
+    ai_model: str | None
+    """The model the posters were embedded with; none for an unranked run, which judges none."""
+    profile_sha256: str | None
     pick_file: str | None
     residual_id: int | None = None
     """The residual training whose artifact the engine says ranked the run."""
@@ -268,8 +275,8 @@ class ChildResult:
                 stages=list(value["stages"]),
                 scorer=value.get("scorer"),
                 engine_run_id=str(value["engine_run_id"]),
-                ai_model=str(value["ai_model"]),
-                profile_sha256=str(value["profile_sha256"]),
+                ai_model=_optional_str(value["ai_model"]),
+                profile_sha256=_optional_str(value["profile_sha256"]),
                 pick_file=value.get("pick_file"),
                 residual_id=_optional_int(value.get("residual_id")),
             )
@@ -356,6 +363,10 @@ def _optional_int(value: Any) -> int | None:
     return None if value is None else int(value)
 
 
+def _optional_str(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
 def _optional_float(value: Any) -> float | None:
     return None if value is None else float(value)
 
@@ -375,23 +386,74 @@ def _provider_fields(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def read_run_folder(folder: Path) -> RunFolder:
+def _image_hashes(folder: Path) -> dict[str, str]:
+    return {
+        path.name: file_sha256(path)
+        for path in folder.iterdir()
+        if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file() and not path.is_symlink()
+    }
+
+
+def _read_unranked_folder(folder: Path) -> RunFolder:
+    """:func:`read_run_folder` for an unranked run."""
+    try:
+        payload = json.loads((folder / UNRANKED_ARCHIVE).read_text(encoding="utf-8"))
+        rows = payload["candidates"]
+        hashes = _image_hashes(folder)
+        candidates = [
+            CandidateRow(
+                source_file=str(row["orig_filename"]),
+                sha256=hashes.get(str(row["orig_filename"])),
+                stage_reached=row.get("stage_reached"),
+                gate_decision=None,
+                rejection_reason=row.get("rejection_reason"),
+                rank=None,
+                final_score=None,
+                stack_rank=_optional_int(row.get("design")),
+                stack_label=row.get("label"),
+                **_provider_fields(row),
+            )
+            for row in rows
+        ]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise RunRecordError("Run record unreadable", folder.name) from exc
+    providers = payload.get("providers")
+    return RunFolder(
+        candidates=candidates,
+        ranked_total=0,
+        providers=providers if isinstance(providers, dict) else None,
+    )
+
+
+def read_poster_sizes(folder: Path) -> dict[str, tuple[int, int]]:
+    """The width and height of each poster of an unranked run as its source has it, by file
+    name. Blocking. They are kept in the run's archive only; one that is gone gives nothing."""
+    try:
+        rows = json.loads((folder / UNRANKED_ARCHIVE).read_text(encoding="utf-8"))["candidates"]
+        return {
+            str(row["orig_filename"]): (int(row["width"]), int(row["height"]))
+            for row in rows
+            if row.get("width") and row.get("height")
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def read_run_folder(folder: Path, run_type: str = RUN_RANKED) -> RunFolder:
     """Read a finished run's archive and hash its downloaded candidates. Blocking.
 
     Each downloaded candidate is an image at the top level of the folder named by TMDB's
     file name (copies in the stage folders below it are not counted). A candidate with no
     file there was never downloaded and gets no hash.
     """
+    if run_type == RUN_UNRANKED:
+        return _read_unranked_folder(folder)
     try:
         payload = json.loads((folder / RUN_ARCHIVE).read_text(encoding="utf-8"))
         rows = payload["diagnostic_ledger"]["candidates"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RunRecordError("Run record unreadable", folder.name) from exc
-    hashes = {
-        path.name: file_sha256(path)
-        for path in folder.iterdir()
-        if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file() and not path.is_symlink()
-    }
+    hashes = _image_hashes(folder)
     candidates = [
         CandidateRow(
             source_file=str(row["orig_filename"]),
@@ -513,11 +575,17 @@ def score_parts_from(payload: Any) -> dict[str, list[ScorePart]]:
 
 
 async def start(
-    session: AsyncSession, *, job_id: int, movie: Movie, masked: bool = False
+    session: AsyncSession,
+    *,
+    job_id: int,
+    movie: Movie,
+    masked: bool = False,
+    run_type: str = RUN_RANKED,
 ) -> PosterRun:
     """Find or create the run of this job, set it running with no candidates, and commit.
 
-    ``masked`` marks a blind evaluation's run (see :func:`in_product_loop`).
+    ``masked`` marks a blind evaluation's run (see :func:`in_product_loop`), which is always
+    ranked. A second attempt runs as ``run_type`` says now, whatever the first one was.
 
     A run of the same movie still marked running whose job is no longer active was left by
     a job that ended without finishing it (a worker killed on its last attempt); it is
@@ -562,6 +630,7 @@ async def start(
             run_folder=run_folder_name(run_id, movie.title),
             started_at=now,
             masked=masked,
+            run_type=run_type,
         )
         session.add(run)
     else:
@@ -574,6 +643,7 @@ async def start(
         stale.add(run.run_folder)
         await session.execute(delete(RunCandidate).where(RunCandidate.run_id == run.id))
         run.state = RUN_ACTIVE
+        run.run_type = run_type
         run.run_folder = run_folder_name(run.id, movie.title)
         run.engine_run_id = run.engine_status = run.scorer_name = None
         run.ai_model = run.profile_sha256 = run.error = None
@@ -615,7 +685,8 @@ async def complete(
 ) -> PosterRun:
     """Store the run's candidates, mark the pick, and finish the run; one transaction.
     ``text_policy`` is the policy the run ran with (``library.text_profiles.policy_payload``),
-    which a re-sort compares the movie's policy now against."""
+    which a re-sort compares the movie's policy now against; an unranked run read no text
+    and has none, and no count of ranked posters."""
     run = await _running(session, run_id)
     names = [c.source_file for c in folder.candidates]
     if result.pick_file is not None and result.pick_file not in names:
@@ -656,7 +727,11 @@ async def complete(
     run.providers = folder.providers
     run.stages = result.stages
     run.candidate_count = len(folder.candidates)
-    run.ranked_count = sum(1 for c in folder.candidates if c.rank is not None)
+    run.ranked_count = (
+        None
+        if run.run_type == RUN_UNRANKED
+        else sum(1 for c in folder.candidates if c.rank is not None)
+    )
     run.error = None
     run.finished_at = datetime.now(UTC)
     run.text_policy = text_policy
@@ -833,14 +908,32 @@ async def run_for_job(session: AsyncSession, job_id: int) -> PosterRun | None:
     return await session.scalar(select(PosterRun).where(PosterRun.job_id == job_id))
 
 
+def is_shown(candidate: RunCandidate) -> bool:
+    """An unranked run's candidate that is shown: it has a place among the designs. One the
+    fetch stage left out, or a byte-identical twin, has a reason instead."""
+    return candidate.stack_rank is not None and candidate.rejection_reason is None
+
+
+def place(candidate: RunCandidate) -> tuple[int, int, int, str]:
+    """Where a candidate goes in its run: by rank, then by design and position (A to Z, then
+    AA), then the rest as they came."""
+    if candidate.rank is not None:
+        return (0, candidate.rank, 0, "")
+    if is_shown(candidate):
+        label = candidate.stack_label or ""
+        return (1, candidate.stack_rank or 0, len(label), label)
+    return (2, 0, 0, "")
+
+
 async def candidates_of(session: AsyncSession, run_id: int) -> list[RunCandidate]:
-    """A run's candidates: ranked ones by rank, then the rest by file name."""
+    """A run's candidates: ranked ones by rank, or an unranked run's shown ones by design and
+    position; then the rest by file name."""
     rows = await session.scalars(
         select(RunCandidate)
         .where(RunCandidate.run_id == run_id)
         .order_by(RunCandidate.rank.asc().nulls_last(), RunCandidate.source_file)
     )
-    return list(rows)
+    return sorted(rows, key=place)
 
 
 async def get_candidate(

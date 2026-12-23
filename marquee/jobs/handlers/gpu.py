@@ -406,6 +406,81 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     }
 
 
+def poster_run_unranked(
+    payload: dict[str, Any], cancel: Any, progress: ProgressFn
+) -> dict[str, Any]:
+    """Fetch one movie's posters and group them by design, ranking nothing
+    (:mod:`marquee.pipeline.unranked`), in the run folder the worker named.
+
+    It takes :func:`poster_run`'s payload and uses the part that says where to fetch and how
+    designs are grouped. It needs no taste profile and starts no text reader.
+    """
+    from marquee.config import remember_secret, settings
+    from marquee.integrations.tmdb.exceptions import TMDBError
+    from marquee.pipeline.types import SubjectRef
+    from marquee.pipeline.unranked import run_unranked
+
+    folder = _run_folder(payload)
+    apply_engine(payload)
+    movie_id = _required_int(payload, "movie_id")
+    tmdb_id = _required_int(payload, "tmdb_id")
+    title = payload.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise JobDataError("the payload needs a title")
+    token = payload.get("tmdb_token")
+    if not isinstance(token, str) or not token:
+        raise PermanentJobError("TMDB is not set. Enter its token in Settings, Connections.")
+    remember_secret(token)
+    stages: list[dict[str, Any]] = []
+
+    def on_event(event: Any) -> None:
+        if event.state == "end":
+            stages.append(
+                {"stage": event.stage, "survivors": event.survivors, "seconds": event.elapsed_s}
+            )
+        progress(event.done, event.total, f"{event.stage} {event.state}")
+
+    started = time.perf_counter()
+    proxy = poster_proxy(payload)
+    sources = poster_sources(payload, proxy)
+    source_cache = _source_cache(payload)
+
+    async def run_with_sources() -> Any:
+        try:
+            return await run_unranked(
+                movie=SubjectRef(id=movie_id, title=title, tmdb_id=tmdb_id),
+                run_dir=settings.runs_dir / folder,
+                tmdb_token=token,
+                progress=on_event,
+                should_cancel=cancel.is_set,
+                sources=sources,
+                source_cache=source_cache,
+                proxy=proxy,
+            )
+        finally:
+            for source in sources:
+                await source.close()
+
+    try:
+        output = run_async(run_with_sources())
+    except TMDBError as exc:
+        raise JobError(str(exc)) from exc  # its message names TMDB
+    return {
+        "status": output.status,
+        "counts": output.counts,
+        "stages": stages,
+        "scorer": None,
+        "residual_id": None,
+        "engine_run_id": output.run_id,
+        "ai_model": None,
+        "profile_sha256": None,
+        "pick_file": None,
+        "masked": False,
+        "seconds": round(time.perf_counter() - started, 2),
+        "pid": os.getpid(),
+    }
+
+
 def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
     """Read the library's posters, stage them, and build the first taste profile, as
     ``marquee taste seed`` does.

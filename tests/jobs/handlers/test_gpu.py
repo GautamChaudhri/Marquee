@@ -767,3 +767,93 @@ async def test_the_run_s_proxy_reaches_its_poster_sources() -> None:
     assert gpu.poster_proxy({}) is None
     with pytest.raises(PermanentJobError, match="proxy"):
         gpu.poster_proxy({"proxy": {"kind": "socks5", "host": "h", "port": 1}})
+
+
+# ── poster_run_unranked, in the child ─────────────────────────────────────
+
+
+@pytest.fixture
+def unranked_child(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
+    """No taste profile, a reader that must not start, and a fake unranked engine."""
+    from marquee.config import pipeline_settings
+    from marquee.pipeline import ocr_filter
+    from marquee.pipeline.unranked import UnrankedOutput
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "none.npz")
+    seen: dict[str, Any] = {}
+
+    def no_reader(*_: Any, **__: Any) -> None:
+        raise AssertionError("an unranked run starts no text reader")
+
+    monkeypatch.setattr(ocr_filter, "_load_ocr", no_reader)
+    monkeypatch.setattr(ocr_filter.PosterTextFilter, "start_ocr_pool", no_reader)
+
+    async def fake_run(**kwargs: Any) -> UnrankedOutput:
+        seen.update(kwargs)
+        kwargs["progress"](ProgressEvent(stage="designs", state="end", survivors=3, elapsed_s=0.5))
+        assert kwargs["should_cancel"]() is False
+        return UnrankedOutput(
+            run_id="d" * 32, status="completed", counts={"posters": 3, "designs": 2}, payload={}
+        )
+
+    monkeypatch.setattr("marquee.pipeline.unranked.run_unranked", fake_run)
+    return seen
+
+
+def test_an_unranked_run_needs_no_profile_and_names_no_pick(
+    unranked_child: dict[str, Any],
+) -> None:
+    from marquee.config import settings
+
+    result = gpu.poster_run_unranked(_run_payload(), threading.Event(), lambda *_: None)
+
+    movie = unranked_child["movie"]
+    assert (movie.id, movie.title, movie.tmdb_id) == (7, "Die Hard", 562)
+    assert unranked_child["run_dir"] == settings.runs_dir / "00000007-die-hard"
+    assert unranked_child["tmdb_token"] == "token-from-the-worker"
+    assert result["counts"] == {"posters": 3, "designs": 2}
+    assert result["stages"] == [{"stage": "designs", "survivors": 3, "seconds": 0.5}]
+    assert {result[key] for key in ("scorer", "ai_model", "profile_sha256", "pick_file")} == {None}
+    assert result["masked"] is False
+
+
+def test_an_unranked_run_groups_as_the_runs_values_say(unranked_child: dict[str, Any]) -> None:
+    from marquee.config import pipeline_settings
+    from marquee.library import engine_settings
+
+    engine = engine_settings.payload_of({})
+    engine["fields"] = {**engine["fields"], "STACK_SIM_THRESHOLD": 0.71}
+    gpu.poster_run_unranked(_run_payload(engine=engine), threading.Event(), lambda *_: None)
+    assert pipeline_settings.STACK_SIM_THRESHOLD == 0.71
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"run_folder": "../escape"},
+        {"movie_id": None},
+        {"tmdb_id": "562"},
+        {"title": " "},
+        {"tmdb_token": ""},
+    ],
+)
+def test_an_unranked_run_refuses_a_bad_payload(
+    unranked_child: dict[str, Any], values: dict[str, Any]
+) -> None:
+    with pytest.raises(PermanentJobError):
+        gpu.poster_run_unranked(_run_payload(**values), threading.Event(), lambda *_: None)
+    assert unranked_child == {}
+
+
+def test_a_tmdb_failure_of_an_unranked_run_is_told_in_plain_words(
+    unranked_child: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.integrations.tmdb.exceptions import TMDBConnectionError
+    from marquee.jobs.registry import JobError
+
+    async def no_answer(**_: Any) -> None:
+        raise TMDBConnectionError("TMDB unreachable")
+
+    monkeypatch.setattr("marquee.pipeline.unranked.run_unranked", no_answer)
+    with pytest.raises(JobError, match="^TMDB unreachable$"):
+        gpu.poster_run_unranked(_run_payload(), threading.Event(), lambda *_: None)

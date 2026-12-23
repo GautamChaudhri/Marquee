@@ -29,15 +29,16 @@ import re
 import secrets
 import shutil
 import tempfile
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import pytest
 
 if TYPE_CHECKING:
     import psycopg
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 _TEST_DATA_DIR = tempfile.mkdtemp(prefix="marquee-test-data-")
 os.environ["MARQUEE_ENV_FILE"] = ""
@@ -378,6 +379,99 @@ def test_database_name_check() -> Callable[[str], str]:
 @pytest.fixture
 def secret_scrubbing() -> tuple[type[HiddenUrl], Callable[[str], str]]:
     return HiddenUrl, scrub_secrets
+
+
+# ── An unranked run, as its handler leaves it ─────────────────────────────
+
+UNRANKED_POSTERS: tuple[dict[str, Any], ...] = (
+    # Out of file-name order, as a source sends them; design 1 has two variants.
+    {"name": "one-b.jpg", "design": 1, "position": 2, "label": "B"},
+    {"name": "one-a.jpg", "design": 1, "position": 1, "label": "A"},
+    {"name": "fanart-7.jpg", "design": 2, "position": 1, "label": "A", "provider": "fanart"},
+    {"name": "small.jpg", "reason": "resolution"},
+    {"name": "twin.jpg", "reason": "sha_duplicate"},
+)
+"""What :func:`unranked_run` records: three posters shown, one never downloaded, and one that
+is byte for byte ``one-a.jpg``."""
+
+
+def write_unranked_folder(folder: Path, posters: Sequence[dict[str, Any]]) -> None:
+    """An unranked run's folder: its downloads and its ``run.json``."""
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for poster in posters:
+        name = poster["name"]
+        if poster.get("reason") != "resolution":
+            source = "one-a.jpg" if name == "twin.jpg" else name
+            (folder / name).write_bytes(f"poster {folder.name} {source}".encode())
+        rows.append(
+            {
+                "orig_filename": name,
+                "provider": poster.get("provider", "tmdb"),
+                "provider_ref": name.removeprefix("fanart-").removesuffix(".jpg")
+                if poster.get("provider") == "fanart"
+                else name,
+                "provider_meta": {"path": "/fanart/movies/7/x.jpg"}
+                if poster.get("provider") == "fanart"
+                else {},
+                "width": 2000,
+                "height": 3000,
+                "stage_reached": "designs" if poster.get("design") else "fetch",
+                "rejection_reason": poster.get("reason"),
+                "design": poster.get("design"),
+                "position": poster.get("position"),
+                "label": poster.get("label"),
+            }
+        )
+    (folder / "run.json").write_text(json.dumps({"run_type": "unranked", "candidates": rows}))
+
+
+@pytest.fixture
+def unranked_folder() -> Callable[..., None]:
+    def write(folder: Path, posters: Sequence[dict[str, Any]] = UNRANKED_POSTERS) -> None:
+        write_unranked_folder(folder, posters)
+
+    return write
+
+
+@pytest.fixture
+def unranked_run() -> Callable[..., Awaitable[dict[str, Any]]]:
+    """Records a completed unranked run of a movie through the code a run job uses. Returns
+    the run's id (``run``), its ``folder``, and each candidate's id by file name."""
+
+    async def make(
+        session: AsyncSession, movie_id: int, posters: Sequence[dict[str, Any]] = UNRANKED_POSTERS
+    ) -> dict[str, Any]:
+        from marquee.artwork import runs
+        from marquee.config import settings
+        from marquee.db.models import Job, Movie
+
+        job = Job(kind="poster_run", job_class="gpu", state="running", payload={})
+        session.add(job)
+        await session.flush()
+        movie = await session.get(Movie, movie_id)
+        assert movie is not None
+        run = await runs.start(session, job_id=job.id, movie=movie, run_type="unranked")
+        folder = settings.runs_dir / run.run_folder
+        write_unranked_folder(folder, posters)
+        shown = [poster for poster in posters if poster.get("design")]
+        result = runs.ChildResult(
+            status="completed",
+            counts={"posters": len(shown), "designs": len({p["design"] for p in shown})},
+            stages=[{"stage": "fetch", "survivors": len(shown), "seconds": 0.1}],
+            scorer=None,
+            engine_run_id="a" * 32,
+            ai_model=None,
+            profile_sha256=None,
+            pick_file=None,
+        )
+        await runs.complete(session, run.id, result, runs.read_run_folder(folder, "unranked"))
+        job.state = "succeeded"
+        await session.commit()
+        rows = await runs.candidates_of(session, run.id)
+        return {"run": run.id, "folder": folder, **{row.source_file: row.id for row in rows}}
+
+    return make
 
 
 # ── A whole run with no model and no GPU, for the re-sort ─────────────────

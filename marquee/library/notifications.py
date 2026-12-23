@@ -64,7 +64,7 @@ from marquee.db.models.notification import (
     TONE_RECOVERED,
     Notification,
 )
-from marquee.db.models.run import RunCandidate
+from marquee.db.models.run import RUN_UNRANKED, RunCandidate
 from marquee.fs.secrets import SecretCipher, SecretUnreadableError, hint_of
 from marquee.integrations import http_proxy
 from marquee.integrations.http_proxy import ProxySettings
@@ -243,9 +243,10 @@ def worker_running(since: datetime) -> Text:
     return Text(TONE_RECOVERED, "Worker: Running", f"Since: {when(since)}")
 
 
-def ready_for_review(labels: Sequence[str], ranked: int | None = None) -> Text:
+def ready_for_review(labels: Sequence[str], counts: str | None = None) -> Text:
+    """``counts`` is what one movie's run has to show (:func:`_to_review`)."""
     if len(labels) == 1:
-        body = f"Ranked: {ranked}" if ranked is not None else "Open Review to choose a poster."
+        body = counts or "Open Review to choose a poster."
         return Text(TONE_INFO, f"Ready for review: {labels[0]}", body)
     return Text(
         TONE_INFO, f"Ready for review: {len(labels)} movies", f"Movies: {titles_line(labels)}"
@@ -412,9 +413,20 @@ def _movie_id(job: Job) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _ranked(job: Job) -> int:
-    value = (job.result or {}).get("ranked_total") if isinstance(job.result, dict) else None
-    return value if isinstance(value, int) else 0
+def _to_review(job: Job) -> str | None:
+    """What a finished run has to choose from, as a message says it: the posters it ranked, or
+    an unranked run's posters and designs. None when there is nothing."""
+    result = job.result if isinstance(job.result, dict) else {}
+
+    def count(name: str) -> int:
+        value = result.get(name)
+        return value if isinstance(value, int) else 0
+
+    if result.get("run_type") == RUN_UNRANKED:
+        posters = count("posters")
+        return f"Designs: {count('designs')} · Posters: {posters}" if posters else None
+    ranked = count("ranked_total")
+    return f"Ranked: {ranked}" if ranked else None
 
 
 async def _in_review(session: AsyncSession, movie_ids: Sequence[int]) -> list[int]:
@@ -510,14 +522,14 @@ async def _job_finished(session: AsyncSession, job: Job) -> None:
             )
         elif (
             state == "succeeded"
-            and (ranked := _ranked(job)) > 0
+            and (counts := _to_review(job)) is not None
             and await _in_review(session, [movie_id])
         ):
             await record(
                 session,
                 switches.EVENT_READY_FOR_REVIEW,
                 f"ready_for_review:job:{job.id}",
-                ready_for_review([label], ranked=ranked),
+                ready_for_review([label], counts),
             )
     elif kind in ("poster_deploy", "poster_restore"):
         movie_id = _movie_id(job)
@@ -563,9 +575,9 @@ async def _batch_finished(session: AsyncSession, parent_id: int) -> None:
         (movie, job) for job in children if job.state == "failed" if (movie := _movie_id(job))
     ]
     ready_jobs = [
-        (movie, _ranked(job))
+        (movie, counts)
         for job in children
-        if job.state == "succeeded" and _ranked(job) > 0
+        if job.state == "succeeded" and (counts := _to_review(job)) is not None
         if (movie := _movie_id(job))
     ]
     labels = await _labels(session, [m for m, _ in failed_jobs] + [m for m, _ in ready_jobs])
@@ -578,16 +590,16 @@ async def _batch_finished(session: AsyncSession, parent_id: int) -> None:
             f"failed_run:batch:{parent_id}",
             failed_runs([label for label, _ in failed_with_labels], reason),
         )
-    ready_ranked = dict(ready_jobs)
+    ready_counts = dict(ready_jobs)
     in_review = await _in_review(session, [m for m, _ in ready_jobs])
     review_labels = [(m, labels[m]) for m in in_review if m in labels]
     if review_labels:
-        ranked = ready_ranked.get(review_labels[0][0]) if len(review_labels) == 1 else None
+        counts = ready_counts.get(review_labels[0][0]) if len(review_labels) == 1 else None
         await record(
             session,
             switches.EVENT_READY_FOR_REVIEW,
             f"ready_for_review:batch:{parent_id}",
-            ready_for_review([label for _, label in review_labels], ranked=ranked),
+            ready_for_review([label for _, label in review_labels], counts),
         )
 
 

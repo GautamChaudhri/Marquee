@@ -14,6 +14,11 @@ A run of the product loop then fetches a large copy of each ranked poster for th
 (:mod:`marquee.artwork.large`). The run is complete by then, and a copy that cannot be
 fetched changes nothing about it.
 
+A ``poster_run`` is ranked or unranked, as the ``run_type`` setting says when it starts. An
+unranked one (:mod:`marquee.pipeline.unranked`) shows every poster by design and names no
+pick, so no policy deploys and no large copy is fetched ahead; it needs no taste profile. A
+masked run is always ranked.
+
 Both kinds hand the child the active profile's and residual artifact's identity, so the
 engine ranks with the active residual when it is compatible. A masked run also hands it the
 exemplars to leave out; it is never part of the product loop (no deploy policy), a movie
@@ -41,7 +46,7 @@ from marquee.config import settings
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Evaluation, Job, Movie, PosterRun, ResidualTraining
 from marquee.db.models.job import ACTIVE_STATES
-from marquee.db.models.run import RUN_COMPLETED
+from marquee.db.models.run import RUN_COMPLETED, RUN_RANKED, RUN_UNRANKED
 from marquee.db.models.taste import POLARITY_POSITIVE
 from marquee.integrations.http_proxy import ProxySettings
 from marquee.integrations.sources.candidate import SourceRef
@@ -68,6 +73,7 @@ from marquee.taste import evaluation, exemplars, rebuild, residuals
 logger = logging.getLogger(__name__)
 
 CHILD_FUNCTION = "marquee.jobs.handlers.gpu:poster_run"
+UNRANKED_CHILD_FUNCTION = "marquee.jobs.handlers.gpu:poster_run_unranked"
 STOPPED = "The job ended before the run finished"
 
 
@@ -240,6 +246,15 @@ async def _large_copies(
     return {"saved": len(copies.saved), "failed": len(copies.failed)}
 
 
+def _unranked_part(counts: dict[str, Any]) -> dict[str, Any]:
+    """What an unranked run's result adds: its type, and how much it shows."""
+    return {
+        "run_type": RUN_UNRANKED,
+        "posters": counts.get("posters", 0),
+        "designs": counts.get("designs", 0),
+    }
+
+
 async def _recorded(session: AsyncSession, run: PosterRun, movie: Movie) -> dict[str, Any]:
     """The result of a run that already completed, from its record. Nothing is changed."""
     candidates = await runs.candidates_of(session, run.id)
@@ -261,6 +276,7 @@ async def _recorded(session: AsyncSession, run: PosterRun, movie: Movie) -> dict
         "large": None,
         "seconds": 0.0,
         "already_completed": True,
+        **(_unranked_part(run.counts or {}) if run.run_type == RUN_UNRANKED else {}),
     }
 
 
@@ -311,11 +327,17 @@ async def _run(
         if reason is not None:
             raise PermanentJobError(reason)
         mask = await mask_of(session, movie) if masked else None
-        profile, residual = await identities(session)
+        # Read as the run starts, like the engine values below: a job queued before the
+        # setting changed runs as it says now. The run keeps what it ran as.
+        run_type = RUN_RANKED if masked else await app_settings.read(session, "run_type")
+        unranked = run_type == RUN_UNRANKED
+        profile, residual = (None, None) if unranked else await identities(session)
         if masked and profile is None:
             raise PermanentJobError("No taste profile exists")
         token = await _tmdb_token(session)
-        run = await runs.start(session, job_id=ctx.job_id, movie=movie, masked=masked)
+        run = await runs.start(
+            session, job_id=ctx.job_id, movie=movie, masked=masked, run_type=run_type
+        )
         run_id, folder, title = run.id, run.run_folder, movie.title
         payload = child_payload(movie, folder, profile=profile, residual=residual, mask=mask)
         # Read for each run, so a token saved on the Settings page reaches the next run; it
@@ -324,8 +346,13 @@ async def _run(
         # The engine values for this run, read for each run so a save on the Settings page
         # reaches the next one; the child sets them for this job alone.
         payload["engine"] = await engine_of(session, ctx.payload, movie.id)
-        text_policy = text_profiles.policy_payload(
-            text_profiles.policy_from_payload(payload["engine"].get("text"))
+        # An unranked run reads no text, so it has no policy to be sorted again under.
+        text_policy = (
+            None
+            if unranked
+            else text_profiles.policy_payload(
+                text_profiles.policy_from_payload(payload["engine"].get("text"))
+            )
         )
         # The poster sources beside TMDB: an evaluation's runs use the switches it recorded,
         # every other run the ones saved now. fanart.tv's keys go through the pipe only.
@@ -343,19 +370,21 @@ async def _run(
         proxy = await proxy_settings.current(session)
         payload["proxy"] = proxy.to_payload() if proxy is not None else None
     logger.info(
-        "RUN | %d: movie %d (%s) in %s%s",
+        "RUN | %d: movie %d (%s) in %s%s%s",
         run_id,
         movie_id,
         title,
         folder,
+        ", unranked" if unranked else "",
         f", masked: {len(mask['positives'])} positive(s) and {len(mask['negatives'])} "
         "negative(s) left out"
         if mask
         else "",
     )
     try:
-        result = runs.ChildResult.from_dict(await ctx.gpu(CHILD_FUNCTION, payload))
-        read = await asyncio.to_thread(runs.read_run_folder, runs.run_dir(folder))
+        function = UNRANKED_CHILD_FUNCTION if unranked else CHILD_FUNCTION
+        result = runs.ChildResult.from_dict(await ctx.gpu(function, payload))
+        read = await asyncio.to_thread(runs.read_run_folder, runs.run_dir(folder), run_type)
         async with sessions() as session:
             await runs.complete(session, run_id, result, read, text_policy=text_policy)
             pick = await runs.pick_of(session, run_id)
@@ -365,6 +394,8 @@ async def _run(
             await _end_run(sessions, ctx, run_id, exc)
         await _drop_source_cache(run_id)
         raise
+    # An unranked run leaves no stage folder, has no pick for the policy, and ranked nothing
+    # to fetch a large copy of: each of these three then does nothing.
     await _drop_stage_folders(run_id, folder)
     deployed = None if masked else await _policy(sessions, movie_id, pick_id)
     try:
@@ -388,6 +419,7 @@ async def _run(
         "deploy": deployed,
         "large": copies,
         "masked": masked,
+        **(_unranked_part(result.counts) if unranked else {}),
         "seconds": round(time.perf_counter() - started, 1),
     }
 
@@ -489,17 +521,26 @@ async def require_profile() -> None:
         raise NoTasteProfileError()
 
 
+async def require_profile_for_runs(session: AsyncSession) -> None:
+    """:func:`require_profile` for runs of the product loop, which need no profile while the
+    run type is unranked. A blind evaluation's runs always do."""
+    if await app_settings.read(session, "run_type") != RUN_UNRANKED:
+        await require_profile()
+
+
 async def check_retry(session: AsyncSession, job_id: int) -> None:
-    """:func:`require_profile` for a job about to be retried, when it is a run."""
+    """:func:`require_profile` for a job about to be retried, when it is a run that needs one."""
     kind = await session.scalar(select(Job.kind).where(Job.id == job_id))
-    if kind in (POSTER_RUN.name, POSTER_RUN_MASKED.name):
+    if kind == POSTER_RUN.name:
+        await require_profile_for_runs(session)
+    elif kind == POSTER_RUN_MASKED.name:
         await require_profile()
 
 
 async def enqueue_run(session: AsyncSession, movie_id: int) -> tuple[Job, bool]:
     """Queue a run of one movie; returns the job and whether it is new (one run per movie).
     Raises :class:`NoTasteProfileError`."""
-    await require_profile()
+    await require_profile_for_runs(session)
     return await queue.enqueue(session, POSTER_RUN, {"movie_id": movie_id})
 
 
@@ -522,7 +563,7 @@ async def enqueue_runs(
 ) -> tuple[Job, list[Job]]:
     """Queue one batch of runs. A movie with a run already active is left out. Raises
     :class:`NoTasteProfileError`."""
-    await require_profile()
+    await require_profile_for_runs(session)
     return await batch.enqueue_batch(
         session, [(POSTER_RUN, {"movie_id": movie_id}) for movie_id in movie_ids], payload=payload
     )

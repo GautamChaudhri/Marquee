@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ from marquee.db.models import Job, Movie, PosterRun, RunCandidate
 from marquee.integrations.sources.candidate import SourceRef
 from marquee.jobs.handlers import poster_run as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
-from marquee.library import engine_settings
+from marquee.library import app_settings, engine_settings
 
 pytestmark = pytest.mark.db
 
@@ -906,3 +907,142 @@ async def test_a_masked_run_and_a_normal_run_of_one_movie_queue_side_by_side(
         )
     assert created_normal and created_masked and not created_again
     assert normal.id != masked.id and again.id == masked.id
+
+
+# ── Unranked runs ─────────────────────────────────────────────────────────
+
+
+async def _set_run_type(sessions: async_sessionmaker[AsyncSession], value: str) -> None:
+    async with sessions() as session:
+        await app_settings.save(session, {"run_type": value})
+
+
+def _unranked_child(calls: list[dict], write: Callable[..., None]) -> Any:
+    async def gpu(function: str, payload: dict) -> dict:
+        assert function == handler.UNRANKED_CHILD_FUNCTION
+        calls.append(payload)
+        write(settings.runs_dir / payload["run_folder"])
+        return {
+            "status": "completed",
+            "counts": {"posters_found": 5, "posters": 3, "designs": 2},
+            "stages": [{"stage": "fetch", "survivors": 4, "seconds": 0.1}],
+            "scorer": None,
+            "engine_run_id": "f" * 32,
+            "ai_model": None,
+            "profile_sha256": None,
+            "pick_file": None,
+        }
+
+    return gpu
+
+
+async def test_the_run_type_is_read_when_the_run_starts(
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    unranked_folder: Callable[..., None],
+    large_copies: list[tuple[str, list[str]]],
+) -> None:
+    movie_id = await _movie(sessions)
+    await _taste(sessions, movie_id)
+    monkeypatch.setattr(settings, "DEPLOY_POLICY", "all")
+    job_id = await _job(sessions, 60)  # queued before the switch
+    await _set_run_type(sessions, "unranked")
+    calls: list[dict] = []
+
+    result = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _unranked_child(calls, unranked_folder))
+    )
+
+    (payload,) = calls
+    assert (payload["profile"], payload["residual"]) == (None, None)
+    assert payload["engine"] == engine_settings.payload_of({})
+    assert result["run_type"] == "unranked"
+    assert (result["posters"], result["designs"], result["ranked_total"]) == (3, 2, 0)
+    assert result["pick"] is None and result["deploy"] is None and result["large"] is None
+    assert large_copies == []
+    async with sessions() as session:
+        run = await runs.run_for_job(session, job_id)
+        assert run is not None and run.state == "completed" and run.run_type == "unranked"
+        assert run.text_policy is None and run.ranked_count is None
+        writes = await session.scalar(
+            select(func.count()).select_from(Job).where(Job.kind == "poster_deploy")
+        )
+    assert writes == 0  # no pick, so the policy "All" deploys nothing
+    assert _listing(run.run_folder) == [
+        "fanart-7.jpg",
+        "one-a.jpg",
+        "one-b.jpg",
+        "run.json",
+        "twin.jpg",
+    ]
+
+    # The same job again, after a worker restart: the recorded run is reported, not made again.
+    again = await handler.poster_run(
+        _context(job_id, {"movie_id": movie_id}, _unranked_child(calls, unranked_folder))
+    )
+    assert len(calls) == 1
+    assert again["already_completed"] is True
+    assert (again["run_type"], again["posters"], again["designs"]) == ("unranked", 3, 2)
+
+
+async def test_switching_back_gives_a_ranked_run_again(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    movie_id = await _movie(sessions)
+    await _set_run_type(sessions, "unranked")
+    job_id = await _job(sessions, 61)
+    await _set_run_type(sessions, "ranked")
+    result = await handler.poster_run(_context(job_id, {"movie_id": movie_id}, _fake_child([])))
+    assert "run_type" not in result and result["ranked_total"] == 1
+
+
+async def test_a_masked_run_is_ranked_whatever_the_setting_says(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    movie_id = await _movie(sessions)
+    await _taste(sessions, movie_id)
+    await _set_run_type(sessions, "unranked")
+    job_id = await _masked_job(sessions, 62)
+    calls: list[dict] = []
+    await handler.masked_run(_context(job_id, {"movie_id": movie_id}, _fake_child(calls)))
+    assert calls[0]["profile"] is not None
+    async with sessions() as session:
+        run = await runs.run_for_job(session, job_id)
+    assert run is not None and run.masked and run.run_type == "ranked"
+
+
+@pytest.mark.taste_profile_gate
+async def test_unranked_runs_are_queued_without_a_taste_profile_and_evaluations_are_not(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "none.npz")
+    movie_id = await _movie(sessions)
+    async with sessions() as session:
+        for number, kind in ((70, "poster_run"), (71, "poster_run_masked")):
+            session.add(
+                Job(
+                    id=number,
+                    kind=kind,
+                    job_class="gpu",
+                    state="failed",
+                    payload={"movie_id": movie_id},
+                )
+            )
+        await session.commit()
+        with pytest.raises(handler.NoTasteProfileError):
+            await handler.enqueue_run(session, movie_id)
+        with pytest.raises(handler.NoTasteProfileError):
+            await handler.check_retry(session, 70)
+
+        await app_settings.save(session, {"run_type": "unranked"})
+        await handler.check_retry(session, 70)
+        with pytest.raises(handler.NoTasteProfileError):
+            await handler.check_retry(session, 71)
+        with pytest.raises(handler.NoTasteProfileError):
+            await handler.enqueue_evaluation(session)
+        _, created = await handler.enqueue_run(session, movie_id)
+        assert created
+        _, children, found = await handler.enqueue_scope(session, "all", limit=None)
+        assert found == 1 and children == []  # its run is queued already
