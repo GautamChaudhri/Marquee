@@ -36,6 +36,7 @@ crashes on missing data.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -133,6 +134,26 @@ def _cluster(n_usable: int, sim: np.ndarray, threshold: float) -> list[list[int]
         clusters[ci].extend(clusters[cj])
         del clusters[cj]
     return clusters
+
+
+def group_designs(
+    candidates: list[CandidateScore],
+    *,
+    config: PipelineSettings = pipeline_settings,
+    cluster: Callable[[int, np.ndarray, float], list[list[int]]] = _cluster,
+) -> list[list[int]]:
+    """The candidates' positions grouped by design, with no score.
+
+    Two posters share a design under exactly the rule :func:`assign_stacks` uses: the same
+    similarity, the same linkage, the same threshold, and a design of its own for a poster
+    without a usable signal. Members keep the order given, and a design sits where its first
+    member does. ``cluster`` may be an equivalent, faster form of the linkage.
+    """
+    sim, usable, threshold = _similarity_matrix(candidates, config)
+    groups = [sorted(usable[i] for i in local) for local in cluster(len(usable), sim, threshold)]
+    grouped = set(usable)
+    groups.extend([index] for index in range(len(candidates)) if index not in grouped)
+    return sorted(groups)
 
 
 def assign_stacks(

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from marquee.pipeline.stacker import _pos_label, assign_stacks
+from marquee.pipeline.stacker import _pos_label, assign_stacks, group_designs
 from marquee.pipeline.types import CandidateScore
 
 
@@ -110,3 +110,35 @@ def test_phash_signal_groups_by_hamming_distance():
     stacks = assign_stacks(near, config=_cfg(STACK_SIGNAL="phash", STACK_PHASH_MAX_DISTANCE=12))
     # p0+p1 collapse into one design; p2 stands alone.
     assert sorted(len(s.members) for s in stacks) == [1, 2]
+
+
+def test_group_designs_gives_the_stacks_without_a_score():
+    vectors = {
+        "b0": [0, 1, 0],
+        "a0": [1, 0, 0.02],
+        "none": None,
+        "a1": [1, 0.02, 0],
+        "lone": [0, 0, 1],
+        "b1": [0, 0.99, 0.02],
+        "a2": [0.99, 0, 0.03],
+    }
+    candidates = [_cand(name, 0.0, vec) for name, vec in vectors.items()]
+    # In the order given: a design sits where its first poster does, and so do its variants.
+    # A poster without a signal is a design of its own, at its place.
+    assert group_designs(candidates, config=_cfg()) == [[0, 5], [1, 3, 6], [2], [4]]
+    stacks = assign_stacks(candidates, config=_cfg())
+    assert sorted(sorted(m.orig_filename for m in s.members) for s in stacks) == sorted(
+        sorted(candidates[i].orig_filename for i in group)
+        for group in group_designs(candidates, config=_cfg())
+    )
+
+
+def test_group_designs_takes_the_threshold_and_the_signal_of_the_run():
+    pair = [_cand("a0", 0.0, [1, 0, 0]), _cand("a1", 0.0, [0.9, 0.43, 0])]
+    assert group_designs(pair, config=_cfg(STACK_SIM_THRESHOLD=0.99)) == [[0], [1]]
+    assert group_designs(pair, config=_cfg(STACK_SIM_THRESHOLD=0.85)) == [[0, 1]]
+    assert group_designs([], config=_cfg()) == []
+    imagehash = pytest.importorskip("imagehash")
+    pair[0].embedding = imagehash.hex_to_hash("ffffffffffffffff")
+    pair[1].embedding = imagehash.hex_to_hash("ffffffffffffff0f")
+    assert group_designs(pair, config=_cfg(STACK_SIGNAL="phash")) == [[0, 1]]
