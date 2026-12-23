@@ -52,7 +52,7 @@
 		busy: Readonly<Record<number, DetailAction>>;
 		hrefFor: (job: Job) => string;
 		/** A job's link was followed. */
-		onOpen: (job: Job) => void;
+		onOpen: (job: Job, e: MouseEvent) => void;
 		onToggle: (job: Job) => void;
 		onMore: (job: Job) => void;
 		onDismiss: (job: Job) => void;
@@ -121,7 +121,7 @@
 				href={hrefFor(job)}
 				aria-label="Job {job.id}"
 				data-sveltekit-reset="false"
-				onclick={() => onOpen(job)}>{job.id}</TextLink
+				onclick={(e) => onOpen(job, e)}>{job.id}</TextLink
 			>
 		</td>
 		<td class="what">
@@ -236,6 +236,7 @@
 
 <style>
 	.jobs {
+		position: relative;
 		container: jobs / inline-size;
 	}
 	/* One height for every row: a job's, a batch's with its bar, and one with a poster. */
@@ -321,8 +322,14 @@
 	/* Beside an open job, or on a small screen, a row is two lines: what it is, then what came
 	   of it. The number, the state, and the action stand at the same place in every row. */
 	@container jobs (max-width: 860px) {
+		/* Out of sight only: a screen reader still hears the columns and the order. */
 		.jobs :global(thead) {
-			display: none;
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
 		}
 		.jobs :global(:is(table, tbody)),
 		.day,

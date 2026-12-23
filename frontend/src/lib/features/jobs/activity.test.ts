@@ -341,6 +341,22 @@ describe('day headers', () => {
 			['2026-12-16', [1]]
 		]);
 	});
+
+	it('give a day one group, though a retried job starts again among older ones', () => {
+		const groups = byDay(
+			[
+				job({ id: 4, started_at: null, created_at: '2026-12-17T21:00:00Z' }),
+				job({ id: 3, started_at: '2026-12-18T09:00:00Z' }),
+				job({ id: 2, started_at: '2026-12-17T07:30:00Z' }),
+				job({ id: 1, started_at: '2026-12-18T10:00:00Z' })
+			],
+			'UTC'
+		);
+		expect(groups.map((g) => [g.day, g.jobs.map((j) => j.id)])).toEqual([
+			['2026-12-18', [3, 1]],
+			['2026-12-17', [4, 2]]
+		]);
+	});
 });
 
 describe('issues', () => {

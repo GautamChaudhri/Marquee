@@ -44,7 +44,7 @@
 		/** What is being asked of a job now, by its id. */
 		busy: Readonly<Record<number, DetailAction>>;
 		/** A running job's link was followed. */
-		onOpen: (job: Job) => void;
+		onOpen: (job: Job, e: MouseEvent) => void;
 		onRetry: (job: Job) => void;
 		onDismiss: (job: Job) => void;
 		children?: Snippet;
@@ -123,7 +123,7 @@
 							><TextLink
 								href="/activity?job={job.id}"
 								data-sveltekit-reset="false"
-								onclick={() => onOpen(job)}>{activeLine(job)}</TextLink
+								onclick={(e) => onOpen(job, e)}>{activeLine(job)}</TextLink
 							></span
 						>
 						{#if batch}

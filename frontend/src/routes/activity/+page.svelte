@@ -229,17 +229,19 @@
 		children[parentId] = {
 			items: known?.items ?? [],
 			total: known?.total ?? 0,
-			// Reading the same rows again is not waited for: "Load more" stays usable.
-			loading: how !== 'again',
-			error: null
+			// Reading the same rows again is not waited for, and says nothing of a request that is.
+			loading: how !== 'again' || (known?.loading ?? false),
+			// A failure stands until an answer replaces it, so it is not announced again.
+			error: known?.error ?? null
 		};
 		const results = await Promise.all(pageNos.map((pageNo) => childPage(parentId, pageNo)));
 		const fresh = results.flatMap((result) => (result.ok ? result.data.items : []));
 		const show = () => {
 			const current = children[parentId];
 			const failed = results.find((result) => !result.ok);
+			const loading = how === 'again' && current.loading;
 			if (failed && !failed.ok) {
-				children[parentId] = { ...current, loading: false, error: failed.message };
+				children[parentId] = { ...current, loading, error: failed.message };
 				return;
 			}
 			const pages = results.flatMap((result) => (result.ok ? [result.data] : []));
@@ -257,7 +259,7 @@
 					(job, index) => items.findIndex((other) => other.id === job.id) === index
 				),
 				total: pages.at(-1)?.total ?? current.total,
-				loading: false,
+				loading,
 				error: null
 			};
 		};
@@ -439,7 +441,7 @@
 	}
 
 	async function retry(job: Job) {
-		if (!(await mayRetry(job))) return;
+		if (!(await mayRetry(job)) || left) return;
 		const result = await call(
 			api.POST('/api/jobs/{job_id}/retry', { params: { path: { job_id: job.id } } })
 		);
@@ -498,7 +500,7 @@
 			for (const job of result.data.items) parentOf[job.id] = batch.id;
 			if (failed.length >= result.data.total) break;
 		}
-		if (failed[0] && !(await mayRetry(failed[0]))) return;
+		if (failed[0] && (!(await mayRetry(failed[0])) || left)) return;
 		let queued = 0;
 		for (const job of failed) {
 			const result = await call(
@@ -566,11 +568,15 @@
 	/** A job opens beside the list. Where there is no room beside it, it opens above, out of
 	 *  sight of the row that was pressed: then the page goes to it. */
 	let toShow: { id: number; top: number | null } | null = null;
-	function opening(job: Job) {
-		toShow = { id: job.id, top: rowTop(job.id) };
+	function opening(job: Job, e: MouseEvent) {
+		// A press for a new tab opens nothing here, nor does one on the job already open.
+		const elsewhere = e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+		if (!elsewhere && job.id !== view.job) toShow = { id: job.id, top: rowTop(job.id) };
 	}
 	$effect(() => {
-		if (!side || toShow === null || view.job !== toShow.id) return;
+		// Read first: with a job already open, only this one tells the next has taken its place.
+		const jobId = view.job;
+		if (!side || toShow === null || jobId !== toShow.id) return;
 		const { id, top } = toShow;
 		toShow = null;
 		keepRow(id, top);

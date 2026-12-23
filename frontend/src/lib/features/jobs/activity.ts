@@ -380,19 +380,19 @@ export function jobDay(job: Pick<Job, 'started_at' | 'created_at'>, timeZone?: s
 	return localDay(job.started_at ?? job.created_at, timeZone);
 }
 
-/** Group jobs, already newest first, under their day, keeping the order. */
+/** Group jobs under their day, one group a day, the newest day first. Within a day the order
+ *  is the list's own: by number, where a retried job stands among its old neighbours with a
+ *  new start. */
 export function byDay<T extends Pick<Job, 'started_at' | 'created_at'>>(
 	jobs: T[],
 	timeZone?: string
 ): { day: string; jobs: T[] }[] {
-	const groups: { day: string; jobs: T[] }[] = [];
-	for (const job of jobs) {
-		const day = jobDay(job, timeZone);
-		const last = groups.at(-1);
-		if (last && last.day === day) last.jobs.push(job);
-		else groups.push({ day, jobs: [job] });
-	}
-	return groups;
+	const groups: Record<string, T[]> = {};
+	for (const job of jobs) (groups[jobDay(job, timeZone)] ??= []).push(job);
+	return Object.keys(groups)
+		.sort()
+		.reverse()
+		.map((day) => ({ day, jobs: groups[day]! }));
 }
 
 // ── Issues ──────────────────────────────────────────────────────────────
