@@ -239,7 +239,9 @@
 				days
 			</span>
 		</Row>
-		<Row label="Never deleted">Poster backups, answers, exemplars, deployments, evaluations</Row>
+		<Row label="Never deleted"
+			>Poster backups, answers, training posters, deployments, blind evaluations</Row
+		>
 		{#if previewError}
 			<Row label="Next retention">
 				<span class="bad" data-testid="preview-error">Failed to load preview: {previewError}</span>

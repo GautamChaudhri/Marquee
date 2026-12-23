@@ -118,7 +118,7 @@
 			<span data-testid="masked-runs">{countsLine(system.library.masked_runs)}</span>
 		</Row>
 		<Row label="Deployments" compact>{system.library.deployments}</Row>
-		<Row label="Exemplars" compact>{exemplarCounts(system.library.exemplars)}</Row>
+		<Row label="Training posters" compact>{exemplarCounts(system.library.exemplars)}</Row>
 		<Row label="Answers" compact>{system.library.preference_events}</Row>
 	</Card>
 

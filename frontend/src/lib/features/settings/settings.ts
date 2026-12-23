@@ -480,14 +480,14 @@ export const DUMPS_SHOWN = 5;
 export const RETENTION_RULES: Record<string, string> = {
 	jobs: 'Finished jobs',
 	runs: 'Old runs',
-	run_copies: 'Stage folder copies',
+	run_copies: 'Duplicate run files',
 	run_slim: 'Large poster copies',
 	run_folders: 'Orphaned run folders',
 	thumbnails: 'Thumbnails',
 	embeddings: 'Embeddings',
 	leftovers: 'Leftover files',
 	profiles: 'Old profile copies',
-	residuals: 'Old residual files',
+	residuals: 'Old learned correction files',
 	deployed_backups: 'Deployed poster backups of retired movies',
 	notifications: 'Old notifications'
 };

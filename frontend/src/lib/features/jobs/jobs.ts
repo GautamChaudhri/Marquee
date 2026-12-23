@@ -93,6 +93,7 @@ const STAGE_NAMES: Record<string, string> = {
 	'gate-style': 'Style',
 	ocr: 'Reading text',
 	'detail-features': 'Detail',
+	'neutral-order': 'Neutral order',
 	rank: 'Ranking',
 	output: 'Output'
 };

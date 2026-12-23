@@ -295,6 +295,18 @@ describe('the Automation and Backups tabs', () => {
 		);
 	});
 
+	it('names what retention deletes in the words of the pages', () => {
+		const rules = ['run_copies', 'residuals'].map((rule) => ({
+			rule,
+			count: 1,
+			bytes: 0,
+			rows: 0
+		}));
+		expect(previewSummary({ days: 90, rules, count: 2, bytes: 0, kept: 0 } as never).rules).toEqual(
+			['Duplicate run files: 1', 'Old learned correction files: 1']
+		);
+	});
+
 	it('words a clear with the button’s verb', () => {
 		expect(clearedLine(1, 2048)).toBe('Cleared: 1 thumbnail, 2.0 KB');
 		expect(POLICY_LINES.all).toContain('replacing your posters');

@@ -27,6 +27,7 @@ test('The System tab shows the installation in plain tables', async ({ page }) =
 		'In use: 59 liked, 0 disliked · Replaced: 1 liked, 0 disliked'
 	);
 	// A blind evaluation's runs are counted on their own line, never among the runs.
+	await expect(page.getByText('Training posters', { exact: true })).toBeVisible();
 	await expect(page.getByTestId('masked-runs')).toHaveText('Completed: 147 · Failed: 1');
 	await expect(page.getByTestId('models').locator('tbody tr')).toHaveCount(3);
 	// No raw JSON anywhere, and nothing on the tab changes a setting.

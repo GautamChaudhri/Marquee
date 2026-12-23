@@ -160,6 +160,9 @@ test('Backups and storage: dumps, the kept number, the retention preview, and Cl
 		'Command line only · Guide: README, Backups and restore'
 	);
 	await expect(page.locator('main')).toContainText('Manual backups: Never deleted');
+	await expect(page.locator('main')).toContainText(
+		'Poster backups, answers, training posters, deployments, blind evaluations'
+	);
 	await expect(page.locator('main').getByRole('button', { name: /restore/i })).toHaveCount(0);
 
 	// An out-of-bounds number says so and keeps Save off; a good one sends only that key.

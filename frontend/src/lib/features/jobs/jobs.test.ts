@@ -12,6 +12,7 @@ import {
 	kindLabel,
 	progressStage,
 	skipReason,
+	stageName,
 	subjectLabel
 } from './jobs';
 
@@ -44,6 +45,7 @@ describe('jobs', () => {
 				progress: { current: 3, total: 10, message: 'ocr start' }
 			})
 		).toBe('Running · 3 of 10 · Reading text');
+		expect(stageName('neutral-order')).toBe('Neutral order');
 		expect(describeJob({ ...base, state: 'running', cancel_requested: true })).toBe('Canceling');
 		expect(describeJob({ ...base, state: 'succeeded', result: { outcome: 'written' } })).toBe(
 			'Succeeded'
