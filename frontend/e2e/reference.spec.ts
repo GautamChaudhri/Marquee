@@ -177,6 +177,19 @@ test('The navigation, the top bar, and a grouped choice are shown, and only to l
 	await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(1);
 	await expect(shell).toHaveAttribute('inert');
 
+	// Scrolled under the page's own top bar, the example's stays behind it.
+	const covered = await shell.evaluate((el) => {
+		const bar = el.querySelector('header')!;
+		window.scrollBy(0, bar.getBoundingClientRect().top - 10);
+		// What cannot be pressed is not found at a point, so the example can be for a moment.
+		(el as HTMLElement).inert = false;
+		const box = bar.getBoundingClientRect();
+		const top = document.elementFromPoint(box.left + box.width / 2, box.top + 15);
+		(el as HTMLElement).inert = true;
+		return top !== null && !el.contains(top);
+	});
+	expect(covered).toBe(true);
+
 	const grouped = page.getByLabel('Choice, grouped');
 	await expect(grouped.locator('optgroup')).toHaveAttribute('label', 'Movie');
 	await grouped.selectOption('year');

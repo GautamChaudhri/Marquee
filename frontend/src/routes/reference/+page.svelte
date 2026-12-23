@@ -594,6 +594,7 @@
 						aria-pressed={picked === 'Long'}
 						onclick={() => (picked = 'Long')}>A name too long for the list it stands in</ListButton
 					>
+					<ListButton wrap>A name that takes as many lines as it needs</ListButton>
 					<ListButton disabled>Disabled</ListButton>
 				</div>
 				<div class="set">
@@ -949,6 +950,8 @@
 		align-items: start;
 		margin: var(--space-12) 0;
 		overflow: hidden;
+		/* The bar in it stays under the page's own while the page scrolls. */
+		isolation: isolate;
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--ink);
