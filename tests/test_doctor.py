@@ -641,7 +641,7 @@ def test_the_gpu_chosen_but_not_usable_fails() -> None:
     selection = backends.select("nvidia", _detected(gpu=False))
     assert selection.backend.name == "cpu" and selection.error is not None
     status, detail = health.provider_verdict(selection, "CPUExecutionProvider")
-    assert status == "FAIL" and detail.startswith("Processor: NVIDIA GPU is chosen but not usable")
+    assert status == "FAIL" and detail.startswith("NVIDIA GPU is chosen but not usable (")
     assert health.ocr_verdict(selection, "cpu")[0] == "FAIL"
 
 

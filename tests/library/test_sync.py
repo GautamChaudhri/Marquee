@@ -719,10 +719,10 @@ async def test_radarr_not_answering_is_unavailable(request_name: str, tmp_path: 
     radarr = FakeRadarr([])
 
     async def times_out() -> list[dict]:
-        raise ArrConnectionError("Radarr request timed out.")
+        raise ArrConnectionError("Radarr request timed out")
 
     setattr(radarr, request_name, times_out)
-    with pytest.raises(SyncUnavailableError, match="Radarr did not answer: Radarr request timed"):
+    with pytest.raises(SyncUnavailableError, match="^Radarr request timed out$"):
         await sync.sync_library(
             session_factory=None,  # type: ignore[arg-type]
             radarr=radarr,

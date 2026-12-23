@@ -185,10 +185,10 @@ def test_no_proxy_and_validation_on_leave_a_client_as_it_was() -> None:
         (httpx.ProxyError("no tunnel"), "The proxy refused the request"),
         (httpx.ConnectTimeout("timed out"), "No answer within 10 s"),
         (httpx.ConnectError("[Errno -2] Name or service not known"), "does not resolve"),
-        (httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] failed"), "certificate"),
+        (httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] failed"), "Certificate not accepted"),
         (httpx.ConnectError("[Errno 111] Connection refused"), "could not be reached"),
         (httpx.RemoteProtocolError("bad"), "not HTTP"),
-        (OSError("x"), "(OSError)"),
+        (OSError("x"), "Unexpected error"),
     ],
 )
 def test_a_failure_is_named_by_its_kind_only(error: Exception, says: str) -> None:
@@ -223,7 +223,7 @@ async def test_the_certificate_is_checked_against_the_real_host_through_the_tunn
     tls_site.answers["/t/p/original/a.jpg"] = (200, {"Content-Type": "image/jpeg"}, JPEG)
     with pytest.raises(httpx.ConnectError) as caught:
         await _get(_proxy(fake_proxy.port), "https://image.tmdb.org/t/p/original/a.jpg")
-    assert "certificate" in http_proxy.failure_text(caught.value)
+    assert http_proxy.failure_text(caught.value) == "Certificate not accepted"
     assert fake_proxy.targets == ["image.tmdb.org:443"]
     # The site never answered: the client refused it before asking.
     assert tls_site.requests == []
@@ -312,7 +312,7 @@ async def test_the_test_asks_tmdb_through_the_proxy(fake_proxy, tls_site) -> Non
     # The real test checks TMDB's certificate, which this site cannot show.
     detail = await http_proxy.try_proxy(proxy)
     assert detail is not None
-    assert "certificate" in detail
+    assert detail == "Certificate not accepted"
 
 
 async def test_the_test_names_a_proxy_that_does_not_answer(fake_proxy) -> None:

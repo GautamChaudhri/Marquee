@@ -94,7 +94,7 @@ async def post_notification_test(
     now = time.monotonic()
     if now - _last_test.get(kind, -TEST_SPACING_S) < TEST_SPACING_S:
         raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, "A test was sent a moment ago; try again shortly"
+            status.HTTP_429_TOO_MANY_REQUESTS, "A test was just sent. Try again shortly."
         )
     row = await notifications.target(session, kind)
     if body.address is not None and body.address.strip():
@@ -105,12 +105,12 @@ async def post_notification_test(
         stored = False
     else:
         if row is None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "No address is set")
+            raise HTTPException(status.HTTP_409_CONFLICT, "Address not set")
         try:
             address = notifications.reveal(row)
         except SecretUnreadableError as exc:
             raise HTTPException(
-                status.HTTP_409_CONFLICT, f"{notifications.ADDRESS_UNREADABLE}: enter it again"
+                status.HTTP_409_CONFLICT, f"{notifications.ADDRESS_UNREADABLE}. Enter it again."
             ) from exc
         stored = True
     _last_test[kind] = now
@@ -141,5 +141,5 @@ async def put_notification_target(
 async def delete_notification_target(kind: TargetKind, session: Session) -> NotificationsInfo:
     """Forget the address, and its messages not yet sent. 404 when none is set."""
     if not await notifications.remove_target(session, kind):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No address is set")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Address not set")
     return await _info(session)

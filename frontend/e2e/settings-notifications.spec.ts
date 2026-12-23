@@ -32,7 +32,7 @@ test('Notifications: set up the webhook, test, save only after a delivered test'
 
 	await field.fill('https://home.example/api/webhook/fail-here');
 	await page.getByTestId('notify-webhook-test').click();
-	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText('Test: Refused: HTTP 404');
+	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText('Test: Refused (HTTP 404)');
 	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
 
 	await field.fill(HOOK);

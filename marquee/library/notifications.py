@@ -101,48 +101,48 @@ REASONS: tuple[tuple[str, str], ...] = (
     (r"worker stopped while the job was running", "The worker stopped while it ran"),
     (r"gpu process died|sigkill|signal 9", "The GPU process stopped"),
     (r"out of memory", "Out of memory"),
-    (r"no tmdb details", "The movie has no TMDB details yet: a library sync adds them"),
-    (r"tmdb is not set", "TMDB is not set up"),
+    (r"no tmdb details", "No TMDB details yet. Sync the library."),
+    (r"tmdb is not set", "TMDB is not set"),
+    (r"tmdb token unreadable", "TMDB token unreadable"),
     (r"library folders are not set", "Library folders are not set"),
     # The clients' own words (integrations/tmdb, integrations/arr, library/connections.py);
     # a status code counts only where they write one, never a bare number.
+    (r"tmdb refused the token|tmdb answered http 40[13]\b", "TMDB refused the token"),
     (
-        r"tmdb authentication failed|tmdb refused the token"
-        r"|tmdb (returned unexpected status|answered http) 40[13]\b",
-        "TMDB refused the token",
-    ),
-    (
-        r"cannot connect to tmdb|tmdb request timed out"
-        r"|tmdb (returned unexpected status|answered http) 5\d\d\b",
+        r"tmdb unreachable|tmdb request timed out|tmdb answered http 5\d\d\b",
         "TMDB did not answer",
     ),
     (
-        r"radarr returned 401\b|radarr refused the api key"
-        r"|radarr (returned unexpected status|answered http) 403\b",
+        r"radarr refused the api key|radarr answered http 403\b",
         "Radarr refused the API key",
     ),
     (
-        r"radarr did not answer|cannot connect to radarr|radarr request timed out"
-        r"|radarr (returned unexpected status|answered http) 5\d\d\b",
+        r"radarr unreachable|radarr request timed out|radarr answered http 5\d\d\b",
         "Radarr did not answer",
     ),
-    (r"no (active )?taste profile", "There is no taste profile"),
+    (r"no (active )?taste profile", "No taste profile"),
     (r"no space left", "The disk is full"),
     (r"read-only", "The movie folder is read-only"),
     (r"no permission to write", "Marquee has no permission to write to the movie folder"),
     (r"permission denied", "Permission denied"),
-    (r"not a jpeg|does not decode", "The poster file is not a valid image"),
     (
-        r"symbolic link|outside the movie|refused target",
-        "The poster's place in the folder was refused",
+        r"unsupported image|unreadable image|image unreadable|not an image",
+        "The poster file is not a valid image",
     ),
     (
-        r"has no file|no folder to put|does not map|not mapped|no library folder covers",
-        "The movie's folder is not found",
+        r"symbolic link|not a regular file|outside (its|the) library folder",
+        "Poster location refused",
     ),
-    (r"input/output error|stale file handle", "The library share did not answer"),
-    (r"pg_dump|pg_restore", "The database dump failed"),
-    (r"timed out|timeout", "It took too long"),
+    (
+        r"no movie file|no movie folder|movie folder of .* is missing|no library folder covers",
+        "Movie folder not found",
+    ),
+    (
+        r"input/output error|stale file handle|library share did not answer",
+        "The library share did not answer",
+    ),
+    (r"pg_dump|pg_restore", "Database backup failed"),
+    (r"timed out|timeout", "Timed out"),
 )
 """Patterns a job error may match (lowercased, searched), and the plain reason a message
 gives for them. The first that matches wins; with none, "See the Activity page". The error
@@ -193,12 +193,12 @@ def failed_runs(labels: Sequence[str], reason: str | None = None) -> Text:
 
 
 def failed_write(label: str, restore: bool, reason: str) -> Text:
-    verb = "restored" if restore else "written"
+    verb = "restored" if restore else "deployed"
     return Text(TONE_PROBLEM, f"Poster not {verb}: {label}", f"Reason: {reason}")
 
 
 def failed_recovery(reason: str) -> Text:
-    return Text(TONE_PROBLEM, "Poster restoration failed", f"Reason: {reason}")
+    return Text(TONE_PROBLEM, "Missing poster recovery failed", f"Reason: {reason}")
 
 
 def failed_backup(last_good: datetime | None) -> Text:
@@ -255,15 +255,15 @@ def ready_for_review(labels: Sequence[str], ranked: int | None = None) -> Text:
 def policy_written(labels: Sequence[str], policy: str) -> Text:
     words = f"Deploy policy: {_POLICY_WORDS.get(policy, policy)}"
     if len(labels) == 1:
-        return Text(TONE_INFO, f"Poster written: {labels[0]}", words)
+        return Text(TONE_INFO, f"Poster deployed: {labels[0]}", words)
     return Text(
         TONE_INFO,
-        f"Posters written: {len(labels)} movies",
+        f"Posters deployed: {len(labels)} movies",
         f"Movies: {titles_line(labels)} · {words}",
     )
 
 
-TEST_TEXT = Text(TONE_INFO, "Marquee: Test message", "Sent from the Settings page.")
+TEST_TEXT = Text(TONE_INFO, "Marquee: Test message", "Sent from Settings")
 
 
 def samples() -> dict[str, Text]:
@@ -627,7 +627,7 @@ async def _attempt(session: AsyncSession, row: Notification, now: datetime, tran
         await session.delete(row)
         return
     if row.created_at is not None and now - row.created_at > MAX_AGE:
-        row.state, row.outcome = MESSAGE_DROPPED, "Dropped: older than 24 hours"
+        row.state, row.outcome = MESSAGE_DROPPED, "Dropped (older than 24 hours)"
         return
     try:
         address = reveal(destination)
@@ -843,8 +843,8 @@ async def check_mediux(proxy: ProxySettings | None = None) -> tuple[str, str | N
         await client.config()
     except httpx.TimeoutException:
         return STATUS_UNREACHABLE, "No answer from Mediux within 5 s"
-    except httpx.HTTPError as exc:
-        return STATUS_UNREACHABLE, f"No answer from Mediux ({type(exc).__name__})"
+    except httpx.HTTPError:
+        return STATUS_UNREACHABLE, "No answer from Mediux"
     except SourceFailedError as exc:
         return "error", str(exc)[:200]
     finally:

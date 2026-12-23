@@ -618,7 +618,7 @@ const NOTIFY_SAMPLES = {
 	},
 	failed_write: {
 		tone: 'problem',
-		title: 'Poster not written: Signs (2002)',
+		title: 'Poster not deployed: Signs (2002)',
 		body: 'Reason: The library share did not answer'
 	},
 	failed_backup: {
@@ -643,7 +643,7 @@ const NOTIFY_SAMPLES = {
 	},
 	policy_write: {
 		tone: 'info',
-		title: 'Poster written: Heat (1995)',
+		title: 'Poster deployed: Heat (1995)',
 		body: 'Deploy policy: Missing'
 	}
 };
@@ -669,14 +669,14 @@ function notifyInfo() {
 
 /** The server's shape check of an address; its words never repeat the address. */
 function notifyAddressRefusal(kind, address) {
-	if (!/^https?:\/\//.test(address)) return 'Address: must start with http:// or https://';
+	if (!/^https?:\/\//.test(address)) return 'Address: Must start with http:// or https://';
 	return null;
 }
 
 /** A test is delivered unless the address says "fail". */
 function notifyDeliver(address) {
 	return address.includes('fail')
-		? { delivered: false, outcome: 'Refused: HTTP 404' }
+		? { delivered: false, outcome: 'Refused (HTTP 404)' }
 		: { delivered: true, outcome: 'Delivered' };
 }
 
@@ -773,7 +773,7 @@ function routeNotifications(req, res, path, method) {
 	if ((m = path.match(/^\/api\/notifications\/targets\/(webhook)\/test$/)) && method === 'POST') {
 		const typed = (req.body?.address ?? '').trim();
 		const stored = state.notifyTargets[m[1]];
-		if (!typed && !stored) return send(res, 409, { detail: 'No address is set' });
+		if (!typed && !stored) return send(res, 409, { detail: 'Address not set' });
 		const address = typed || stored.address;
 		if (typed) {
 			const refusal = notifyAddressRefusal(m[1], typed);
@@ -795,7 +795,7 @@ function routeNotifications(req, res, path, method) {
 			return send(res, 200, notifyInfo());
 		}
 		if (method === 'DELETE') {
-			if (!state.notifyTargets[m[1]]) return send(res, 404, { detail: 'No address is set' });
+			if (!state.notifyTargets[m[1]]) return send(res, 404, { detail: 'Address not set' });
 			state.notifyTargets[m[1]] = null;
 			return send(res, 200, notifyInfo());
 		}
@@ -861,7 +861,7 @@ function processorInfo() {
 		value,
 		choices,
 		effective: reported && !unusable ? choices.find((c) => c.value === backend).label : null,
-		error: unusable ? 'no NVIDIA GPU visible (NVML found none)' : null,
+		error: unusable ? 'No NVIDIA GPU found' : null,
 		gpu_name: gpu ? 'GeForce RTX 3070' : null,
 		reported,
 		checked_at: reported ? iso(NOW) : null
@@ -1402,9 +1402,9 @@ function routeSettings(req, res, path, method) {
 	if (path === '/api/settings/processor' && method === 'PUT') {
 		const wanted = req.body?.processor;
 		const choice = processorInfo().choices.find((c) => c.value === wanted);
-		if (!choice) return send(res, 422, { detail: 'processor: not one of auto, nvidia, cpu' });
+		if (!choice) return send(res, 422, { detail: 'Processor: One of Auto, NVIDIA GPU, CPU' });
 		if (!choice.available)
-			return send(res, 422, { detail: `processor: ${choice.label} is not usable on this host` });
+			return send(res, 422, { detail: `${choice.label} is not usable on this host` });
 		state.appSettings.processor = wanted;
 		return send(res, 200, processorInfo());
 	}
@@ -1855,13 +1855,13 @@ function routeConnections(req, res, path, method) {
 	};
 	const refused = (outcome) =>
 		answerConnection(res, path, 409, {
-			detail: `Not saved. ${outcome.detail}`,
+			detail: `Not saved: ${outcome.detail}`,
 			outcome
 		});
 	if (path === '/api/connections' && method === 'POST') {
 		if (state.connections.some((c) => c.kind === body.kind))
 			return answerConnection(res, path, 409, {
-				detail: 'Only one Radarr connection is supported for now'
+				detail: 'Radarr connections: 1 maximum'
 			});
 		const refusal = connectionRefusal(body, true);
 		if (refusal) return answerConnection(res, path, 422, { detail: refusal });
@@ -1889,7 +1889,7 @@ function routeConnections(req, res, path, method) {
 	const match = path.match(/^\/api\/connections\/(\d+)(\/check)?$/);
 	if (!match) return null;
 	const entry = state.connections.find((c) => c.id === Number(match[1]));
-	if (!entry) return answerConnection(res, path, 404, { detail: `no connection ${match[1]}` });
+	if (!entry) return answerConnection(res, path, 404, { detail: 'Connection not found' });
 	if (match[2] && method === 'POST') return saved(entry, connectionOutcome(entry.kind), 200);
 	if (!match[2] && method === 'PUT') {
 		const refusal = connectionRefusal(body, false);

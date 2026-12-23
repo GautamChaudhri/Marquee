@@ -26,8 +26,8 @@ describe('poster sources', () => {
 		expect(reportLine('fanart', { state: 'skipped', reason: 'No project key' })).toBe(
 			'fanart.tv: Skipped (No project key)'
 		);
-		expect(reportLine('mediux', { state: 'failed', reason: 'Mediux answered HTTP 503' })).toBe(
-			'Mediux: Failed (Mediux answered HTTP 503)'
+		expect(reportLine('mediux', { state: 'failed', reason: 'HTTP 503' })).toBe(
+			'Mediux: Failed (HTTP 503)'
 		);
 		expect(reportLine('tmdb', { state: 'asked', found: 60, downloaded: 58, errors: 2 })).toBe(
 			'TMDB: Found 60 · Downloaded 58 · Errors: 2'

@@ -488,7 +488,7 @@ async def test_failed_poster_recovery_job_records_failed_write_notification(
         await queue.fail(session, job.id, "permission denied on movie root", permanent=True)
         messages = list(await session.scalars(select(Notification)))
     assert len(messages) == 1
-    assert messages[0].title == "Poster restoration failed"
+    assert messages[0].title == "Missing poster recovery failed"
     assert messages[0].body == "Reason: Permission denied"
 
 

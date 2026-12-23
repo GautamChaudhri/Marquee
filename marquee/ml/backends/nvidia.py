@@ -135,6 +135,9 @@ def check_kernel_cache() -> tuple[CheckStatus, str]:
     return "PASS", used
 
 
+NO_GPU_BUILD = "No GPU support in this installation"
+
+
 class NvidiaBackend(Backend):
     name = "nvidia"
     label = "NVIDIA GPU"
@@ -142,12 +145,14 @@ class NvidiaBackend(Backend):
 
     def detect(self) -> Detection:
         if not _onnx_has_cuda():
-            return Detection(False, None, "this build's ONNX Runtime has no CUDA provider")
+            logger.info("This build's ONNX Runtime has no CUDA provider")
+            return Detection(False, None, NO_GPU_BUILD)
         if not paddle_gpu_build():
-            return Detection(False, None, "this build's PaddlePaddle is not the CUDA build")
+            logger.info("This build's PaddlePaddle is not the CUDA build")
+            return Detection(False, None, NO_GPU_BUILD)
         gpus = gpu_inventory()
         if not gpus:
-            return Detection(False, None, "no NVIDIA GPU visible (NVML found none)")
+            return Detection(False, None, "No NVIDIA GPU found")
         names = ", ".join(str(gpu["name"]) for gpu in gpus)
         first = str(gpus[0]["name"]).removeprefix("NVIDIA ")
         return Detection(True, first, f"found {names}")

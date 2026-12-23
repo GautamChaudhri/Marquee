@@ -745,7 +745,7 @@ async def fetch_optional_sources(
         report = ProviderReport()
         reports[source.name] = report
         if movie.tmdb_id is None:
-            report.state, report.reason = STATE_SKIPPED, "No TMDB id"
+            report.state, report.reason = STATE_SKIPPED, "No TMDB ID"
             continue
         try:
             posters = await source.list_posters(movie.tmdb_id)

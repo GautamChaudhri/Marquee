@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from marquee.integrations.sources.base import SourceFailedError
+from marquee.integrations.sources.base import UNEXPECTED_ANSWER, SourceFailedError
 from marquee.integrations.sources.candidate import ENGLISH, PROVIDER_FANART, PosterCandidate
 from marquee.integrations.sources.http import get, get_image
 from marquee.integrations.sources.urls import SourceAddressError, fanart_path, source_url
@@ -57,10 +57,10 @@ def parse_posters(data: Any) -> list[PosterCandidate]:
     out; an answer that is not an object raises :class:`SourceFailedError`.
     """
     if not isinstance(data, dict):
-        raise SourceFailedError("fanart.tv sent an answer that is not a movie")
+        raise SourceFailedError(UNEXPECTED_ANSWER)
     entries = data.get("movieposter") or []
     if not isinstance(entries, list):
-        raise SourceFailedError("fanart.tv sent posters that are not a list")
+        raise SourceFailedError(UNEXPECTED_ANSWER)
     posters: list[PosterCandidate] = []
     left_out = 0
     for entry in entries:
@@ -149,13 +149,13 @@ class FanartClient:
         if response.status_code == 404:
             return []
         if response.status_code in (401, 403):
-            raise FanartKeyError(f"fanart.tv refused the key (HTTP {response.status_code})")
+            raise FanartKeyError(f"Key refused (HTTP {response.status_code})")
         if response.status_code != 200:
-            raise SourceFailedError(f"fanart.tv answered HTTP {response.status_code}")
+            raise SourceFailedError(f"HTTP {response.status_code}")
         try:
             data = response.json()
         except ValueError as exc:
-            raise SourceFailedError("fanart.tv sent an answer that is not JSON") from exc
+            raise SourceFailedError(UNEXPECTED_ANSWER) from exc
         return parse_posters(data)
 
     async def download(self, candidate: PosterCandidate) -> httpx.Response:

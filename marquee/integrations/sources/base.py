@@ -21,6 +21,10 @@ STATE_SKIPPED = "skipped"
 STATE_FAILED = "failed"
 
 
+UNEXPECTED_ANSWER = "Unexpected answer"
+"""A source's answer Marquee could not read; the page names the source itself."""
+
+
 class SourceSkippedError(Exception):
     """The source is not asked this run; the message says why (plain words)."""
 

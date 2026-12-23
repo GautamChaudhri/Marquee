@@ -83,4 +83,4 @@ class NotificationTestRequest(BaseModel):
 
 class NotificationTestResult(BaseModel):
     delivered: bool
-    outcome: str = Field(description="Delivered, No answer, Refused: HTTP 404, and so on")
+    outcome: str = Field(description="Delivered, No answer, Refused (HTTP 404), and so on")

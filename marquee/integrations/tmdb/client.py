@@ -118,19 +118,19 @@ class TMDBClient:
             response.raise_for_status()
             return response.json()
         except httpx.ConnectError:
-            raise TMDBConnectionError("Cannot connect to TMDB.") from None
+            raise TMDBConnectionError("TMDB unreachable") from None
         except httpx.TimeoutException:
-            raise TMDBConnectionError("TMDB request timed out.") from None
+            raise TMDBConnectionError("TMDB request timed out") from None
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 401:
                 raise TMDBAuthenticationError(
-                    "TMDB authentication failed — check your Read Access Token."
+                    "TMDB refused the token. Check it in Settings, Connections."
                 ) from exc
             if status == 404:
-                raise TMDBNotFoundError(f"TMDB resource not found: {path}") from exc
+                raise TMDBNotFoundError("Not found on TMDB") from exc
             raise TMDBResponseError(
-                f"TMDB returned unexpected status {status} for {path}",
+                f"TMDB answered HTTP {status}",
                 status_code=status,
             ) from exc
 

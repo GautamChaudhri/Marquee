@@ -12077,7 +12077,7 @@
           "outcome": {
             "type": "string",
             "title": "Outcome",
-            "description": "Delivered, No answer, Refused: HTTP 404, and so on"
+            "description": "Delivered, No answer, Refused (HTTP 404), and so on"
           }
         },
         "type": "object",

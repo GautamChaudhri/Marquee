@@ -24,7 +24,7 @@ SWITCHES = {FANART: "provider_fanart_enabled", MEDIUX: "provider_mediux_enabled"
 
 OFF = "Off in Settings"
 NO_KEY = "No project key"
-KEY_UNREADABLE = "Key unreadable: enter it again"
+KEY_UNREADABLE = "Key unreadable"
 RECORDED_OFF = "Off for this evaluation"
 
 

@@ -77,7 +77,13 @@ FANART_CHECK_TMDB_ID = 603
 # pg_advisory_xact_lock keys for the one-time import, one per kind.
 _IMPORT_LOCK_BASE = 0x4D51_0900
 
-UNREADABLE_DETAIL = "Key unreadable: enter it again"
+UNREADABLE_DETAIL = "Enter the key again."
+"""Beside "Key unreadable" on a connection's card."""
+_SECRET_NAMES = {
+    KIND_RADARR: "Radarr API key",
+    KIND_TMDB: "TMDB token",
+    KIND_FANART: "fanart.tv key",
+}
 
 FOLDER_READABLE = "readable"
 FOLDER_NOT_READABLE = "not_readable"
@@ -275,20 +281,23 @@ def radarr_failure(exc: BaseException) -> Outcome:
             return Outcome(STATUS_UNREACHABLE, "No answer within 5 s")
         return Outcome(STATUS_UNREACHABLE, "No answer at this address")
     if isinstance(exc, httpx.HTTPError):
-        return Outcome(STATUS_UNREACHABLE, f"No answer at this address ({type(exc).__name__})")
+        return Outcome(STATUS_UNREACHABLE, "No answer at this address")
     if isinstance(exc, ValueError):
-        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr).")
-    return Outcome(STATUS_ERROR, _scrub(f"{type(exc).__name__}: {exc}"))
+        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr)")
+    logger.warning(
+        "CONNECTIONS | the Radarr test failed: %s", _scrub(f"{type(exc).__name__}: {exc}")
+    )
+    return Outcome(STATUS_ERROR, "Unexpected error")
 
 
 def _check_radarr_status(status: Any) -> Outcome | str | None:
     """Validate Radarr's system status payload: returns its version string (or None) when
     valid, or a failure :class:`Outcome`."""
     if not isinstance(status, dict):
-        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr).")
+        return Outcome(STATUS_ERROR, "Unexpected response (not Radarr)")
     app = status.get("appName")
     if isinstance(app, str) and app and app.lower() != "radarr":
-        return Outcome(STATUS_ERROR, _scrub(f"Unexpected service: {app[:40]} (not Radarr)."))
+        return Outcome(STATUS_ERROR, _scrub(f"Unexpected service ({app[:40]})"))
     version = status.get("version")
     return version[:40] if isinstance(version, str) else None
 
@@ -359,8 +368,8 @@ async def try_tmdb(
             )
     except httpx.TimeoutException:
         return Outcome(STATUS_UNREACHABLE, "No answer from TMDB within 5 s")
-    except httpx.HTTPError as exc:
-        return Outcome(STATUS_UNREACHABLE, f"No answer from TMDB ({type(exc).__name__})")
+    except httpx.HTTPError:
+        return Outcome(STATUS_UNREACHABLE, "No answer from TMDB")
     if response.status_code in (401, 403):
         return Outcome(STATUS_KEY_REFUSED, f"TMDB refused the token (HTTP {response.status_code})")
     if response.status_code != 200:
@@ -395,8 +404,8 @@ async def try_fanart(
         return Outcome(STATUS_KEY_REFUSED, _scrub(str(exc)))
     except httpx.TimeoutException:
         return Outcome(STATUS_UNREACHABLE, "No answer from fanart.tv within 5 s")
-    except httpx.HTTPError as exc:
-        return Outcome(STATUS_UNREACHABLE, f"No answer from fanart.tv ({type(exc).__name__})")
+    except httpx.HTTPError:
+        return Outcome(STATUS_UNREACHABLE, "No answer from fanart.tv")
     except SourceFailedError as exc:
         return Outcome(STATUS_ERROR, _scrub(str(exc)))
     finally:
@@ -443,13 +452,17 @@ def _cipher() -> SecretCipher:
     return SecretCipher.from_key_file()
 
 
+def _unreadable(kind: str) -> str:
+    return f"{_SECRET_NAMES[kind]} unreadable. Enter it again in Settings, Connections."
+
+
 def reveal(row: Connection) -> str:
     """The row's secret in plain text, remembered for scrubbing; :class:`UnreadableError`
     when it cannot be decrypted."""
     try:
         value = _cipher().decrypt(row.secret)
     except SecretUnreadableError as exc:
-        raise UnreadableError(UNREADABLE_DETAIL) from exc
+        raise UnreadableError(_unreadable(row.kind)) from exc
     remember_secret(value)
     return value
 
@@ -461,7 +474,7 @@ def reveal_extra(row: Connection) -> str | None:
     try:
         value = _cipher().decrypt(row.extra_secret)
     except SecretUnreadableError as exc:
-        raise UnreadableError(UNREADABLE_DETAIL) from exc
+        raise UnreadableError(_unreadable(row.kind)) from exc
     remember_secret(value)
     return value
 
@@ -571,7 +584,7 @@ async def resolve_radarr(session: AsyncSession) -> RadarrDetails:
     """
     row = await ensure_imported(session, KIND_RADARR)
     if row is None or not row.address:
-        raise NotSetError("Radarr is not set: enter its details on the Settings page")
+        raise NotSetError("Radarr is not set. Enter its details in Settings, Connections.")
     return RadarrDetails(row.id, row.address, reveal(row), row.verify_tls)
 
 
@@ -741,7 +754,7 @@ def draft(
 ) -> Draft:
     """The typed values checked, or :class:`ConnectionDetailsError` with a plain reason."""
     if kind not in KINDS:
-        raise ConnectionDetailsError("Unknown kind of connection")
+        raise ConnectionDetailsError("Unknown connection type")
     clean_address = normalize_address(address or "") if kind == KIND_RADARR else None
     clean_secret = check_secret(secret) if secret is not None and secret != "" else None
     clean_extra: str | None = None
@@ -809,7 +822,9 @@ async def create(session: AsyncSession, typed: Draft) -> tuple[Connection | None
         select(func.count()).select_from(Connection).where(Connection.kind == typed.kind)
     )
     if (count or 0) >= MAX_PER_KIND[typed.kind]:
-        raise LimitError(f"Only one {DEFAULT_NAMES[typed.kind]} connection is supported for now")
+        raise LimitError(
+            f"{DEFAULT_NAMES[typed.kind]} connections: {MAX_PER_KIND[typed.kind]} maximum"
+        )
     extra = typed.extra_secret or None
     outcome = await try_connection(
         typed.kind,

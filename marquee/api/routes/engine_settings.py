@@ -148,7 +148,7 @@ async def put_processor(body: ProcessorUpdate, session: Session) -> ProcessorInf
         await session.rollback()
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"processor: {chosen.label} is not usable on this host",
+            f"{chosen.label} is not usable on this host",
         )
     try:
         await app_settings.save(session, {processor.KEY: body.processor})

@@ -81,7 +81,9 @@ _CANCELLED = "library sync cancelled"
 
 
 class SyncError(Exception):
-    """The sync cannot go on; the message says why."""
+    """The sync cannot go on; the message says why, in words for the page."""
+
+    plain_message = True
 
 
 class SyncPathError(SyncError):
@@ -652,7 +654,7 @@ async def _from_radarr(request: Awaitable[Any]) -> Any:
     try:
         return await request
     except ArrConnectionError as exc:
-        raise SyncUnavailableError(f"Radarr did not answer: {exc}") from exc
+        raise SyncUnavailableError(str(exc)) from exc
 
 
 async def sync_library(
@@ -684,7 +686,7 @@ async def sync_library(
 
     raw_movies = await _from_radarr(radarr.get_movies())
     if not isinstance(raw_movies, list):
-        raise SyncError("Radarr's movie list is not a list")
+        raise SyncError("Unexpected answer from Radarr")
     report.movies_listed = len(raw_movies)
     listing = await asyncio.to_thread(list_root_folders, root_folder_paths(root_folders, mapper))
     check_listing(listing, raw_movies, mapper)
@@ -778,9 +780,9 @@ async def sync_from_settings(
                 async with sessions() as session:
                     await connections.record_by_id(session, details.id, outcome)
             if outcome.status == connections.STATUS_UNREACHABLE:
-                raise SyncUnavailableError(f"Radarr did not answer: {outcome.detail}")
+                raise SyncUnavailableError(f"Radarr unreachable at {details.address}")
             if not outcome.ok:
-                raise SyncError(f"Radarr: {outcome.detail}")
+                raise SyncError(outcome.detail or "Unexpected answer from Radarr")
             try:
                 return await sync_library(
                     session_factory=sessions,

@@ -67,20 +67,20 @@ class ArrClient:
             return response.json()
         except httpx.ConnectError:
             raise ArrConnectionError(
-                f"Cannot connect to {self.service_name} at {self.base_url}. Is the service running?"
+                f"{self.service_name} unreachable at {self.base_url}"
             ) from None
         except httpx.TimeoutException:
-            raise ArrConnectionError(f"{self.service_name} request timed out.") from None
+            raise ArrConnectionError(f"{self.service_name} request timed out") from None
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 401:
                 raise ArrAuthenticationError(
-                    f"{self.service_name} returned 401 — check your API key."
+                    f"{self.service_name} refused the API key (HTTP 401)"
                 ) from exc
             if status == 404:
-                raise ArrNotFoundError(f"{self.service_name} resource not found: {path}") from exc
+                raise ArrNotFoundError(f"{self.service_name} answered HTTP 404") from exc
             raise ArrResponseError(
-                f"{self.service_name} returned unexpected status {status} for {path}",
+                f"{self.service_name} answered HTTP {status}",
                 status_code=status,
             ) from exc
 

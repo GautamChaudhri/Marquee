@@ -61,13 +61,8 @@ describe('processorNotes', () => {
 	});
 
 	it('gives the reason a chosen GPU cannot be used, in the error tone', () => {
-		const saved = info(
-			{ value: 'nvidia', effective: null, error: 'no NVIDIA GPU visible (NVML found none)' },
-			false
-		);
-		expect(processorNotes(saved)).toEqual([
-			{ text: 'Not usable: no NVIDIA GPU visible (NVML found none)', bad: true }
-		]);
+		const saved = info({ value: 'nvidia', effective: null, error: 'No NVIDIA GPU found' }, false);
+		expect(processorNotes(saved)).toEqual([{ text: 'Not usable: No NVIDIA GPU found', bad: true }]);
 	});
 
 	it('claims nothing before the worker reported', () => {

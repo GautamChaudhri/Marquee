@@ -95,7 +95,7 @@ def _refused(outcome: connections.Outcome) -> JSONResponse:
     # The reason says by itself what the status word would ("Radarr refused the API key").
     words = outcome.detail or _STATUS_WORDS.get(outcome.status, outcome.status)
     body = ConnectionRefused(
-        detail=f"Not saved. {words}",
+        detail=f"Not saved: {words}",
         outcome=_result(outcome),
     )
     return JSONResponse(status_code=status.HTTP_409_CONFLICT, content=body.model_dump())
@@ -108,7 +108,7 @@ def _unprocessable(exc: connections.ConnectionDetailsError) -> HTTPException:
 async def _row(session: Session, connection_id: int) -> Connection:
     row = await session.get(Connection, connection_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no connection {connection_id}")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found")
     return row
 
 
@@ -147,9 +147,7 @@ async def test_connection(body: ConnectionTestRequest, session: Session) -> Conn
     except connections.ConnectionDetailsError as exc:
         raise _unprocessable(exc) from None
     except LookupError:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, f"no {body.kind} connection {body.id}"
-        ) from None
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found") from None
     return _result(outcome)
 
 
@@ -190,7 +188,9 @@ async def update_connection(
     tests the values first and refuses them if the test fails (409)."""
     existing = await _row(session, connection_id)
     if existing.kind != body.kind:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The kind cannot change")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Connection type cannot be changed"
+        )
     try:
         typed = connections.draft(
             body.kind,

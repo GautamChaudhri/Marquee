@@ -104,46 +104,60 @@ def test_a_reason_never_copies_the_error() -> None:
     ("error", "reason"),
     [
         (
-            "movie 594 (2010) has no TMDB details yet; run a library sync first (`marquee sync`)",
-            "The movie has no TMDB details yet: a library sync adds them",
+            "2010 has no TMDB details yet. Sync the library first.",
+            "No TMDB details yet. Sync the library.",
         ),
         (
-            "TMDB: TMDB authentication failed \u2014 check your Read Access Token.",
+            "TMDB refused the token. Check it in Settings, Connections.",
             "TMDB refused the token",
         ),
-        ("TMDB: TMDB request timed out.", "TMDB did not answer"),
-        ("TMDB: Cannot connect to TMDB.", "TMDB did not answer"),
-        ("TMDB: TMDB returned unexpected status 503 for /movie/1", "TMDB did not answer"),
-        ("Radarr returned 401 \u2014 check your API key.", "Radarr refused the API key"),
-        ("Radarr: Radarr refused the API key (HTTP 403)", "Radarr refused the API key"),
-        ("Radarr did not answer: No answer within 5 s", "Radarr did not answer"),
+        ("TMDB request timed out", "TMDB did not answer"),
+        ("TMDB unreachable", "TMDB did not answer"),
+        ("TMDB answered HTTP 503", "TMDB did not answer"),
+        ("Radarr refused the API key (HTTP 401)", "Radarr refused the API key"),
+        ("Radarr answered HTTP 403", "Radarr refused the API key"),
+        ("Radarr unreachable at http://radarr.example:7878", "Radarr did not answer"),
+        ("Radarr request timed out", "Radarr did not answer"),
         # A bare number is not a status code.
         ("TMDB candidate 550123 has no image", "See the Activity page"),
-        ("TMDB rejected the request for movie 401", "See the Activity page"),
+        ("TMDB answered HTTP 404", "See the Activity page"),
         ("Radarr movie 4013: nothing", "See the Activity page"),
-        ("TMDB is not set: enter its token on the Settings page", "TMDB is not set up"),
+        ("TMDB is not set. Enter its token in Settings, Connections.", "TMDB is not set"),
+        (
+            "TMDB token unreadable. Enter it again in Settings, Connections.",
+            "TMDB token unreadable",
+        ),
         ("Library folders are not set", "Library folders are not set"),
         (
-            "no library folder covers '/data/movies/Dune (2021)'; check the library folders on "
-            "the Settings page (Connections)",
-            "The movie's folder is not found",
+            "No library folder covers /data/movies/Dune (2021). Check the library folders in "
+            "Settings, Connections.",
+            "Movie folder not found",
         ),
-        ("the GPU process died (signal 9, SIGKILL)", "The GPU process stopped"),
-        ("the worker stopped while the job was running", "The worker stopped while it ran"),
+        ("The movie folder of Dune is missing", "Movie folder not found"),
+        ("Dune has no movie folder", "Movie folder not found"),
+        ("Dune has no movie file, so it has no folder for a poster", "Movie folder not found"),
+        ("The GPU process died (signal 9, SIGKILL)", "The GPU process stopped"),
+        ("The worker stopped while the job was running", "The worker stopped while it ran"),
         (
-            "OSError: [Errno 5] Input/output error: '/mnt/x/poster.jpg'",
+            "Unexpected error ([Errno 5] Input/output error: '/mnt/x/poster.jpg')",
             "The library share did not answer",
         ),
         (
-            "The folder of Smile (2022) is read-only, so its poster cannot be written.",
+            "The library share did not answer within 30 s. Check that it is mounted.",
+            "The library share did not answer",
+        ),
+        (
+            "The folder of Smile (2022) is read-only, so its poster cannot be deployed",
             "The movie folder is read-only",
         ),
         (
-            "Marquee has no permission to write to the folder of Smile (2022).",
+            "Marquee has no permission to write to the folder of Smile (2022)",
             "Marquee has no permission to write to the movie folder",
         ),
-        ("pg_dump: error: could not open output file", "The database dump failed"),
-        ("no deployment 999", "See the Activity page"),
+        ("pg_dump failed (exit 1)", "Database backup failed"),
+        ("pg_dump timed out after 3600 s", "Database backup failed"),
+        ("Timed out after 1800 s", "Timed out"),
+        ("Deployment not found", "See the Activity page"),
         ("a sentence about tmdb with no failure in it", "See the Activity page"),
     ],
 )
@@ -252,7 +266,7 @@ async def test_a_policy_write_only_when_the_switch_is_on_and_a_poster_was_writte
     written = await _running(session, "poster_deploy", payload)
     await queue.succeed(session, written, {"outcome": "written"})
     (row,) = await _messages(session)
-    assert (row.title, row.body) == ("Poster written: Heat (1995)", "Deploy policy: Off")
+    assert (row.title, row.body) == ("Poster deployed: Heat (1995)", "Deploy policy: Off")
     assert row.next_attempt_at > datetime.now(UTC)  # held a minute for the batch's next one
 
 
@@ -459,7 +473,7 @@ async def test_429_waits_and_the_third_failure_stops(
     target = await session.scalar(
         select(NotificationTarget), execution_options={"populate_existing": True}
     )
-    assert target.last_outcome == "Failed after 3 attempts: Refused: HTTP 500"
+    assert target.last_outcome == "Failed after 3 attempts: Refused (HTTP 500)"
 
 
 async def test_a_late_message_is_dropped_and_an_unreachable_one_fails_no_job(
@@ -588,7 +602,7 @@ async def test_single_failed_batch_run_includes_reason_and_single_review_include
 
     failed, ready = await _messages(session)
     assert failed.title == "Run failed: Dune (1995)"
-    assert failed.body == "Reason: It took too long"
+    assert failed.body == "Reason: Timed out"
     assert ready.title == "Ready for review: Heat (1995)"
     assert ready.body == "Ranked: 7"
 
@@ -618,5 +632,5 @@ async def test_a_message_and_mediux_s_check_go_through_the_proxy(
     assert plain_site.requests == ["/in"]
     # Mediux is not among the proxy's routes, so it refuses the tunnel.
     status, detail = await notifications.check_mediux(proxy)
-    assert (status, detail) == ("unreachable", "No answer from Mediux (ProxyError)")
+    assert (status, detail) == ("unreachable", "No answer from Mediux")
     assert fake_proxy.targets == ["http://hooks.example.com/in", "api.mediux.io:443"]

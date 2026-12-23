@@ -169,7 +169,7 @@ async def test_save_refuses_a_failed_test(client: AsyncClient, outside: dict[str
     response = await client.post("/api/connections", json=body)
     assert response.status_code == 409
     assert response.json() == {
-        "detail": "Not saved. No answer at this address",
+        "detail": "Not saved: No answer at this address",
         "outcome": {
             "status": "unreachable",
             "detail": "No answer at this address",
@@ -203,7 +203,9 @@ async def test_save_update_and_check(
     second = await client.post(
         "/api/connections", json={"kind": "radarr", "address": ADDRESS, "api_key": RADARR_KEY}
     )
-    assert second.status_code == 409 and "Only one Radarr" in second.json()["detail"]
+    assert second.status_code == 409 and second.json()["detail"] == (
+        "Radarr connections: 1 maximum"
+    )
 
     # Changing only the path: tested and saved with the stored key, not retyped.
     other = ADDRESS + "/radarr"
@@ -225,7 +227,7 @@ async def test_save_update_and_check(
         json={"kind": "radarr", "address": other, "api_key": NEW_KEY},
     )
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "Not saved. Radarr refused the API key (HTTP 401)"
+    assert refused.json()["detail"] == "Not saved: Radarr refused the API key (HTTP 401)"
     _no_secret(refused)
     checked = await client.post(f"/api/connections/{connection_id}/check")
     assert checked.json()["status"] == "key_refused"

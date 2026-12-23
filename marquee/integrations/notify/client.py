@@ -35,8 +35,8 @@ ADDRESS_MAX = 2000
 DELIVERED = "Delivered"
 NO_ANSWER = "No answer"
 RATE_LIMITED = "Rate limited"
-ADDRESS_UNUSABLE = "Address not usable: enter it again"
-NOT_SENT = "Not sent: an error in Marquee"
+ADDRESS_UNUSABLE = "Address not usable. Enter it again."
+NOT_SENT = "Not sent (error in Marquee)"
 
 
 class AddressError(ValueError):
@@ -57,8 +57,8 @@ class Message:
 class Delivery:
     delivered: bool
     outcome: str
-    """In plain words: Delivered, No answer, Refused: HTTP 404, Rate limited, Redirect not
-    followed: HTTP 302. Never anything of the answer's body."""
+    """In plain words: Delivered, No answer, Refused (HTTP 404), Rate limited, Redirect
+    not followed (HTTP 302). Never anything of the answer's body."""
     retry_after: float | None = None
 
 
@@ -69,7 +69,7 @@ def check_address(kind: str, text: str) -> str:
         raise AddressError(f"Unknown destination: {kind}")
     address = (text or "").strip()
     if not address:
-        raise AddressError("Address: required")
+        raise AddressError("Address: Required")
     # Printable ASCII only: a control character or a non-ASCII host passes ``urlsplit`` and
     # then fails in the client (a non-ASCII host can be entered in its xn-- form).
     if (
@@ -78,19 +78,19 @@ def check_address(kind: str, text: str) -> str:
         or not address.isprintable()
         or any(c.isspace() for c in address)
     ):
-        raise AddressError("Address: not a web address")
+        raise AddressError("Address: Not a web address")
     try:
         parts = urlsplit(address)
         host = (parts.hostname or "").lower()
         parts.port  # noqa: B018 - raises for a bad port
     except ValueError:
-        raise AddressError("Address: not a web address") from None
+        raise AddressError("Address: Not a web address") from None
     if parts.username or parts.password:
-        raise AddressError("Address: no user name or password in it")
+        raise AddressError("Address: Must not contain a user name or password")
     if parts.scheme not in ("http", "https"):
-        raise AddressError("Address: must start with http:// or https://")
+        raise AddressError("Address: Must start with http:// or https://")
     if not host:
-        raise AddressError("Address: not a web address")
+        raise AddressError("Address: Not a web address")
     _usable(address)
     return address
 
@@ -101,7 +101,7 @@ def _usable(address: str) -> None:
     try:
         httpx.Request("POST", address)
     except Exception:  # noqa: BLE001 - any refusal is the same answer, without the address
-        raise AddressError("Address: not a web address") from None
+        raise AddressError("Address: Not a web address") from None
 
 
 def webhook_body(message: Message) -> dict[str, Any]:
@@ -154,5 +154,5 @@ async def send(
     if code == 429:
         return Delivery(False, RATE_LIMITED, _retry_after(response))
     if 300 <= code < 400:
-        return Delivery(False, f"Redirect not followed: HTTP {code}")
-    return Delivery(False, f"Refused: HTTP {code}")
+        return Delivery(False, f"Redirect not followed (HTTP {code})")
+    return Delivery(False, f"Refused (HTTP {code})")

@@ -301,7 +301,7 @@ test('Engine: a saved GPU choice the host cannot run says why', async ({ page })
 	await openEngine(page, false);
 	await expect(page.getByTestId('processor-nvidia')).toBeChecked();
 	await expect(page.getByTestId('processor-notes').locator('.bad')).toHaveText(
-		'Not usable: no NVIDIA GPU visible (NVML found none)'
+		'Not usable: No NVIDIA GPU found'
 	);
 	await page.getByTestId('processor-auto').check();
 	await expect(page.getByTestId('processor-nvidia')).toHaveCount(0);

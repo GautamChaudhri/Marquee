@@ -60,7 +60,7 @@ async def get(
             break
         await sleep(retry_after_seconds(response))
     raise TooManyRequestsError(
-        "the source kept asking to slow down (HTTP 429)",
+        "Rate limited (HTTP 429)",
         request=response.request,
         response=response,
     )

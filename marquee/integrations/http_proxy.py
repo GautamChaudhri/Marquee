@@ -311,13 +311,13 @@ def failure_text(exc: Exception) -> str:
         cause = exc.__cause__ or exc.__context__
         text = str(exc).lower()
         if isinstance(cause, ssl.SSLError) or "ssl" in text or "certificate" in text:
-            return "A secure connection failed: a certificate was not accepted"
+            return "Certificate not accepted"
         if "name or service not known" in text or "nodename" in text or "resolution" in text:
             return "The proxy's address does not resolve"
         return "The proxy could not be reached"
     if isinstance(exc, httpx.RemoteProtocolError):
         return "The proxy answered in a way that is not HTTP"
-    return f"The request failed ({type(exc).__name__})"
+    return "Unexpected error"
 
 
 async def try_proxy(

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 
 class ArrClientError(Exception):
-    """Base exception for all *arr client errors."""
+    """Base exception for all *arr client errors. The message is written for the page."""
+
+    plain_message = True
 
 
 class ArrConnectionError(ArrClientError):

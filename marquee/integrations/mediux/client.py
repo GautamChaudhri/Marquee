@@ -32,7 +32,7 @@ from typing import Any
 
 import httpx
 
-from marquee.integrations.sources.base import SourceFailedError
+from marquee.integrations.sources.base import UNEXPECTED_ANSWER, SourceFailedError
 from marquee.integrations.sources.candidate import ENGLISH, PROVIDER_MEDIUX, PosterCandidate
 from marquee.integrations.sources.http import get, get_image
 from marquee.integrations.sources.urls import (
@@ -68,7 +68,7 @@ def parse_config(data: Any) -> MediuxConfig:
         areas = data["data"]["images"]["areas"]
         jpg = areas["assets"]["jpg"]
     except (KeyError, TypeError) as exc:
-        raise SourceFailedError("Mediux's configuration does not describe its images") from exc
+        raise SourceFailedError(UNEXPECTED_ANSWER) from exc
     return MediuxConfig(jpg=jpg is True)
 
 
@@ -87,9 +87,9 @@ def parse_posters(data: Any, *, jpg: bool) -> list[PosterCandidate]:
     try:
         entries = data["data"]["posters"]
     except (KeyError, TypeError) as exc:
-        raise SourceFailedError("Mediux sent an answer without posters") from exc
+        raise SourceFailedError(UNEXPECTED_ANSWER) from exc
     if not isinstance(entries, list):
-        raise SourceFailedError("Mediux sent posters that are not a list")
+        raise SourceFailedError(UNEXPECTED_ANSWER)
     posters: list[PosterCandidate] = []
     left_out = 0
     for entry in entries:
@@ -178,11 +178,11 @@ class MediuxClient:
             headers={"Accept": "application/json"},
         )
         if response.status_code != 200:
-            raise SourceFailedError(f"Mediux answered HTTP {response.status_code}")
+            raise SourceFailedError(f"HTTP {response.status_code}")
         try:
             return response.json()
         except ValueError as exc:
-            raise SourceFailedError("Mediux sent an answer that is not JSON") from exc
+            raise SourceFailedError(UNEXPECTED_ANSWER) from exc
 
     async def config(self) -> MediuxConfig:
         """``GET /config``, kept for :data:`CONFIG_TTL_S` in this process."""
@@ -208,15 +208,15 @@ class MediuxClient:
             location = httpx.URL(response.headers.get("location", ""))
             match = _MOVIE_PATH.match(location.path)
             if match is None or (location.host and location.host != httpx.URL(self._base_url).host):
-                raise SourceFailedError("Mediux redirected the lookup somewhere unexpected")
+                raise SourceFailedError(UNEXPECTED_ANSWER)
             return int(match.group(1))
         if response.status_code == 200:
             try:
                 value = response.json()["data"]["id"]
                 return int(value)
             except (ValueError, KeyError, TypeError) as exc:
-                raise SourceFailedError("Mediux sent a movie without an id") from exc
-        raise SourceFailedError(f"Mediux answered HTTP {response.status_code}")
+                raise SourceFailedError(UNEXPECTED_ANSWER) from exc
+        raise SourceFailedError(f"HTTP {response.status_code}")
 
     async def list_posters(self, tmdb_id: int) -> list[PosterCandidate]:
         found = await self.movie_id(tmdb_id)

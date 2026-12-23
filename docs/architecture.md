@@ -359,8 +359,8 @@ Radarr's address and API key and TMDB's read access token live in the database, 
   `<data>/secrets/connections.key` (folder mode 700, file mode 600), made the first time it
   is needed (written under a temporary name and hard-linked into place, so the API and the
   worker starting together share one key). A database dump alone therefore holds no usable
-  secret; a dump restored without that file leaves each connection "Key unreadable: enter it
-  again", which a save with a new key fixes. Retention never lists `secrets/`. The last four
+  secret; a dump restored without that file leaves each connection "Key unreadable. Enter the
+  key again.", which a save with a new key fixes. Retention never lists `secrets/`. The last four
   characters are kept beside the secret (`secret_hint`) so the page can show them without
   decrypting.
 - **Write-only.** A request may carry a key; no answer ever does, in any field. The API's
@@ -650,7 +650,7 @@ file the connections use (`marquee/fs/secrets.py`), registered with `remember_se
 never returned or logged; the API gives its last four characters. The sending client is
 `marquee/integrations/notify/client.py`: the address is `http://` or `https://`, printable
 ASCII, and one the client can send to; redirects are not followed, the timeout is 10 s, and
-of an answer only the kind of failure is kept (No answer, Refused: HTTP n, Rate limited,
+of an answer only the kind of failure is kept (No answer, Refused (HTTP n), Rate limited,
 Redirect not followed). A webhook gets a JSON object, an
 interface: `app` (`marquee`), `event`, `state` (`problem`, `recovered`, or `info`),
 `title`, `message`, and `at` (UTC, `YYYY-MM-DDTHH:MM:SSZ`).

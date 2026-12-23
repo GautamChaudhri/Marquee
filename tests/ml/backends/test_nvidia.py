@@ -25,9 +25,9 @@ def test_usable_with_the_cuda_builds_and_a_card(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     ("onnx", "paddle", "gpus", "reason"),
     [
-        (False, True, [RTX], "ONNX Runtime has no CUDA provider"),
-        (True, False, [RTX], "PaddlePaddle is not the CUDA build"),
-        (True, True, [], "no NVIDIA GPU visible"),
+        (False, True, [RTX], "No GPU support in this installation"),
+        (True, False, [RTX], "No GPU support in this installation"),
+        (True, True, [], "No NVIDIA GPU found"),
     ],
 )
 def test_not_usable_says_why(

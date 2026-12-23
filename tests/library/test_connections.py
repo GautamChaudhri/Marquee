@@ -137,7 +137,7 @@ async def test_radarr_connected_reports_its_version_and_folders(tmp_path: Path) 
         (
             _radarr(body={"appName": "Sonarr", "version": "4"}),
             "error",
-            "Unexpected service: Sonarr",
+            r"Unexpected service (Sonarr)",
         ),
         (_radarr(fail=httpx.ConnectError("refused")), "unreachable", "No answer"),
         (_radarr(fail=httpx.ConnectTimeout("slow")), "unreachable", "within 5 s"),
@@ -328,12 +328,14 @@ async def test_an_unreadable_secret_is_not_a_crash(
     env_values()
     await connections.resolve_radarr(db_session)
     settings.connections_key_path.unlink()  # the key file is lost; a new one is made
-    with pytest.raises(UnreadableError, match="enter it again"):
+    with pytest.raises(
+        UnreadableError, match="Radarr API key unreadable. Enter it again in Settings, Connections."
+    ):
         await connections.resolve_radarr(db_session)
     (row,) = [r for r in await _rows(db_session) if r.kind == "radarr"]
     assert not connections.readable(row)
     checked = await connections.check(db_session, row)
-    assert (checked.status, checked.detail) == ("error", "Key unreadable: enter it again")
+    assert (checked.status, checked.detail) == ("error", "Enter the key again.")
 
     async def connected(
         kind: str, address: str | None, secret: str, *, mapper: object = None, **_: object
@@ -523,7 +525,7 @@ async def test_a_sync_without_radarr_says_where_to_set_it(
     from marquee.library import sync
 
     env_values(radarr=False)
-    with pytest.raises(sync.SyncError, match="Settings page"):
+    with pytest.raises(sync.SyncError, match="Enter its details in Settings, Connections."):
         await sync.sync_from_settings()
 
 
@@ -551,7 +553,7 @@ async def test_light_check_rejects_non_radarr_service(
     monkeypatch.setattr(connections, "RadarrClient", _FakeRadarr)
     outcome = await connections.light_check(db_session, row)
     assert outcome.status == "error"
-    assert outcome.detail is not None and "Unexpected service: Sonarr" in outcome.detail
+    assert outcome.detail is not None and outcome.detail == "Unexpected service (Sonarr)"
 
 
 # ── Radarr's certificate switch, and the outbound proxy ───────────────────

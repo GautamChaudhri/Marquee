@@ -33,7 +33,10 @@ AUTO_ORDER: tuple[str, ...] = ("nvidia", "cpu")
 
 
 class BackendUnavailableError(RuntimeError):
-    """The Processor setting names a backend this host cannot run."""
+    """The Processor setting names a backend this host cannot run; the message is written for
+    the page."""
+
+    plain_message = True
 
 
 _active: Backend | None = None
@@ -74,9 +77,7 @@ def resolve(choice: str, detections: dict[str, Detection] | None = None) -> Back
     backend = get(choice)
     seen = detection(choice)
     if not seen.usable:
-        raise BackendUnavailableError(
-            f"Processor: {backend.label} is chosen but not usable here: {seen.reason}"
-        )
+        raise BackendUnavailableError(f"{backend.label} is chosen but not usable ({seen.reason})")
     return backend
 
 

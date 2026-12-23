@@ -279,9 +279,9 @@ async def _tmdb_token(session: AsyncSession) -> str:
     try:
         token = await connections.resolve_tmdb_token(session)
     except connections.ConnectionDetailsError as exc:
-        raise PermanentJobError(f"TMDB: {exc}") from exc
+        raise PermanentJobError(str(exc)) from exc
     if not token:
-        raise PermanentJobError("TMDB is not set: enter its token on the Settings page")
+        raise PermanentJobError("TMDB is not set. Enter its token in Settings, Connections.")
     return token
 
 

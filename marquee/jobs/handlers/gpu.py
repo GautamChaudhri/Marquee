@@ -286,7 +286,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     # travels only through the pipe to this process, never in the job's stored payload.
     token = payload.get("tmdb_token")
     if not isinstance(token, str) or not token:
-        raise PermanentJobError("TMDB is not set: enter its token on the Settings page")
+        raise PermanentJobError("TMDB is not set. Enter its token in Settings, Connections.")
     remember_secret(token)
     profile = Path(pipeline_settings.TASTE_PROFILE_PATH)
     if not profile.is_file():

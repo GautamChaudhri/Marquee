@@ -26,9 +26,9 @@ MESSAGE = client.Message(
     [
         ("webhook", "ftp://host/x", "http:// or https://"),
         ("webhook", "https://user:pass@host/x", "user name or password"),
-        ("webhook", "", "required"),
-        ("webhook", "https://host/a b", "not a web address"),
-        ("webhook", "https://host:99999/x", "not a web address"),
+        ("webhook", "", "Required"),
+        ("webhook", "https://host/a b", "Not a web address"),
+        ("webhook", "https://host:99999/x", "Not a web address"),
         ("email", "a@b", "Unknown"),
     ],
 )
@@ -85,7 +85,7 @@ async def test_a_redirect_is_not_followed() -> None:
         lambda r: httpx.Response(302, headers={"location": "https://elsewhere.example/x"})
     )
     assert len(seen) == 1
-    assert delivery.outcome == "Redirect not followed: HTTP 302" and not delivery.delivered
+    assert delivery.outcome == "Redirect not followed (HTTP 302)" and not delivery.delivered
 
 
 async def test_rate_limited_carries_retry_after() -> None:
@@ -99,7 +99,7 @@ async def test_rate_limited_carries_retry_after() -> None:
 
 async def test_failures_say_what_kind_and_nothing_of_the_answer() -> None:
     delivery, _ = await _send(lambda r: httpx.Response(404, text=f"no such webhook {HOOK}"))
-    assert delivery.outcome == "Refused: HTTP 404"
+    assert delivery.outcome == "Refused (HTTP 404)"
 
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout(f"timed out reaching {request.url}")
@@ -125,7 +125,7 @@ def test_an_address_the_client_cannot_send_to_is_refused_without_repeating_it(
 ) -> None:
     with pytest.raises(client.AddressError) as raised:
         client.check_address("webhook", address)
-    assert str(raised.value) == "Address: not a web address"
+    assert str(raised.value) == "Address: Not a web address"
     # Nothing chained: the client's own error names the address.
     error = raised.value
     assert error.__cause__ is None

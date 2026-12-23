@@ -4,7 +4,9 @@ from __future__ import annotations
 
 
 class TMDBError(Exception):
-    """Base exception for all TMDB client errors."""
+    """Base exception for all TMDB client errors. The message is written for the page."""
+
+    plain_message = True
 
 
 class TMDBConnectionError(TMDBError):
