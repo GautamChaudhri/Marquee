@@ -90,7 +90,7 @@
 				{:else if !worker}
 					…
 				{:else if worker.running}
-					Running{worker.since ? ` · Since: ${formatWhen(worker.since)}` : ''} · Active: {worker.running_jobs}
+					Running{worker.since ? ` · Since: ${formatWhen(worker.since)}` : ''} · Running: {worker.running_jobs}
 					· Queued: {worker.queued} · Failed: {worker.failed}
 				{:else}
 					Stopped · Queued: {worker.queued}

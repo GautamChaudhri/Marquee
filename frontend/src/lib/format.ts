@@ -89,11 +89,13 @@ export function formatClock(
 }
 
 /** A text another program wrote (an error, a reason, a stage), as the pages show it: a capital
- *  first letter, and no period after a single phrase. Several sentences keep theirs. */
+ *  first letter, and no period after a single phrase. Several sentences each end with one, the
+ *  last one too. */
 export function phrase(text: string): string {
 	const line = text.trim().replace(/\s+/g, ' ');
 	const capital = line.charAt(0).toUpperCase() + line.slice(1);
-	return /[.!?] /.test(capital) ? capital : capital.replace(/([^.])\.$/, '$1');
+	if (!/[.!?] /.test(capital)) return capital.replace(/([^.])\.$/, '$1');
+	return /[.!?…]$/.test(capital) ? capital : `${capital}.`;
 }
 
 /** Seconds in words, the one way every page writes a duration: "0.3 s", "18 s", "3 min 40 s",

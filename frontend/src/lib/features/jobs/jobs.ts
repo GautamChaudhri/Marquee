@@ -100,11 +100,11 @@ export function stageName(stage: string): string {
 	return STAGE_NAMES[stage] ?? phrase(stage);
 }
 
-/** What a running job is at: a run reports "<stage> start" and "<stage> end", any other job
- *  its own words. */
+/** What a running job is at: a run reports "<stage> start", "<stage> progress", and
+ *  "<stage> end", any other job its own words. */
 export function progressStage(progress: Job['progress']): string {
 	const message = progress?.message ?? '';
-	return stageName(message.replace(/^(\S+) (start|end)$/, '$1'));
+	return stageName(message.replace(/^(\S+) (start|progress|end)$/, '$1'));
 }
 
 /** Why a job that ended well did nothing: '' when it did not say, null when it did its work.

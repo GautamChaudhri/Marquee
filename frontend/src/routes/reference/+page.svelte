@@ -779,7 +779,7 @@
 			<div class="stack">
 				<Notice message="Nothing awaiting review." />
 				<Notice tone="loading" message="Loading…" />
-				<Notice tone="bad" message="Failed to load: API unreachable." onRetry={() => {}} />
+				<Notice tone="bad" message="Failed to load: API unreachable" onRetry={() => {}} />
 				<Notice message="No connection.">
 					{#snippet action()}<Button size="sm">Add connection</Button>{/snippet}
 				</Notice>
@@ -788,7 +788,7 @@
 				<CardHead as="h3" title="Notice, plain, in a card" />
 				<Notice plain message="No backups yet." />
 				<Notice plain tone="loading" message="Loading…" />
-				<Notice plain tone="bad" message="Failed to load: API unreachable." onRetry={() => {}} />
+				<Notice plain tone="bad" message="Failed to load: API unreachable" onRetry={() => {}} />
 			</Card>
 			<Card>
 				<CardHead as="h3" title="LoadMore" />

@@ -82,6 +82,8 @@ describe('jobs', () => {
 		const at = (message: string) => progressStage({ current: null, total: null, message });
 		expect(at('gate-style end')).toBe('Style');
 		expect(at('sha256 start')).toBe('Duplicates');
+		// Reading the posters' text is the one stage that also reports how far it is.
+		expect(at('ocr progress')).toBe('Reading text');
 		expect(at('laying out the posters')).toBe('Laying out the posters');
 		expect(at('Reading library posters')).toBe('Reading library posters');
 		expect(progressStage(null)).toBe('');

@@ -76,6 +76,10 @@ describe('formatting', () => {
 		expect(phrase('the GPU process died.')).toBe('The GPU process died');
 		expect(phrase('  up to\n date ')).toBe('Up to date');
 		expect(phrase('The file changed. Sync first.')).toBe('The file changed. Sync first.');
+		expect(phrase('Not saved. Radarr refused the API key (HTTP 401)')).toBe(
+			'Not saved. Radarr refused the API key (HTTP 401).'
+		);
+		expect(phrase('Not saved. Try again later…')).toBe('Not saved. Try again later…');
 		expect(phrase('Loading…')).toBe('Loading…');
 		expect(phrase('')).toBe('');
 	});
