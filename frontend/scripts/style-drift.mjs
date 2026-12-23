@@ -127,10 +127,14 @@ function still(words) {
 	return out;
 }
 
+/** A component's comments, scripts, and stylesheets. One search for all three, so that the one
+ *  that opens first counts: a `<script>` in a comment opens nothing, nor does a `<!--` in a
+ *  script. */
+const ASIDE = /<!--[\s\S]*?-->|<(script|style)\b[^>]*>([\s\S]*?)<\/\1\s*>/g;
+
 /** A component's markup: the file without its scripts, styles, and comments.
  * @param {string} text */
-const markupOf = (text) =>
-	text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+const markupOf = (text) => text.replace(ASIDE, '');
 
 /** Every literal in the inline styles and the SVG colours of a component's markup.
  * @param {string} text */
@@ -157,7 +161,7 @@ export function inlineLiteralsIn(text) {
  * @param {string} text */
 export function driftIn(file, text) {
 	if (!file.endsWith('.svelte')) return literalsIn(text);
-	const styles = [...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+	const styles = [...text.matchAll(ASIDE)].filter((m) => m[1] === 'style').map((m) => m[2]);
 	return [...styles.flatMap(literalsIn), ...inlineLiteralsIn(text)];
 }
 

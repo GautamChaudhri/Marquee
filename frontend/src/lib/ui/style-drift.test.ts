@@ -21,6 +21,16 @@ describe('the style check', () => {
 	});
 
 	it.each([
+		'<!-- see <script> --><button>a</button><p style="height: 32px">b</p>',
+		'<!-- see <style> --><button>a</button><p style="height: 32px">b</p>',
+		`<script>const open = '<!--';</script><button>a</button><p style="height: 32px">b</p><!-- c -->`
+	])('is not blinded by %s', (page) => {
+		const styled = `${page}<style>.a { font-size: 13px; }</style>`;
+		expect(rawControlsIn(styled)).toEqual(['<button>']);
+		expect(driftIn('src/A.svelte', styled)).toEqual(['font-size: 13px', 'height: 32px']);
+	});
+
+	it.each([
 		'font-size: 12.5px',
 		'font-size: 0.8rem',
 		'font-size: 1.2em',
