@@ -327,8 +327,8 @@ test('a training that changed nothing says why once, in plain words', async ({ p
 	expect(text).toContain('Movies with answers: 30 of 25');
 	expect(text).toContain('Poster pairs compared: 840 of 200');
 	expect(text).not.toContain('_');
-	expect(text.split('changed nothing').length - 1).toBe(1);
-	expect(text.split('did not beat the baseline').length - 1).toBe(1);
+	expect(text.split('No change').length - 1).toBe(1);
+	expect(text.split('No better than the ranking weights').length - 1).toBe(1);
 });
 
 for (const width of [390, 1440]) {

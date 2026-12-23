@@ -26,7 +26,7 @@ test('Notifications: set up the webhook, test, save only after a delivered test'
 	await field.fill('ftp://home.example/api/webhook/x');
 	await page.getByTestId('notify-webhook-test').click();
 	await expect(page.getByTestId('notify-webhook-form-line')).toHaveText(
-		'Address: must start with http:// or https://'
+		'Address: Must start with http:// or https://'
 	);
 	await expect(page.getByTestId('notify-webhook-save')).toBeDisabled();
 
