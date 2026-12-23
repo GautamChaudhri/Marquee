@@ -12,6 +12,7 @@ import type {
 	DeployPolicy,
 	LogLevel,
 	RetentionPreview,
+	RunType,
 	ScheduleName,
 	SourceCheck
 } from '#lib/api/types.ts';
@@ -226,6 +227,7 @@ export function needsAttention(items: Pick<Connection, 'id' | 'status'>[]): bool
 
 /** The settings each tab edits; a tab's Save sends only its own keys that changed. */
 export const AUTOMATION_KEYS = [
+	'run_type',
 	'deploy_policy',
 	'run_new_movies',
 	'poster_file_name',
@@ -298,6 +300,14 @@ export function durationWords(seconds: number): string {
 	return `${seconds} s`;
 }
 
+export const RUN_TYPES: readonly { value: RunType; label: string }[] = [
+	{ value: 'ranked', label: 'Ranked' },
+	{ value: 'unranked', label: 'Unranked' }
+];
+export const RUN_TYPE_TIP =
+	'Ranked: Posters are checked and ranked, and a top pick is named. ' +
+	'Unranked: Every fetched poster is shown, grouped by design.';
+
 export const POLICIES: readonly DeployPolicy[] = ['off', 'missing', 'all'];
 export const POLICY_LABELS: Record<DeployPolicy, string> = {
 	off: 'Off',
@@ -309,6 +319,9 @@ export const POLICY_LINES: Record<DeployPolicy, string> = {
 	missing: 'Posters written: Top pick, if a movie has no poster or one written by this policy',
 	all: 'Posters written: Top pick after every run, replacing your posters'
 };
+
+/** What the policy's row says while runs are unranked. */
+export const POLICY_UNUSED = 'Not used: Unranked runs have no top pick';
 
 export const SCHEDULE_LABELS: Record<ScheduleName, string> = {
 	library_sync: 'Library sync',

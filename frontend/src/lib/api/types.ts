@@ -70,6 +70,7 @@ export type FilesystemListing = Schemas['FilesystemListing'];
 export type ScheduleState = Schemas['ScheduleState'];
 export type ScheduleName = ScheduleState['name'];
 export type DeployPolicy = AppSettings['deploy_policy'];
+export type RunType = AppSettings['run_type'];
 export type LogLevel = AppSettings['log_level'];
 export type BackupDump = Schemas['BackupDump'];
 export type RetentionPreview = Schemas['RetentionPreview'];

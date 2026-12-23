@@ -120,7 +120,7 @@
 	</Card>
 	<Card labelledby="after-run">
 		<CardHead title="Runs" id="after-run" />
-		<DeployPolicyField bind:value={form.deploy_policy} />
+		<DeployPolicyField bind:value={form.deploy_policy} unranked={form.run_type === 'unranked'} />
 		<Row label="Run new movies" note="Applies to: Movies added by a sync">
 			{#snippet end()}
 				<Switch

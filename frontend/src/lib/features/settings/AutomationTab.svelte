@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** The Settings page's Automation tab: what happens after a run, the poster's file name,
+	/** The Settings page's Automation tab: what a run does and what happens after it, the poster's file name,
 	 *  and the three schedules. Edits wait for Save (one request with what changed); "Run now"
 	 *  acts at once. */
 	import { onDestroy, onMount } from 'svelte';
@@ -20,8 +20,10 @@
 	import Card from '#lib/ui/Card.svelte';
 	import CardHead from '#lib/ui/CardHead.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import InfoTip from '#lib/ui/InfoTip.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Row from '#lib/ui/Row.svelte';
+	import Segmented from '#lib/ui/Segmented.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import DeployPolicyField from './DeployPolicyField.svelte';
@@ -36,6 +38,8 @@
 		needsNameConfirm,
 		posterExample,
 		posterPatternProblem,
+		RUN_TYPE_TIP,
+		RUN_TYPES,
 		SCHEDULE_LABELS
 	} from './settings.ts';
 
@@ -189,7 +193,19 @@
 {:else}
 	<Card labelledby="after-run">
 		<CardHead title="Runs and posters" id="after-run" />
-		<DeployPolicyField bind:value={form.deploy_policy} />
+		<Row label="Run type" labelId="run-type-label" note="Applies to: New runs">
+			<div class="choice">
+				<Segmented
+					name="run-type"
+					options={RUN_TYPES}
+					bind:value={form.run_type}
+					labelledby="run-type-label"
+					testid="run-type"
+				/>
+				<InfoTip label="About run types" text={RUN_TYPE_TIP} span />
+			</div>
+		</Row>
+		<DeployPolicyField bind:value={form.deploy_policy} unranked={form.run_type === 'unranked'} />
 		{#if hasName}
 			<PosterNameField
 				bind:this={nameField}
@@ -302,6 +318,14 @@
 />
 
 <style>
+	/* The options and what they mean: the explanation opens under both, as wide as they may be. */
+	.choice {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: var(--space-8);
+		max-width: 420px;
+	}
 	.times {
 		display: flex;
 		flex-wrap: wrap;

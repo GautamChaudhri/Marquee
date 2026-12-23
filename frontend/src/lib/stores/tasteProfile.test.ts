@@ -56,6 +56,20 @@ it('says so where the run was asked for, and nowhere else', async () => {
 	expect(get(noTasteProfile)).toBe(false);
 });
 
+it('lets an unranked run start without a profile', async () => {
+	const settings = (run_type: string) =>
+		vi.spyOn(api, 'GET').mockImplementation((async (path: string) => ({
+			data: path === '/api/settings' ? { values: { run_type } } : { profile_ready: false },
+			response: new Response(null, { status: 200 })
+		})) as never);
+	settings('unranked');
+	expect(await mayRun()).toBe(true);
+	expect(get(noTasteProfile)).toBe(false);
+	settings('ranked');
+	expect(await mayRun()).toBe(false);
+	expect(get(noTasteProfile)).toBe(true);
+});
+
 it('still starts a run that was asked for on a page left since', async () => {
 	vi.stubGlobal('location', { pathname: '/review/12' });
 	const answer = heldStatus(true);
