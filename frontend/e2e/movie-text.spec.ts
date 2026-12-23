@@ -48,7 +48,10 @@ test('Movie text: the button sits directly left of "Rerun" and names the profile
 		expect(rerun.x - (own.x + own.width)).toBeLessThan(24);
 		expect(Math.abs(own.y + own.height / 2 - (rerun.y + rerun.height / 2))).toBeLessThan(2);
 	}
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
+	// The button says it, so the line under the title does not.
+	await expect(page.getByTestId('review-run-meta')).toHaveText(
+		/^Run 12 · .+ · Run time: 20 s · Blind$/
+	);
 });
 
 test('Movie text: the popup follows the active profile until an override is chosen', async ({
@@ -94,18 +97,19 @@ test('Movie text: saving an override re-sorts the run in place, and going back u
 	await expect(popup.getByTestId('profile-item-textless')).toContainText('Override');
 	await expect(popup.getByTestId('save')).toBeDisabled();
 	await expect(runLine(popup)).toHaveCount(0);
-	// The page behind reloaded the run, which names the profile it is sorted with now.
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Textless');
 	const button = page.getByTestId('movie-text-button');
 	await expect(button).toHaveText('Text profile: Textless Override');
+	// The page behind reloaded the run: it is sorted with what the button names, so the line
+	// under the title no longer names another profile.
+	await expect(page.getByTestId('review-run-meta')).not.toContainText('Text profile');
 
 	await popup.getByTestId('follow-active').click();
 	await popup.getByTestId('save').click();
 	await expect(page.getByText('Saved · Run 12: Re-sorted')).toHaveCount(1);
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
+	await expect(button).toHaveText('Text profile: Title only');
+	await expect(page.getByTestId('review-run-meta')).not.toContainText('Text profile');
 	await page.keyboard.press('Escape');
 	await expect(popup).toHaveCount(0);
-	await expect(button).toHaveText('Text profile: Title only');
 	await expect(button.getByTestId('movie-text-tag')).toHaveCount(0);
 });
 
@@ -197,10 +201,12 @@ test('Movie text: "Edit profiles" opens the profile popup and comes back with th
 	await expect(back.getByTestId('profile-item-textless')).toContainText('Active');
 	// The run is still sorted with Title only: it can be re-sorted from here.
 	await expect(runLine(back)).toHaveText('Run 12 · Sorted with: Title only');
+	await expect(page.getByTestId('movie-text-name')).toHaveText('Textless');
+	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
 	await back.getByTestId('resort-run').click();
 	await expect(page.getByText('Run 12: Re-sorted')).toBeVisible();
 	await expect(runLine(back)).toHaveCount(0);
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Textless');
+	await expect(page.getByTestId('review-run-meta')).not.toContainText('Text profile');
 });
 
 test('Movie text: a run that cannot be re-sorted says a rerun is required', async ({ page }) => {
@@ -213,7 +219,7 @@ test('Movie text: a run that cannot be re-sorted says a rerun is required', asyn
 		'Run 12: Rerun required (The run was made by an earlier version. Rerun required.)'
 	);
 	await expect(popup.getByTestId('resort-run')).toHaveCount(0);
-	// Nothing was re-sorted: the run keeps its profile.
+	// Nothing was re-sorted: the run keeps its profile, which the button no longer names.
 	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
 });
 

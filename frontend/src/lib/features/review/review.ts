@@ -119,7 +119,8 @@ export function replaceConfirmation(
 /** The line under a run page's title: the run, when it ran, its run time, its text profile,
  *  and Blind and Reviewed only when they are true. How many posters it ranked and removed is
  *  the tabs' to say; a run that did not complete says how it ended. `when` and `took` come
- *  formatted; `took` is null while the run has no end. */
+ *  formatted; `took` is null while the run has no end. `profileBeside`: the page's own
+ *  "Text profile: {name}" button names the run's profile, so the line does not. */
 export function runMeta(
 	run: Pick<
 		RunDetail,
@@ -134,14 +135,15 @@ export function runMeta(
 		| 'reviewed'
 	>,
 	when: string,
-	took: string | null
+	took: string | null,
+	profileBeside = false
 ): string {
 	return [
 		`Run ${run.id}`,
 		when,
 		took === null ? null : `Run time: ${took}`,
 		run.state === 'completed' ? null : runSummary(run),
-		run.text_profile ? `Text profile: ${run.text_profile}` : null,
+		run.text_profile && !profileBeside ? `Text profile: ${run.text_profile}` : null,
 		run.blind === true ? 'Blind' : null,
 		run.reviewed ? 'Reviewed' : null
 	]

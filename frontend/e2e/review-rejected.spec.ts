@@ -86,13 +86,13 @@ test('opening a run previews its top pick beside the poster in the folder', asyn
 	// Only the title was read: one kind of swatch, no legend.
 	await expect(box.getByTestId('evidence-legend')).toHaveCount(0);
 	await expect(box.getByTestId('evidence-regions')).toContainText('ZEPHYR QUILL');
-	// The run's text profile is in the header, once for the run, not beside each poster.
-	await expect(page.getByTestId('review-run-meta')).toContainText('Text profile: Title only');
+	// The run's text profile is in the header, once for the run (its button names it), not beside each poster.
+	await expect(page.getByTestId('movie-text-button')).toHaveText('Text profile: Title only');
 	await expect(box).not.toContainText('Text profile');
 	// The header line names what is true only: its run time, and Blind (run 12 is blind and
 	// not reviewed). The counts are the tabs'.
 	await expect(page.getByTestId('review-run-meta')).toHaveText(
-		/^Run 12 · .+ · Run time: 20 s · Text profile: Title only · Blind$/
+		/^Run 12 · .+ · Run time: 20 s · Blind$/
 	);
 	// The header no longer carries the folder's poster: the preview does.
 	await expect(page.getByTestId('review-poster-origin')).toHaveCount(0);

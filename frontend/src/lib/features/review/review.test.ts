@@ -131,6 +131,12 @@ describe('the line under a run page’s title', () => {
 		);
 	});
 
+	it('leaves the text profile to the button that names it', () => {
+		expect(runMeta({ ...run, blind: true }, when, '14 s', true)).toBe(
+			'Run 786 · Dec 10, 2026, 03:17 PM · Run time: 14 s · Blind'
+		);
+	});
+
 	it('says how a run that did not complete ended, and gives no run time without an end', () => {
 		expect(runMeta({ ...run, state: 'running' }, when, null)).toBe(
 			'Run 786 · Dec 10, 2026, 03:17 PM · Running · Text profile: Title only'

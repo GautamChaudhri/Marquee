@@ -259,6 +259,13 @@
 	let rerunError = $state<string | null>(null);
 	/** Whether the movie's text profile popup is open (the shortcuts wait meanwhile). */
 	let textOpen = $state(false);
+	/** The profile the movie's button names: undefined while it loads, null when that failed. */
+	let buttonProfile = $state<string | null>();
+	/** Whether that button says the run's profile, or is about to. A run sorted with another
+	 *  profile than the movie's own names it itself. */
+	const profileBeside = $derived(
+		buttonProfile === undefined || buttonProfile === run?.text_profile
+	);
 
 	/** Queue a run of this movie (or find the one already queued or running) and go back to
 	 *  the review list, which leaves the movie out until its run finishes. */
@@ -620,7 +627,8 @@
 			{runMeta(
 				run,
 				formatWhen(run.started_at),
-				run.finished_at ? formatDuration(run.started_at, run.finished_at) : null
+				run.finished_at ? formatDuration(run.started_at, run.finished_at) : null,
+				profileBeside
 			)}
 		</span>
 	{/if}
@@ -632,6 +640,7 @@
 					movieId={run.movie_id}
 					movieTitle={movie?.title ?? 'Movie'}
 					bind:open={textOpen}
+					bind:named={buttonProfile}
 					onResorted={() => {
 						void loadRun(runId);
 						void loadEvents(runId);

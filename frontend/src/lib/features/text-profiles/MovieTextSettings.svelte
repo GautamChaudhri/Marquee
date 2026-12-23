@@ -21,6 +21,7 @@
 		movieTitle,
 		mode,
 		open = $bindable(false),
+		named = $bindable(undefined),
 		onResorted,
 		children
 	}: {
@@ -29,6 +30,8 @@
 		mode: 'button' | 'rows';
 		/** Whether the popup is open (the Review page quiets its shortcuts meanwhile). */
 		open?: boolean;
+		/** The profile the button names: undefined while it loads, null when that failed. */
+		named?: string | null;
 		/** Called after the movie's run awaiting review was re-sorted. */
 		onResorted?: () => void;
 		/** Draws the two facts, in `rows`. */
@@ -38,6 +41,10 @@
 	let info = $state<MovieTextSettings | null>(null);
 	let list = $state<TextProfileList | null>(null);
 	let error = $state<string | null>(null);
+
+	$effect.pre(() => {
+		named = info ? info.effective.name : error ? null : undefined;
+	});
 
 	const tags = $derived(info ? movieTags(info) : []);
 	const label = $derived(`Text settings: ${movieTitle}`);
