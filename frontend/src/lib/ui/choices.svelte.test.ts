@@ -117,7 +117,7 @@ describe('Chip', () => {
 	it('says whether it is on, and carries its count', async () => {
 		const onclick = vi.fn();
 		const { rerender } = render(Chip, { children: words('TMDB'), count: 0, onclick });
-		const chip = screen.getByRole('button', { name: /TMDB\s*0/ });
+		const chip = screen.getByRole('button', { name: 'TMDB 0' });
 		expect(chip).toHaveAttribute('aria-pressed', 'false');
 		await rerender({ on: true, small: true });
 		expect(chip).toHaveAttribute('aria-pressed', 'true');

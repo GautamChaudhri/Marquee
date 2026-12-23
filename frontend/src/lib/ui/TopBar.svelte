@@ -5,7 +5,16 @@
 
 	let { title, actions }: { title: string; actions?: Snippet } = $props();
 
-	const themeLabel = $derived($theme === 'dark' ? 'Use the light theme' : 'Use the dark theme');
+	const themeLabel = $derived($theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+
+	// One save at a time: a press while one is sent is left out.
+	let saving = false;
+	async function switchTheme() {
+		if (saving) return;
+		saving = true;
+		await toggleTheme($theme);
+		saving = false;
+	}
 </script>
 
 <header>
@@ -14,7 +23,7 @@
 		{#if actions}{@render actions()}{/if}
 		<Button
 			icon={$theme === 'dark' ? 'sun' : 'moon'}
-			onclick={() => toggleTheme($theme)}
+			onclick={() => void switchTheme()}
 			title={themeLabel}
 			aria-label={themeLabel}
 			data-testid="theme-toggle"
@@ -33,7 +42,8 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-12);
-		padding: 0 var(--space-16);
+		/* As far in as the page beneath it. */
+		padding: 0 var(--space-24);
 		border-bottom: 1px solid var(--line);
 		background: color-mix(in srgb, var(--ink) 80%, transparent);
 		backdrop-filter: blur(8px);
@@ -57,5 +67,10 @@
 	}
 	form {
 		margin: 0;
+	}
+	@media (max-width: 720px) {
+		header {
+			padding: 0 var(--space-12);
+		}
 	}
 </style>

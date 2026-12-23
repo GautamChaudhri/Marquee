@@ -7,6 +7,7 @@
 	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
 	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
+	import { pressOnce } from '#lib/heldKey.ts';
 	import { standsAlone } from '#lib/shell.ts';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
@@ -87,6 +88,8 @@
 	});
 </script>
 
+<svelte:window onkeydowncapture={pressOnce} />
+
 {#if bare}
 	{@render children()}
 {:else}
@@ -108,7 +111,7 @@
 
 <style>
 	.app {
-		min-height: 100vh;
+		min-height: 100dvh;
 		display: grid;
 		grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
 	}
@@ -117,7 +120,8 @@
 		background: var(--ink2);
 		position: sticky;
 		top: 0;
-		height: 100vh;
+		height: 100dvh;
+		overflow-y: auto;
 	}
 	.main {
 		min-width: 0;
@@ -136,6 +140,7 @@
 		aside {
 			position: static;
 			height: auto;
+			overflow: visible;
 			border-right: 0;
 			border-bottom: 1px solid var(--line);
 		}

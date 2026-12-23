@@ -88,7 +88,7 @@
 				<PosterPlaceholder fill label={never} />
 			{/if}
 			{#if card.variants.length > 1}
-				<CountDot count={card.variants.length} word="variants" testid="variant-count" />
+				<CountDot count={card.variants.length} label="Variants" testid="variant-count" />
 			{/if}
 		</button>
 		{#if variant.is_pick}<span class="mark"><Badge tone="gold" filled>Top pick</Badge></span>{/if}

@@ -65,9 +65,10 @@
 			</div>
 			{#snippet foot()}
 				<Button onclick={onCancel} disabled={busy}>{cancelLabel}</Button>
-				<Button {variant} {busy} disabled={confirmDisabled} onclick={onConfirm}>
-					{busy ? 'Working…' : confirmLabel}
-				</Button>
+				<!-- Busy, it keeps its name: a reader hears the same button, and that it works. -->
+				<Button {variant} {busy} disabled={confirmDisabled} onclick={onConfirm}
+					>{confirmLabel}</Button
+				>
 			{/snippet}
 		</Modal>
 	</div>

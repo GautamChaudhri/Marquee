@@ -2,7 +2,8 @@
 	import type { Snippet } from 'svelte';
 
 	/** A filter chip: a pill button that is on or off (`aria-pressed`), with an optional count
-	 *  after its label. `small` is the size a popup's filter row uses. A row of them sits in a `role="group"` with a label. */
+	 *  after its label, a space between them for a reader too ("Failed 3"). `small` is the size a
+	 *  popup's filter row uses. A row of them sits in a `role="group"` with a label. */
 	let {
 		on = false,
 		count = null,
@@ -32,7 +33,8 @@
 	{onclick}
 	data-testid={testid}
 >
-	{@render children()}{#if count !== null}<span class="n">{count}</span>{/if}
+	{@render children()}
+	{#if count !== null}<span class="n">{count}</span>{/if}
 </button>
 
 <style>

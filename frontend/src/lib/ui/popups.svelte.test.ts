@@ -117,10 +117,13 @@ describe('ConfirmDialog', () => {
 		expect(onClose).toHaveBeenCalledOnce();
 	});
 
-	it('cannot be left while it works, and says so', async () => {
+	it('cannot be left while it works, and its button keeps its name', async () => {
 		const given = props();
 		render(ConfirmDialog, { ...given, busy: true });
-		expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled();
+		// The turning mark is for sight only: it adds nothing to the name.
+		const act = screen.getByRole('button', { name: given.confirmLabel });
+		expect(act).toBeDisabled();
+		expect(act.querySelector('.spinner, .spin')?.getAttribute('aria-hidden')).toBe('true');
 		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
 		await userEvent.keyboard('{Escape}');
@@ -151,12 +154,12 @@ describe('ConfirmDialog', () => {
 });
 
 describe('Toasts', () => {
-	it('shows a message until it is dismissed', async () => {
+	it('shows a message until it is closed', async () => {
 		toasts.set([]);
 		render(Toasts);
 		toast('Saved.', 'good', 0);
 		expect(await screen.findByText('Saved.')).toBeInTheDocument();
-		await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+		await userEvent.click(screen.getByRole('button', { name: 'Close message' }));
 		expect(screen.queryByText('Saved.')).toBeNull();
 		dismiss(0);
 	});

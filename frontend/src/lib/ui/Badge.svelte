@@ -15,7 +15,7 @@
 		testid,
 		children
 	}: {
-		tone?: 'neutral' | 'gold' | 'good' | 'warn' | 'low' | 'bad' | 'info' | 'purple';
+		tone?: 'neutral' | 'gold' | 'good' | 'warn' | 'low' | 'bad' | 'info' | 'queue' | 'purple';
 		token?: string | null;
 		filled?: boolean;
 		wrap?: boolean;
@@ -86,6 +86,12 @@
 		--tone: var(--info);
 		--words: var(--info);
 		--on-tone: var(--on-info);
+	}
+	/* The dim blue of what waits its turn; as words it needs a lighter one to be read. */
+	.queue {
+		--tone: var(--queue);
+		--words: color-mix(in srgb, var(--queue) 65%, var(--text));
+		--on-tone: var(--on-queue);
 	}
 	.purple {
 		--tone: var(--purple);

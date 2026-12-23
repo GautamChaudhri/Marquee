@@ -63,7 +63,17 @@
 		{ variant: 'link', label: 'Link' },
 		{ variant: 'dashed', label: 'Dashed' }
 	] as const;
-	const TONES = ['neutral', 'gold', 'good', 'info', 'warn', 'low', 'bad', 'purple'] as const;
+	const TONES = [
+		'neutral',
+		'gold',
+		'good',
+		'info',
+		'warn',
+		'low',
+		'bad',
+		'queue',
+		'purple'
+	] as const;
 	const STATES = [
 		{ tone: 'good', label: 'Connected' },
 		{ tone: 'info', label: 'Running' },
@@ -595,6 +605,7 @@
 				<Row label="Pill">
 					<div class="set">
 						{#each STATES as state (state.tone)}<Status {...state} pill />{/each}
+						<Status tone="info" label="Running, live" pill live />
 					</div>
 				</Row>
 				<Row label="Dot in a line">
@@ -635,12 +646,12 @@
 			</Card>
 			<Card>
 				<CardHead as="h3" title="CountDot, InfoTip, and LabelTerm" />
-				<Row label="Count in a line"><CountDot inline count={4} word="waiting" /></Row>
+				<Row label="Count in a line"><CountDot inline count={4} label="Awaiting review" /></Row>
 				<Row label="On a poster">
 					<div class="posters">
 						<div class="frame">
 							<PosterPlaceholder fill label="Poster" />
-							<CountDot count={12} word="variants" />
+							<CountDot count={12} label="Variants" />
 						</div>
 						<div class="frame">
 							<PosterPlaceholder fill label="Poster" />
@@ -697,7 +708,7 @@
 							{#snippet head()}
 								<th>Job</th>
 								<th>State</th>
-								<th class="num">Duration</th>
+								<th class="num">Run time</th>
 							{/snippet}
 							<tr
 								><td>Sync</td><td><Badge tone="good">Succeeded</Badge></td><td class="num">4 s</td
@@ -715,6 +726,20 @@
 						</Table>
 					</div>
 				{/each}
+				<div class="block">
+					<Table label="Example, grouped" dense grouped>
+						{#snippet head()}
+							<th>Job</th>
+							<th>State</th>
+						{/snippet}
+						{#each [{ day: 'Today', state: 'Queued', tone: 'queue' }, { day: 'Yesterday', state: 'Succeeded', tone: 'good' }] as const as group (group.day)}
+							<tbody>
+								<tr><th colspan="2" scope="rowgroup">{group.day}</th></tr>
+								<tr><td>Sync</td><td><Badge tone={group.tone}>{group.state}</Badge></td></tr>
+							</tbody>
+						{/each}
+					</Table>
+				</div>
 			</Card>
 			<Card>
 				<CardHead as="h3" title="StatCard and ProgressBar" />
@@ -799,7 +824,7 @@
 				<Row label="Toast">
 					<div class="set">
 						<Button onclick={() => toast('Saved.', 'good')}>Good</Button>
-						<Button onclick={() => toast('Not saved: API unreachable.', 'bad')}>Bad</Button>
+						<Button onclick={() => toast('Not saved: API unreachable', 'bad')}>Bad</Button>
 						<Button onclick={() => toast('Sync queued.')}>Neutral</Button>
 					</div>
 				</Row>

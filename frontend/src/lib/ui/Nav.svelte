@@ -38,7 +38,7 @@
 							><StatusDot inline tone="bad" label={item.alert} testid="nav-alert" /></span
 						>{/if}
 					{#if item.count}<span class="count"
-							><CountDot inline tooltip={false} count={item.count} word="waiting" /></span
+							><CountDot inline tooltip={false} count={item.count} label="Awaiting review" /></span
 						>{/if}
 				</a>
 			</li>

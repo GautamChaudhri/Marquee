@@ -280,7 +280,7 @@
 						data-testid="run-missing"
 					>
 						Run missing
-						{#if missing}<CountDot inline count={missing} word="movies" />{/if}
+						{#if missing}<CountDot inline count={missing} label="Movies" />{/if}
 					</Button>
 					<Button variant="primary" busy={sync.syncing} onclick={syncNow} data-testid="sync-now"
 						>Sync now</Button
@@ -387,7 +387,7 @@
 		{#if sync.job}
 			<JobNote label="Sync" job={sync.job} testid="sync-note" />
 		{:else if sync.note}
-			<Notice tone="bad" message="Not queued: {sync.note}" testid="sync-note" />
+			<Notice tone="bad" message={sync.note} testid="sync-note" />
 		{/if}
 		{#if runsJob}<JobNote label="Runs" job={runsJob} testid="runs-note" />{/if}
 		{#if runsMessage}

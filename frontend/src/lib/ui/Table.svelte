@@ -3,10 +3,12 @@
 
 	/** One look for a table: `head` holds the header row's cells, `children` the body rows. It
 	 *  scrolls sideways inside its own box when it does not fit. `dense` is for many rows. A
-	 *  cell of figures takes `class="num"` (right-aligned); a selected row `aria-selected`. */
+	 *  cell of figures takes `class="num"` (right-aligned); a selected row `aria-selected`.
+	 *  `grouped` is for rows in groups: the children bring a `<tbody>` for each. */
 	let {
 		label,
 		dense = false,
+		grouped = false,
 		testid,
 		head,
 		children
@@ -14,6 +16,7 @@
 		/** Names the table for a screen reader. */
 		label: string;
 		dense?: boolean;
+		grouped?: boolean;
 		testid?: string;
 		head?: Snippet;
 		children: Snippet;
@@ -23,7 +26,7 @@
 <div class="scroll">
 	<table class:dense aria-label={label} data-testid={testid}>
 		{#if head}<thead><tr>{@render head()}</tr></thead>{/if}
-		<tbody>{@render children()}</tbody>
+		{#if grouped}{@render children()}{:else}<tbody>{@render children()}</tbody>{/if}
 	</table>
 </div>
 

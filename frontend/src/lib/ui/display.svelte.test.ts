@@ -173,7 +173,7 @@ describe('Page parts', () => {
 				{ href: '/taste', label: 'Taste', icon: 'taste', active: false, count: null }
 			]
 		});
-		const review = screen.getByRole('link', { name: /^Review 4 waiting$/ });
+		const review = screen.getByRole('link', { name: 'Review Awaiting review: 4' });
 		expect(review).toHaveAttribute('aria-current', 'page');
 		// The number is read out; it has no tooltip of its own beside the link's.
 		expect(review.querySelectorAll('[title]')).toHaveLength(0);
@@ -182,7 +182,7 @@ describe('Page parts', () => {
 
 	it('has the theme and signing out in the top bar', () => {
 		render(TopBar, { title: 'Library' });
-		expect(screen.getByTestId('theme-toggle')).toHaveAccessibleName('Use the light theme');
+		expect(screen.getByTestId('theme-toggle')).toHaveAccessibleName('Switch to light theme');
 		const out = screen.getByRole('button', { name: 'Sign out' });
 		expect(out).toHaveAttribute('type', 'submit');
 		expect(out.closest('form')).toHaveAttribute('action', '/signout');
@@ -211,6 +211,14 @@ describe('Facts and states', () => {
 		expect(state.querySelector('.dot')).toHaveAttribute('aria-hidden', 'true');
 	});
 
+	it('pulses its dot only while something goes on', async () => {
+		const { rerender } = render(Status, { tone: 'info', label: 'Running', testid: 'state' });
+		expect(screen.getByTestId('state')).not.toHaveClass('live');
+		await rerender({ live: true });
+		expect(screen.getByTestId('state')).toHaveClass('live');
+		expect(screen.getByTestId('state')).toHaveTextContent(/^Running$/);
+	});
+
 	it('takes every tone in a badge, outlined or filled', () => {
 		for (const tone of [
 			'neutral',
@@ -220,6 +228,7 @@ describe('Facts and states', () => {
 			'low',
 			'bad',
 			'info',
+			'queue',
 			'purple'
 		] as const) {
 			const { unmount } = render(Badge, { tone, filled: true, testid: 'b', children: words(tone) });
@@ -236,9 +245,9 @@ describe('Facts and states', () => {
 	});
 
 	it('counts in a dot, and says what for a screen reader', () => {
-		render(CountDot, { count: 3, word: 'variants', inline: true, testid: 'n' });
-		expect(screen.getByTestId('n')).toHaveTextContent('3 variants');
-		expect(screen.getByTestId('n')).toHaveAttribute('title', '3 variants');
+		render(CountDot, { count: 3, label: 'Variants', inline: true, testid: 'n' });
+		expect(screen.getByTestId('n')).toHaveTextContent('Variants: 3');
+		expect(screen.getByTestId('n')).toHaveAttribute('title', 'Variants: 3');
 	});
 
 	it('takes the fill of a colour token, outlined or filled', async () => {
@@ -265,6 +274,17 @@ describe('Facts and states', () => {
 		expect(table).toHaveClass('dense');
 		expect(within(table).getByRole('columnheader', { name: 'Job' })).toBeInTheDocument();
 		expect(within(table).getByRole('cell', { name: 'Sync' })).toBeInTheDocument();
+	});
+
+	it('takes rows in groups, each in a body of its own, with `grouped`', () => {
+		render(Table, {
+			label: 'Jobs',
+			grouped: true,
+			children: markup('<tbody data-testid="day"></tbody>')
+		});
+		expect(within(screen.getByRole('table')).getAllByRole('rowgroup')).toEqual([
+			screen.getByTestId('day')
+		]);
 	});
 
 	it('shows a figure, and is one button when it opens more', async () => {

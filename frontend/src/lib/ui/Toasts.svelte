@@ -11,7 +11,7 @@
 				icon="x"
 				look="bare"
 				size="sm"
-				aria-label="Dismiss"
+				aria-label="Close message"
 				onclick={() => dismiss(item.id)}
 			/>
 		</div>
