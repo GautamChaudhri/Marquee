@@ -80,7 +80,7 @@
 	.bulb {
 		width: var(--bulb);
 		height: var(--bulb);
-		border-radius: 50%;
+		border-radius: var(--radius-pill);
 		background: var(--gold);
 		box-shadow:
 			0 0 0 2px var(--gold-soft),
@@ -146,7 +146,7 @@
 	.board {
 		margin: 18px 0 0;
 		padding: 10px 14px;
-		border-radius: 4px;
+		border-radius: var(--radius-xs);
 		background:
 			linear-gradient(var(--line2), var(--line2)) top 4px left 8px / calc(100% - 16px) 1px no-repeat,
 			linear-gradient(var(--line2), var(--line2)) bottom 4px left 8px / calc(100% - 16px) 1px

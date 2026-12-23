@@ -1,14 +1,12 @@
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-	compare,
 	driftIn,
 	inlineLiteralsIn,
 	literalsIn,
-	silencersIn
+	problemsIn,
+	rawControlsIn
 } from '../../../scripts/style-drift.mjs';
 
 const inCss = (declaration: string) => literalsIn(`.a { ${declaration} }`);
@@ -102,73 +100,47 @@ describe('the style check', () => {
 		]);
 	});
 
-	it('finds a comment that turns off the rule against raw controls', () => {
-		const rule = 'svelte/no-restricted-html-elements';
-		for (const comment of [
-			`<!-- eslint-disable-next-line ${rule} -- a reason -->`,
-			`<!-- eslint-disable -->`,
-			`/* eslint-disable svelte/no-at-html-tags, ${rule} */`,
-			`<!-- eslint-disable-next-line -- a reason -->`,
-			`<!-- eslint ${rule}: "off" -->`
-		]) {
-			expect(silencersIn(comment), comment).toHaveLength(1);
-		}
-		expect(
-			silencersIn(`<!-- eslint-disable-next-line svelte/no-at-html-tags -- not ${rule} -->
-				// eslint-disable-next-line no-control-regex
-				<!-- Buttons: see ${rule}. -->`)
-		).toEqual([]);
-	});
-
-	it('fails a file that has more than recorded, and one that has fewer', () => {
-		const { over, under } = compare({ a: 2, b: 1, d: 1 }, { a: 1, b: 1, c: 3 });
-		expect(over).toEqual([
-			{ file: 'a', now: 2, recorded: 1 },
-			{ file: 'd', now: 1, recorded: 0 }
-		]);
-		expect(under).toEqual([{ file: 'c', now: 0, recorded: 3 }]);
+	it('finds a raw control in markup, and no other word like it', () => {
+		const page = `<script>const tag = '<button>';</script>
+			<button
+				type="button">a</button><!-- <select></select> --><input/><Button>b</Button>
+			<p>button</p>`;
+		expect(rawControlsIn(page)).toEqual(['<button>', '<input>']);
 	});
 });
 
-describe('the command', () => {
-	let root: string;
-	afterEach(() => rmSync(root, { recursive: true, force: true }));
+describe('the list of what is allowed', () => {
+	const problems = (text: string, allowed: string[] = [], file = 'src/routes/+page.svelte') =>
+		problemsIn(new Map([[file, text]]), allowed.length > 0 ? { [file]: allowed } : {});
 
-	function run(page: string, record: Record<string, number> | null, ...args: string[]) {
-		root = mkdtempSync(path.join(tmpdir(), 'style-drift-'));
-		mkdirSync(path.join(root, 'src'));
-		writeFileSync(path.join(root, 'src/A.svelte'), page);
-		const file = path.join(root, 'style-baseline.json');
-		if (record) writeFileSync(file, JSON.stringify(record));
-		const script = path.resolve(import.meta.dirname, '../../../scripts/check-styles.mjs');
-		const { status, stderr } = spawnSync(process.execPath, [script, '--root', root, ...args], {
-			encoding: 'utf8'
-		});
-		return { status, stderr, recorded: () => JSON.parse(readFileSync(file, 'utf8')) };
-	}
-
-	it('fails without a record, and does not make one up', () => {
-		for (const args of [[], ['--lower']]) {
-			const { status, stderr, recorded } = run('<p style:height="32px">a</p>', null, ...args);
-			expect(status).toBe(1);
-			expect(stderr).toContain('style-baseline.json is missing');
-			expect(recorded).toThrow();
-		}
+	it.each([
+		['<style>p { font-size: 13px; }</style>', 'font-size: 13px. Use a token'],
+		['<style>p { border-radius: 9px; }</style>', 'border-radius: 9px. Use a token'],
+		['<style>p { height: 30px; }</style>', 'height: 30px. Use a token'],
+		['<button>a</button>', '<button>. Use Button'],
+		['<select></select>', '<select>. Use Select'],
+		['<input />', '<input>. Use TextField']
+	])('fails a page with %s', (text, says) => {
+		expect(problems(text)).toEqual([expect.stringContaining(`src/routes/+page.svelte: ${says}`)]);
 	});
 
-	it('lowers a record, and never raises it', () => {
-		const lowered = run('<p style:height="32px">a</p>', { 'src/A.svelte': 3 }, '--lower');
-		expect(lowered.status).toBe(0);
-		expect(lowered.recorded()).toEqual({ 'src/A.svelte': 1 });
-		const raised = run('<p style:height="32px">a</p>', {}, '--lower');
-		expect(raised.status).toBe(1);
-		expect(raised.recorded()).toEqual({});
+	it('lets through what it names, once for each time it names it', () => {
+		const two = '<button>a</button><button>b</button>';
+		expect(problems(two, ['<button>', '<button>'])).toEqual([]);
+		expect(problems(two, ['<button>'])).toHaveLength(1);
 	});
 
-	it('fails a page that turns off the rule against raw controls', () => {
-		const { status, stderr } = run('<!-- eslint-disable --><button>a</button>', {});
-		expect(status).toBe(1);
-		expect(stderr).toContain('src/A.svelte: eslint-disable');
+	it('fails an entry nothing needs any more, and one whose file is gone', () => {
+		expect(problems('<p>a</p>', ['<button>'])).toEqual([
+			expect.stringContaining('<button> is allowed and no longer there')
+		]);
+		expect(problemsIn(new Map(), { 'src/Gone.svelte': ['<button>'] })).toHaveLength(1);
+	});
+
+	it('lets the shared components hold the raw controls, but no literal', () => {
+		const file = 'src/lib/ui/Button.svelte';
+		expect(problems('<button>a</button>', [], file)).toEqual([]);
+		expect(problems('<style>p { height: 30px; }</style>', [], file)).toHaveLength(1);
 	});
 });
 

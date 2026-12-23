@@ -55,25 +55,5 @@ export default defineConfig(
 		// The helper is the one place allowed to call it, behind a feature check.
 		files: ['src/lib/uuid.ts'],
 		rules: { 'no-restricted-syntax': 'off' }
-	},
-	{
-		// Pages are built from the shared components, which carry the one look of a button and
-		// a field. `eslint-suppressions.json` records how many raw ones each file still has: one
-		// more fails, and `npm run lint:lower` lowers the record when there are fewer. A comment
-		// that turns the rule off is refused by `scripts/check-styles.mjs`.
-		files: ['src/**/*.svelte'],
-		ignores: ['src/lib/ui/**'],
-		rules: {
-			'svelte/no-restricted-html-elements': [
-				'error',
-				{ elements: ['button'], message: 'Use Button, Chip, or TextLink from #lib/ui/.' },
-				{ elements: ['select'], message: 'Use Select from #lib/ui/.' },
-				{ elements: ['textarea'], message: 'Add a component for it to #lib/ui/ first.' },
-				{
-					elements: ['input'],
-					message: 'Use TextField, SearchField, Checkbox, or Segmented from #lib/ui/.'
-				}
-			]
-		}
 	}
 );

@@ -6,6 +6,7 @@
 	import type { FilesystemListing } from '#lib/api/types.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
+	import ListButton from '#lib/ui/ListButton.svelte';
 	import Modal from '#lib/ui/Modal.svelte';
 	import ModalHead from '#lib/ui/ModalHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -213,14 +214,10 @@
 			<ul class="tree" aria-label="Folders in {listing.path}">
 				{#each listing.children as child (child.path)}
 					<li>
-						<button
-							type="button"
-							onclick={() => void browseTo(child.path)}
-							data-testid="folder-child"
-						>
+						<ListButton onclick={() => void browseTo(child.path)} data-testid="folder-child">
 							<Icon name="folder" size={14} />
-							<span>{child.name}</span>
-						</button>
+							<code>{child.name}</code>
+						</ListButton>
 					</li>
 				{/each}
 			</ul>
@@ -304,29 +301,10 @@
 	.tree {
 		margin: 0;
 		padding: 0;
-		border-top: 1px solid var(--line);
 		list-style: none;
 	}
-	.tree button {
-		display: flex;
-		align-items: center;
-		gap: var(--space-8);
-		width: 100%;
-		min-height: var(--control-h);
-		padding: var(--space-6);
-		border: 0;
-		border-bottom: 1px solid var(--line);
-		background: none;
-		color: var(--text);
-		font-family: var(--font-mono);
-		font-size: var(--fs-note);
-		text-align: left;
-		cursor: pointer;
-	}
-	.tree button:hover {
-		background: var(--panel2);
-	}
-	.tree button:focus-visible {
-		outline-offset: -2px;
+	.tree :global(svg) {
+		margin-right: var(--space-4);
+		vertical-align: -2px;
 	}
 </style>

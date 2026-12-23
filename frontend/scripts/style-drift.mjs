@@ -11,6 +11,7 @@
  *  - colour (hex, `rgb()`, `hsl()`, `oklch()`, and the like), a local custom property's and an
  *    SVG attribute's included.
  *
+ *  and a raw control in a page's markup (`<button>`, `<select>`, `<input>`, `<textarea>`).
  *  A size held in a local custom property is not found. */
 
 const CONTROL_HEIGHT = { min: 24, max: 48 };
@@ -160,36 +161,57 @@ export function driftIn(file, text) {
 	return [...styles.flatMap(literalsIn), ...inlineLiteralsIn(text)];
 }
 
-const RAW_CONTROL_RULE = 'no-restricted-html-elements';
+/** What to use instead of an element a page writes out itself.
+ * @type {Record<string, string>} */
+const COMPONENTS = {
+	button: 'Button, Chip, ListButton, or TextLink',
+	select: 'Select',
+	input: 'TextField, SearchField, Checkbox, Switch, or Segmented',
+	textarea: 'a component added there first'
+};
 
-/** The comments that would turn off the rule against raw controls: one that names it, and one
- *  that names no rule and so turns off all of them.
+/** The controls a component's markup writes out itself, as `<button>`.
  * @param {string} text */
-export function silencersIn(text) {
-	const comments = [...text.matchAll(/<!--([\s\S]*?)-->|\/\*([\s\S]*?)\*\/|\/\/([^\n]*)/g)];
-	return comments
-		.map((m) => (m[1] ?? m[2] ?? m[3]).trim())
-		.filter((comment) => {
-			const words = comment.split(/\s--\s/)[0];
-			const off = /^eslint-disable(?:-next-line|-line)?(?![\w-])([\s\S]*)$/.exec(words);
-			if (off) return off[1].trim() === '' || off[1].includes(RAW_CONTROL_RULE);
-			return /^eslint\s/.test(words) && words.includes(RAW_CONTROL_RULE);
-		});
+export function rawControlsIn(text) {
+	const names = new RegExp(`<(${Object.keys(COMPONENTS).join('|')})(?=[\\s/>])`, 'g');
+	return [...markupOf(text).matchAll(names)].map((m) => `<${m[1]}>`);
 }
 
-/** Compare today's count per file with the recorded one. `over` has more than recorded and
- *  fails; `under` has fewer, and the record must follow it down.
- * @param {Record<string, number>} counts
- * @param {Record<string, number>} baseline */
-export function compare(counts, baseline) {
-	const files = [...new Set([...Object.keys(counts), ...Object.keys(baseline)])].sort();
-	const rows = files.map((file) => ({
-		file,
-		now: counts[file] ?? 0,
-		recorded: baseline[file] ?? 0
-	}));
-	return {
-		over: rows.filter((row) => row.now > row.recorded),
-		under: rows.filter((row) => row.now < row.recorded)
-	};
+/** What is in `list` beyond what `other` holds, one for one.
+ * @param {string[]} list
+ * @param {string[]} other */
+function beyond(list, other) {
+	const left = [...other];
+	return list.filter((item) => {
+		const at = left.indexOf(item);
+		if (at >= 0) left.splice(at, 1);
+		return at < 0;
+	});
+}
+
+/** One line for each thing written out by hand that is not allowed, and for each allowance
+ *  nothing uses.
+ * @param {Map<string, string>} files each file's text by its path
+ * @param {Record<string, string[]>} allowed */
+export function problemsIn(files, allowed) {
+	/** @type {string[]} */
+	const problems = [];
+	for (const [file, text] of files) {
+		const page = file.endsWith('.svelte') && !file.startsWith('src/lib/ui/');
+		const found = [...driftIn(file, text), ...(page ? rawControlsIn(text) : [])];
+		for (const item of beyond(found, allowed[file] ?? [])) {
+			const instead = COMPONENTS[/^<(\w+)>$/.exec(item)?.[1] ?? ''];
+			problems.push(
+				`${file}: ${item}. Use ${instead ? `${instead} from src/lib/ui/` : 'a token from src/app.css'}.`
+			);
+		}
+		for (const item of beyond(allowed[file] ?? [], found)) {
+			problems.push(`${file}: ${item} is allowed and no longer there. Take it off the list.`);
+		}
+	}
+	for (const file of Object.keys(allowed)) {
+		if (!files.has(file))
+			problems.push(`${file} is allowed and no longer there. Take it off the list.`);
+	}
+	return problems;
 }

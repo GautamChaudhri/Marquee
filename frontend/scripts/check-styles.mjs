@@ -1,72 +1,62 @@
-/** `npm run lint`: fails when a file has more hand-written sizes, corners, or colours than
- *  `style-baseline.json` records for it, or fewer (the record is then too loose), and when a
- *  page turns off the rule against raw controls. With `--lower` it writes the lower counts; it
- *  never raises one, and never makes up a record that is missing. `--root` checks another
- *  folder (for its tests). */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+/** `npm run lint`: fails when a page writes out a size, a corner, or a colour that a token in
+ *  `src/app.css` gives, or a control that a component in `src/lib/ui/` gives. What has a reason
+ *  to stand is allowed below, piece by piece: one more in the same file still fails, and so
+ *  does an entry nothing needs any more. */
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
-import { compare, driftIn, silencersIn } from './style-drift.mjs';
-
-const { values: options } = parseArgs({
-	options: { lower: { type: 'boolean', default: false }, root: { type: 'string' } }
-});
-const root = path.resolve(options.root ?? path.join(import.meta.dirname, '..'));
-const record = path.join(root, 'style-baseline.json');
-
-/** @param {string[]} lines
- * @returns {never} */
-function fail(...lines) {
-	for (const line of lines) console.error(line);
-	process.exit(1);
-}
-
-if (!existsSync(record)) {
-	fail('style-baseline.json is missing: bring it back from git. It is never made anew.');
-}
+import { problemsIn } from './style-drift.mjs';
 
 /** @type {Record<string, string[]>} */
-const found = {};
-const silenced = [];
-for (const entry of readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' })) {
-	const file = `src/${entry.split(path.sep).join('/')}`;
-	if (!/\.(svelte|css)$/.test(file) || file === 'src/app.css') continue;
-	const text = readFileSync(path.join(root, file), 'utf8');
-	const literals = driftIn(file, text);
-	if (literals.length > 0) found[file] = literals;
-	if (file.endsWith('.svelte') && !file.startsWith('src/lib/ui/')) {
-		for (const comment of silencersIn(text)) silenced.push(`${file}: ${comment}`);
-	}
-}
-if (silenced.length > 0) {
-	fail(...silenced, 'A page may not turn off the rule against raw controls.');
-}
+const ALLOWED = {
+	// The sign: its letters scale with the page, and its own corners fit the frame of bulbs.
+	'src/lib/features/setup/MarqueeSign.svelte': [
+		'border-radius: 16px',
+		'border-radius: 13px',
+		'font-size: clamp(36px, 8.5vw, 62px)',
+		'font-size: 26px',
+		'font-size: 17px',
+		'font-size: 14px'
+	],
+	// The lightbox: 44 px touch targets over a picture (close, previous, next).
+	'src/lib/features/review/Lightbox.svelte': ['height: 44px', '<button>', '<button>', '<button>'],
 
-const counts = Object.fromEntries(
-	Object.keys(found)
-		.sort()
-		.map((file) => [file, found[file].length])
+	// A poster that is pressed as a whole. The picture is the button, so no button's look fits.
+	'src/lib/features/library/MovieTile.svelte': ['<button>'],
+	'src/lib/features/review/DesignDialog.svelte': ['<button>'],
+	'src/lib/features/review/RejectedSections.svelte': ['<button>'],
+	'src/lib/features/review/ReviewCard.svelte': ['<button>'],
+	'src/lib/features/runs/CandidateGrid.svelte': ['<button>'],
+	'src/lib/features/taste/PosterTile.svelte': ['<button>'],
+	// The nearest posters: a thumbnail, a title, and a figure in one row.
+	'src/lib/features/taste/map/MapDetail.svelte': ['<button>'],
+
+	// The map's legend: a chip's shape, never gold, since each entry shows a colour of the data.
+	'src/lib/features/taste/map/MapLegend.svelte': ['<button>'],
+	// The app's only sliders, one a ranking weight, with a tick at the default.
+	'src/lib/features/settings/EngineTab.svelte': ['<input>'],
+	// An event's name opens its preview; the fill behind it takes in the switch beside it.
+	'src/lib/features/settings/NotificationsTab.svelte': ['<button>'],
+
+	// The dense job table: one height for every row, and the poster in it.
+	'src/lib/features/jobs/JobTable.svelte': ['height: 46px', 'height: 33px'],
+	// The least height of the 14-day chart's bars.
+	'src/lib/features/jobs/ActivityTiles.svelte': ['min-height: 36px'],
+	// Taste: the page's one headline figure, and the room of a two-line label beside a
+	// one-line one.
+	'src/routes/taste/+page.svelte': ['font-size: 44px', 'min-height: 34px']
+};
+
+const root = path.join(import.meta.dirname, '..');
+const files = readdirSync(path.join(root, 'src'), { recursive: true, encoding: 'utf8' })
+	.map((entry) => `src/${entry.split(path.sep).join('/')}`)
+	.filter((file) => /\.(svelte|css)$/.test(file) && file !== 'src/app.css')
+	.sort();
+const problems = problemsIn(
+	new Map(files.map((file) => [file, readFileSync(path.join(root, file), 'utf8')])),
+	ALLOWED
 );
-const { over, under } = compare(counts, JSON.parse(readFileSync(record, 'utf8')));
-if (over.length > 0) {
-	fail(
-		...over.flatMap(({ file, now, recorded }) => [
-			`${file}: ${now} hand-written sizes, corners, or colours, ${recorded} allowed.`,
-			...found[file].map((literal) => `    ${literal}`)
-		]),
-		'Use a token from src/app.css, or a component from src/lib/ui/.'
-	);
-}
-if (options.lower) {
-	writeFileSync(record, `${JSON.stringify(counts, null, '\t')}\n`);
-	const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-	console.log(`Recorded: ${total} in ${Object.keys(counts).length} files.`);
-} else if (under.length > 0) {
-	fail(
-		...under.map(
-			({ file, now, recorded }) =>
-				`${file}: ${now} hand-written sizes, corners, or colours, ${recorded} recorded.`
-		),
-		'Fewer than recorded: run `npm run lint:lower` and commit the record.'
-	);
+if (problems.length > 0) {
+	for (const problem of problems) console.error(problem);
+	console.error('What has a reason to stand goes into the list in scripts/check-styles.mjs.');
+	process.exit(1);
 }

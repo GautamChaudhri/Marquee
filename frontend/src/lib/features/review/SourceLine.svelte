@@ -57,7 +57,7 @@
 	.source.stacked {
 		display: flex;
 		flex-direction: column;
-		min-height: 2.8em;
+		min-height: 2lh;
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
