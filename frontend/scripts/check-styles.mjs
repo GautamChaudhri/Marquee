@@ -25,7 +25,6 @@ const ALLOWED = {
 	'src/lib/features/review/DesignCard.svelte': ['<button>'],
 	'src/lib/features/review/DesignDialog.svelte': ['<button>'],
 	'src/lib/features/review/RejectedSections.svelte': ['<button>'],
-	'src/lib/features/runs/CandidateGrid.svelte': ['<button>'],
 	'src/lib/features/taste/PosterTile.svelte': ['<button>'],
 	// The nearest posters: a thumbnail, a title, and a figure in one row.
 	'src/lib/features/taste/map/MapDetail.svelte': ['<button>'],

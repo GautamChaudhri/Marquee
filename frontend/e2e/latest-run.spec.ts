@@ -3,8 +3,9 @@ import { answers, open, passes } from './checks';
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
-// The movie page's Latest run shows the designs on the Review page's own cards, without what
-// answers the review. Film 05's run 12 has six designs (see review.spec.ts).
+// The movie page's Latest run, and a run that cannot be answered: both show the designs on the
+// Review page's own cards, without what answers the review. Film 05's run 12 has six designs
+// (see review.spec.ts).
 
 test.beforeEach(async ({ page }) => {
 	await resetBackend();
@@ -132,6 +133,71 @@ test('the latest run is one row, which fades out where it is cut off', async ({ 
 		await expect.poll(fades, `${width} px`).toBe(true);
 		expect(await oneRow()).toEqual({ tall: true, scrolls: false });
 	}
+});
+
+test('a run that cannot be answered shows the same cards, to look at only', async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.goto('/review/12');
+	const ranking = page.getByTestId('order-list').getByTestId('review-card');
+	await expect(ranking).toHaveCount(6);
+	const wanted = await look(ranking.nth(1));
+
+	await answers(page, /\/api\/runs\/12$/, (run) => (run.masked = true));
+	await page.goto('/review/12');
+	await expect(page.getByTestId('read-only')).toBeVisible();
+	const grid = page.getByTestId('design-grid');
+	const shown = cards(grid);
+	await expect(shown).toHaveCount(6);
+	expect(await look(shown.nth(1))).toEqual(wanted);
+	const caption = page.getByTestId('preview-caption');
+	await expect(caption).toHaveText('Preview: Top pick');
+	await expect(shown.first()).toHaveAttribute('aria-current', 'true');
+	const panel = page.getByTestId('ranked-panel');
+	const answering = /dislike|move|drag|use this|return|save/i;
+	await expect(panel.getByRole('button', { name: answering })).toHaveCount(0);
+
+	// A design with one poster goes into the preview, and its card is marked.
+	await grid.getByRole('button', { name: 'Preview design 5' }).click();
+	await expect(caption).toHaveText('Preview: #5');
+	await expect(shown.nth(4)).toHaveAttribute('aria-current', 'true');
+	await expect(shown.first()).not.toHaveAttribute('aria-current');
+
+	// One with variants opens: each can be looked at, large too, and put in the preview.
+	await grid.getByRole('button', { name: 'View variants of design 1' }).click();
+	const popup = page.getByRole('dialog', { name: 'Design 1' });
+	await expect(popup.getByTestId('variant')).toHaveCount(2);
+	await expect(popup.getByRole('button', { name: answering })).toHaveCount(0);
+	await popup.getByRole('button', { name: 'Select variant 2' }).click();
+	await expect(popup.getByTestId('selected-poster')).toHaveAttribute('data-candidate', '1203');
+	await popup.getByTestId('zoom').click();
+	await expect(page.getByTestId('lightbox')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('lightbox')).toHaveCount(0);
+	await expect(popup).toBeVisible();
+	await popup.getByRole('button', { name: 'Preview', exact: true }).click();
+	await expect(popup).toHaveCount(0);
+	await expect(page.getByTestId('preview-poster').locator('img')).toHaveAttribute(
+		'data-candidate',
+		'1203'
+	);
+	await expect(shown.first()).toHaveAttribute('data-candidate', '1203');
+	await expect(shown.first()).toHaveAttribute('aria-current', 'true');
+});
+
+test('the source filter dims the cards of a run that cannot be answered', async ({ page }) => {
+	await answers(page, /\/api\/runs\/12$/, (run) => {
+		run.masked = true;
+		for (const c of run.candidates) if (c.rank === 2) c.provider = 'mediux';
+	});
+	await page.goto('/review/12');
+	const shown = cards(page.getByTestId('design-grid'));
+	await expect(shown).toHaveCount(6);
+	await page.getByTestId('source-mediux').click();
+	await expect(shown).toHaveCount(6);
+	await expect(shown.nth(1)).not.toHaveAttribute('data-dimmed');
+	await expect(shown.nth(0)).toHaveAttribute('data-dimmed', 'true');
+	await page.getByTestId('source-all').click();
+	await expect(shown.nth(0)).not.toHaveAttribute('data-dimmed');
 });
 
 for (const theme of ['dark', 'light'])

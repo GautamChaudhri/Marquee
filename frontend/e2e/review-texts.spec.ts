@@ -171,16 +171,15 @@ test('a run with no posters at all previews none', async ({ page }) => {
 	await expect(page.getByTestId('preview-poster').getByRole('img')).toHaveCount(0);
 });
 
-test('a read-only grid names its figures, and a poster with no file', async ({ page }) => {
+test('a read-only card names its score, and a poster with no file', async ({ page }) => {
 	await answers(page, '**/api/runs/20', (run) => {
 		const second = run.candidates.find((c: { rank: number }) => c.rank === 2);
 		Object.assign(second, { image_url: null, large_image_url: null, stack: '2A' });
 	});
 	await page.goto('/review/20');
 	const grid = page.getByTestId('ranked-panel');
-	await expect(grid.getByTitle('Score', { exact: true }).first()).toHaveText(/^0\.\d+$/);
-	await expect(grid.getByTitle('Design', { exact: true }).filter({ hasText: '2A' })).toBeVisible();
-	await expect(grid.getByRole('button', { name: 'Preview poster ranked 2' })).toContainText(
+	await expect(grid.getByText('Score: ').first()).toHaveText(/^Score: 0\.\d+$/);
+	await expect(grid.getByRole('button', { name: 'View variants of design 2' })).toContainText(
 		'File not downloaded'
 	);
 });

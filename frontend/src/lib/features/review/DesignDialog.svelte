@@ -18,7 +18,8 @@
 	 *
 	 *  Its buttons: Dislike (or Return to ranking) set apart at the left, Preview (puts the
 	 *  variant in the page's preview and records nothing), and Use this poster (the preview's
-	 *  own act, for this variant). */
+	 *  own act, for this variant). A run that cannot be answered gives no `onHate`, `onBringBack`,
+	 *  or `onUse`, and the popup then has Preview alone. */
 	let {
 		runId,
 		card,
@@ -47,9 +48,9 @@
 		canUse?: boolean;
 		onSelect: (candidateId: number) => void;
 		onPreview: (candidateId: number) => void;
-		onUse: (candidateId: number) => void;
-		onHate: () => void;
-		onBringBack: () => void;
+		onUse?: (candidateId: number) => void;
+		onHate?: () => void;
+		onBringBack?: () => void;
 		onZoom: (candidateId: number) => void;
 		onClose: () => void;
 	} = $props();
@@ -76,7 +77,27 @@
 	}
 </script>
 
-<Modal label={title} {onClose} maxWidth="860px" testid="design-dialog">
+{#snippet moves()}
+	{#if hated}
+		<Button onclick={onBringBack} {disabled}>Return to ranking</Button>
+	{:else}
+		<Button
+			variant="danger"
+			onclick={onHate}
+			disabled={disabled || !ok}
+			title={ok ? undefined : 'File not downloaded'}
+			aria-label="Dislike this design">Dislike</Button
+		>
+	{/if}
+{/snippet}
+
+<Modal
+	label={title}
+	{onClose}
+	maxWidth="860px"
+	testid="design-dialog"
+	footStart={onHate ? moves : undefined}
+>
 	{#snippet head()}<ModalHead label={title} {onClose} />{/snippet}
 
 	<div class="body">
@@ -184,22 +205,9 @@
 		<EvidencePanel {runId} candidateId={selected.id} />
 	</div>
 
-	{#snippet footStart()}
-		{#if hated}
-			<Button onclick={onBringBack} {disabled}>Return to ranking</Button>
-		{:else}
-			<Button
-				variant="danger"
-				onclick={onHate}
-				disabled={disabled || !ok}
-				title={ok ? undefined : 'File not downloaded'}
-				aria-label="Dislike this design">Dislike</Button
-			>
-		{/if}
-	{/snippet}
 	{#snippet foot()}
 		<Button onclick={() => onPreview(selected.id)} data-testid="select-variant">Preview</Button>
-		{#if canUse}
+		{#if canUse && onUse}
 			<Button
 				variant="good"
 				onclick={() => onUse(selected.id)}

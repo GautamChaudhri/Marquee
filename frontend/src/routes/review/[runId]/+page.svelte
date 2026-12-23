@@ -11,6 +11,7 @@
 		RunDetail
 	} from '#lib/api/types.ts';
 	import AnswerResult from '#lib/features/review/AnswerResult.svelte';
+	import DesignGrid from '#lib/features/review/DesignGrid.svelte';
 	import EventHistory from '#lib/features/review/EventHistory.svelte';
 	import Lightbox from '#lib/features/review/Lightbox.svelte';
 	import {
@@ -49,7 +50,6 @@
 		runMeta,
 		undoneLine
 	} from '#lib/features/review/review.ts';
-	import CandidateGrid from '#lib/features/runs/CandidateGrid.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
@@ -803,10 +803,14 @@
 				onEdit={editRanking}
 			/>
 		{:else if cards.length > 0}
-			<CandidateGrid
-				candidates={run.candidates.filter(matches)}
-				selected={previewId}
-				onSelect={(id) => preview(id, true)}
+			<DesignGrid
+				runId={run.id}
+				{cards}
+				bind:shown
+				bind:opened
+				previewed={previewId}
+				{source}
+				onPreview={(id) => preview(id, true)}
 			/>
 		{/if}
 	</div>

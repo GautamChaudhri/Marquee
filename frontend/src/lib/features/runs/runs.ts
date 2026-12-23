@@ -1,12 +1,5 @@
 /** What the movie page says about a run and a deployment. */
-import type { Candidate, Deployment, RunDetail } from '#lib/api/types.ts';
-
-/** The ranked candidates, best first. */
-export function rankedCandidates(candidates: Candidate[]): Candidate[] {
-	return candidates
-		.filter((c): c is Candidate & { rank: number } => c.rank !== null && c.rank !== undefined)
-		.sort((a, b) => a.rank - b.rank || a.id - b.id);
-}
+import type { Deployment, RunDetail } from '#lib/api/types.ts';
 
 export function blindLabel(blind: boolean | null | undefined): string {
 	if (blind === true) return 'Blind';

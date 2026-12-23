@@ -1,47 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Candidate } from '#lib/api/types.ts';
-import {
-	blindLabel,
-	deploymentSummary,
-	rankedCandidates,
-	restoreQuestion,
-	restoreTarget,
-	runSummary
-} from './runs';
-
-function candidate(id: number, rank: number | null): Candidate {
-	return {
-		id,
-		source_file: `${id}.jpg`,
-		provider: 'tmdb',
-		creator: null,
-		sha256: null,
-		stage_reached: null,
-		gate_decision: null,
-		rejection_reason: rank === null ? 'text_heavy' : null,
-		rank,
-		final_score: rank === null ? null : 1 - rank / 10,
-		stack: null,
-		is_pick: rank === 1,
-		image_url: null,
-		large_image_url: null,
-		score_parts: null,
-		group: rank === null ? 'other_text' : 'ranked',
-		reason: rank === null ? 'Excess text' : null
-	};
-}
+import { blindLabel, deploymentSummary, restoreQuestion, restoreTarget, runSummary } from './runs';
 
 describe('runs', () => {
-	it('show the ranked candidates, best first', () => {
-		const shown = rankedCandidates([
-			candidate(1, 3),
-			candidate(2, null),
-			candidate(3, 1),
-			candidate(4, 2)
-		]);
-		expect(shown.map((c) => c.id)).toEqual([3, 4, 1]);
-	});
-
 	it('summarise a run', () => {
 		const done = {
 			state: 'completed' as const,

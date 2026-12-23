@@ -1275,9 +1275,10 @@ test('the poster in the preview is ringed in blue wherever it stands', async ({ 
 	await removed.getByRole('button').click();
 	expect(await ring(removed)).toBe(true);
 	await page.goto('/review/20');
-	const second = page.getByRole('button', { name: 'Preview poster ranked 2' });
-	await expect(second).toHaveAttribute('aria-pressed', 'false');
-	await second.click();
-	await expect(second).toHaveAttribute('aria-pressed', 'true');
-	expect(await ring(page.locator('.frame', { has: second }))).toBe(true);
+	const second = page.getByTestId('design-card').nth(1);
+	expect(await ring(second)).toBe(false);
+	await second.getByRole('button').click();
+	await page.getByTestId('design-dialog').getByTestId('select-variant').click();
+	await expect(second).toHaveAttribute('aria-current', 'true');
+	expect(await ring(second)).toBe(true);
 });

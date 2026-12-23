@@ -650,7 +650,8 @@ test('a masked run shows the preview and both tabs, read-only', async ({ page })
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Preview: Top pick');
 	await expect(page.getByRole('tab')).toHaveCount(2);
 	await expect(page.getByRole('button', { name: 'Keep the top pick' })).toHaveCount(0);
-	// Its ranked posters preview from the read-only grid.
-	await page.getByRole('button', { name: 'Preview poster ranked 2' }).click();
+	// Its designs preview from their cards, one with variants through its popup.
+	await page.getByRole('button', { name: 'View variants of design 2' }).click();
+	await page.getByTestId('design-dialog').getByTestId('select-variant').click();
 	await expect(preview(page).getByTestId('preview-caption')).toHaveText('Preview: #2');
 });
