@@ -246,11 +246,11 @@ test('a sync that stepped aside says why on the Library too', async ({ page }) =
 	await signIn(page);
 	await answers(page, /\/api\/jobs\/\d+$/, (job) => {
 		if (job.state === 'succeeded')
-			job.result = { skipped: true, reason: 'another library sync is already running' };
+			job.result = { skipped: true, reason: 'Another library sync is running' };
 	});
 	await page.getByTestId('sync-now').click();
 	await expect(page.getByTestId('sync-note')).toContainText(
-		'Sync: Succeeded · Skipped: Another library sync is already running · Job ',
+		'Sync: Succeeded · Skipped: Another library sync is running · Job ',
 		{ timeout: 10_000 }
 	);
 });

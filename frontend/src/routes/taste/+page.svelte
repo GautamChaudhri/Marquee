@@ -24,7 +24,7 @@
 	import RunningLine from '#lib/features/taste/RunningLine.svelte';
 	import { buildReason, learningFigure } from '#lib/features/taste/taste.ts';
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
-	import { formatDay, phrase } from '#lib/format.ts';
+	import { formatDay } from '#lib/format.ts';
 	import { pressOnce } from '#lib/heldKey.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
@@ -108,7 +108,7 @@
 				if (reason !== null) {
 					// Nothing to build is no failure.
 					rebuildNote = {
-						text: `Not rebuilt: ${phrase(reason)}`,
+						text: `Not rebuilt: ${reason}`,
 						bad: job.state !== 'succeeded'
 					};
 				}

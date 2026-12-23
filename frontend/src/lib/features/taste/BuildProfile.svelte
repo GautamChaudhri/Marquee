@@ -11,7 +11,6 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
-	import { phrase } from '#lib/format.ts';
 	import { buildReason } from './taste.ts';
 
 	let {
@@ -44,7 +43,7 @@
 	const ready = $derived(records > 0 || preview !== null);
 	const count = $derived(records > 0 ? liked : (preview?.staged ?? preview?.posters ?? 0));
 	const reason = $derived(buildReason(action.job) ?? refusal);
-	const why = $derived(action.note ?? (reason && `Not built: ${phrase(reason)}`));
+	const why = $derived(action.note ?? (reason && `Not built: ${reason}`));
 
 	async function read() {
 		if (records > 0) return;

@@ -115,10 +115,12 @@ test.describe('its texts', () => {
 
 	test('a job waiting for another attempt shows what ended the last one', async ({ page }) => {
 		await answers(page, /\/api\/jobs\/32$/, (body) =>
-			Object.assign(body, { error: 'the GPU process died.', attempt: 1 })
+			Object.assign(body, { error: 'The GPU process died (signal 9, SIGKILL)', attempt: 1 })
 		);
 		await page.goto('/activity?job=32');
-		await expect(page.getByTestId('job-error')).toHaveText('Last attempt: The GPU process died');
+		await expect(page.getByTestId('job-error')).toHaveText(
+			'Last attempt: The GPU process died (signal 9, SIGKILL)'
+		);
 		// A queued job has not started: the dash is under Started, and only there.
 		await expect(row(page, 32).locator('.when')).toHaveText('—');
 	});
@@ -148,7 +150,7 @@ test.describe('its texts', () => {
 			'Cancel requested',
 			'Canceled'
 		]);
-		await expect(events.locator('.message')).toHaveText(['Reading text', 'The share is away']);
+		await expect(events.locator('.message')).toHaveText(['Reading text', 'The share is away.']);
 	});
 
 	test('a sync that stepped aside says why', async ({ page }) => {
@@ -158,13 +160,13 @@ test.describe('its texts', () => {
 					state: 'succeeded',
 					error: null,
 					counts_as_issue: false,
-					result: { skipped: true, reason: 'another library sync is already running' }
+					result: { skipped: true, reason: 'Another library sync is running' }
 				});
 		};
 		await answers(page, /\/api\/jobs\?/, (body) => body.items.forEach(skipped));
 		await answers(page, /\/api\/jobs\/31$/, skipped);
 		await page.goto('/activity?job=31');
-		const why = 'Skipped: Another library sync is already running';
+		const why = 'Skipped: Another library sync is running';
 		await expect(row(page, 31).locator('.result')).toHaveText(why);
 		await expect(page.getByTestId('job-headline')).toHaveText(why);
 	});

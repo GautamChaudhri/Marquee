@@ -71,17 +71,29 @@ describe('formatting', () => {
 		expect(formatMonth('soon')).toBe('—');
 	});
 
-	it('gives another program’s text a capital, and one phrase no period', () => {
+	it('gives another program’s text a capital, and leaves its ending alone', () => {
 		expect(phrase('too few liked posters')).toBe('Too few liked posters');
-		expect(phrase('the GPU process died.')).toBe('The GPU process died');
+		expect(phrase('the GPU process died.')).toBe('The GPU process died.');
 		expect(phrase('  up to\n date ')).toBe('Up to date');
+		expect(phrase('TMDB unreachable')).toBe('TMDB unreachable');
 		expect(phrase('The file changed. Sync first.')).toBe('The file changed. Sync first.');
-		expect(phrase('Not saved. Radarr refused the API key (HTTP 401)')).toBe(
-			'Not saved. Radarr refused the API key (HTTP 401).'
+		expect(phrase('Not saved: Radarr refused the API key (HTTP 401)')).toBe(
+			'Not saved: Radarr refused the API key (HTTP 401)'
 		);
-		expect(phrase('Not saved. Try again later…')).toBe('Not saved. Try again later…');
 		expect(phrase('Loading…')).toBe('Loading…');
 		expect(phrase('')).toBe('');
+	});
+
+	it.each([
+		'pg_dump timed out after 3600 s',
+		'poster.jpg of Heat is already in place',
+		'eXistenZ has no TMDB ID',
+		'Mr. Nobody has no TMDB ID',
+		'Mamma Mia! has no TMDB ID',
+		'2010 has no TMDB ID',
+		'The library has not been synced yet.'
+	])('keeps “%s” as the API wrote it', (text) => {
+		expect(phrase(text)).toBe(text);
 	});
 
 	it('one length of time the same way wherever it is written', () => {

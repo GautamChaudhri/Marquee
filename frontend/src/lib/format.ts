@@ -88,14 +88,15 @@ export function formatClock(
 	return date ? formatTime(date, prefs) : '—';
 }
 
-/** A text another program wrote (an error, a reason, a stage), as the pages show it: a capital
- *  first letter, and no period after a single phrase. Several sentences each end with one, the
- *  last one too. */
+/** A text another program wrote (an error, a reason, a stage), as the pages show it: on one
+ *  line, with a capital first letter when it begins with an ordinary word. A file, a command,
+ *  or a title such as "poster.jpg", "pg_dump", or "eXistenZ" keeps its own letters, and the
+ *  text ends as it was written. */
 export function phrase(text: string): string {
 	const line = text.trim().replace(/\s+/g, ' ');
-	const capital = line.charAt(0).toUpperCase() + line.slice(1);
-	if (!/[.!?] /.test(capital)) return capital.replace(/([^.])\.$/, '$1');
-	return /[.!?…]$/.test(capital) ? capital : `${capital}.`;
+	const [first = ''] = line.split(' ', 1);
+	const ordinary = !/[_.\d]/.test(first) && !/\p{Lu}/u.test(first.slice(1));
+	return ordinary ? line.charAt(0).toUpperCase() + line.slice(1) : line;
 }
 
 /** Seconds in words, the one way every page writes a duration: "0.3 s", "18 s", "3 min 40 s",

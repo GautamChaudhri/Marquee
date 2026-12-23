@@ -143,8 +143,8 @@ test('the account card renames the account and changes the password', async ({ p
 	await card.getByTestId('account-confirm').fill('the next password');
 	await card.getByTestId('account-password-save').click();
 	// Refused here, on the page: a wrong current password is not a lost session.
-	await expect(card.getByTestId('account-password-error')).toHaveText('Invalid current password');
-	await refused(current, 'Invalid current password');
+	await expect(card.getByTestId('account-password-error')).toHaveText('Invalid current password.');
+	await refused(current, 'Invalid current password.');
 	await expect(page).toHaveURL(/\/settings/);
 
 	// A failure that is about no field is said once, beside none of them.

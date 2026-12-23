@@ -266,9 +266,9 @@ describe('results', () => {
 			'Skipped: Deploy policy: Off'
 		);
 		// A sync names its reason in a field of its own.
-		expect(
-			ok('library_sync', { skipped: true, reason: 'another library sync is already running' })
-		).toBe('Skipped: Another library sync is already running');
+		expect(ok('library_sync', { skipped: true, reason: 'Another library sync is running' })).toBe(
+			'Skipped: Another library sync is running'
+		);
 	});
 });
 

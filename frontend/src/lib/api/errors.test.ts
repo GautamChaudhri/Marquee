@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { detailOf, messageFor } from './errors';
 
 describe('error messages', () => {
-	it('shows the backend detail with a capital, and no period after one phrase', () => {
+	it('shows the backend detail with a capital, ending as the API ended it', () => {
 		expect(messageFor(409, { detail: 'the run has no pick' })).toBe('The run has no pick');
 		expect(messageFor(404, { detail: 'movie not found' })).toBe('Movie not found');
-		expect(messageFor(409, { detail: 'Done already.' })).toBe('Done already');
+		expect(messageFor(409, { detail: 'Done already.' })).toBe('Done already.');
 		expect(messageFor(409, { detail: 'the file changed. sync first.' })).toBe(
 			'The file changed. sync first.'
 		);

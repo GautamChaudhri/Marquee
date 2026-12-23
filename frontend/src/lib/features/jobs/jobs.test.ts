@@ -90,9 +90,9 @@ describe('jobs', () => {
 	});
 
 	it('say why one that ended well did nothing, wherever the reason is held', () => {
-		expect(skipReason({ skipped: 'up to date' })).toBe('Up to date');
-		expect(skipReason({ skipped: true, reason: 'a sync is running.' })).toBe('A sync is running');
-		expect(skipReason({ skipped: true, note: 'the policy is off' })).toBe('The policy is off');
+		expect(skipReason({ skipped: 'up to date' })).toBe('up to date');
+		expect(skipReason({ skipped: true, reason: 'A sync is running.' })).toBe('A sync is running.');
+		expect(skipReason({ skipped: true, note: 'The policy is off' })).toBe('The policy is off');
 		expect(skipReason({ skipped: true })).toBe('');
 		expect(skipReason({ skipped: false, note: 'nothing' })).toBeNull();
 		expect(skipReason(null)).toBeNull();
@@ -102,8 +102,9 @@ describe('jobs', () => {
 	});
 
 	it('call an error the last attempt’s while another one waits', () => {
-		const error = 'the GPU process died.';
-		expect(errorLine({ state: 'failed', error })).toBe('The GPU process died');
+		const error = 'The GPU process died';
+		expect(errorLine({ state: 'failed', error })).toBe(error);
+		expect(errorLine({ state: 'failed', error: 'the share is away' })).toBe('The share is away');
 		expect(errorLine({ state: 'queued', error })).toBe('Last attempt: The GPU process died');
 		expect(errorLine({ state: 'running', error })).toBe('Last attempt: The GPU process died');
 		expect(errorLine({ state: 'queued', error: null })).toBeNull();
@@ -114,7 +115,7 @@ describe('jobs', () => {
 		expect(eventLabel('cancel_requested')).toBe('Cancel requested');
 		expect(eventLabel('cancelled')).toBe('Canceled');
 		expect(eventMessage({ type: 'progress', message: 'ocr start' })).toBe('Reading text');
-		expect(eventMessage({ type: 'failed', message: 'the share is away.' })).toBe(
+		expect(eventMessage({ type: 'failed', message: 'the share is away' })).toBe(
 			'The share is away'
 		);
 		expect(eventMessage({ type: 'queued', message: null })).toBeNull();
