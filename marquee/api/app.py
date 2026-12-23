@@ -197,8 +197,13 @@ def create_app(
     async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
         # FastAPI's default answer repeats what was sent ("input"), and a body may hold a
         # key or token (the connection routes). Say where and why, never what.
+        # A model's own refusal reads as it was written, without pydantic's lead-in.
         errors = [
-            {key: value for key, value in error.items() if key not in {"input", "ctx", "url"}}
+            {
+                key: value.removeprefix("Value error, ") if key == "msg" else value
+                for key, value in error.items()
+                if key not in {"input", "ctx", "url"}
+            }
             for error in exc.errors()
         ]
         return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})

@@ -282,7 +282,7 @@ test('the arrow keys move through the rejected posters in reading order', async 
 	await expect(grid(page, 1217)).toBeFocused();
 	await expect(preview(page).getByTestId('evidence-tag')).toHaveText('Other');
 	await expect(preview(page).getByTestId('evidence-lines')).toHaveText(
-		'Engine’s code brand_new_gate'
+		'Reason code brand_new_gate'
 	);
 	await page.keyboard.press('Home');
 	await expect(grid(page, 1215)).toBeFocused();

@@ -654,16 +654,6 @@ const NOTIFY_SAMPLES = {
 	}
 };
 
-const NOTIFY_LABELS = {
-	failed_run: 'Failed run',
-	failed_write: 'Failed poster write',
-	failed_backup: 'Failed backup',
-	lost_connection: 'Lost connection',
-	worker_stopped: 'Worker stopped',
-	ready_for_review: 'Ready for review',
-	policy_write: 'Poster deployed by policy'
-};
-
 function notifyInfo() {
 	return {
 		events: { ...state.notifyEvents },
@@ -779,10 +769,11 @@ function routeNotifications(req, res, path, method) {
 	if (path === '/api/notifications' && method === 'GET') return send(res, 200, notifyInfo());
 	if (path === '/api/notifications/events' && method === 'PUT') {
 		for (const [key, value] of Object.entries(req.body ?? {})) {
-			if (!(key in DEFAULT_NOTIFY_EVENTS))
-				return send(res, 422, { detail: `${key}: extra inputs are not permitted` });
+			if (!(key in DEFAULT_NOTIFY_EVENTS)) return send(res, 422, { detail: unknownField(key) });
 			if (typeof value !== 'boolean')
-				return send(res, 422, { detail: `${NOTIFY_LABELS[key]}: On or off` });
+				return send(res, 422, {
+					detail: invalid(['body', key], 'bool_type', 'Input should be a valid boolean')
+				});
 		}
 		Object.assign(state.notifyEvents, req.body);
 		return send(res, 200, notifyInfo());
@@ -916,7 +907,7 @@ const ENGINE_LABELS = {
 /** The server's rule: all or nothing; bounds, unknown keys, and the joined aesthetic bound. */
 function engineRefusal(body) {
 	for (const [key, value] of Object.entries(body ?? {})) {
-		if (!(key in DEFAULT_ENGINE)) return `${key}: extra inputs are not permitted`;
+		if (!(key in DEFAULT_ENGINE)) return unknownField(key);
 		const bounds = ENGINE_BOUNDS[key];
 		if (bounds && !(typeof value === 'number' && value >= bounds[0] && value <= bounds[1]))
 			return `${ENGINE_LABELS[key]}: ${bounds[0]} to ${bounds[1]}`;
@@ -1095,6 +1086,26 @@ const SETTING_LABELS = {
 	gpu_child_max_rss_mb: 'Memory limit'
 };
 
+/** What the API answers when a request does not have the shape its schema asks for: a list, as
+ *  marquee/api/app.py sends it. */
+function invalid(loc, type, msg) {
+	return [{ type, loc, msg }];
+}
+function unknownField(...loc) {
+	return invalid(['body', ...loc], 'extra_forbidden', 'Extra inputs are not permitted');
+}
+function oneOfThese(loc, words) {
+	const quoted = words.map((word) => `'${word}'`);
+	const last = quoted.pop();
+	return invalid(loc, 'literal_error', `Input should be ${quoted.join(', ')} or ${last}`);
+}
+const NOT_AN_OBJECT = invalid(
+	['body'],
+	'model_attributes_type',
+	'Input should be a valid dictionary or object to extract fields from'
+);
+const RUN_SCOPES = ['never-run', 'no-poster', 'needs-poster', 'all'];
+
 /** A refused value's message behind the setting's name, unless it names its own subject, as
  *  a poster name's and a proxy host's do (marquee/library/app_settings.py). */
 function labelled(label, problem) {
@@ -1105,10 +1116,11 @@ function labelled(label, problem) {
 function settingsRefusal(body) {
 	for (const [key, value] of Object.entries(body ?? {})) {
 		if (key === 'proxy_password') {
-			if (value !== null && typeof value !== 'string') return 'proxy_password: text';
+			if (value !== null && typeof value !== 'string')
+				return invalid(['body', key], 'string_type', 'Input should be a valid string');
 			continue;
 		}
-		if (!(key in DEFAULT_SETTINGS)) return `${key}: extra inputs are not permitted`;
+		if (!(key in DEFAULT_SETTINGS)) return unknownField(key);
 		if (['proxy_enabled', 'proxy_bypass_local'].includes(key) && typeof value !== 'boolean')
 			return `${SETTING_LABELS[key]}: On or off`;
 		if (key === 'proxy_kind' && !['http', 'https'].includes(value))
@@ -1196,9 +1208,9 @@ function textProfileList() {
 /** The server's checks: a name of 1 to 64 characters, unique without regard to case, and a
  *  rule an element takes (other text is never required). */
 function textProfileRefusal(body, id, { needName }) {
-	if (body === null || typeof body !== 'object') return [422, 'a body'];
+	if (body === null || typeof body !== 'object') return [422, NOT_AN_OBJECT];
 	const extra = Object.keys(body).filter((key) => key !== 'name' && key !== 'rules');
-	if (extra.length) return [422, `${extra[0]}: extra inputs are not permitted`];
+	if (extra.length) return [422, unknownField(extra[0])];
 	if (needName || body.name !== undefined) {
 		const name = typeof body.name === 'string' ? body.name.trim() : '';
 		if (!name) return [422, 'Name: Required'];
@@ -1208,11 +1220,14 @@ function textProfileRefusal(body, id, { needName }) {
 			return [409, 'Name: Already in use'];
 	}
 	if (needName && (body.rules === undefined || body.rules === null))
-		return [422, 'Invalid request'];
+		return [422, invalid(['body', 'rules'], 'missing', 'Field required')];
 	for (const [key, rule] of Object.entries(body.rules ?? {})) {
-		if (!TEXT_ELEMENTS.some(([k]) => k === key)) return [422, 'Invalid request'];
+		if (!TEXT_ELEMENTS.some(([k]) => k === key)) return [422, unknownField('rules', key)];
 		if (!TEXT_RULES.includes(rule) || (key === 'other' && rule === 'required'))
-			return [422, 'Invalid request'];
+			return [
+				422,
+				oneOfThese(['body', 'rules', key], key === 'other' ? TEXT_RULES.slice(1) : TEXT_RULES)
+			];
 	}
 	return null;
 }
@@ -1358,9 +1373,9 @@ function resortRun(run) {
 /** The server's checks on a save: a known profile, and at most 10 phrases of 1 to 80
  *  characters, no two the same without regard to case. */
 function movieTextRefusal(body) {
-	if (body === null || typeof body !== 'object') return 'a body';
+	if (body === null || typeof body !== 'object') return NOT_AN_OBJECT;
 	const extra = Object.keys(body).filter((k) => k !== 'profile_id' && k !== 'extra_allowed');
-	if (extra.length) return `${extra[0]}: extra inputs are not permitted`;
+	if (extra.length) return unknownField(extra[0]);
 	if (body.profile_id !== null && !state.textProfiles.some((p) => p.id === body.profile_id))
 		return 'Text profile not found';
 	if (!Array.isArray(body.extra_allowed)) return 'Additional allowed text: Required';
@@ -1532,7 +1547,7 @@ function routeSettings(req, res, path, method) {
 		return send(res, 200, settingsInfo());
 	}
 	if ((m = path.match(/^\/api\/schedules\/([a-z_]+)\/run$/)) && method === 'POST') {
-		if (!(m[1] in SCHEDULE_SETTING)) return send(res, 404, { detail: `No schedule ${m[1]}` });
+		if (!(m[1] in SCHEDULE_SETTING)) return send(res, 404, { detail: 'Unknown schedule' });
 		const active = state.jobs.find(
 			(j) => j.kind === m[1] && ['queued', 'running'].includes(j.state)
 		);
@@ -1680,7 +1695,7 @@ function answerConnection(res, path, status, body) {
 /** The typed values, checked as the real API checks them; an error message, or null. */
 function connectionRefusal(body, needsKey) {
 	if (body?.kind === 'radarr' && !/^https?:\/\/[^\s/@]+/.test(body.address ?? ''))
-		return 'The address must start with http:// or https://';
+		return 'Address must start with http:// or https://.';
 	if (needsKey && !body?.api_key) return 'Enter the key';
 	return null;
 }
@@ -2094,7 +2109,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 		found = {
 			sentence:
 				candidate.rank === 1
-					? 'It passed the text check and is the run’s top pick.'
+					? "It passed the text check and is the run's top pick."
 					: `It passed the text check and ranked ${candidate.rank}.`,
 			lines: [],
 			regions: [title],
@@ -2212,7 +2227,7 @@ function evidenceOf(candidate, oldReader, lookedFor) {
 	} else {
 		found = {
 			sentence: 'Unknown reason.',
-			lines: [{ label: 'Engine’s code', value: candidate.reason }]
+			lines: [{ label: 'Reason code', value: candidate.reason }]
 		};
 	}
 	const evidence = { ...base, ...found };
@@ -3712,7 +3727,7 @@ function route(req, res, url) {
 		const width = query.get('width');
 		if (width !== null && !['160', '320', '640'].includes(width)) {
 			return send(res, 422, {
-				detail: [{ loc: ['query', 'width'], msg: 'Input should be 160, 320 or 640' }]
+				detail: [{ type: 'enum', loc: ['query', 'width'], msg: 'Input should be 160, 320 or 640' }]
 			});
 		}
 		const etag = `"${movie.poster.sha256}${width ? `-${width}` : ''}"`;
@@ -3774,14 +3789,17 @@ function route(req, res, url) {
 	// run queued or running already. The parent finishes with its last child.
 	if (path === '/api/runs/batch/preview' && method === 'GET') {
 		const covered = scopeMovieIds(query.get('scope'));
-		if (covered === null) return send(res, 422, { detail: 'Invalid request' });
+		if (covered === null)
+			return send(res, 422, { detail: oneOfThese(['query', 'scope'], RUN_SCOPES) });
 		return send(res, 200, { scope: query.get('scope'), movies: covered.length });
 	}
 	if (path === '/api/runs/batch' && method === 'POST') {
 		const scoped = req.body?.scope ? scopeMovieIds(req.body.scope) : null;
-		if (req.body?.scope && scoped === null) return send(res, 422, { detail: 'Invalid request' });
+		if (req.body?.scope && scoped === null)
+			return send(res, 422, { detail: oneOfThese(['body', 'scope'], RUN_SCOPES) });
 		const wanted = scoped ?? [...new Set(req.body?.movie_ids ?? [])];
-		if (wanted.length === 0 && !scoped) return send(res, 422, { detail: 'Invalid request' });
+		if (wanted.length === 0 && !scoped)
+			return send(res, 422, { detail: invalid(['body'], 'value_error', 'Invalid request') });
 		const unknown = wanted.filter((id) => !state.movies.some((movie) => movie.id === id));
 		if (unknown.length > 0)
 			return send(res, 422, {
@@ -3955,7 +3973,7 @@ function route(req, res, url) {
 	}
 	if ((m = path.match(/^\/api\/deployments\/(\d+)\/backup$/)) && method === 'GET') {
 		const deployment = state.deployments.find((d) => d.id === Number(m[1]));
-		if (!deployment?.backup_file) return send(res, 404, { detail: 'backup not found' });
+		if (!deployment?.backup_file) return send(res, 404, { detail: 'no backup poster' });
 		return send(res, 200, IMAGE);
 	}
 	if ((m = path.match(/^\/api\/deployments\/(\d+)\/restore$/)) && method === 'POST') {
@@ -4007,7 +4025,7 @@ function route(req, res, url) {
 		if (query.get('top_level') === 'true') items = items.filter((j) => j.parent_id === null);
 		const order = query.get('order') ?? 'newest';
 		if (!['newest', 'oldest'].includes(order))
-			return send(res, 422, { detail: 'order must be newest or oldest' });
+			return send(res, 422, { detail: oneOfThese(['query', 'order'], ['newest', 'oldest']) });
 		// The fake keeps its jobs newest first; oldest first is by id, ascending.
 		if (order === 'oldest') items = [...items].sort((a, b) => a.id - b.id);
 		const q = (query.get('q') ?? '').trim().toLowerCase();
@@ -4275,7 +4293,9 @@ createServer((req, res) => {
 			try {
 				req.body = JSON.parse(raw);
 			} catch {
-				return send(res, 422, { detail: 'the body is not JSON' });
+				return send(res, 422, {
+					detail: invalid(['body', 0], 'json_invalid', 'JSON decode error')
+				});
 			}
 			(state.received[url.pathname] ??= []).push(req.body);
 		}

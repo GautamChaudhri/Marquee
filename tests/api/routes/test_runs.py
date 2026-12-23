@@ -1053,3 +1053,14 @@ async def test_a_run_says_each_candidate_s_source_and_mediux_s_creator(
         f"/api/runs/{ids['run']}/candidates/{mediux['id']}/evidence", headers=headers
     )
     assert (evidence.json()["provider"], evidence.json()["creator"]) == ("mediux", "sexten")
+
+
+async def test_a_request_no_page_sends_is_refused_in_two_words(
+    client: AsyncClient, headers: dict[str, str]
+) -> None:
+    """The model's own refusal, without the validation library's lead-in or what was sent."""
+    refused = await client.post("/api/runs/batch", headers=headers, json={"limit": 3})
+    assert refused.status_code == 422
+    assert refused.json() == {
+        "detail": [{"type": "value_error", "loc": ["body"], "msg": "Invalid request"}]
+    }
