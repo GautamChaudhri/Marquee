@@ -1,5 +1,4 @@
-import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import { open, passes } from './checks';
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
@@ -50,19 +49,4 @@ for (const theme of ['dark', 'light'] as const) {
 		await expect(page.getByTestId('read-only')).toBeVisible();
 		await passes(page, 'a read-only run');
 	});
-}
-
-async function open(page: Page, path: string, theme: string) {
-	await page.goto(path);
-	await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
-}
-
-async function passes(page: Page, what: string) {
-	// A colour that is still changing is measured as neither the old nor the new one.
-	await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
-	const { violations } = await new AxeBuilder({ page }).analyze();
-	expect(
-		violations.map((v) => `${v.id}: ${v.nodes[0]!.html.slice(0, 120)}`),
-		what
-	).toEqual([]);
 }

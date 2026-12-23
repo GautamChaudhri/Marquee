@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { fits, whole } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, resetBackend, signIn } from './helpers';
 
@@ -11,59 +11,6 @@ test.beforeEach(async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
 });
-
-/** Nothing in `within` is cut off without a way to reach it. Every line of text is measured
- *  where it is drawn, against each box around it that clips and against the window. What a box
- *  scrolls can be reached, but only the row of variants may scroll sideways. */
-async function fits(page: Page, within: Locator) {
-	const cut = await within.evaluate((root) => {
-		const wide = document.documentElement;
-		const out = wide.scrollWidth > wide.clientWidth ? ['the page scrolls sideways'] : [];
-		for (const el of root.querySelectorAll('*')) {
-			const scrolls = /auto|scroll/.test(getComputedStyle(el).overflowX);
-			if (scrolls && el.scrollWidth > el.clientWidth && !el.matches('[data-testid="variants"]'))
-				out.push(`${el.className} scrolls sideways`);
-		}
-		const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-		const range = document.createRange();
-		for (let text = walk.nextNode(); text; text = walk.nextNode()) {
-			const parent = text.parentElement!;
-			if (!text.textContent!.trim() || parent.closest('.sr-only, option')) continue;
-			if (!parent.checkVisibility()) continue;
-			range.selectNodeContents(text);
-			for (const line of range.getClientRects()) {
-				let reached = false;
-				for (let box: Element | null = parent; box && !reached; box = box.parentElement) {
-					// The page's own overflow is the window's, measured below.
-					if (box === document.body || box === wide) break;
-					const { overflowX, overflowY } = getComputedStyle(box);
-					if (/auto|scroll/.test(overflowX + overflowY)) reached = true;
-					else if (/hidden|clip/.test(overflowX + overflowY)) {
-						const edge = box.getBoundingClientRect();
-						// A line box is a little taller than its letters.
-						const over = Math.max(edge.left - line.left, line.right - edge.right);
-						const past = Math.max(edge.top - line.top, line.bottom - edge.bottom);
-						if (over > 1 || past > 3) out.push(`${text.textContent!.trim()} (in ${box.className})`);
-					}
-				}
-				if (!reached && (line.left < -1 || line.right > wide.clientWidth + 1))
-					out.push(text.textContent!.trim());
-			}
-		}
-		return [...new Set(out)];
-	});
-	expect(cut).toEqual([]);
-}
-
-/** A popup is whole in the window, with its last action in sight. */
-async function whole(page: Page, popup: Locator, action: Locator) {
-	await popup.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-	const box = (await popup.boundingBox())!;
-	expect(box.y).toBeGreaterThanOrEqual(0);
-	expect(box.y + box.height).toBeLessThanOrEqual(844);
-	await expect(action).toBeInViewport({ ratio: 1 });
-	await fits(page, popup);
-}
 
 test('Review at 390 px: the list, the gallery, and Rerun all', async ({ page }) => {
 	await page.goto('/review');

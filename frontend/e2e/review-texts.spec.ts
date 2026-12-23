@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { answers } from './checks';
 import { expect, test } from './fixtures';
 import { resetBackend, signIn } from './helpers';
 
@@ -9,22 +10,6 @@ test.beforeEach(async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
 });
-
-/** Pass an answer of the API on with some of it changed. */
-async function answers(
-	page: Page,
-	url: string,
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	change: (body: any) => void,
-	status?: number
-) {
-	await page.route(url, async (route) => {
-		const response = await route.fetch();
-		const json = await response.json();
-		change(json);
-		await route.fulfill({ response, json, status: status ?? response.status() });
-	});
-}
 
 async function keepTopPick(page: Page) {
 	await page.getByTestId('use-poster').click();

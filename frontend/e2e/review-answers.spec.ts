@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { holdPosts } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, receivedBodies, resetBackend, signIn } from './helpers';
 
@@ -9,19 +10,6 @@ test.beforeEach(async ({ page }) => {
 	await resetBackend();
 	await signIn(page);
 });
-
-/** Hold every POST to `url` until the returned function is called; it may then fail. */
-async function holdPosts(page: Page, url: string, status?: number) {
-	let release = () => {};
-	const held = new Promise<void>((resolve) => (release = resolve));
-	await page.route(url, async (route) => {
-		if (route.request().method() !== 'POST') return route.fallback();
-		await held;
-		if (status) await route.fulfill({ status, json: { detail: 'No answer' } });
-		else await route.continue();
-	});
-	return release;
-}
 
 async function usePoster(page: Page) {
 	await page.getByTestId('use-poster').click();
