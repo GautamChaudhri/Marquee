@@ -1095,8 +1095,8 @@ const SETTING_LABELS = {
 	gpu_child_max_rss_mb: 'Memory limit'
 };
 
-/** A refused value's message behind the setting's name, unless it names its own subject
- *  (marquee/library/app_settings.py). */
+/** A refused value's message behind the setting's name, unless it names its own subject, as
+ *  a poster name's and a proxy host's do (marquee/library/app_settings.py). */
 function labelled(label, problem) {
 	return problem.includes(': ') ? problem : `${label}: ${problem}`;
 }

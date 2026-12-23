@@ -217,10 +217,16 @@ def one_of(choices: tuple[str, ...]) -> str:
     return f"One of {', '.join(words)}"
 
 
-def labelled(label: str, problem: str) -> str:
-    """``problem`` behind the setting's name, unless it names what it is about itself
-    (``Not allowed at the end: Dot, space``)."""
-    return problem if ": " in problem else f"{label}: {problem}"
+NAMES_ITS_SUBJECT = frozenset({"poster_file_name", "proxy_host", "proxy_username"})
+"""The settings whose check may name what is wrong itself (``Not allowed at the end: Dot,
+space``). The bypass list's check names the entry, so the setting's name still goes first."""
+
+
+def labelled(key: str, problem: str) -> str:
+    """``problem`` behind the setting's name, unless the problem names its own subject."""
+    if key in NAMES_ITS_SUBJECT and ": " in problem:
+        return problem
+    return f"{LABELS[key]}: {problem}"
 
 
 class SettingError(ValueError):
@@ -253,7 +259,7 @@ def validate(key: str, value: Any) -> Any:
         try:
             return spec.check(value)
         except ValueError as exc:
-            raise SettingError(key, labelled(label, str(exc))) from exc
+            raise SettingError(key, labelled(key, str(exc))) from exc
     if isinstance(value, bool) or not isinstance(value, int):
         raise SettingError(key, f"{label}: Whole number")
     if not spec.low <= value <= spec.high:

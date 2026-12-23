@@ -42,6 +42,25 @@ async def _due(session: AsyncSession, name: str) -> datetime | None:
     return found
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "says"),
+    [
+        (
+            "proxy_ignored",
+            "radarr.test:80",
+            "Bypass for other addresses: radarr.test:80: Host only · Port: Separate field",
+        ),
+        ("proxy_ignored", "x" * 2001, "Bypass for other addresses: 2000 characters maximum"),
+        ("proxy_username", "a:b", "Not allowed: Colon, control characters"),
+        ("poster_file_name", "poster.", "Not allowed at the end: Dot, space"),
+    ],
+)
+def test_a_refused_value_names_its_field_once(key: str, value: str, says: str) -> None:
+    with pytest.raises(app_settings.SettingError) as refused:
+        app_settings.validate(key, value)
+    assert str(refused.value) == says
+
+
 def test_the_settings_and_their_bounds() -> None:
     assert app_settings.KEYS == (
         "deploy_policy",
