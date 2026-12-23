@@ -1,15 +1,16 @@
 <script lang="ts">
 	/** What stands where a poster would, in a poster's shape, when there is none. `fill` takes
 	 *  the size of a positioned frame around it, which has the border, instead of making its
-	 *  own. */
+	 *  own. `small` is for a thumbnail. */
 	let {
 		label = 'No poster',
 		fill = false,
+		small = false,
 		testid
-	}: { label?: string; fill?: boolean; testid?: string } = $props();
+	}: { label?: string; fill?: boolean; small?: boolean; testid?: string } = $props();
 </script>
 
-<span class="none" class:fill data-testid={testid}>{label}</span>
+<span class="none" class:fill class:small data-testid={testid}>{label}</span>
 
 <style>
 	.none {
@@ -25,6 +26,15 @@
 		font-size: var(--fs-note);
 		line-height: 1.25;
 		text-align: center;
+	}
+	/* A thumbnail is narrower than the longest word in some fonts. */
+	.small {
+		padding: var(--space-2);
+		border-radius: var(--radius-xs);
+		font-size: var(--fs-label);
+		line-height: 1.2;
+		hyphens: auto;
+		overflow-wrap: anywhere;
 	}
 	.fill {
 		position: absolute;

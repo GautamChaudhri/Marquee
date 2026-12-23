@@ -4,14 +4,17 @@
 
 	/** The head of a page: a way back, the title, a line of facts (`children`), and the page's
 	 *  actions at the right end. `title` is null while the page has none yet, or found nothing:
-	 *  then it is the way back alone. */
+	 *  then it is the way back alone. `href` makes the title a link, to the page of what it
+	 *  names. */
 	let {
 		title,
+		href,
 		back = null,
 		actions,
 		children
 	}: {
 		title: string | null;
+		href?: string;
 		back?: { href: string; label: string } | null;
 		actions?: Snippet;
 		children?: Snippet;
@@ -25,7 +28,9 @@
 	{#if title !== null}
 		<div class="line">
 			<div class="words">
-				<h1>{title}</h1>
+				<h1>
+					{#if href}<a {href}>{title}</a>{:else}{title}{/if}
+				</h1>
 				{#if children}<div class="facts">{@render children()}</div>{/if}
 			</div>
 			{#if actions}<div class="actions">{@render actions()}</div>{/if}
@@ -71,6 +76,10 @@
 		font-weight: 600;
 		line-height: 1.3;
 		letter-spacing: -0.01em;
+	}
+	h1 a:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.facts {
 		display: flex;

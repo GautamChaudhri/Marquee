@@ -4,11 +4,13 @@
 	/** A small pill that carries one fact: a state ("Up to date"), an outcome ("Top pick"),
 	 *  or what something changed ("Added"). `tone` colours it from the app's tokens; `token`
 	 *  names any other colour token instead (the taste outcomes' `--land-*`). `filled` is the
-	 *  solid form, for a mark that sits on a poster or must be seen first. */
+	 *  solid form, for a mark that sits on a poster or must be seen first. `wrap` lets its words
+	 *  take a second line, for a place narrower than they are. */
 	let {
 		tone = 'neutral',
 		token = null,
 		filled = false,
+		wrap = false,
 		title = null,
 		testid,
 		children
@@ -16,6 +18,7 @@
 		tone?: 'neutral' | 'gold' | 'good' | 'warn' | 'low' | 'bad' | 'info' | 'purple';
 		token?: string | null;
 		filled?: boolean;
+		wrap?: boolean;
 		title?: string | null;
 		testid?: string;
 		children: Snippet;
@@ -26,6 +29,7 @@
 	class="badge {tone}"
 	class:token={token !== null}
 	class:filled
+	class:wrap
 	style:--badge={token ? `var(${token})` : undefined}
 	title={title ?? undefined}
 	data-testid={testid}>{@render children()}</span
@@ -87,6 +91,13 @@
 		--tone: var(--purple);
 		--words: var(--purple);
 		--on-tone: var(--on-purple);
+	}
+	/* A card's corner: a pill's would cut into a second line. */
+	.wrap {
+		border-radius: var(--radius);
+		line-height: 1.35;
+		padding-block: 3px;
+		white-space: normal;
 	}
 	/* A colour token of its own: toned like the rest, with a square in that colour and the
 	   words in the text colour, so any shade reads in either theme. Filled, the words are

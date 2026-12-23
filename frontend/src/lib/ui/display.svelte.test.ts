@@ -125,6 +125,15 @@ describe('Page parts', () => {
 		expect(screen.queryByRole('heading')).toBeNull();
 	});
 
+	it('links its title to what it names, when told where that is', () => {
+		render(PageHeader, { title: 'Alien', href: '/movies/1' });
+		const heading = screen.getByRole('heading', { name: 'Alien', level: 1 });
+		expect(within(heading).getByRole('link', { name: 'Alien' })).toHaveAttribute(
+			'href',
+			'/movies/1'
+		);
+	});
+
 	it('heads a group of cards', () => {
 		render(GroupHeading, { title: 'Media apps', id: 'apps' });
 		expect(screen.getByRole('heading', { name: 'Media apps', level: 2 })).toHaveAttribute(
@@ -208,6 +217,13 @@ describe('Facts and states', () => {
 		}
 	});
 
+	it('lets the words of a badge take a second line with `wrap`', async () => {
+		const { rerender } = render(Badge, { testid: 'b', children: words('Deployed by') });
+		expect(screen.getByTestId('b')).not.toHaveClass('wrap');
+		await rerender({ wrap: true });
+		expect(screen.getByTestId('b')).toHaveClass('badge', 'wrap');
+	});
+
 	it('counts in a dot, and says what for a screen reader', () => {
 		render(CountDot, { count: 3, word: 'variants', inline: true, testid: 'n' });
 		expect(screen.getByTestId('n')).toHaveTextContent('3 variants');
@@ -252,6 +268,9 @@ describe('Facts and states', () => {
 	it('stands in for a missing poster', () => {
 		render(PosterPlaceholder);
 		expect(screen.getByText('No poster')).toBeInTheDocument();
+		expect(screen.getByText('No poster')).not.toHaveClass('small');
+		render(PosterPlaceholder, { label: 'Not found', small: true });
+		expect(screen.getByText('Not found')).toHaveClass('small');
 	});
 });
 

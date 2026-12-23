@@ -564,6 +564,7 @@
 						<Badge tone="gold">Top pick</Badge>
 						{#snippet actions()}<Button>Run</Button>{/snippet}
 					</PageHeader>
+					<PageHeader title="Heat" href="/" />
 					<div class="phone" data-testid="page-header-long">
 						<PageHeader title="Alien">
 							<span>A line of facts too long for the place it stands in, which wraps</span>
@@ -608,6 +609,11 @@
 				<Row label="Filled">
 					<div class="set">
 						{#each TONES as tone (tone)}<Badge {tone} filled>{tone}</Badge>{/each}
+					</div>
+				</Row>
+				<Row label="Filled, in a narrow place">
+					<div class="narrow">
+						<Badge tone="warn" filled wrap>Deployed by: Deploy policy</Badge>
 					</div>
 				</Row>
 				<Row label="Color token">
@@ -732,6 +738,7 @@
 				<div class="posters block">
 					<div class="frame"><PosterPlaceholder /></div>
 					<div class="frame"><PosterPlaceholder label="Not found" /></div>
+					<div class="thumb"><PosterPlaceholder small label="Not found" /></div>
 				</div>
 			</Card>
 		</section>
@@ -981,6 +988,12 @@
 		position: relative;
 		width: 92px;
 		aspect-ratio: 2 / 3;
+	}
+	.thumb {
+		width: 60px;
+	}
+	.narrow {
+		width: 118px;
 	}
 	.frame.large {
 		width: 240px;
