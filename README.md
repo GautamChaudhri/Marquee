@@ -1005,4 +1005,4 @@ web app's Settings page (System tab) shows TMDB's logo with this notice, as TMDB
 Posters can also come from [fanart.tv](https://fanart.tv) (with a project key, and
 optionally a personal key, entered on the Settings page) and from
 [Mediux](https://mediux.io) (no key). Their posters are made by their communities; a Mediux
-poster is shown everywhere with its creator's name, as Mediux asks of integrations.
+poster's creator is named beside it when it is previewed, opened, or deployed.
