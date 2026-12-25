@@ -4,23 +4,20 @@
 	/** Spaced in the text itself, so it reads as two facts aloud and when copied. */
 	const SEPARATOR = ' · ';
 
-	/** Where a poster came from: "Source: Mediux · Creator: name". The creator is named in
-	 *  full wherever a Mediux poster is shown (Mediux's rule for integrations): a narrow tile
-	 *  wraps the line, and a review card stacks the two facts. */
+	/** Where a poster came from: "Source: Mediux · Creator: name". It stands beside the
+	 *  poster being looked at (the preview, a design's popup, the movie's own poster), not
+	 *  under each card of a grid. A Mediux creator is named in full there: a narrow place
+	 *  wraps the line. */
 	let {
 		provider,
 		creator = null,
 		wrap = false,
-		stacked = false,
 		testid = 'poster-source'
 	}: {
 		provider: string | null | undefined;
 		creator?: string | null;
-		/** Let a narrow tile wrap the line, so the creator is never cut off. */
+		/** Let a narrow place wrap the line, so the creator is never cut off. */
 		wrap?: boolean;
-		/** The source on one line and the creator on the next (wrapping when long); the
-		 *  second line is kept on every card, so cards stay one height. */
-		stacked?: boolean;
 		testid?: string;
 	} = $props();
 </script>
@@ -28,14 +25,12 @@
 <p
 	class="source"
 	class:wrap
-	class:stacked
 	title={sourceText(provider, creator)}
 	data-testid={testid}
 	data-provider={provider ?? 'tmdb'}
 >
-	<span class="fact">Source: {providerLabel(provider)}</span>{#if creator}<span
-			class="sep"
-			class:sr-only={stacked}>{SEPARATOR}</span
+	<span class="fact">Source: {providerLabel(provider)}</span>{#if creator}<span class="sep"
+			>{SEPARATOR}</span
 		><span class="fact">Creator: <span class="creator">{creator}</span></span>{/if}
 </p>
 
@@ -54,14 +49,6 @@
 		white-space: normal;
 		overflow-wrap: anywhere;
 	}
-	.source.stacked {
-		display: flex;
-		flex-direction: column;
-		min-height: 2lh;
-		white-space: normal;
-		overflow-wrap: anywhere;
-	}
-	/* Stacked, the separator is not seen but is still read and copied. */
 	.sep {
 		color: var(--faint);
 	}

@@ -9,23 +9,24 @@ test.beforeEach(async ({ page }) => {
 	await signIn(page);
 });
 
-test('Each design card and the preview say where the poster came from', async ({ page }) => {
+test('The preview says where a poster came from, and no card repeats it', async ({ page }) => {
 	await page.goto('/review/13');
 	const cards = page.getByTestId('review-card');
 	await expect(cards).toHaveCount(3);
-	const source = (id: number) =>
-		page
-			.locator(`[data-testid="review-card"][data-candidate="${id}"]`)
-			.getByTestId('poster-source');
-	await expect(source(1301)).toHaveText('Source: TMDB');
-	await expect(source(1302)).toHaveText('Source: Mediux · Creator: sexten');
-	await expect(source(1303)).toHaveText('Source: fanart.tv');
+	await expect(page.getByTestId('preview-source')).toHaveText('Source: TMDB');
+	await expect(cards.getByTestId('poster-source')).toHaveCount(0);
+	await expect(cards.getByText(/Source:|Creator:/)).toHaveCount(0);
 
 	await page
 		.locator('[data-testid="review-card"][data-candidate="1302"]')
 		.getByTestId('open-design')
 		.click();
 	await expect(page.getByTestId('preview-source')).toHaveText('Source: Mediux · Creator: sexten');
+	await page
+		.locator('[data-testid="review-card"][data-candidate="1303"]')
+		.getByTestId('open-design')
+		.click();
+	await expect(page.getByTestId('preview-source')).toHaveText('Source: fanart.tv');
 });
 
 test('The source filter dims the designs from other sources and keeps the order', async ({

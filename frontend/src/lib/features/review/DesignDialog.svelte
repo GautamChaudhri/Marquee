@@ -217,12 +217,6 @@
 							</div>
 							<ScoreBar parts={variant.score_parts} />
 						{/if}
-						<SourceLine
-							provider={variant.provider}
-							creator={variant.creator}
-							wrap
-							testid="variant-source"
-						/>
 					</li>
 				{/each}
 			</ul>

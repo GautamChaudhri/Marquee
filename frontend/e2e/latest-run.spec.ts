@@ -67,7 +67,7 @@ test('the latest run is a way into the review, not a place to work', async ({ pa
 	const strip = row(page);
 	await expect(cards(strip).first()).toHaveAccessibleName('Design 1');
 	await expect(cards(strip).first()).toContainText('Score: ');
-	await expect(cards(strip).first().getByTestId('poster-source')).toHaveText('Source: TMDB');
+	await expect(strip.getByText(/Source:|Creator:/)).toHaveCount(0);
 	// No button, no handle, no second link read out; the keyboard passes the row by.
 	await expect(strip.getByRole('button')).toHaveCount(0);
 	await expect(strip.getByRole('link')).toHaveCount(0);

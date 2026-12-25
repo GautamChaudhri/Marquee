@@ -7,14 +7,13 @@
 	import PosterPlaceholder from '#lib/ui/PosterPlaceholder.svelte';
 	import { isUnranked, shownVariant, type Card, type Shown } from './panel';
 	import ScoreBar from './ScoreBar.svelte';
-	import SourceLine from './SourceLine.svelte';
 
 	/** One design as every page shows it: the poster with its marks, the design's place and
-	 *  score, what the score is made of, and where the shown poster came from (and who made it).
-	 *  Every card has the same rows, so every card is the same height.
+	 *  score, and what the score is made of. Every card has the same rows, so every card is
+	 *  the same height. Where a poster came from, and who made it, is said once, beside the
+	 *  poster that is previewed or opened, never under a card.
 	 *
-	 *  A design of an unranked run has no place and no score: its card is the poster and its
-	 *  source alone.
+	 *  A design of an unranked run has no place and no score: its card is the poster alone.
 	 *
 	 *  By itself it only shows. With `onOpen` the poster is a button, named by what it does: it
 	 *  previews a lone poster and opens a design with variants. The ranking adds its handle over
@@ -123,7 +122,6 @@
 		</div>
 		<ScoreBar parts={variant.score_parts} />
 	{/if}
-	<SourceLine provider={variant.provider} creator={variant.creator} stacked />
 	{@render buttons?.()}
 </article>
 

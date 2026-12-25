@@ -1,5 +1,6 @@
 /** Where a poster came from, as every page says it. Mediux's rules ask that a poster's
- *  creator is named wherever the poster is shown, and that the service is written "Mediux". */
+ *  creator is named and that the service is written "Mediux"; Marquee names the creator
+ *  beside the poster being looked at (see SourceLine), not under every card of a grid. */
 
 export type Provider = 'tmdb' | 'fanart' | 'mediux';
 

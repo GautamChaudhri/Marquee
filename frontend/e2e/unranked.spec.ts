@@ -43,6 +43,8 @@ test('The run page shows every poster by design, and nothing a run did not do', 
 	for (const words of [/Score/, /Top pick/, /#\d/, /Text profile/, /Dislike/, /Reject/, /\bRanked/])
 		await expect(main.getByText(words)).toHaveCount(0);
 	await expect(page.getByRole('tab')).toHaveCount(0);
+	// The source is said once, in the preview, never under a card.
+	await expect(cards(page).getByText(/Source:|Creator:/)).toHaveCount(0);
 	await expect(page.getByTestId('boxes-toggle')).toHaveCount(0);
 	await expect(page.getByTestId('evidence')).toHaveCount(0);
 	expect(evidence).toBe(0);
@@ -132,6 +134,7 @@ test('A design with variants opens as a gallery to choose from', async ({ page }
 	await expect(popup.getByTestId('variant')).toHaveCount(3);
 	for (const words of [/Score/, /#\d/, /Dislike/, /Detected text/])
 		await expect(popup.getByText(words)).toHaveCount(0);
+	await expect(popup.getByTestId('variant').getByText(/Source:|Creator:/)).toHaveCount(0);
 	// Each variant with its size at the source, not that of the small copy shown.
 	await expect(popup.getByTestId('design-size')).toHaveText('Size: 2000 × 3000');
 	await expect(popup.getByTestId('poster-resolution')).toHaveCount(0);
