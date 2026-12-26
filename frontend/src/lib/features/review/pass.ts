@@ -1,0 +1,242 @@
+/** "Review all": a pass through the Review list, one run after another.
+ *
+ *  A run page opened in a pass carries `?pass=1`; without it the page knows nothing of any of
+ *  this. `/review/all` starts a pass and stands where it has no run to show: while it waits
+ *  for runs, and at its end. The pass itself is kept in the tab's session storage, so a
+ *  reload goes on with it; reaching the Review list ends it. */
+import { browser } from '$app/env';
+import { writable } from 'svelte/store';
+import type { FeedbackResult, Job, PendingList, PendingReview } from '#lib/api/types.ts';
+import { isFinal, skipReason, STATE_WORDS } from '#lib/features/jobs/jobs.ts';
+import { phrase } from '#lib/format.ts';
+import { eventLine, movieLabel } from './review.ts';
+
+export const PASS_TEXT = {
+	name: 'Review all',
+	back: 'Back to Review',
+	next: 'Next',
+	skip: 'Skip',
+	skipNote: 'Opens the next movie. This one stays in the Review list.',
+	openRun: 'Open run',
+	waiting: 'Waiting for runs',
+	complete: 'Reviews complete'
+} as const;
+
+/** How long the end screen stands before the list opens. */
+export const END_MS = 1_500;
+
+const HOW = ['reviewed', 'skipped', 'rerun'] as const;
+export type How = (typeof HOW)[number];
+
+/** The movie the pass last did something to, for the line about it on the next page. */
+export type Previous =
+	| {
+			kind: 'answer';
+			runId: number;
+			movieId: number;
+			/** "Die Hard (1988)" */
+			title: string;
+			eventId: number;
+			/** What was recorded: "Poster chosen". */
+			said: string;
+			deployJob: number | null;
+			/** Why no deploy was queued, when one was wanted. */
+			refused: string | null;
+	  }
+	| { kind: 'rerun'; runId: number; title: string }
+	/** The answer was undone, and its movie's page is open again. `wrote`: its poster had been
+	 *  written, so the folder still holds it. */
+	| { kind: 'undone'; runId: number; movieId: number; eventId: number; wrote: boolean };
+
+export type PreviousAnswer = Extract<Previous, { kind: 'answer' }>;
+
+export interface Pass {
+	/** The movies this pass is through with, in the order it met them. None is offered again. */
+	done: { movie: number; how: How }[];
+	previous: Previous | null;
+}
+
+export const NEW_PASS: Pass = { done: [], previous: null };
+
+// ── The pass as it is kept ───────────────────────────────────────────────
+
+const KEY = 'marquee:review-pass';
+
+/** The pass a stored text holds, or none: an older version of the app may have written it. */
+export function asPass(raw: string | null): Pass | null {
+	try {
+		const value = JSON.parse(raw ?? 'null') as Pass | null;
+		const known = (d: Pass['done'][number]) => Number.isInteger(d.movie) && HOW.includes(d.how);
+		if (!Array.isArray(value?.done) || !value.done.every(known)) return null;
+		return { done: value.done, previous: value.previous ?? null };
+	} catch {
+		return null;
+	}
+}
+
+/** The pass under way in this tab; null when there is none. */
+export const pass = writable<Pass | null>(browser ? asPass(sessionStorage.getItem(KEY)) : null);
+if (browser)
+	pass.subscribe((now) => {
+		if (now) sessionStorage.setItem(KEY, JSON.stringify(now));
+		else sessionStorage.removeItem(KEY);
+	});
+
+// ── Addresses ────────────────────────────────────────────────────────────
+
+export const PASS_HREF = '/review/all';
+
+/** A run's page, in the pass. */
+export function passRunHref(runId: number): string {
+	return `/review/${runId}?pass=1`;
+}
+
+export function isInPass(params: Pick<URLSearchParams, 'get'>): boolean {
+	return params.get('pass') === '1';
+}
+
+// ── What happens in a pass ───────────────────────────────────────────────
+
+/** The pass is through with a movie. One met again (the browser's Back) keeps its place; a skip
+ *  does not take back what was done to it before. */
+function through(pass: Pass, movie: number, how: How): Pass['done'] {
+	if (!pass.done.some((d) => d.movie === movie)) return [...pass.done, { movie, how }];
+	if (how === 'skipped') return pass.done;
+	return pass.done.map((d) => (d.movie === movie ? { movie, how } : d));
+}
+
+/** Skipped: nothing is sent, so the last answer keeps its line, and its Undo with it. */
+export function skipped(pass: Pass, movie: number): Pass {
+	const { previous } = pass;
+	return {
+		done: through(pass, movie, 'skipped'),
+		previous: previous?.kind === 'undone' ? null : previous
+	};
+}
+
+export function answered(
+	pass: Pass,
+	run: { id: number; movie_id: number },
+	title: string,
+	result: Pick<FeedbackResult, 'event' | 'jobs' | 'deploy_note'>
+): Pass {
+	return {
+		done: through(pass, run.movie_id, 'reviewed'),
+		previous: {
+			kind: 'answer',
+			runId: run.id,
+			movieId: run.movie_id,
+			title,
+			eventId: result.event.id,
+			said: eventLine(result.event),
+			deployJob: result.jobs.deploy ?? null,
+			refused: result.deploy_note ?? null
+		}
+	};
+}
+
+export function rerun(pass: Pass, run: { id: number; movie_id: number }, title: string): Pass {
+	return {
+		done: through(pass, run.movie_id, 'rerun'),
+		previous: { kind: 'rerun', runId: run.id, title }
+	};
+}
+
+/** An answer was undone: its movie is to be reviewed again. Another answer may have been given
+ *  meanwhile, which then keeps its line. */
+export function undone(pass: Pass, answer: PreviousAnswer, wrote: boolean): Pass {
+	const { runId, movieId, eventId } = answer;
+	const standing = pass.previous?.kind === 'answer' && pass.previous.eventId === eventId;
+	return {
+		done: pass.done.filter((d) => d.movie !== movieId),
+		previous: standing ? { kind: 'undone', runId, movieId, eventId, wrote } : pass.previous
+	};
+}
+
+// ── What comes next ──────────────────────────────────────────────────────
+
+export type Step = { kind: 'run'; run: PendingReview } | { kind: 'wait' } | { kind: 'end' };
+
+function open(pass: Pass, items: PendingReview[]): PendingReview[] {
+	return items.filter((item) => !pass.done.some((d) => d.movie === item.movie_id));
+}
+
+/** What a pass opens next, by the Review list as it is now: its first run of a movie the pass
+ *  is not through with. The list ends with the run that finished last, so runs that finish
+ *  during the pass are reached after the ones listed before them. */
+export function comesNext(pass: Pass, list: PendingList): Step {
+	const [run] = open(pass, list.items);
+	if (run) return { kind: 'run', run };
+	return { kind: list.running + list.queued > 0 ? 'wait' : 'end' };
+}
+
+/** The run a page in the pass goes on to, by the list it holds; null when none is listed. */
+export function nextFrom(pass: Pass, list: PendingList, movie: number): PendingReview | null {
+	const step = comesNext(skipped(pass, movie), list);
+	return step.kind === 'run' ? step.run : null;
+}
+
+/** Where the open movie stands, as in "3 of 12": the movies the pass was through with before
+ *  it, and beside those the ones still to come. */
+export function placeIn(
+	pass: Pass,
+	list: PendingList,
+	movie: number
+): { place: number; of: number } {
+	const before = pass.done.findIndex((d) => d.movie === movie);
+	const ahead = open(pass, list.items);
+	const counted = before >= 0 || ahead.some((item) => item.movie_id === movie);
+	return {
+		place: (before >= 0 ? before : pass.done.length) + 1,
+		of: pass.done.length + ahead.length + (counted ? 0 : 1)
+	};
+}
+
+// ── What is said ─────────────────────────────────────────────────────────
+
+/** The line about the previous movie. `job` is its deploy as last read. `wrote`: its poster is
+ *  in the folder. */
+export function previousLine(
+	previous: Exclude<Previous, { kind: 'undone' }>,
+	job: Pick<Job, 'state' | 'error' | 'result'> | null
+): { message: string; bad: boolean; wrote: boolean } {
+	const line = (...parts: string[]) => [`Previous: ${previous.title}`, ...parts].join(' · ');
+	if (previous.kind === 'rerun') return { message: line('Rerun queued'), bad: false, wrote: false };
+	const { said, refused } = previous;
+	const failure = refused ?? (job ? notWritten(job) : null);
+	if (failure !== null)
+		return { message: line(`Not deployed: ${failure}`), bad: true, wrote: false };
+	if (!job) return { message: line(said), bad: false, wrote: false };
+	const wrote = job.state === 'succeeded';
+	return { message: line(said, wrote ? 'Deployed' : 'Deploying'), bad: false, wrote };
+}
+
+/** Why a deploy that ended wrote nothing; null while it runs, and when it wrote. */
+function notWritten(job: Pick<Job, 'state' | 'error' | 'result'>): string | null {
+	if (!isFinal(job.state)) return null;
+	if (job.state === 'succeeded') {
+		const reason = skipReason(job.result);
+		return reason === '' ? 'Skipped' : reason;
+	}
+	return job.state === 'failed' && job.error ? phrase(job.error) : STATE_WORDS[job.state];
+}
+
+/** The end of a pass: what the sign's board says, and the line beneath it. */
+export function endWords(pass: Pass): { board: string; line: string } {
+	const count = (how: How) => pass.done.filter((d) => d.how === how).length;
+	const skips = count('skipped');
+	return {
+		board: PASS_TEXT.complete,
+		line: `Reviewed: ${count('reviewed')}${skips > 0 ? ` · Skipped: ${skips}` : ''}`
+	};
+}
+
+/** The title and year a run's movie goes by, from its page or, before that is read, the list. */
+export function titleOf(
+	run: { id: number; movie_id: number },
+	movie: { title: string; year?: number | null } | null,
+	list: PendingList | null
+): string {
+	const known = movie ?? list?.items.find((item) => item.movie_id === run.movie_id);
+	return known ? movieLabel({ title: known.title, year: known.year ?? null }) : `Run ${run.id}`;
+}
