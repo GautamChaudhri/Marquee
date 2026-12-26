@@ -8,6 +8,9 @@ from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs.handlers.poster_run import NoTasteProfileError, enqueue_scope
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
 from marquee.library import app_settings, sync
+from marquee.taste import jump_start
+
+PAUSED = "Run new movies: Paused during jump start"
 
 
 async def _run_new_movies() -> bool:
@@ -25,12 +28,15 @@ async def _run_new_movies() -> bool:
 async def queue_new_movie_runs() -> dict[str, Any] | None:
     """With "run new movies" on, a batch of runs for the movies never run, if there are
     any. The setting is read now, so a change on the Settings page applies to the next
-    sync."""
+    sync. Paused while jump start is active: it keeps its own number of runs queued, and
+    takes a new movie as it takes any other."""
     if not await _run_new_movies():
         return None
     engine = create_engine()
     try:
         async with create_session_factory(engine)() as session:
+            if (await jump_start.read(session)).active:
+                return {"skipped": PAUSED}
             try:
                 parent, children, found = await enqueue_scope(session, "never-run")
             except NoTasteProfileError as exc:

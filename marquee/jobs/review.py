@@ -19,7 +19,8 @@ exemplars are the owner's statement, the deploy is a separate matter. The result
 Once an answer is committed, the movie's older runs of the product loop go, rows, candidates,
 and folders (:func:`marquee.artwork.runs.remove_superseded`): an answered movie keeps one
 run. That never fails or undoes the answer; what it cannot delete now, retention's ``runs``
-rule deletes later.
+rule deletes later. An active jump start then queues what the answer left short
+(:func:`marquee.jobs.jump_start.top_up`), which never fails it either.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from marquee.artwork import runs
 from marquee.db.models import Job, Movie, PosterRun, PreferenceEvent
 from marquee.db.models.taste import ACTION_DISMISS
+from marquee.jobs import jump_start
 from marquee.jobs.handlers import taste_seed
 from marquee.jobs.handlers.poster_write import (
     WriteRefusedError,
@@ -192,6 +194,7 @@ async def submit(
         await session.rollback()
         raise
     await _remove_superseded(session, movie_id)
+    await jump_start.top_up(session)
     return result
 
 
@@ -210,6 +213,7 @@ async def revoke(
     except BaseException:
         await session.rollback()
         raise
+    await jump_start.top_up(session)
     return result
 
 
@@ -233,4 +237,5 @@ async def remove(session: AsyncSession, *, exemplar_id: int, idempotency_key: st
     except BaseException:
         await session.rollback()
         raise
+    await jump_start.top_up(session)
     return result

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from marquee.config import settings
@@ -19,6 +19,7 @@ from marquee.jobs.handlers.library_sync import library_sync
 from marquee.jobs.registry import JobContext, JobError, PermanentJobError
 from marquee.jobs.worker import Worker
 from marquee.library import app_settings, sync
+from marquee.taste import jump_start
 
 # The package re-exports the handler function under the module's name, so reach the module.
 handler = importlib.import_module("marquee.jobs.handlers.library_sync")
@@ -228,6 +229,33 @@ async def test_with_nothing_saved_the_environment_applies(
     assert await handler._run_new_movies() is True
     monkeypatch.setattr(settings, "RUN_NEW_MOVIES", False)
     assert await handler._run_new_movies() is False
+
+
+@pytest.mark.db
+async def test_new_movies_are_not_run_while_jump_start_is_active(
+    monkeypatch: pytest.MonkeyPatch, database_url: str, db_engine: AsyncEngine
+) -> None:
+    _store_on(monkeypatch, database_url)
+    monkeypatch.setattr(settings, "RUN_NEW_MOVIES", True)
+    async with create_session_factory(db_engine)() as session:
+        await jump_start.write(session, jump_start.State(state="active"))
+        await session.commit()
+    paused = {"skipped": "Run new movies: Paused during jump start"}
+    assert await handler.queue_new_movie_runs() == paused
+    assert (await _queued_batches(db_engine)) == 0
+
+    # Stopped: new movies are run again.
+    async with create_session_factory(db_engine)() as session:
+        await jump_start.write(session, jump_start.State(state="stopped"))
+        await app_settings.save(session, {"run_type": "unranked"})
+    result = await handler.queue_new_movie_runs()
+    assert result is not None and result["movies"] == 0
+    assert (await _queued_batches(db_engine)) == 1
+
+
+async def _queued_batches(db_engine: AsyncEngine) -> int:
+    async with create_session_factory(db_engine)() as session:
+        return len((await session.scalars(select(Job).where(Job.kind == "batch"))).all())
 
 
 @pytest.mark.db

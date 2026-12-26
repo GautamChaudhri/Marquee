@@ -79,6 +79,16 @@ async def _finished(session: AsyncSession, job: Job) -> None:
         await batch.finish_parent_if_done(session, job.parent_id)
 
 
+async def _after(session: AsyncSession, *jobs: Job) -> None:
+    """Jobs reached a final state, and that is committed: what follows from it on its own.
+    Nothing it does can fail or undo the change."""
+    # It queues runs through this module, so it is imported here.
+    from marquee.jobs import jump_start
+
+    for job in jobs:
+        await jump_start.job_ended(session, job)
+
+
 async def add_job(
     session: AsyncSession,
     kind: JobKind,
@@ -197,6 +207,7 @@ async def succeed(session: AsyncSession, job_id: int, result: Any) -> bool:
     await add_event(session, job_id, "succeeded")
     await _finished(session, job)
     await session.commit()
+    await _after(session, job)
     return True
 
 
@@ -231,6 +242,7 @@ async def fail(
         data = {"attempt": job.attempt, "run_after": job.run_after.isoformat()}
         await add_event(session, job_id, "retry_scheduled", error, data)
     await session.commit()
+    await _after(session, job)
     return job.state
 
 
@@ -249,6 +261,7 @@ async def mark_cancelled(session: AsyncSession, job_id: int, message: str) -> bo
     await add_event(session, job_id, "cancelled", message)
     await _finished(session, job)
     await session.commit()
+    await _after(session, job)
     return True
 
 
@@ -266,6 +279,7 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
         await session.commit()
         job = await session.get(Job, job_id, populate_existing=True)
         assert job is not None
+        await _after(session, job)
         return job
     job = await session.scalar(
         update(Job)
@@ -432,6 +446,7 @@ async def recover_orphans(session: AsyncSession) -> list[Job]:
         if job.state != "queued":
             await _finished(session, job)
     await session.commit()
+    await _after(session, *jobs)
     return list(jobs)
 
 
@@ -464,6 +479,7 @@ async def requeue(session: AsyncSession, job_ids: Sequence[int]) -> list[Job]:
             await add_event(session, job.id, "cancelled", "Worker stopped")
             await _finished(session, job)
     await session.commit()
+    await _after(session, *jobs)
     return list(jobs)
 
 
