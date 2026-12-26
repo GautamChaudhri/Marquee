@@ -576,6 +576,21 @@ test('an answer and its undo on a run opened by itself change the count', async 
 	await expect(facts(page)).toHaveText('Chosen: 0 of 3');
 });
 
+test('an answer undone on the Taste page changes the count there', async ({ page }) => {
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await elsewhere('start');
+	await signIn(page, '/review');
+	await rows(page).first().getByRole('link').first().click(ARRIVES);
+	await page.getByTestId('use-poster').click();
+	await expect(page.getByTestId('answer-result')).toBeVisible();
+	// Stopped, so nothing follows it.
+	await elsewhere('stop');
+	await page.goto('/taste');
+	await expect(page.getByTestId('jump-start-liked')).toHaveText('1 of 3 required');
+	await page.locator('main').getByRole('button', { name: /^Undo/ }).click();
+	await expect(page.getByTestId('jump-start-liked')).toHaveText('0 of 3 required');
+});
+
 test('what keeps jump start from going on is said, with a way to try again', async ({ page }) => {
 	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
 	await elsewhere('start');
