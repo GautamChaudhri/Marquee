@@ -52,6 +52,10 @@ class JumpStartStatus(BaseModel):
         description="The owner's answer about the library's posters; null when never asked"
     )
     library_posters: int = Field(description="Library posters a first profile could learn from")
+    reading: bool = Field(
+        description="Whether the library's posters are being read, or the read is queued; runs "
+        "are queued once it ends"
+    )
     locked: bool = Field(description="Whether Run type is held at unranked")
     problem: JumpStartProblem | None = Field(
         description="What keeps jump start from going on by itself, if anything does"

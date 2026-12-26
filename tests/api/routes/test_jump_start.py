@@ -121,6 +121,7 @@ async def test_from_start_to_finish(
         "available": 50,
         "hand_picked": None,
         "library_posters": 3,
+        "reading": False,
         "locked": False,
         "problem": None,
     }
@@ -308,13 +309,16 @@ async def test_a_problem_is_answered_with_its_kind(
         "/api/jump-start/start", json={"hand_picked": True}, headers=headers
     )
     assert started.status_code == 200
+    assert (started.json()["reading"], started.json()["problem"]) == (True, None)
     assert await _queued(db_engine, "taste_seed") == 1
     async with create_session_factory(db_engine)() as session:
         job = await session.scalar(select(Job).where(Job.kind == "taste_seed"))
         assert job is not None
         job.state, job.error, job.finished_at = "failed", "No library poster could be read", NOW
         await session.commit()
-    assert (await client.get("/api/jump-start", headers=headers)).json()["problem"] == {
+    failed = (await client.get("/api/jump-start", headers=headers)).json()
+    assert failed["reading"] is False
+    assert failed["problem"] == {
         "kind": "library",
         "text": "Library posters: Not read: No library poster could be read",
     }

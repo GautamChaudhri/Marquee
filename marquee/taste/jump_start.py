@@ -260,6 +260,9 @@ class Status:
     available: int
     hand_picked: bool | None
     library_posters: int
+    reading: bool
+    """Whether the read of the library that jump start queued is queued or running: until it
+    ends no runs are queued."""
     problem: Problem | None
 
     @property
@@ -339,6 +342,7 @@ async def status(session: AsyncSession, being_run: Collection[int]) -> Status:
     open_movies = await available(session, state.hand_picked, being_run)
     now_in = await phase(session) if state.active else None
     movies = await session.scalar(select(func.count()).select_from(Movie).where(runs.eligible()))
+    library_read = await _newest_read(session)
     return Status(
         state=state.state,
         phase=now_in,
@@ -348,6 +352,7 @@ async def status(session: AsyncSession, being_run: Collection[int]) -> Status:
         available=open_movies,
         hand_picked=state.hand_picked,
         library_posters=len(await seed.recorded_posters(session)),
+        reading=library_read is not None and library_read.state in ACTIVE_STATES,
         problem=(
             await _problem(session, state, liked, open_movies, being_run)
             if now_in == "collecting"

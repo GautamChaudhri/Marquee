@@ -10895,6 +10895,11 @@
             "title": "Library Posters",
             "description": "Library posters a first profile could learn from"
           },
+          "reading": {
+            "type": "boolean",
+            "title": "Reading",
+            "description": "Whether the library's posters are being read, or the read is queued; runs are queued once it ends"
+          },
           "locked": {
             "type": "boolean",
             "title": "Locked",
@@ -10922,6 +10927,7 @@
           "available",
           "hand_picked",
           "library_posters",
+          "reading",
           "locked",
           "problem"
         ],

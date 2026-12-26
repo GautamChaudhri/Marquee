@@ -311,6 +311,7 @@ async def test_the_status_in_every_state_and_phase(db_session: AsyncSession, sma
         available=3,
         hand_picked=None,
         library_posters=1,
+        reading=False,
         problem=None,
     )
     assert not (await _status(db_session)).locked
@@ -399,6 +400,23 @@ async def test_a_library_that_was_not_read_is_the_problem_until_it_is(
     await _active(db_session, True)
     await _liked(db_session, movie)
     assert (await _status(db_session)).problem is None
+
+
+@pytest.mark.db
+async def test_the_library_is_being_read_while_the_newest_read_is_under_way(
+    db_session: AsyncSession,
+) -> None:
+    await _active(db_session, True)
+    assert not (await _status(db_session)).reading
+    # A seed that also builds the profile is another job.
+    await _job(db_session, "taste_seed", "running", payload={})
+    assert not (await _status(db_session)).reading
+    read = await _job(db_session, "taste_seed", "queued", payload=READ_ONLY)
+    assert (await _status(db_session)).reading
+    for state, reading in (("running", True), ("succeeded", False), ("failed", False)):
+        read.state = state
+        await db_session.flush()
+        assert (await _status(db_session)).reading is reading
 
 
 @pytest.mark.db
