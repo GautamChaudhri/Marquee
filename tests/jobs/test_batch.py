@@ -159,6 +159,38 @@ async def test_a_batch_can_be_cancelled_without_stopping_what_runs(session: Asyn
     assert done.result == {"total": 3, "succeeded": 1, "failed": 0, "cancelled": 2}
 
 
+async def test_cancelling_it_again_reaches_what_was_left_running(session: AsyncSession) -> None:
+    parent, _ = await _batch(session, 3)
+    running = await queue.claim(session, ["network"])
+    assert running is not None
+    await batch.cancel_batch(session, parent.id, stop_running=False)
+    await session.commit()
+
+    again = await queue.request_cancel(session, parent.id)
+
+    assert (again.id, again.state) == (parent.id, "running")
+    assert (await _job(session, running.id)).cancel_requested
+    # A third time there is nothing left to ask, and nothing more is written down.
+    await queue.request_cancel(session, parent.id)
+    assert await _events(session, running.id) == ["queued", "started", "cancel_requested"]
+    assert await _events(session, parent.id) == ["queued", "cancel_requested"]
+
+
+async def test_cancelling_it_again_reaches_a_child_queued_for_another_attempt(
+    session: AsyncSession,
+) -> None:
+    kind = JobKind("fake_retry", "network", handler=_noop, max_attempts=2)
+    parent, _ = await batch.enqueue_batch(session, [(kind, {})])
+    running = await queue.claim(session, ["network"])
+    assert running is not None
+    await batch.cancel_batch(session, parent.id, stop_running=False)
+    await session.commit()
+    assert await queue.fail(session, running.id, "The share did not answer") == "queued"
+
+    assert (await queue.request_cancel(session, parent.id)).state == "cancelled"
+    assert (await _job(session, running.id)).state == "cancelled"
+
+
 async def test_cancelling_a_batch_of_queued_children_finishes_it_at_once(
     session: AsyncSession,
 ) -> None:

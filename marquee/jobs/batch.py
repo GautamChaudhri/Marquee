@@ -210,25 +210,24 @@ async def cancel_batch(
 ) -> Job | None:
     """Cancel a running batch: its queued children now, its running ones on request. With
     ``stop_running`` false the running ones are not asked: they finish, and the batch then
-    ends as cancelled.
+    ends as cancelled. Asking again reaches the children an earlier request left running, or
+    that were queued again since; with none, it changes nothing.
 
     Returns the parent, or ``None`` when ``parent_id`` is not a running batch. Does not
     commit.
     """
+    running = (Job.id == parent_id, Job.job_class == BATCH, Job.state == "running")
     parent = await session.scalar(
         update(Job)
-        .where(Job.id == parent_id, Job.job_class == BATCH, Job.state == "running")
-        .where(Job.cancel_requested.is_(False))
+        .where(*running, Job.cancel_requested.is_(False))
         .values(cancel_requested=True)
         .returning(Job),
         execution_options=FRESH,
     )
-    if parent is None:
-        return await session.scalar(
-            select(Job).where(Job.id == parent_id, Job.job_class == BATCH, Job.state == "running"),
-            execution_options=FRESH,
-        )
-    await add_event(session, parent_id, "cancel_requested")
+    if parent is not None:
+        await add_event(session, parent_id, "cancel_requested")
+    elif await session.scalar(select(Job.id).where(*running).with_for_update()) is None:
+        return None
     cancelled = (
         await session.scalars(
             update(Job)
