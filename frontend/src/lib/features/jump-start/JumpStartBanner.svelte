@@ -9,6 +9,7 @@
 		refreshJumpStart
 	} from '#lib/stores/jumpStart.ts';
 	import type { RunType } from '#lib/api/types.ts';
+	import { stillHere } from '#lib/stillHere.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -42,6 +43,8 @@
 	const jump = $derived($jumpStart?.state === 'active' ? $jumpStart : null);
 	const said = $derived(jump ? guidance(jump, inPlay) : null);
 
+	let heading = $state<HTMLElement>();
+
 	// ── Stop ─────────────────────────────────────────────────────────────
 
 	let asking = $state(false);
@@ -49,10 +52,12 @@
 	let stopError = $state<string | null>(null);
 
 	async function stop() {
+		const here = stillHere();
 		stopping = true;
 		stopError = null;
 		const result = await stopJumpStart();
 		stopping = false;
+		if (!here()) return;
 		if (!result.ok) {
 			stopError = refusedLine('Not stopped', result.message);
 			void refreshJumpStart();
@@ -69,9 +74,11 @@
 	let choosing = $state<RunType | null>(null);
 
 	async function choose(runType: RunType) {
+		const here = stillHere();
 		choosing = runType;
 		const result = await finishJumpStart(runType);
 		choosing = null;
+		if (!here()) return;
 		if (!result.ok) {
 			toast(refusedLine('Not saved', result.message), 'bad');
 			void refreshJumpStart();
@@ -87,7 +94,7 @@
 	<div class="banner">
 		<Card pad="even" labelledby="jump-start" testid="jump-start-banner">
 			<div class="head">
-				<h2 id="jump-start">{JUMP_TEXT.name}</h2>
+				<h2 id="jump-start" tabindex="-1" bind:this={heading}>{JUMP_TEXT.name}</h2>
 				<p class="facts" role="status" data-testid="jump-start-facts">
 					<Facts facts={factsOf(jump)} />
 				</p>
@@ -124,7 +131,12 @@
 				{#if said.text}<p class="text">{said.text}</p>{/if}
 				{#if said.note}<p class="text" data-testid="jump-start-note">{said.note}</p>{/if}
 				{#if jump.problem}
-					<JumpStartProblem problem={jump.problem} toTaste onRetried={onChanged} />
+					<JumpStartProblem
+						problem={jump.problem}
+						toTaste
+						onRetried={onChanged}
+						onSolved={() => heading?.focus()}
+					/>
 				{/if}
 			{/if}
 		</Card>

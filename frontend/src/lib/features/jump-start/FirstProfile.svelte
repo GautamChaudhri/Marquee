@@ -11,6 +11,7 @@
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
 	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import { buildReason } from '#lib/features/taste/taste.ts';
+	import { stillHere } from '#lib/stillHere.ts';
 	import { jumpStart, refreshJumpStart, startJumpStart } from '#lib/stores/jumpStart.ts';
 	import { followReviews, refreshPendingReviews, runsComing } from '#lib/stores/review.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -111,19 +112,20 @@
 	const variant = $derived(place === 'taste' ? 'primary' : 'secondary');
 	/** Why the last build from the library left nothing: of interest while another could be made. */
 	const reason = $derived(
-		built || building || started || offer?.kind === 'start' ? null : buildReason(job)
+		built || building || started || offer?.kind === 'start' || offer?.kind === 'blocked'
+			? null
+			: buildReason(job)
 	);
 	/** Why there can be none. Training posters that exist already are no reason to give: jump
 	 *  start counts them. */
 	const libraryNote = $derived(
-		offer?.kind === 'start' && jump?.state === 'off' && preview?.exemplars === 0
-			? preview.refusal
-			: null
+		offer && jump?.state === 'off' && preview?.exemplars === 0 ? preview.refusal : null
 	);
 	const refused = $derived(startNote ?? (offer?.kind === 'build' ? action.note : null));
 	const later = $derived(place === 'setup' && offer?.kind === 'build');
 
 	async function start() {
+		const here = stillHere();
 		starting = true;
 		startNote = null;
 		const result = await startJumpStart(handPicked);
@@ -131,6 +133,7 @@
 		if (result.ok) {
 			void refreshPendingReviews();
 			await tick();
+			if (!here()) return;
 			// On the Taste page another block has this one's place by now.
 			if (document.activeElement === document.body) onStarted();
 			return;
@@ -178,7 +181,7 @@
 	async function load() {
 		await read();
 		const found = preview?.job;
-		if (!gone && found && !isFinal(found.state) && action.job === null) void action.start();
+		if (!gone && found && !isFinal(found.state) && !action.active) action.follow(found);
 	}
 
 	// Once the sync is done.
@@ -273,7 +276,10 @@
 				>
 			</Row>
 		{/if}
-		{#if started && jump?.problem}<JumpStartProblem problem={jump.problem} />{/if}
+		{#if started && jump?.problem}<JumpStartProblem
+				problem={jump.problem}
+				onSolved={() => line?.focus()}
+			/>{/if}
 		{#if showWall && total > 0}
 			<Row label="Posters read">
 				<span data-testid="first-profile-read">{postersDone} of {total}</span>

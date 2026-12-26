@@ -9,7 +9,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import ProfileBlock from './ProfileBlock.svelte';
-	import { buildReason } from './taste.ts';
+	import { buildReason, notBuilt } from './taste.ts';
 
 	let {
 		liked,
@@ -30,19 +30,19 @@
 	);
 	const reason = $derived(buildReason(build.job));
 	const why = $derived(
-		build.note ?? (reason ? `Not built: ${reason}` : build.job === null ? problem : null)
+		build.note ??
+			(reason ? `Not built: ${reason}` : build.job === null ? problem && notBuilt(problem) : null)
 	);
 
-	// A build under way, which an answer queued, is followed: a press answers that same job.
+	// A build under way, which an answer queued, is followed.
 	onMount(async () => {
-		const mine = build.job;
 		const result = await call(
 			api.GET('/api/jobs', {
 				params: { query: { kind: ['taste_rebuild'], state: ['queued', 'running'], limit: 1 } }
 			})
 		);
-		if (!gone && result.ok && result.data.items.length > 0 && build.job === mine)
-			void build.start();
+		const found = result.ok ? result.data.items[0] : undefined;
+		if (!gone && found && !build.active) build.follow(found);
 	});
 
 	let gone = false;

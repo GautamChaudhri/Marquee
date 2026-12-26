@@ -39,19 +39,14 @@ const library = (posters: number, change: Partial<SeedPreview> = {}): SeedPrevie
 });
 
 describe('who picked the library’s posters', () => {
-	it('is asked when there are some and they can be read', () => {
+	it('is asked when there are some, also while they cannot be read', () => {
 		expect(asksWhoPicked(jump(), library(12))).toBe(true);
 		expect(asksWhoPicked(jump(), library(0))).toBe(false);
 		// A set staged earlier is built from without the library.
 		expect(asksWhoPicked(jump(), library(0, { staged: 40 }))).toBe(true);
-		expect(asksWhoPicked(jump(), library(12, { refusal: 'Library folders are not set' }))).toBe(
-			false
-		);
-	});
-
-	it('is asked although training posters exist, which refuse only a build from the library', () => {
-		const refusal = 'Training posters: 4 · Taste profile: Not built';
-		expect(asksWhoPicked(jump(), library(12, { refusal, exemplars: 4 }))).toBe(true);
+		const refusal = 'Library folders are not set';
+		expect(asksWhoPicked(jump(), library(12, { refusal }))).toBe(true);
+		expect(asksWhoPicked(jump(), library(0, { refusal }))).toBe(false);
 	});
 
 	it('is asked again after a stop only if it never was', () => {
@@ -73,11 +68,19 @@ describe('the one thing to do without a profile', () => {
 		expect(offerOf(jump(), library(40), true, false).kind).toBe('start');
 		// Enough, but only a start can use them: training posters exist already.
 		const refusal = 'Training posters: 4 · Taste profile: Not built';
-		expect(offerOf(jump({ liked: 4 }), library(40, { refusal }), true, true)).toEqual({
-			kind: 'start',
-			line: 'From the library: 40',
-			note: null
-		});
+		expect(offerOf(jump({ liked: 4 }), library(40, { refusal, exemplars: 4 }), true, true)).toEqual(
+			{ kind: 'start', line: 'From the library: 40', note: null }
+		);
+	});
+
+	it('is nothing while enough hand-picked posters cannot be read', () => {
+		const refused = (posters: number) => library(posters, { refusal: 'Model files missing' });
+		expect(offerOf(jump(), refused(30), true, true)).toEqual({ kind: 'blocked' });
+		// Those of a tool, and too few, are no reason not to start.
+		expect(offerOf(jump(), refused(30), true, false).kind).toBe('start');
+		expect(offerOf(jump(), refused(29), true, true).kind).toBe('start');
+		// A start that goes on after a stop is not refused for them.
+		expect(offerOf(jump({ state: 'stopped' }), refused(30), true, true).kind).toBe('start');
 	});
 
 	it('is a start otherwise, with how many posters are to be chosen', () => {

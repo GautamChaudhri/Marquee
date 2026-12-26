@@ -2,6 +2,7 @@
 	/** The Taste page while jump start is active: how far it is, and the way to the posters to
 	 *  choose. Once the profile is built the page shows that in its place. */
 	import { untrack } from 'svelte';
+	import { notBuilt } from '#lib/features/taste/taste.ts';
 	import { jumpStart } from '#lib/stores/jumpStart.ts';
 	import ProfileBlock from '#lib/features/taste/ProfileBlock.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -38,7 +39,12 @@
 			<div class="progress">
 				<ProgressBar value={jump.liked / jump.target} label="Chosen: {chosenOf(jump)}" />
 			</div>
-			{#if jump.problem}<JumpStartProblem problem={jump.problem} />{/if}
+			{#if jump.problem}
+				<JumpStartProblem
+					problem={{ ...jump.problem, text: notBuilt(jump.problem.text) }}
+					onSolved={focus}
+				/>
+			{/if}
 		{/snippet}
 	</ProfileBlock>
 {/if}

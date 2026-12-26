@@ -209,6 +209,12 @@ export function rebuildLine(id: number, job: Job | null): string {
 	return job ? jobLine('Taste rebuild', job) : `Taste rebuild: Loading… · Job ${id}`;
 }
 
+/** What the Review page says of a profile that was not built, on the Taste page, whose headline
+ *  names the profile. */
+export function notBuilt(problem: string): string {
+	return problem.replace(/^Taste profile: /, '');
+}
+
 /** Why a job that was to build the profile built none, or null: it failed, it was canceled, or
  *  it ended well with nothing built (its `skipped`). */
 export function buildReason(job: Pick<Job, 'state' | 'error' | 'result'> | null): string | null {

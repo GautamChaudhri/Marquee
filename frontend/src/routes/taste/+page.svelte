@@ -73,7 +73,7 @@
 			return;
 		}
 		status = result.data;
-		if (!result.data.profile_ready) void refreshJumpStart();
+		if (!result.data.profile_ready) void refreshJumpStart().then(() => (asked = true));
 		run.sync(result.data.evaluation.running);
 	}
 
@@ -165,6 +165,8 @@
 	/** What stands in the profile's place: a profile that was registered and is not ready was
 	 *  lost. */
 	const block = $derived(noProfileBlock(status !== null && status.profile !== null, $jumpStart));
+	/** Where jump start stands was asked for, and is known or cannot be read. */
+	let asked = $state(false);
 	let progress = $state<JumpStartBlock>();
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
@@ -227,6 +229,8 @@
 				<BuildProfile {liked} problem={$jumpStart?.problem?.text} onBuilt={changed} />
 			{:else if block === 'active'}
 				<JumpStartBlock bind:this={progress} onBuilt={changed} />
+			{:else if $jumpStart === null && !asked}
+				<Notice tone="loading" message="Loading…" />
 			{:else}
 				<FirstProfile place="taste" onBuilt={changed} onStarted={() => progress?.focus()} />
 			{/if}

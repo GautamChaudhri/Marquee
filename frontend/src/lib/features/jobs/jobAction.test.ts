@@ -47,6 +47,15 @@ it('says a refused request once, in its note, and clears it with the next press'
 	expect(action.note).toBeNull();
 });
 
+it('follows a job found under way without a request', async () => {
+	const request = vi.fn(async () => queued);
+	const action = new JobAction(request, 'Sync');
+	action.follow(queued.data);
+	expect(followJob).toHaveBeenCalledOnce();
+	expect(action.active).toBe(true);
+	expect(request).not.toHaveBeenCalled();
+});
+
 it('leaves out an answer that comes after it was stopped, and can start again', async () => {
 	const { action, answer } = held();
 	const started = action.start();

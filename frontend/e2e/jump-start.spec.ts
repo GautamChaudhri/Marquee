@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
-import { answers, fits, open, passes } from './checks';
+import { answers, fits, holdPosts, open, passes } from './checks';
 import { expect, test } from './fixtures';
 import {
 	failNext,
@@ -47,6 +47,15 @@ async function elsewhere(act: 'start' | 'stop' | 'finish', body: object = {}) {
 		body: JSON.stringify(body)
 	});
 	expect(answer.ok, await answer.clone().text()).toBe(true);
+}
+
+/** What the page asks the API to change from here on. */
+function writes(page: Page): string[] {
+	const sent: string[] = [];
+	page.on('request', (request) => {
+		if (request.method() !== 'GET' && request.url().includes('/api/')) sent.push(request.url());
+	});
+	return sent;
 }
 
 /** Build the profile past the page, whatever is chosen. */
@@ -163,11 +172,11 @@ test.describe('setup', () => {
 	});
 
 	test('a start that needs the answer after all asks for it', async ({ page }) => {
+		// The sync that found the posters ended after the page read this.
 		await answers(page, '**/api/taste/seed/preview', (body) => {
-			body.refusal = 'Model files are missing';
+			Object.assign(body, { posters: 0, movie_ids: [] });
 		});
 		await atLastStep(page, { minLiked: 3 });
-		await expect(page.getByTestId('first-profile-note')).toHaveText('Model files are missing');
 		await expect(question(page)).toHaveCount(0);
 		await start(page).click();
 		const row = page.getByTestId('hand-picked-row');
@@ -190,16 +199,22 @@ test.describe('setup', () => {
 			body.refusal = 'Model files are missing';
 		});
 		await atLastStep(page, { minLiked: 3 });
-		await start(page).click();
+		// Asked first: no press is offered that would be refused for want of the answer.
+		await expect(question(page)).toBeVisible();
+		await expect(card(page).getByRole('button')).toHaveCount(0);
+		const reason = page.getByTestId('first-profile-note');
+		await expect(reason).toHaveText('Model files are missing');
+		// Enough of them, so neither a build nor a start is to be had: the reason says why.
 		await pick(page, 'Yes');
-		await expect(line(page)).toHaveText(/^From the library: \d+$/);
-		await expect(page.getByTestId('first-profile-build')).toHaveCount(0);
+		await expect(question(page).getByRole('radio', { name: 'Yes' })).toBeChecked();
+		await expect(card(page).getByRole('button')).toHaveCount(0);
+		await expect(reason).toHaveText('Model files are missing');
+		await pick(page, 'No');
+		await expect(line(page)).toHaveText('Posters to choose: 3');
+		await expect(reason).toHaveText('Model files are missing');
 		await start(page).click();
-		await expect(page.getByTestId('first-profile-refused')).toHaveText(
-			/^Not started: \d+ hand-picked library posters are enough\. Build the taste profile from them\.\s*$/
-		);
-		// The reason stays through all of it.
-		await expect(page.getByTestId('first-profile-note')).toHaveText('Model files are missing');
+		await expect(line(page)).toContainText('Started');
+		expect(await receivedBodies('/api/jump-start/start')).toEqual([{ hand_picked: false }]);
 	});
 
 	test('a build from the library that failed is no part of a jump start', async ({ page }) => {
@@ -516,11 +531,181 @@ test('a first build that an answer queued after a stop is followed on the Taste 
 	await rows(page).first().getByRole('link').first().click();
 	await page.getByTestId('use-poster').click();
 	await expect(page.getByTestId('answer-result')).toBeVisible();
+	const sent = writes(page);
 	await page.goto('/taste');
 	await expect(page.getByTestId('build-profile-job')).toContainText('Build: Queued');
 	await expect(page.getByTestId('build-profile-start')).toBeDisabled();
 	await releaseJobs();
 	await expect(page.getByTestId('taste-status')).toContainText('Up to date', ARRIVES);
+	expect(sent).toEqual([]);
+});
+
+test('a build from the library found under way is followed, and nothing is sent', async ({
+	page
+}) => {
+	await resetBackend({ ...NONE, minLiked: 3 });
+	await holdJobs();
+	const headers = { 'x-api-key': E2E_API_KEY };
+	expect((await fetch(`${FAKE_URL}/api/taste/seed`, { method: 'POST', headers })).ok).toBe(true);
+	await signIn(page);
+	const sent = writes(page);
+	await page.goto('/taste');
+	await expect(page.getByTestId('first-profile-status')).toHaveText('Queued');
+	await releaseJobs();
+	await expect(page.getByTestId('taste-status')).toContainText('Up to date', ARRIVES);
+	expect(sent).toEqual([]);
+});
+
+test('the Taste page offers nothing before it knows where jump start stands', async ({ page }) => {
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await elsewhere('start');
+	await signIn(page);
+	let go = () => {};
+	const held = new Promise<void>((resolve) => (go = resolve));
+	await page.route('**/api/jump-start', async (route) => {
+		await held;
+		await route.fallback();
+	});
+	await page.goto('/taste');
+	await expect(page.getByTestId('taste-status')).toContainText('Not built');
+	await expect(page.locator('main').getByText('Loading…', { exact: true }).first()).toBeVisible();
+	await expect(card(page)).toHaveCount(0);
+	go();
+	await expect(block(page)).toBeVisible();
+	// It cannot be read: the card is there, and says so.
+	await page.route('**/api/jump-start', (route) => route.abort());
+	await page.reload();
+	await expect(card(page)).toContainText('Failed to load: ');
+});
+
+test('Run type shows Unranked when it locks while the tab is open', async ({ page }) => {
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await signIn(page);
+	// Not known yet, so it is asked for again.
+	let known = false;
+	await page.route('**/api/jump-start', (route) => (known ? route.fallback() : route.abort()));
+	await page.goto('/settings?tab=automation');
+	await expect(page.getByTestId('run-type-ranked')).toBeChecked();
+	const retention = page.getByTestId('schedule-retention-interval');
+	await retention.selectOption('0');
+	await elsewhere('start');
+	known = true;
+	await expect(page.getByTestId('run-type-note')).toContainText('Locked: ', { timeout: 20_000 });
+	await expect(page.getByTestId('run-type-unranked')).toBeChecked();
+	await expect(retention).toHaveValue('0');
+});
+
+test('an installation that never started it sees no change', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await signIn(page, '/review');
+	await expect(rows(page).nth(1)).toBeVisible();
+	await expect(page.getByTestId('review-all')).toHaveClass(/primary/);
+	await expect(page.locator('main')).not.toContainText(/jump start/i);
+	await page.goto('/settings?tab=automation');
+	await expect(page.getByTestId('run-type-note')).toHaveText('Applies to: New runs');
+	await expect(page.getByTestId('run-type-ranked')).toBeEnabled();
+	await expect(page.getByTestId('run-new-movies')).toBeEnabled();
+	await expect(page.locator('main')).not.toContainText(/jump start/i);
+	await page.goto('/taste');
+	await expect(page.getByTestId('taste-status')).toContainText('Up to date');
+	await expect(page.locator('main')).not.toContainText(/jump start/i);
+	// Heat holds the owner's poster, so its run asks before it is replaced.
+	await page.goto('/review/12');
+	await page.getByTestId('use-poster').click();
+	await expect(page.getByRole('dialog', { name: 'Replace your poster?' })).toBeVisible();
+});
+
+for (const state of ['stopped', 'complete'] as const)
+	test(`a library poster that is not the owner’s is replaced without asking once it is ${state}`, async ({
+		page
+	}) => {
+		await resetBackend({ ...NONE, posters: 4, minLiked: 5 });
+		await elsewhere('start', { hand_picked: false });
+		await signIn(page, '/review');
+		const heat = rows(page).filter({ hasText: 'Heat' });
+		await expect(heat).toHaveCount(1, ARRIVES);
+		if (state === 'stopped') await elsewhere('stop');
+		else {
+			await build();
+			await expect(facts(page)).toContainText('Taste profile: Built', { timeout: 20_000 });
+			await elsewhere('finish', { run_type: 'unranked' });
+		}
+		await page.reload();
+		await expect(rows(page).first()).toBeVisible();
+		await expect(banner(page)).toHaveCount(0);
+		await heat.getByRole('link').first().click();
+		await expect(page.locator('main')).toContainText('Current poster');
+		await page.getByTestId('use-poster').click();
+		await expect(page.getByTestId('answer-result')).toContainText('Poster chosen');
+	});
+
+test('a reply that comes after its page was left changes no page', async ({ page }) => {
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	const change: { body: object | null } = { body: null };
+	await answers(page, '**/api/jump-start', (body) => Object.assign(body, change.body));
+	await signIn(page, '/');
+	const link = (name: RegExp) => page.getByRole('navigation').getByRole('link', { name });
+	const search = page.getByLabel('Search movies');
+
+	/** Press, leave for the Library before the reply, and let it come. */
+	const late = async (url: string, press: () => Promise<void>, status?: number) => {
+		const release = await holdPosts(page, `**${url}`, status);
+		await press();
+		await page.goBack();
+		await expect(page).toHaveURL(/\/$/);
+		await search.focus();
+		const reply = page.waitForResponse(`**${url}`);
+		release();
+		await (await reply).finished();
+		await page.waitForTimeout(300);
+		await expect(search).toBeFocused();
+		// Now, not once a message has closed by itself.
+		expect(await page.getByRole('button', { name: 'Close message' }).count()).toBe(0);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await page.unroute(`**${url}`);
+	};
+
+	await link(/Taste/).click();
+	await late('/api/jump-start/start', () => start(page).click());
+
+	const stop = async () => {
+		await page.getByTestId('jump-start-stop').click();
+		await page.getByRole('dialog').getByRole('button', { name: 'Stop jump start' }).click();
+	};
+	await link(/Review/).click();
+	await late('/api/jump-start/stop', stop, 409);
+	await link(/Review/).click();
+	await late('/api/jump-start/stop', stop);
+
+	await elsewhere('start');
+	const again = () => problem(page).getByRole('button', { name: 'Try again' }).click();
+	change.body = { problem: { kind: 'runs', text: 'Runs: Not queued: Newest 5 runs failed' } };
+	await page.reload();
+	await link(/Review/).click();
+	await late('/api/jump-start/start', again, 409);
+	await link(/Review/).click();
+	await late('/api/jump-start/start', again);
+	change.body = { liked: 3, problem: { kind: 'profile', text: 'Taste profile: Not built' } };
+	await page.reload();
+	await link(/Review/).click();
+	await late('/api/taste/rebuild', again, 409);
+
+	change.body = null;
+	await build();
+	await expect(async () => {
+		await page.reload();
+		await link(/Review/).click();
+		await expect(facts(page)).toContainText('Taste profile: Built', { timeout: 1_000 });
+	}).toPass({ timeout: 20_000 });
+	const ranked = () => banner(page).getByRole('button', { name: 'Switch to Ranked' }).click();
+	await page.goto('/');
+	await link(/Review/).click();
+	await late('/api/jump-start/finish', ranked, 409);
+	await link(/Review/).click();
+	await late('/api/jump-start/finish', ranked);
+	await link(/Review/).click();
+	await expect(rows(page).first()).toBeVisible();
+	await expect(banner(page)).toHaveCount(0);
 });
 
 test('a library poster that is not the owner’s is replaced without asking', async ({ page }) => {
@@ -534,7 +719,7 @@ test('a library poster that is not the owner’s is replaced without asking', as
 		await expect(heat).toHaveCount(1, ARRIVES);
 		await heat.getByRole('link').first().click();
 		await expect(page.getByRole('heading', { level: 1 })).toHaveText('Heat');
-		await expect(page.getByTestId('current-poster').or(page.getByTestId('preview'))).toBeVisible();
+		await expect(page.getByTestId('preview')).toBeVisible();
 		await page.getByTestId('use-poster').click();
 	};
 	await resetBackend(NONE);
@@ -605,6 +790,7 @@ test('what keeps jump start from going on is said, with a way to try again', asy
 	change.body = null;
 	await problem(page).getByRole('button', { name: 'Try again' }).click();
 	await expect(problem(page)).toHaveCount(0);
+	await expect(banner(page).getByRole('heading', { name: 'Jump start' })).toBeFocused();
 	expect((await receivedBodies('/api/jump-start/start')).at(-1)).toEqual({ hand_picked: null });
 
 	// The profile was not built: the build is tried again, here or on the Taste page.
@@ -622,7 +808,11 @@ test('what keeps jump start from going on is said, with a way to try again', asy
 	await expect(page.getByTestId('build-profile')).toContainText(
 		'Required before any ranked run · Built from: Liked posters'
 	);
-	await expect(page.getByTestId('build-profile-reason')).toHaveText(text);
+	// Its headline names the profile, so the reason does not.
+	await expect(page.getByTestId('taste-status')).toHaveText(/^\s*Taste profile: Not built\s*$/);
+	await expect(page.getByTestId('build-profile-reason')).toHaveText(
+		'Not built: Liked posters: 2 of 3 required'
+	);
 	change.body = null;
 	await page.getByTestId('build-profile-start').click();
 	await expect(page.getByTestId('taste-status')).toContainText('Up to date', ARRIVES);

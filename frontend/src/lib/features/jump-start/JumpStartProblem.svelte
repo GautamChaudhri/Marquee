@@ -1,9 +1,12 @@
 <script lang="ts">
 	/** What keeps an active jump start from going on by itself, with "Try again": a start queues
 	 *  the runs or the library's read again, and a rebuild builds the profile. */
+	import { tick } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { JumpStart } from '#lib/api/types.ts';
-	import { refreshJumpStart, startJumpStart } from '#lib/stores/jumpStart.ts';
+	import { get } from 'svelte/store';
+	import { stillHere } from '#lib/stillHere.ts';
+	import { jumpStart, refreshJumpStart, startJumpStart } from '#lib/stores/jumpStart.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
@@ -13,28 +16,37 @@
 	let {
 		problem,
 		toTaste = false,
-		onRetried = () => {}
+		onRetried = () => {},
+		onSolved = () => {}
 	}: {
 		problem: NonNullable<JumpStart['problem']>;
 		/** Lead to the Taste page when it is the profile that was not built. */
 		toTaste?: boolean;
 		onRetried?: () => void;
+		/** It worked: this line is gone, and the button in it. Put the focus where jump start is
+		 *  named. */
+		onSolved?: () => void;
 	} = $props();
 
 	let busy = $state(false);
 
 	async function retry() {
+		const here = stillHere();
+		const [retried, solved] = [onRetried, onSolved];
 		busy = true;
 		if (problem.kind === 'profile') {
 			const result = await call(api.POST('/api/taste/rebuild', { body: { force: false } }));
-			if (!result.ok) toast(`Not queued: ${result.message}`, 'bad');
+			if (!result.ok && here()) toast(`Not queued: ${result.message}`, 'bad');
 			await refreshJumpStart();
 		} else {
 			const result = await startJumpStart(null);
-			if (!result.ok) toast(refusedLine('Not started', result.message), 'bad');
+			if (!result.ok && here()) toast(refusedLine('Not started', result.message), 'bad');
 		}
 		busy = false;
-		onRetried();
+		if (!here()) return;
+		retried();
+		await tick();
+		if (!get(jumpStart)?.problem && document.activeElement === document.body) solved();
 	}
 </script>
 

@@ -43,9 +43,20 @@ export class JobAction {
 			this.note = `Not queued: ${result.message}`;
 			return;
 		}
-		this.job = result.data;
+		this.#follow(result.data, onEnd);
+	}
+
+	/** Follow a job that is already queued or running, found by a read: nothing is sent. */
+	follow(job: Job): void {
+		this.#turn += 1;
+		this.note = null;
+		this.#follow(job, () => {});
+	}
+
+	#follow(queued: Job, onEnd: (job: Job) => void): void {
+		this.job = queued;
 		this.#stop();
-		this.#stop = followJob(result.data.id, (job) => {
+		this.#stop = followJob(queued.id, (job) => {
 			this.job = job;
 			if (isFinal(job.state)) {
 				toast(`${this.#label}: ${describeJob(job)}`, job.state === 'succeeded' ? 'good' : 'bad');

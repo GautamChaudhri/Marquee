@@ -7,6 +7,7 @@ import {
 	answerChange,
 	apartRows,
 	buildReason,
+	notBuilt,
 	exemplarCounts,
 	exemplarFacts,
 	exemplarMarker,
@@ -343,4 +344,11 @@ describe('lines about a job', () => {
 		const job = { id: 12, state: 'succeeded', progress: null, error: null, result: {} } as never;
 		expect(rebuildLine(12, job)).toBe('Taste rebuild: Succeeded · Job 12');
 	});
+});
+
+it('does not name the profile a second time on its own page', () => {
+	expect(notBuilt('Taste profile: Not built: Liked posters: 29 of 30 required')).toBe(
+		'Not built: Liked posters: 29 of 30 required'
+	);
+	expect(notBuilt('Runs: Not queued: Newest 5 runs failed')).toContain('Runs: ');
 });

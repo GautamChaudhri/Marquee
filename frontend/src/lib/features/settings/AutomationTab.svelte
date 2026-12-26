@@ -152,7 +152,10 @@
 		saving = false;
 		if (!result.ok) {
 			toast(`Not saved: ${result.message}`, 'bad');
-			if (result.code === JUMP_START_ACTIVE) void readRunType();
+			if (result.code === JUMP_START_ACTIVE) {
+				void refreshJumpStart();
+				void readRunType();
+			}
 			return;
 		}
 		apply(result.data);
@@ -161,13 +164,20 @@
 		if (paused) void refreshJumpStart();
 	}
 
-	/** Jump start was started after this tab was opened: its row says so, and shows the run type
-	 *  that was set with it. The other edits stay. */
+	/** Jump start was started after this tab was opened: its row shows the run type that was set
+	 *  with it. The other edits stay. */
 	async function readRunType() {
-		const [info] = await Promise.all([call(api.GET('/api/settings')), refreshJumpStart()]);
+		const info = await call(api.GET('/api/settings'));
 		if (!info.ok || !stored || !form) return;
 		stored.run_type = form.run_type = info.data.values.run_type;
 	}
+
+	const outdated = $derived(
+		locked && (stored?.run_type === 'ranked' || form?.run_type === 'ranked')
+	);
+	$effect(() => {
+		if (outdated) void readRunType();
+	});
 
 	function revert() {
 		if (!stored) return;

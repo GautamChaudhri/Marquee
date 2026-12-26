@@ -56,15 +56,14 @@ export function libraryCount(preview: Pick<SeedPreview, 'posters' | 'staged'>): 
 	return preview.staged ?? preview.posters;
 }
 
-/** Whether to ask who picked the library's posters. Not when there are none, or they cannot be
- *  read (the reason is shown then). Training posters that exist already refuse a build from the
- *  library, but not learning from it. An answer once given to a start is not asked again. */
+/** Whether to ask who picked the library's posters. Not when there are none; also while they
+ *  cannot be read. An answer once given to a start is not asked again. */
 export function asksWhoPicked(
 	jump: Pick<JumpStart, 'state' | 'hand_picked'>,
-	preview: Pick<SeedPreview, 'posters' | 'staged' | 'refusal' | 'exemplars'>
+	preview: Pick<SeedPreview, 'posters' | 'staged'>
 ): boolean {
 	if (jump.state !== 'off' && jump.hand_picked !== null) return false;
-	return libraryCount(preview) > 0 && (preview.refusal === null || preview.exemplars > 0);
+	return libraryCount(preview) > 0;
 }
 
 /** The one thing to do while there is no profile. */
@@ -73,19 +72,26 @@ export type Offer =
 	| { kind: 'ask' }
 	/** Build the profile from the library's posters: they are the owner's, and enough. */
 	| { kind: 'build' }
+	/** The same, but the library cannot be read now, so either press would be refused. */
+	| { kind: 'blocked' }
 	/** Start jump start. */
 	| { kind: 'start'; line: string; note: string | null };
 
 /** `handPicked`: the answer given, or null; `asked`: whether the question is on the page. */
 export function offerOf(
-	jump: Pick<JumpStart, 'target' | 'liked' | 'movies' | 'available'>,
-	preview: Pick<SeedPreview, 'posters' | 'staged' | 'refusal'>,
+	jump: Pick<JumpStart, 'state' | 'target' | 'liked' | 'movies' | 'available'>,
+	preview: Pick<SeedPreview, 'posters' | 'staged' | 'refusal' | 'exemplars'>,
 	asked: boolean,
 	handPicked: boolean | null
 ): Offer {
 	if (asked && handPicked === null) return { kind: 'ask' };
 	const own = asked && handPicked ? libraryCount(preview) : 0;
-	if (own >= jump.target && preview.refusal === null) return { kind: 'build' };
+	if (own >= jump.target) {
+		if (preview.refusal === null) return { kind: 'build' };
+		// Training posters that exist already refuse a build from the library, but not a start,
+		// which learns from it.
+		if (jump.state === 'off' && preview.exemplars === 0) return { kind: 'blocked' };
+	}
 
 	const missing = Math.max(jump.target - jump.liked - own, 0);
 	const line = [

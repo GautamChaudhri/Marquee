@@ -253,6 +253,12 @@ describe('the answer that completes jump start', () => {
 		expect(opens(back, list([1, 2]))).toBe(1);
 	});
 
+	it('keeps the two numbers and nothing else of where jump start stands', () => {
+		const status = { ...complete, state: 'active', problem: null };
+		expect(answered(NEW_PASS, run(1), 'Film 1', result(1), status).complete).toEqual(complete);
+		expect(asPass(JSON.stringify({ ...over, complete: status }))?.complete).toEqual(complete);
+	});
+
 	it('is kept with the pass, and left out when it cannot be read', () => {
 		expect(asPass(JSON.stringify(over))).toEqual(over);
 		for (const complete of [undefined, 3, { liked: 30 }, { liked: '30', target: 30 }])

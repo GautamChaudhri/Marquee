@@ -75,6 +75,9 @@ export interface Pass {
 
 type Chosen = Pick<JumpStart, 'liked' | 'target'>;
 
+/** The two numbers alone: they are kept, and what else is known of jump start goes stale. */
+const chosen = ({ liked, target }: Chosen): Chosen => ({ liked, target });
+
 export const NEW_PASS: Pass = { done: [], previous: null, complete: null };
 
 // ── The pass as it is kept ───────────────────────────────────────────────
@@ -88,8 +91,9 @@ export function asPass(raw: string | null): Pass | null {
 		const known = (d: Pass['done'][number]) =>
 			Number.isInteger(d.movie) && Number.isInteger(d.run) && HOW.includes(d.how);
 		if (!Array.isArray(value?.done) || !value.done.every(known)) return null;
-		const { liked, target } = value.complete ?? {};
-		const complete = Number.isInteger(liked) && Number.isInteger(target) ? value.complete : null;
+		const { complete: end } = value;
+		const whole = Number.isInteger(end?.liked) && Number.isInteger(end?.target);
+		const complete = end && whole ? chosen(end) : null;
 		return { done: value.done, previous: asPrevious(value.previous), complete };
 	} catch {
 		return null;
@@ -191,7 +195,7 @@ export function answered(
 	complete: Chosen | null = null
 ): Pass {
 	return {
-		complete: complete ?? pass.complete,
+		complete: complete ? chosen(complete) : pass.complete,
 		done: through(pass, run, 'reviewed'),
 		previous: {
 			kind: 'answer',
