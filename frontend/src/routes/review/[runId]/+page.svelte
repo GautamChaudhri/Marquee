@@ -13,6 +13,7 @@
 		PendingList,
 		RunDetail
 	} from '#lib/api/types.ts';
+	import { reachedTarget } from '#lib/features/jump-start/jumpStart.ts';
 	import AnswerResult from '#lib/features/review/AnswerResult.svelte';
 	import DesignGrid from '#lib/features/review/DesignGrid.svelte';
 	import EventHistory from '#lib/features/review/EventHistory.svelte';
@@ -81,9 +82,9 @@
 	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
-	import { follow } from '#lib/poll.ts';
 	import { stillHere } from '#lib/stillHere.ts';
-	import { readReviewList, refreshPendingReviews, reviewWait } from '#lib/stores/review.ts';
+	import { jumpStart, refreshJumpStart } from '#lib/stores/jumpStart.ts';
+	import { followReviewList, readReviewList, refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
 		providerLabel,
@@ -452,7 +453,7 @@
 	// The bar follows the list as the list's own page does, and tries again after a failed read.
 	$effect(() => {
 		if (!inPass) return;
-		const list = follow(readQueue, reviewWait);
+		const list = followReviewList(readQueue);
 		void list.now();
 		return list.stop;
 	});
@@ -530,15 +531,23 @@
 		// `deploy` has a default in the API, so the generated type calls it required; "None of
 		// these" sends none (decision 2), and the API ignores it for a reject anyway.
 		const body = withKey(next, keys.keyFor(next, retry)) as FeedbackRequest;
+		const before = get(jumpStart);
 		const result = await call(
 			api.POST('/api/runs/{run_id}/feedback', { params: { path: { run_id: id } }, body })
 		);
 		if (result.ok) void refreshPendingReviews();
+		const standing = result.ok ? refreshJumpStart() : null;
 		if (!wanted()) return;
 		if (result.ok && inPass && of) {
 			keys.settled();
+			// The poster that completes jump start ends the pass.
+			if (before?.state === 'active') await standing;
+			if (!wanted()) return;
+			const now = get(jumpStart);
+			const complete = reachedTarget(before, now) ? now : null;
 			// The next page says what was recorded. This one stays as it is until that opens.
-			pass.update((now) => now && answered(now, of, titleOf(of, movie, queue), result.data));
+			const title = titleOf(of, movie, queue);
+			pass.update((last) => last && answered(last, of, title, result.data, complete));
 			await openNext();
 			return;
 		}
@@ -598,7 +607,11 @@
 			return;
 		}
 		// Until the movie is read its poster may be the owner's own, so that is asked about.
-		const message = replaceConfirmation(true, movie ? movie.poster_origin : 'library');
+		const message = replaceConfirmation(
+			true,
+			movie ? movie.poster_origin : 'library',
+			$jumpStart?.hand_picked
+		);
 		ask(
 			used.answer,
 			message
@@ -677,6 +690,12 @@
 		);
 	}
 
+	/** An answer was undone: the counts of the menu and of jump start are other ones. */
+	function changed() {
+		void refreshPendingReviews();
+		void refreshJumpStart();
+	}
+
 	async function undoAnswer() {
 		if (!answer) return;
 		const id = runId;
@@ -684,7 +703,7 @@
 		undoBusy = true;
 		undoError = null;
 		const result = await revoke(eventId);
-		if (result.ok) void refreshPendingReviews();
+		if (result.ok) changed();
 		if (id !== runId) return;
 		undoBusy = false;
 		// A newer answer may have taken this one's place meanwhile.
@@ -702,7 +721,7 @@
 		historyBusy = event.id;
 		historyNote = null;
 		const result = await revoke(event.id);
-		if (result.ok) void refreshPendingReviews();
+		if (result.ok) changed();
 		if (id !== runId) return;
 		historyBusy = null;
 		if (!result.ok) {

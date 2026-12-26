@@ -105,6 +105,9 @@ describe('confirmations', () => {
 		expect(replaceConfirmation(false, 'library')).toBeNull();
 		expect(replaceConfirmation(true, 'marquee')).toBeNull();
 		expect(replaceConfirmation(true, null)).toBeNull();
+		// The owner said that the library's posters are not theirs, or that they are.
+		expect(replaceConfirmation(true, 'library', false)).toBeNull();
+		expect(replaceConfirmation(true, 'library', true)).not.toBeNull();
 	});
 });
 

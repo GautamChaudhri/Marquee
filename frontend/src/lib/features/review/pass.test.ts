@@ -165,10 +165,12 @@ describe('what a pass keeps', () => {
 		expect(skipped(pass, run(2)).previous).toBe(pass.previous);
 		const back = undone(pass, pass.previous as PreviousAnswer, true);
 		expect(back).toEqual({
+			complete: null,
 			done: [],
 			previous: { kind: 'undone', runId: 11, movieId: 1, eventId: 101, wrote: true }
 		});
 		expect(skipped(back, run(1))).toEqual({
+			complete: null,
 			done: [{ movie: 1, run: 11, how: 'skipped' }],
 			previous: null
 		});
@@ -231,6 +233,30 @@ describe('what a pass keeps', () => {
 		];
 		for (const previous of broken)
 			expect(asPass(JSON.stringify({ ...pass, previous }))).toEqual({ ...pass, previous: null });
+	});
+});
+
+describe('the answer that completes jump start', () => {
+	const complete = { liked: 30, target: 30 };
+	const over = answered(NEW_PASS, run(1), 'Film 1', result(1), complete);
+
+	it('ends the pass, whatever is listed or on its way, and whatever is pressed after it', () => {
+		expect(opens(over, list([2, 3], { running: 1, queued: 4 }))).toBe('end');
+		expect(opens(skipped(over, run(2)), list([3]))).toBe('end');
+		expect(opens(rerun(over, run(2), 'Film 2'), list([3]))).toBe('end');
+		expect(opens(answer(over, 2), list([3]))).toBe('end');
+	});
+
+	it('lets the pass go on once it is undone', () => {
+		const back = undone(over, over.previous as PreviousAnswer, true);
+		expect(back.complete).toBeNull();
+		expect(opens(back, list([1, 2]))).toBe(1);
+	});
+
+	it('is kept with the pass, and left out when it cannot be read', () => {
+		expect(asPass(JSON.stringify(over))).toEqual(over);
+		for (const complete of [undefined, 3, { liked: 30 }, { liked: '30', target: 30 }])
+			expect(asPass(JSON.stringify({ ...over, complete }))?.complete).toBeNull();
 	});
 });
 
@@ -306,6 +332,14 @@ describe('what is said', () => {
 		const pass = answer(answer(NEW_PASS, 1), 2);
 		expect(endWords(pass)).toEqual({ board: 'Reviews complete', line: 'Reviewed: 2' });
 		expect(endWords(skipped(pass, run(3))).line).toBe('Reviewed: 2 · Skipped: 1');
+	});
+
+	it('at the end that jump start is complete, when an answer of the pass made it so', () => {
+		const pass = answered(answer(NEW_PASS, 1), run(2), 'Film 2', result(2), {
+			liked: 30,
+			target: 30
+		});
+		expect(endWords(pass)).toEqual({ board: 'Jump start complete', line: 'Chosen: 30 of 30' });
 	});
 
 	it('at the end each movie by what was done to it last, and a rerun as neither', () => {

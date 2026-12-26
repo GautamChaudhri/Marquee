@@ -3,6 +3,7 @@
 	import type { Job } from '#lib/api/types.ts';
 	import { followJob } from '#lib/features/jobs/jobs.ts';
 	import { stillHere } from '#lib/stillHere.ts';
+	import { refreshJumpStart } from '#lib/stores/jumpStart.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -52,6 +53,7 @@
 			return;
 		}
 		void refreshPendingReviews();
+		void refreshJumpStart();
 		onUndone(of, said?.wrote ?? false, here());
 	}
 </script>

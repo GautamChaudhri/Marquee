@@ -6,7 +6,15 @@
  *  reload goes on with it; any page outside it ends it. */
 import { browser } from '$app/env';
 import { writable } from 'svelte/store';
-import type { FeedbackResult, Job, PendingList, PendingReview, RunDetail } from '#lib/api/types.ts';
+import type {
+	FeedbackResult,
+	Job,
+	JumpStart,
+	PendingList,
+	PendingReview,
+	RunDetail
+} from '#lib/api/types.ts';
+import { chosenOf, JUMP_TEXT } from '#lib/features/jump-start/jumpStart.ts';
 import { isFinal, skipReason, STATE_WORDS } from '#lib/features/jobs/jobs.ts';
 import { phrase } from '#lib/format.ts';
 import { eventLine, movieLabel } from './review.ts';
@@ -61,9 +69,13 @@ export interface Pass {
 	/** The runs this pass is through with, in the order it met them. */
 	done: { movie: number; run: number; how: How }[];
 	previous: Previous | null;
+	/** An answer of this pass gave jump start the last poster it needs: the pass is over. */
+	complete: Chosen | null;
 }
 
-export const NEW_PASS: Pass = { done: [], previous: null };
+type Chosen = Pick<JumpStart, 'liked' | 'target'>;
+
+export const NEW_PASS: Pass = { done: [], previous: null, complete: null };
 
 // ── The pass as it is kept ───────────────────────────────────────────────
 
@@ -76,7 +88,9 @@ export function asPass(raw: string | null): Pass | null {
 		const known = (d: Pass['done'][number]) =>
 			Number.isInteger(d.movie) && Number.isInteger(d.run) && HOW.includes(d.how);
 		if (!Array.isArray(value?.done) || !value.done.every(known)) return null;
-		return { done: value.done, previous: asPrevious(value.previous) };
+		const { liked, target } = value.complete ?? {};
+		const complete = Number.isInteger(liked) && Number.isInteger(target) ? value.complete : null;
+		return { done: value.done, previous: asPrevious(value.previous), complete };
 	} catch {
 		return null;
 	}
@@ -162,18 +176,22 @@ function through(pass: Pass, run: RunOf, how: How): Pass['done'] {
 export function skipped(pass: Pass, run: RunOf): Pass {
 	const { previous } = pass;
 	return {
+		...pass,
 		done: through(pass, run, 'skipped'),
 		previous: previous?.kind === 'undone' ? null : previous
 	};
 }
 
+/** `complete`: jump start, when this answer gave it the last poster it needs. */
 export function answered(
 	pass: Pass,
 	run: RunOf,
 	title: string,
-	result: Pick<FeedbackResult, 'event' | 'jobs' | 'deploy_note'>
+	result: Pick<FeedbackResult, 'event' | 'jobs' | 'deploy_note'>,
+	complete: Chosen | null = null
 ): Pass {
 	return {
+		complete: complete ?? pass.complete,
 		done: through(pass, run, 'reviewed'),
 		previous: {
 			kind: 'answer',
@@ -190,17 +208,19 @@ export function answered(
 
 export function rerun(pass: Pass, run: RunOf, title: string): Pass {
 	return {
+		...pass,
 		done: through(pass, run, 'rerun'),
 		previous: { kind: 'rerun', runId: run.id, title }
 	};
 }
 
-/** An answer was undone: its movie is to be reviewed again. Another answer may have been given
- *  meanwhile, which then keeps its line. */
+/** An answer was undone: its movie is to be reviewed again, so the pass is not over. Another
+ *  answer may have been given meanwhile, which then keeps its line. */
 export function undone(pass: Pass, answer: PreviousAnswer, wrote: boolean): Pass {
 	const { runId, movieId, eventId } = answer;
 	const standing = pass.previous?.kind === 'answer' && pass.previous.eventId === eventId;
 	return {
+		complete: null,
 		done: pass.done.filter((d) => d.run !== runId),
 		previous: standing ? { kind: 'undone', runId, movieId, eventId, wrote } : pass.previous
 	};
@@ -218,6 +238,7 @@ function open(pass: Pass, items: PendingReview[]): PendingReview[] {
  *  through with. The list ends with the run that finished last, so runs that finish during the
  *  pass, a rerun's among them, are reached after the ones listed before them. */
 export function comesNext(pass: Pass, list: PendingList): Step {
+	if (pass.complete) return { kind: 'end' };
 	const [run] = open(pass, list.items);
 	if (run) return { kind: 'run', run };
 	return { kind: list.running + list.queued > 0 ? 'wait' : 'end' };
@@ -288,6 +309,8 @@ function notWritten(job: Pick<Job, 'state' | 'error' | 'result'>): string | null
 
 /** The end of a pass: what the sign's board says, and the line beneath it. */
 export function endWords(pass: Pass): { board: string; line: string } {
+	if (pass.complete)
+		return { board: JUMP_TEXT.complete, line: `Chosen: ${chosenOf(pass.complete)}` };
 	const count = (how: How) => pass.done.filter((d) => d.how === how).length;
 	const skips = count('skipped');
 	return {

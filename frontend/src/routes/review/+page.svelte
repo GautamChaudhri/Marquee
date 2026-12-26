@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { api, call } from '#lib/api/client.ts';
 	import type { PendingReview } from '#lib/api/types.ts';
+	import JumpStartBanner from '#lib/features/jump-start/JumpStartBanner.svelte';
 	import { NO_RUNS_QUEUED } from '#lib/features/library/runMissing.ts';
 	import {
 		pass,
@@ -23,8 +24,8 @@
 		pipelineLine,
 		rerunAllConfirmation
 	} from '#lib/features/review/review.ts';
-	import { follow } from '#lib/poll.ts';
-	import { readReviewList, reviewWait } from '#lib/stores/review.ts';
+	import { jumpStart } from '#lib/stores/jumpStart.ts';
+	import { followReviewList, readReviewList } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -42,6 +43,9 @@
 
 	const view = $derived(asQueueView($queueView));
 	const coming = $derived(pipelineLine(pipeline));
+	const inPlay = $derived(items && items.length + pipeline.running + pipeline.queued);
+	/** One gold button: jump start's offer of ranked runs comes before "Review all". */
+	const offering = $derived($jumpStart?.phase === 'ready');
 
 	let gone = false;
 	let asked = 0;
@@ -67,7 +71,7 @@
 		pipeline = { running, queued };
 	}
 
-	const list = follow(read, reviewWait);
+	const list = followReviewList(read);
 
 	onMount(() => {
 		void list.now();
@@ -131,6 +135,8 @@
 
 <h1 class="sr-only">Review</h1>
 
+<JumpStartBanner {inPlay} onChanged={() => void list.now()} />
+
 <!-- One row: the text profile runs use, how the list is shown, and the page's own action. How
      many runs wait is the side menu's number beside Review, on this screen too. -->
 <div class="top">
@@ -151,7 +157,10 @@
 				</Button>
 			{/if}
 			{#if items && items.length > 1}
-				<Button variant="primary" href={PASS_HREF} data-testid="review-all">{PASS_TEXT.name}</Button
+				<Button
+					variant={offering ? 'secondary' : 'primary'}
+					href={PASS_HREF}
+					data-testid="review-all">{PASS_TEXT.name}</Button
 				>
 			{/if}
 		{/snippet}

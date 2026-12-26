@@ -118,12 +118,14 @@ export function rejectConfirmation(): string {
 }
 
 /** The confirmation for "Use this poster" when it replaces the owner's own
- *  poster; null when no confirmation is needed. */
+ *  poster; null when no confirmation is needed. `handPicked`: the owner's answer about the
+ *  library's posters, null when never asked. Those another tool wrote are not theirs. */
 export function replaceConfirmation(
 	deploy: boolean,
-	posterOrigin: string | null | undefined
+	posterOrigin: string | null | undefined,
+	handPicked: boolean | null = null
 ): string | null {
-	if (!deploy || posterOrigin !== 'library') return null;
+	if (!deploy || posterOrigin !== 'library' || handPicked === false) return null;
 	return 'The current poster is backed up and can be restored from Poster history.';
 }
 
