@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
+import { answers } from './checks';
 import { expect, test } from './fixtures';
 import { failNext, queueRuns, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
@@ -52,6 +53,22 @@ async function endsToolbar(page: Page) {
 	else expect(all.y).toBeGreaterThanOrEqual(rerun.y + rerun.height);
 	expect(Math.max(rerun.x + rerun.width, all.x + all.width)).toBeCloseTo(all.x + all.width, 0);
 }
+
+test('with one run listed "Rerun all" ends the toolbar', async ({ page }) => {
+	await resetBackend();
+	await signIn(page);
+	await answers(page, '**/api/review', (body) => (body.items = body.items.slice(0, 1)));
+	for (const [width, height] of [
+		[1440, 900],
+		[390, 844]
+	] as const) {
+		await page.setViewportSize({ width, height });
+		await page.goto('/review');
+		await expect(page.getByTestId('review-row')).toHaveCount(1);
+		await expect(page.getByTestId('review-all')).toHaveCount(0);
+		await atTopRight(page, 'rerun-all', '[data-testid="review-toolbar"]');
+	}
+});
 
 /** The run page's actions stand in its header: Rerun, then the keyboard help at the end. */
 async function inHeader(page: Page) {

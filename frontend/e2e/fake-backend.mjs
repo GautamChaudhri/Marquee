@@ -2877,19 +2877,11 @@ function runsInPipeline() {
 	return { running: movies('running'), queued: movies('queued') };
 }
 
-/** What a finished run leaves. A movie on its first run gets a completed one that awaits a
- *  review, ranked or unranked as the run type said when it started; one that was run again
- *  comes back with the run it had. */
+/** What a finished run leaves: a completed one that awaits a review, ranked or unranked as the
+ *  run type said when it started. It takes the place of the one the movie had. */
 function leaveRun(job, now) {
 	const movie = state.movies.find((m) => m.id === job.payload.movie_id);
 	if (!movie) return;
-	const had = Object.values(state.runs)
-		.filter((r) => r.movie_id === movie.id && r.state === 'completed' && !r.masked)
-		.map((r) => r.id);
-	if (had.length > 0) {
-		movie.latest_run_id = Math.max(...had);
-		return;
-	}
 	const id = state.nextRun++;
 	const unranked = job.runType === 'unranked';
 	const candidates = ['1A', '2A', '2B', '3A', '4A'].map((stack, i) =>
