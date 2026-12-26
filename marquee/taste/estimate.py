@@ -125,8 +125,8 @@ def load(
     *,
     runs_dir: Path | None = None,
 ) -> Loaded:
-    """``rows`` are an evaluation's results as ``(exemplar_source, outcome, match_file,
-    run_folder)``; only the headline hand picks are kept. Reads archives: call it off the
+    """``rows`` are an evaluation's results as ``(group, outcome, match_file, run_folder)``
+    (:func:`evaluation.counted_as`); only the headline group is kept. Reads archives: call it off the
     event loop."""
     total = missing = 0
     movies: list[Movie] = []
@@ -202,7 +202,7 @@ async def newest(session: AsyncSession) -> Loaded:
             results = (
                 await session.execute(
                     select(
-                        EvaluationResult.exemplar_source,
+                        evaluation.counted_as(),
                         EvaluationResult.outcome,
                         EvaluationResult.match_file,
                         PosterRun.run_folder,

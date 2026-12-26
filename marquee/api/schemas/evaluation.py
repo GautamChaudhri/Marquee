@@ -29,8 +29,11 @@ class EvaluationTally(BaseModel):
 
 
 class EvaluationSummary(BaseModel):
-    seed: EvaluationTally = Field(description="Posters the owner picked by hand: the headline")
-    feedback: EvaluationTally = Field(description="Exemplars chosen from what Marquee showed")
+    seed: EvaluationTally = Field(
+        description="Posters chosen with no ranking shown, in the library or in an unranked "
+        "run: the headline"
+    )
+    feedback: EvaluationTally = Field(description="Posters chosen in the review of a ranked run")
     all: EvaluationTally
 
 

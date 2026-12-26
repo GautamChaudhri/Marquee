@@ -8789,11 +8789,11 @@
         "properties": {
           "seed": {
             "$ref": "#/components/schemas/EvaluationTally",
-            "description": "Posters the owner picked by hand: the headline"
+            "description": "Posters chosen with no ranking shown, in the library or in an unranked run: the headline"
           },
           "feedback": {
             "$ref": "#/components/schemas/EvaluationTally",
-            "description": "Exemplars chosen from what Marquee showed"
+            "description": "Posters chosen in the review of a ranked run"
           },
           "all": {
             "$ref": "#/components/schemas/EvaluationTally"

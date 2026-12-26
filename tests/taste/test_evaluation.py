@@ -20,6 +20,7 @@ from marquee.db.models import (
     Job,
     Movie,
     PosterRun,
+    PreferenceEvent,
     RunCandidate,
 )
 from marquee.ml.artifact_codec import unicode_array, unicode_scalar
@@ -210,6 +211,101 @@ def test_the_summary_counts_seeds_and_feedback_apart() -> None:
     assert seed["mean_reciprocal_card"] == pytest.approx((1 + 1 / 2 + 1 / 6) / 3, abs=1e-4)
     assert summary["feedback"]["evaluated"] == 1 and summary["feedback"]["same_design"] == 1
     assert summary["all"]["evaluated"] == 8
+
+
+@pytest.mark.db
+async def test_a_poster_chosen_in_an_unranked_run_counts_in_the_headline(
+    db_session: AsyncSession, data_dir: Path
+) -> None:
+    """The library's poster, an unranked run's choice, and a ranked review's: the first two
+    were chosen with no ranking in view."""
+    made = {"seed": None, "select": 1, "override": 3}
+    evaluated = None
+    for n, (action, card) in enumerate(made.items(), 1):
+        movie = Movie(
+            radarr_id=n,
+            title=action,
+            sort_title=action,
+            radarr_path=f"/r/{n}",
+            has_file=True,
+            last_seen_at=NOW,
+        )
+        db_session.add(movie)
+        await db_session.flush()
+        event = None
+        if action != "seed":
+            event = PreferenceEvent(
+                movie_id=movie.id,
+                action=action,
+                chosen_source_file="a.jpg",
+                idempotency_key=action,
+                exposed=[],
+                context={},
+                created_at=NOW,
+            )
+            db_session.add(event)
+            await db_session.flush()
+        exemplar = Exemplar(
+            movie_id=movie.id,
+            polarity="positive",
+            weight=1.0,
+            source="seed" if event is None else "feedback",
+            event_id=event.id if event is not None else None,
+            state="active",
+            sha256=_sha(action),
+            file_name=f"{_sha(action)}.png",
+            staged_name=f"{action}.png",
+            source_file=None if event is None else "a.jpg",
+            created_at=NOW,
+        )
+        if evaluated is None:
+            evaluated = Evaluation(
+                profile_sha256="a" * 64, scorer="weighted", movies=3, queued=3, created_at=NOW
+            )
+            db_session.add(evaluated)
+        db_session.add(exemplar)
+        await db_session.flush()
+        values = (
+            {"outcome": "failed", "reason": "Run: Failed"}
+            if card is None
+            else {
+                "outcome": "ranked",
+                "matched_by": "file",
+                "match_file": "a.jpg",
+                "match_sha256": _sha("a.jpg"),
+                "rank": card,
+                "ranked_count": 5,
+                "card": card,
+                "cards": 5,
+                "pick_is_match": card == 1,
+                "same_design": card == 1,
+            }
+        )
+        db_session.add(
+            EvaluationResult(
+                evaluation_id=evaluated.id,
+                movie_id=movie.id,
+                exemplar_id=exemplar.id,
+                exemplar_source=exemplar.source,
+                **values,
+            )
+        )
+    await db_session.commit()
+    assert evaluated is not None
+
+    summary = (await evaluation.view(db_session, evaluated)).summary
+    assert (summary["seed"]["evaluated"], summary["seed"]["same_design"]) == (2, 1)
+    assert (summary["feedback"]["evaluated"], summary["feedback"]["same_design"]) == (1, 0)
+    assert summary["all"]["evaluated"] == 3
+    # A result still says where its poster came from.
+    _, rows = await evaluation.results_page(db_session, evaluated.id)
+    assert {row.title: row.result.exemplar_source for row in rows} == {
+        "seed": "seed",
+        "select": "feedback",
+        "override": "feedback",
+    }
+    groups = await db_session.execute(select(EvaluationResult.id, evaluation.counted_as()))
+    assert sorted(group for _, group in groups) == ["feedback", "seed", "seed"]
 
 
 def test_an_empty_summary_has_no_median() -> None:

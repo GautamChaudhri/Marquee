@@ -20,9 +20,11 @@ that removed it), ``not_offered`` (no candidate reached the threshold; the close
 or ``failed`` (the run did not complete, or it ran against another taste profile than the
 evaluation names: a rebuild published while the evaluation ran).
 
-**The summary** (decision 9) is computed from the result rows whenever it is asked for, for
-seed exemplars (the posters the owner picked by hand, with nothing shown first), feedback
-exemplars (chosen from what Marquee showed), and both. The hand picks are a measurement only:
+**The summary** (decision 9) is computed from the result rows whenever it is asked for, in two
+groups and both together. The headline group (``seed``) is the posters chosen with no ranking
+shown: the library's own, and the ones chosen in an unranked run (:func:`counted_as`). The
+other (``feedback``) is the posters chosen in a ranked run's review. A result's
+``exemplar_source`` still says where its poster came from. These are a measurement only:
 nothing here trains anything.
 """
 
@@ -34,13 +36,13 @@ import logging
 import math
 import statistics
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
@@ -53,6 +55,7 @@ from marquee.db.models import (
     Job,
     Movie,
     PosterRun,
+    PreferenceEvent,
     RunCandidate,
 )
 from marquee.db.models.evaluation import (
@@ -62,7 +65,12 @@ from marquee.db.models.evaluation import (
     OUTCOME_RANKED,
 )
 from marquee.db.models.run import RUN_CANCELLED, RUN_COMPLETED
-from marquee.db.models.taste import POLARITY_POSITIVE, STATE_ACTIVE
+from marquee.db.models.taste import (
+    ACTION_SELECT,
+    POLARITY_POSITIVE,
+    SOURCE_SEED,
+    STATE_ACTIVE,
+)
 from marquee.logging import PlainMessageError, with_detail
 from marquee.taste import rebuild
 
@@ -315,13 +323,29 @@ class Tally:
         }
 
 
-def summarize(rows: Iterable[EvaluationResult]) -> dict[str, dict[str, Any]]:
-    """Seed exemplars, feedback exemplars, and both; the headline is ``seed``."""
+def counted_as() -> ColumnElement[str | None]:
+    """The summary's group of a result, as SQL: its poster's source, but ``seed`` when the
+    poster was chosen in an unranked run. The owner chose it with no ranking in view, so it
+    measures the ranking as a library poster does."""
+    chosen_unranked = exists(
+        select(Exemplar.id)
+        .join(PreferenceEvent, PreferenceEvent.id == Exemplar.event_id)
+        .where(Exemplar.id == EvaluationResult.exemplar_id, PreferenceEvent.action == ACTION_SELECT)
+    )
+    return case((chosen_unranked, SOURCE_SEED), else_=EvaluationResult.exemplar_source)
+
+
+def summarize(
+    rows: Iterable[EvaluationResult], groups: Mapping[int, str | None] | None = None
+) -> dict[str, dict[str, Any]]:
+    """The two groups and both together; the headline is ``seed``. ``groups`` gives each
+    result's group by its id (:func:`counted_as`); without it, its poster's source."""
     tallies = {"seed": Tally(), "feedback": Tally(), "all": Tally()}
     for row in rows:
         tallies["all"].add(row)
-        if row.exemplar_source in tallies:
-            tallies[row.exemplar_source].add(row)
+        group = groups[row.id] if groups is not None else row.exemplar_source
+        if group in tallies:
+            tallies[group].add(row)
     return {name: tally.to_dict() for name, tally in tallies.items()}
 
 
@@ -598,11 +622,12 @@ class EvaluationView:
 
 async def view(session: AsyncSession, row: Evaluation) -> EvaluationView:
     job = await session.get(Job, row.job_id) if row.job_id is not None else None
-    results = list(
-        await session.scalars(
-            select(EvaluationResult).where(EvaluationResult.evaluation_id == row.id)
+    found = (
+        await session.execute(
+            select(EvaluationResult, counted_as()).where(EvaluationResult.evaluation_id == row.id)
         )
-    )
+    ).all()
+    results = [result for result, _group in found]
     progress: dict[str, int] = {}
     if job is not None:
         counts = await session.execute(
@@ -616,7 +641,7 @@ async def view(session: AsyncSession, row: Evaluation) -> EvaluationView:
         finished_at=job.finished_at if job is not None else None,
         results=len(results),
         not_run=max(0, row.queued - len(results)) if state != "running" else 0,
-        summary=summarize(results),
+        summary=summarize(results, {result.id: group for result, group in found}),
         progress=progress,
     )
 
