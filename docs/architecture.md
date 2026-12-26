@@ -1531,7 +1531,8 @@ completed run and no liked poster (and, with hand-picked posters, no library pos
 never run before those whose runs failed or were canceled. It runs at the start, after an answer
 or an undo, when a run completes or fails, when the library read or a rebuild ends, and after a
 sync that succeeded; a canceled run is no reason for it, and once none is left the Review page
-says so, with "Try again" (a start). When the newest five runs all failed, a failure queues no replacement, and anything else queues one run to see whether runs work again.
+says so, with "Try again" (a start). When the newest five runs all failed, a failure queues no
+replacement, and anything else queues one run to see whether runs work again.
 One advisory lock covers every change of state and every top-up, so two at once queue once; a
 top-up never fails or undoes what it followed.
 
