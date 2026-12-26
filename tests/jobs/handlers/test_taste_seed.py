@@ -12,20 +12,28 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.cancellation import JobCancelledError
 from marquee.config import pipeline_settings, settings
 from marquee.db import engine as db_engine_module
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Artwork, Deployment, Exemplar, Job, Movie, TasteProfile
+from marquee.db.models import (
+    Artwork,
+    Deployment,
+    Exemplar,
+    Job,
+    Movie,
+    PreferenceEvent,
+    TasteProfile,
+)
 from marquee.fs.paths import FoldersNotSetError, PathMapper, RootMapping
 from marquee.jobs.handlers import gpu as gpu_module
 from marquee.jobs.handlers import taste_seed as handler
 from marquee.jobs.registry import JobContext, PermanentJobError
 from marquee.ml.artifact_codec import unicode_array
-from marquee.taste import exemplars, seed, trainer
+from marquee.taste import exemplars, jump_start, rebuild, seed, trainer
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
@@ -125,8 +133,8 @@ async def _job(sessions: async_sessionmaker[AsyncSession]) -> int:
     return job_id
 
 
-def _context(job_id: int, gpu: Any) -> JobContext:
-    return JobContext(job_id, {}, threading.Event(), lambda *_: None, gpu_runner=gpu)
+def _context(job_id: int, gpu: Any, payload: dict[str, Any] | None = None) -> JobContext:
+    return JobContext(job_id, payload or {}, threading.Event(), lambda *_: None, gpu_runner=gpu)
 
 
 def _child(
@@ -389,3 +397,260 @@ async def test_the_preview_says_what_a_seed_would_read_and_why_it_cannot(
     assert found.exemplars == 2 and found.staged is None
     assert found.refusal is not None and "already built from 2 training posters" in found.refusal
     assert found.job is not None and found.job.kind == "taste_seed"
+
+
+# ── The read of the library that builds no profile ────────────────────────
+
+
+def _reader(progress: list[tuple] | None = None) -> Any:
+    """Runs the real child function of the read in this process."""
+
+    async def gpu(function: str, payload: dict) -> dict:
+        assert function == handler.READ_FUNCTION
+        return gpu_module.library_read(
+            payload,
+            threading.Event(),
+            lambda *value: progress.append(value) if progress is not None else None,
+        )
+
+    return gpu
+
+
+async def _hand_picked(
+    sessions: async_sessionmaker[AsyncSession], answer: bool | None = True
+) -> None:
+    async with sessions() as session:
+        await jump_start.write(session, jump_start.State(state="active", hand_picked=answer))
+        await session.commit()
+
+
+async def _read(sessions: async_sessionmaker[AsyncSession], gpu: Any) -> dict[str, Any]:
+    return await handler.taste_seed(_context(await _job(sessions), gpu, handler.READ_ONLY))
+
+
+async def _exemplars(sessions: async_sessionmaker[AsyncSession]) -> list[tuple]:
+    """Every exemplar, without what only says when or in which order it was made."""
+    async with sessions() as session:
+        rows = await session.scalars(select(Exemplar).order_by(Exemplar.movie_id))
+        return [
+            tuple(
+                getattr(row, column.key)
+                for column in Exemplar.__table__.columns
+                if column.key not in ("id", "created_at", "updated_at")
+            )
+            for row in rows
+        ]
+
+
+async def test_a_read_makes_the_seeds_own_training_posters_and_no_profile(
+    sessions: async_sessionmaker[AsyncSession], library: Path, trainer_calls: list[dict]
+) -> None:
+    ids = await _library(sessions, library)
+    await _hand_picked(sessions)
+    progress: list[tuple] = []
+
+    result = await _read(sessions, _reader(progress))
+
+    assert result["skipped"] is None and result["reused"] is False
+    assert result["message"] == "Library posters read: 2"
+    assert (result["exemplars"], result["rebuild_job_id"]) == (2, None)
+    assert result["library"] == {"read": 4, "skipped": 2, "duplicates": 0, "same_name": 0}
+    assert progress == [(n, 2, seed.PROGRESS_READING) for n in range(3)]
+    read = await _exemplars(sessions)
+    async with sessions() as session:
+        rows = (await session.scalars(select(Exemplar))).all()
+        assert await session.scalar(select(TasteProfile)) is None
+        assert await rebuild.is_first(session)
+    assert {row.movie_id for row in rows} == {ids["heat"], ids["alien"]}
+    assert all((settings.exemplars_dir / row.file_name).is_file() for row in rows)
+    assert trainer_calls == [] and not Path(pipeline_settings.TASTE_PROFILE_PATH).exists()
+
+    # Again: the staged set is used as it is, and nothing is added.
+    again = await _read(sessions, None)
+    assert (again["exemplars"], again["reused"], again["library"]) == (0, True, None)
+    assert again["message"] == "Library posters read: 2"
+    assert await _exemplars(sessions) == read
+
+    # The full seed of the same library makes the same rows.
+    async with sessions() as session:
+        await session.execute(delete(Exemplar))
+        await session.commit()
+    await handler.taste_seed(_context(await _job(sessions), _child()))
+    assert await _exemplars(sessions) == read
+
+
+async def test_a_read_leaves_the_owners_own_choices_alone(
+    sessions: async_sessionmaker[AsyncSession], library: Path
+) -> None:
+    """A movie the owner already chose a poster for keeps that one, and a library poster taken
+    back does not return."""
+    ids = await _library(sessions, library)
+    await _hand_picked(sessions)
+    async with sessions() as session:
+        for movie, source, state in (
+            ("heat", "feedback", "active"),
+            ("alien", "seed", "removed"),
+        ):
+            data = movie.encode()
+            event = PreferenceEvent(
+                movie_id=ids[movie],
+                action="select" if source == "feedback" else "remove",
+                exposed=[],
+                context={},
+                idempotency_key=movie,
+                created_at=NOW,
+            )
+            session.add(event)
+            await session.flush()
+            session.add(
+                Exemplar(
+                    movie_id=ids[movie],
+                    polarity="positive",
+                    weight=1.0,
+                    source=source,
+                    state=state,
+                    sha256=exemplars.sha256_of(data),
+                    file_name=exemplars.keep(data, ".jpg"),
+                    staged_name=f"{movie}.png",
+                    source_file=f"{movie}.jpg" if source == "feedback" else None,
+                    ended_at=NOW if state == "removed" else None,
+                    event_id=event.id if source == "feedback" else None,
+                    ended_by_event_id=event.id if state == "removed" else None,
+                    created_at=NOW,
+                )
+            )
+        await session.commit()
+    before = await _exemplars(sessions)
+
+    result = await _read(sessions, _reader())
+
+    assert (result["exemplars"], result["message"]) == (0, "Library posters read: 2")
+    assert await _exemplars(sessions) == before
+
+
+async def test_a_read_that_reaches_the_minimum_queues_the_first_build(
+    sessions: async_sessionmaker[AsyncSession], library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _library(sessions, library)
+    await _hand_picked(sessions)
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 2)
+
+    result = await _read(sessions, _reader())
+
+    async with sessions() as session:
+        job = await session.scalar(select(Job).where(Job.kind == "taste_rebuild"))
+        assert job is not None and result["rebuild_job_id"] == job.id
+        assert job.payload["revision"] == await exemplars.revision(session)
+
+
+async def test_a_read_refuses_what_it_cannot_do(
+    sessions: async_sessionmaker[AsyncSession], library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(PermanentJobError, match="^Library not synced yet$"):
+        await _read(sessions, None)
+    ids = await _library(sessions, library)
+    await _hand_picked(sessions)
+
+    # No model is needed to read, so none is asked for.
+    monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP"])
+    async with sessions() as session:
+        assert (await handler.read_preview(session)).refusal is None
+        session.add(
+            Deployment(
+                movie_id=ids["dunkirk"],
+                artwork_kind="poster",
+                action="deploy",
+                initiated_by="owner",
+                file_name="poster.jpg",
+                new_sha256="a" * 64,
+                new_size_bytes=1,
+            )
+        )
+        await session.commit()
+    with pytest.raises(PermanentJobError, match="^Marquee has deployed 1 posters"):
+        await _read(sessions, None)
+
+    path = Path(pipeline_settings.TASTE_PROFILE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"a profile")
+    with pytest.raises(PermanentJobError, match="^A taste profile exists$"):
+        await _read(sessions, None)
+    assert await _exemplars(sessions) == []
+
+
+async def test_a_read_that_cannot_be_imported_says_so_and_can_be_repeated(
+    sessions: async_sessionmaker[AsyncSession], library: Path
+) -> None:
+    await _library(sessions, library)
+    await _hand_picked(sessions)
+    paths = seed.SeedPaths.from_settings()
+
+    async def loses_a_file(function: str, payload: dict) -> dict:
+        read = await _reader()(function, payload)
+        (paths.staged_dir / "Heat (1995).png").rename(library / "kept.png")
+        return read
+
+    message = r"^The library posters could not be saved\. Problems: 1 \(listed in the log\)$"
+    with pytest.raises(PermanentJobError, match=message):
+        await _read(sessions, loses_a_file)
+    assert await _exemplars(sessions) == []
+
+    (library / "kept.png").rename(paths.staged_dir / "Heat (1995).png")
+    assert (await _read(sessions, None))["exemplars"] == 2
+
+
+async def test_a_read_whose_answer_changed_meanwhile_imports_nothing(
+    sessions: async_sessionmaker[AsyncSession], library: Path
+) -> None:
+    await _library(sessions, library)
+    await _hand_picked(sessions)
+
+    async def answer_changes(function: str, payload: dict) -> dict:
+        await _hand_picked(sessions, False)
+        return await _reader()(function, payload)
+
+    with pytest.raises(JobCancelledError):
+        await _read(sessions, answer_changes)
+    assert await _exemplars(sessions) == []
+
+
+async def test_a_poster_that_changes_during_a_read_is_said_in_the_reads_words(
+    sessions: async_sessionmaker[AsyncSession], library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _library(sessions, library)
+    await _hand_picked(sessions)
+    planned = seed.plan_seed
+
+    def then(change: Any) -> None:
+        def plan(*args: Any) -> seed.SeedPlan:
+            found = planned(*args)
+            change(library / "Heat (1995)" / "poster.jpg")
+            return found
+
+        monkeypatch.setattr(seed, "plan_seed", plan)
+
+    then(lambda poster: poster.write_bytes(b"not an image"))
+    with pytest.raises(
+        PermanentJobError,
+        match=r"^A library poster became unreadable during the read\. Start jump start again\.$",
+    ):
+        await _read(sessions, _reader())
+    assert cv2.imwrite(str(library / "Heat (1995)" / "poster.jpg"), _image(1))
+    then(lambda poster: cv2.imwrite(str(poster), _image(9)))
+    with pytest.raises(
+        PermanentJobError,
+        match=r"^A library poster changed during the read\. Start jump start again\.$",
+    ):
+        await _read(sessions, _reader())
+
+
+async def test_the_preview_of_a_seed_does_not_take_a_read_for_one(
+    sessions: async_sessionmaker[AsyncSession], library: Path
+) -> None:
+    await _library(sessions, library)
+    async with sessions() as session:
+        read, created = await handler.add_read(session)
+        await session.commit()
+        assert created and read.priority > 0
+        assert await handler.in_flight(session)
+        assert (await handler.preview(session)).job is None

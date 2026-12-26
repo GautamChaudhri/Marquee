@@ -26,14 +26,14 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePath
 from typing import Any, Literal
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import pipeline_settings
@@ -81,6 +81,25 @@ ProfileBuilder = Callable[[Path, Mapping[str, float]], Path]
 class SeedError(PlainMessageError):
     """The seed cannot run as asked; the message says why and what to do. The detail is what
     the command line says in its place, with the file's name and the option to use."""
+
+
+@dataclass(frozen=True)
+class StagingWords:
+    """What is said when a poster stops being the one planned while it is staged."""
+
+    unreadable: str
+    changed: str
+
+
+BUILD_WORDS = StagingWords(
+    "A library poster became unreadable during the build. Build the profile again.",
+    "A library poster changed during the build. Build the profile again.",
+)
+READ_WORDS = StagingWords(
+    "A library poster became unreadable during the read. Start jump start again.",
+    "A library poster changed during the read. Start jump start again.",
+)
+"""For a read of the library that builds no profile (:func:`import_posters`)."""
 
 
 @dataclass(frozen=True)
@@ -396,7 +415,7 @@ def _plan_one(
 # ── Staging ────────────────────────────────────────────────────────────────
 
 
-def _stage_one(exemplar: Exemplar, target_dir: Path) -> None:
+def _stage_one(exemplar: Exemplar, target_dir: Path, words: StagingWords) -> None:
     import cv2
 
     from marquee.ml.visual_features import standardize_width
@@ -406,12 +425,12 @@ def _stage_one(exemplar: Exemplar, target_dir: Path) -> None:
     image = cv2.imread(str(poster), cv2.IMREAD_COLOR)
     if image is None:
         raise SeedError(
-            "A library poster became unreadable during the build. Build the profile again.",
+            words.unreadable,
             f"{poster} no longer decodes; run the seed again",
         )
     if _sha256(poster) != exemplar.source_sha256:
         raise SeedError(
-            "A library poster changed during the build. Build the profile again.",
+            words.changed,
             f"{poster} changed while the seed was running; run it again",
         )
     standardized = standardize_width(image)
@@ -462,7 +481,7 @@ def _record(plan: SeedPlan) -> dict[str, object]:
     }
 
 
-def stage(plan: SeedPlan, paths: SeedPaths) -> None:
+def stage(plan: SeedPlan, paths: SeedPaths, words: StagingWords = BUILD_WORDS) -> None:
     """Write every staged PNG and the record, then swap them into place together.
 
     Everything is written into a temporary folder first; the previous staged set (if any)
@@ -474,7 +493,7 @@ def stage(plan: SeedPlan, paths: SeedPaths) -> None:
         new_dir = work / LIBRARY
         new_dir.mkdir()
         for exemplar in plan.exemplars:
-            _stage_one(exemplar, new_dir)
+            _stage_one(exemplar, new_dir, words)
         record = work / paths.record.name
         record.write_text(json.dumps(_record(plan), indent=2) + "\n", encoding="utf-8")
 
@@ -673,6 +692,9 @@ def _staged_hashes(paths: SeedPaths, names: list[str]) -> dict[str, str | None]:
     return out
 
 
+STAGED_FILE_MISSING = "the staged file is missing"
+
+
 class _MovieIndex:
     """Matches a ``movies.json`` entry to its movie. A format-2 entry names its Radarr id. A
     format-1 entry (written before the seed read the database) names an IMDb id read from a
@@ -716,50 +738,24 @@ class _MovieIndex:
         return None, f"no movie has IMDb id {imdb_id} or the folder {folder}"
 
 
-async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) -> ImportReport:
-    """Make the staged seed the first exemplar records, and register the profile built from it.
-
-    Each entry of ``movies.json`` is matched to its movie (:class:`_MovieIndex`); its staged file is
-    kept in the exemplar store and becomes an active positive (source ``seed``, the record's
-    weight, the name it was staged under). The profile file is then registered as it is. It
-    never builds a profile and never writes ``TASTE_PROFILE_PATH``.
-
-    If anything does not match, it writes nothing and lists what is wrong in the report.
-    A second import changes nothing and says so. The caller commits.
-    """
-    from marquee.taste import exemplars, rebuild
-
-    paths = paths or SeedPaths.from_settings()
-    report = ImportReport()
+async def _read_record(paths: SeedPaths, report: ImportReport) -> tuple[list[Any], object] | None:
+    """``movies.json``'s entries and format, or ``None`` with the problem in the report."""
     try:
         record = json.loads(await asyncio.to_thread(paths.record.read_text, encoding="utf-8"))
         entries = list(record["exemplars"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         report.problems.append(f"{paths.record} cannot be read: {exc}")
-        return report
+        return None
     report.entries = len(entries)
+    return entries, record.get("format", 1) if isinstance(record, dict) else 1
 
-    existing = list(await session.scalars(select(ExemplarRow).order_by(ExemplarRow.id)))
-    registered = await session.scalar(
-        select(TasteProfile).where(TasteProfile.source == PROFILE_SOURCE_SEED)
-    )
-    seeded = [row for row in existing if row.source == SOURCE_SEED]
-    if existing or registered is not None:
-        if registered is not None and len(seeded) == len(entries):
-            report.already = True
-            report.created = 0
-            report.profile_sha256 = registered.sha256
-            report.profile_id = registered.id
-            report.revision = registered.revision
-        else:
-            report.problems.append(
-                f"exemplar records already exist ({len(existing)}, {len(seeded)} from the seed) "
-                "but do not match the seed record; nothing was imported"
-            )
-        return report
 
+async def _match_entries(
+    session: AsyncSession, entries: list[Any], record_format: object, report: ImportReport
+) -> dict[str, int]:
+    """Each staged file's movie. What does not match, and a weight no exemplar can have, goes
+    into the report."""
     names = [str(entry.get("staged_name")) for entry in entries]
-    record_format = record.get("format", 1) if isinstance(record, dict) else 1
     movies = _MovieIndex(
         (
             await session.execute(
@@ -787,6 +783,81 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
             report.problems.append(
                 f"{entry.get('staged_name')}: weight {weight!r} is not in (0, 1]"
             )
+    return movie_of
+
+
+async def _exemplar_rows(
+    paths: SeedPaths,
+    entries: Iterable[Any],
+    movie_of: Mapping[str, int],
+    hashes: Mapping[str, str | None],
+) -> list[ExemplarRow]:
+    """Keep each entry's staged file in the exemplar store, and make its active positive."""
+    from marquee.taste import exemplars
+
+    now = datetime.now(UTC)
+    created: list[ExemplarRow] = []
+    for entry in entries:
+        name = str(entry.get("staged_name"))
+        digest = hashes[name]
+        assert digest is not None
+        kept = await asyncio.to_thread(exemplars.keep_file, paths.staged_dir / name, digest)
+        created.append(
+            ExemplarRow(
+                movie_id=movie_of[name],
+                polarity=POLARITY_POSITIVE,
+                weight=float(entry["weight"]),
+                source=SOURCE_SEED,
+                state=STATE_ACTIVE,
+                sha256=digest,
+                file_name=kept,
+                staged_name=name,
+                created_at=now,
+            )
+        )
+    return created
+
+
+async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) -> ImportReport:
+    """Make the staged seed the first exemplar records, and register the profile built from it.
+
+    Each entry of ``movies.json`` is matched to its movie (:class:`_MovieIndex`); its staged file is
+    kept in the exemplar store and becomes an active positive (source ``seed``, the record's
+    weight, the name it was staged under). The profile file is then registered as it is. It
+    never builds a profile and never writes ``TASTE_PROFILE_PATH``.
+
+    If anything does not match, it writes nothing and lists what is wrong in the report.
+    A second import changes nothing and says so. The caller commits.
+    """
+    from marquee.taste import exemplars, rebuild
+
+    paths = paths or SeedPaths.from_settings()
+    report = ImportReport()
+    if (record := await _read_record(paths, report)) is None:
+        return report
+    entries, record_format = record
+
+    existing = list(await session.scalars(select(ExemplarRow).order_by(ExemplarRow.id)))
+    registered = await session.scalar(
+        select(TasteProfile).where(TasteProfile.source == PROFILE_SOURCE_SEED)
+    )
+    seeded = [row for row in existing if row.source == SOURCE_SEED]
+    if existing or registered is not None:
+        if registered is not None and len(seeded) == len(entries):
+            report.already = True
+            report.created = 0
+            report.profile_sha256 = registered.sha256
+            report.profile_id = registered.id
+            report.revision = registered.revision
+        else:
+            report.problems.append(
+                f"exemplar records already exist ({len(existing)}, {len(seeded)} from the seed) "
+                "but do not match the seed record; nothing was imported"
+            )
+        return report
+
+    names = [str(entry.get("staged_name")) for entry in entries]
+    movie_of = await _match_entries(session, entries, record_format, report)
 
     try:
         facts = await asyncio.to_thread(rebuild.read_profile, paths.profile)
@@ -805,7 +876,7 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
     in_profile = dict(zip(facts.poster_names, facts.poster_sha256s, strict=False))
     for name, digest in hashes.items():
         if digest is None:
-            report.problems.append(f"{name}: the staged file is missing")
+            report.problems.append(f"{name}: {STAGED_FILE_MISSING}")
         elif in_profile.get(name) not in (None, digest):
             report.problems.append(
                 f"{name}: the staged file is not the one the profile was built from"
@@ -813,25 +884,7 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
     if report.problems:
         return report
 
-    now = datetime.now(UTC)
-    created: list[ExemplarRow] = []
-    for entry, name in zip(entries, names, strict=True):
-        digest = hashes[name]
-        assert digest is not None
-        kept = await asyncio.to_thread(exemplars.keep_file, paths.staged_dir / name, digest)
-        created.append(
-            ExemplarRow(
-                movie_id=movie_of[name],
-                polarity=POLARITY_POSITIVE,
-                weight=float(entry["weight"]),
-                source=SOURCE_SEED,
-                state=STATE_ACTIVE,
-                sha256=digest,
-                file_name=kept,
-                staged_name=name,
-                created_at=now,
-            )
-        )
+    created = await _exemplar_rows(paths, entries, movie_of, hashes)
     file_name = await asyncio.to_thread(rebuild.keep_copy, paths.profile, facts.sha256)
     session.add_all(created)
     await session.flush()
@@ -850,4 +903,49 @@ async def import_seed(session: AsyncSession, *, paths: SeedPaths | None = None) 
     report.profile_sha256 = facts.sha256
     report.profile_id = profile.id
     report.revision = revision
+    return report
+
+
+async def import_posters(session: AsyncSession, *, paths: SeedPaths | None = None) -> ImportReport:
+    """Make the staged library posters training posters, with no profile built from them.
+
+    The jump start's form of :func:`import_seed`, for a library with too few posters to make
+    a profile on its own: the same rows from the same staged set, matched the same way, and
+    no profile read or registered. A movie the owner already chose a poster for keeps that
+    choice, and one whose library poster was imported before is left as it is, so a second
+    import adds nothing and one that failed can be repeated later.
+
+    If anything does not match, it writes nothing and lists what is wrong in the report. The
+    caller commits.
+    """
+    paths = paths or SeedPaths.from_settings()
+    report = ImportReport()
+    if (record := await _read_record(paths, report)) is None:
+        return report
+    entries, record_format = record
+    movie_of = await _match_entries(session, entries, record_format, report)
+    names = [str(entry.get("staged_name")) for entry in entries]
+    hashes = await asyncio.to_thread(_staged_hashes, paths, names)
+    report.problems += [f"{n}: {STAGED_FILE_MISSING}" for n in names if hashes[n] is None]
+    if report.problems:
+        return report
+    settled = set(
+        await session.scalars(
+            select(ExemplarRow.movie_id).where(
+                or_(
+                    ExemplarRow.source == SOURCE_SEED,
+                    and_(
+                        ExemplarRow.state == STATE_ACTIVE,
+                        ExemplarRow.polarity == POLARITY_POSITIVE,
+                    ),
+                )
+            )
+        )
+    )
+    new = [e for e in entries if movie_of[str(e.get("staged_name"))] not in settled]
+    created = await _exemplar_rows(paths, new, movie_of, hashes)
+    session.add_all(created)
+    await session.flush()
+    report.created = len(created)
+    report.already = not created
     return report

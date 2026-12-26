@@ -481,6 +481,54 @@ def poster_run_unranked(
     }
 
 
+def _stage_library(
+    movies: list[Any], paths: Any, cancel: Any, progress: ProgressFn, words: Any
+) -> tuple[dict[str, float], dict[str, int]]:
+    """Read each recorded library poster, stage what seeds, and say what was read: the
+    staged files' weights, and the counts of the library."""
+    from marquee.cancellation import raise_if_cancelled
+    from marquee.db.models import ORIGIN_LIBRARY
+    from marquee.taste import seed
+
+    total = sum(1 for movie in movies if movie.poster_origin == ORIGIN_LIBRARY)
+    read = 0
+
+    def on_read(_movie: Any) -> None:
+        nonlocal read
+        raise_if_cancelled(cancel)
+        read += 1
+        progress(read, total, seed.PROGRESS_READING)
+
+    progress(0, total, seed.PROGRESS_READING)
+    plan = seed.plan_seed(movies, on_read)
+    if not plan.exemplars:
+        raise seed.SeedError("No library poster could be read")
+    seed.stage(plan, paths, words)
+    return {e.staged_name: seed.SEED_WEIGHT for e in plan.exemplars}, {
+        "read": plan.scanned,
+        "skipped": len(plan.skipped),
+        "duplicates": len(plan.duplicates),
+        "same_name": len(plan.same_name),
+    }
+
+
+def library_read(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
+    """Read the library's posters and stage them, as :func:`taste_seed` does, and stop there:
+    no profile is built. The worker then imports the staged set as training posters."""
+    from marquee.taste import seed
+
+    movies = payload.get("movies")
+    if not isinstance(movies, list):
+        raise JobDataError("the payload's movies must be a list")
+    started = time.perf_counter()
+    paths = seed.SeedPaths.from_settings()
+    try:
+        _, library = _stage_library(movies, paths, cancel, progress, seed.READ_WORDS)
+    except (seed.SeedError, OSError, ValueError, KeyError) as exc:
+        raise PermanentJobError(describe_error(exc)) from exc
+    return {"library": library, "seconds": round(time.perf_counter() - started, 2)}
+
+
 def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> dict[str, Any]:
     """Read the library's posters, stage them, and build the first taste profile, as
     ``marquee taste seed`` does.
@@ -493,8 +541,6 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     to ``TASTE_PROFILE_PATH``), with this job's progress and cancel signal added, which
     decide nothing. The worker then imports the result as records.
     """
-    from marquee.cancellation import raise_if_cancelled
-    from marquee.db.models import ORIGIN_LIBRARY
     from marquee.taste import seed
     from marquee.taste.trainer import rebuild_profile
 
@@ -508,27 +554,7 @@ def taste_seed(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
         if movies is None:
             weights = seed.load_staged_weights(paths)
         else:
-            total = sum(1 for movie in movies if movie.poster_origin == ORIGIN_LIBRARY)
-            read = 0
-
-            def on_read(_movie: Any) -> None:
-                nonlocal read
-                raise_if_cancelled(cancel)
-                read += 1
-                progress(read, total, seed.PROGRESS_READING)
-
-            progress(0, total, seed.PROGRESS_READING)
-            plan = seed.plan_seed(movies, on_read)
-            if not plan.exemplars:
-                raise seed.SeedError("No library poster could be read")
-            seed.stage(plan, paths)
-            weights = {e.staged_name: seed.SEED_WEIGHT for e in plan.exemplars}
-            library = {
-                "read": plan.scanned,
-                "skipped": len(plan.skipped),
-                "duplicates": len(plan.duplicates),
-                "same_name": len(plan.same_name),
-            }
+            weights, library = _stage_library(movies, paths, cancel, progress, seed.BUILD_WORDS)
     except (seed.SeedError, OSError, ValueError, KeyError) as exc:
         raise PermanentJobError(describe_error(exc)) from exc
 

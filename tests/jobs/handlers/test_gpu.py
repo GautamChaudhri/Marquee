@@ -291,6 +291,9 @@ def test_taste_seed_calls_the_trainer_as_the_command_does(
     assert result["sha256"] == hashlib.sha256(profile.read_bytes()).hexdigest()
     with pytest.raises(PermanentJobError):
         gpu.taste_seed({"movies": "all"}, cancel, lambda *_: None)
+    # The read of the library always reads it: a staged set needs no child.
+    with pytest.raises(PermanentJobError):
+        gpu.library_read({"movies": None}, cancel, lambda *_: None)
 
 
 # ── Masked runs and the residual ──────────────────────────────────────────
