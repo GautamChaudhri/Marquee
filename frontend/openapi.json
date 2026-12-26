@@ -3786,6 +3786,168 @@
         }
       }
     },
+    "/api/jump-start": {
+      "get": {
+        "tags": [
+          "jump start"
+        ],
+        "summary": "Get Jump Start",
+        "description": "Where jump start stands: how many posters were chosen of how many, and what holds it\nup, if anything does. Reads only.",
+        "operationId": "get_jump_start_api_jump_start_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JumpStartStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/jump-start/start": {
+      "post": {
+        "tags": [
+          "jump start"
+        ],
+        "summary": "Start Jump Start",
+        "description": "Start jump start, or start it again where it stopped. Run type becomes unranked, and\nruns of random movies are queued. With `hand_picked` true, the library's posters become\ntraining posters first. Safe to repeat: a library read that failed is queued again.",
+        "operationId": "start_jump_start_api_jump_start_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JumpStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JumpStartStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible now; the detail says why"
+          },
+          "422": {
+            "description": "The library holds posters, and `hand_picked` was not answered"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/jump-start/stop": {
+      "post": {
+        "tags": [
+          "jump start"
+        ],
+        "summary": "Stop Jump Start",
+        "description": "Stop jump start before the profile is built. The runs it queued are canceled; one that\nis running finishes, and those awaiting review stay. Liked posters keep counting.",
+        "operationId": "stop_jump_start_api_jump_start_stop_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JumpStartStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible now; the detail says why"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/jump-start/finish": {
+      "post": {
+        "tags": [
+          "jump start"
+        ],
+        "summary": "Finish Jump Start",
+        "description": "Save the run type chosen once the profile is built, and end jump start.",
+        "operationId": "finish_jump_start_api_jump_start_finish_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JumpStartFinish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JumpStartStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not possible now; the detail says why"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/system": {
       "get": {
         "tags": [
@@ -4266,7 +4428,7 @@
           "settings"
         ],
         "summary": "Put Settings",
-        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob. Developer mode applies to this process at once. The proxy applies to the next\noutbound request of every process; its password is never answered.",
+        "description": "Save any subset of the values, all or nothing; answers what ``GET`` answers. A\nschedule turned on from off is next due one interval from now. A changed poster file\nname renames nothing: from then on the sync looks for, and a deploy writes, the new\nname. A changed log level applies to this process at once and to the worker by its next\njob. Developer mode applies to this process at once. The proxy applies to the next\noutbound request of every process; its password is never answered. While jump start is\nactive, Run type cannot be set to ranked before the taste profile is built; saving it\nafter that ends jump start.",
         "operationId": "put_settings_api_settings_put",
         "requestBody": {
           "content": {
@@ -4288,6 +4450,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Run type is held at unranked by jump start (`jump_start_active`)"
           },
           "422": {
             "description": "A value is out of bounds"
@@ -10573,6 +10738,166 @@
         ],
         "title": "JobSummary"
       },
+      "JumpStartFinish": {
+        "properties": {
+          "run_type": {
+            "type": "string",
+            "enum": [
+              "ranked",
+              "unranked"
+            ],
+            "title": "Run Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_type"
+        ],
+        "title": "JumpStartFinish"
+      },
+      "JumpStartProblem": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "runs",
+              "library",
+              "profile"
+            ],
+            "title": "Kind",
+            "description": "What is held up: the queue of runs, the read of the library's posters, or the build of the taste profile"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "text"
+        ],
+        "title": "JumpStartProblem"
+      },
+      "JumpStartRequest": {
+        "properties": {
+          "hand_picked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hand Picked",
+            "description": "Whether the library's posters are the owner's own choices. Required the first time when the library holds posters that could be read; without it, the answer given before stands"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "JumpStartRequest"
+      },
+      "JumpStartStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "active",
+              "stopped",
+              "complete"
+            ],
+            "title": "State"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "collecting",
+                  "building",
+                  "ready"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase",
+            "description": "While active: posters are being chosen, the profile is being built, or it is built; null otherwise"
+          },
+          "target": {
+            "type": "integer",
+            "title": "Target",
+            "description": "Liked posters a first taste profile needs"
+          },
+          "liked": {
+            "type": "integer",
+            "title": "Liked",
+            "description": "Liked training posters now"
+          },
+          "movies": {
+            "type": "integer",
+            "title": "Movies",
+            "description": "Movies that can be run"
+          },
+          "available": {
+            "type": "integer",
+            "title": "Available",
+            "description": "Movies jump start may still queue a run of"
+          },
+          "hand_picked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hand Picked",
+            "description": "The owner's answer about the library's posters; null when never asked"
+          },
+          "library_posters": {
+            "type": "integer",
+            "title": "Library Posters",
+            "description": "Library posters a first profile could learn from"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked",
+            "description": "Whether Run type is held at unranked"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JumpStartProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What keeps jump start from going on by itself, if anything does"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "phase",
+          "target",
+          "liked",
+          "movies",
+          "available",
+          "hand_picked",
+          "library_posters",
+          "locked",
+          "problem"
+        ],
+        "title": "JumpStartStatus",
+        "description": "Where jump start stands. All but ``state`` and ``hand_picked`` is worked out now."
+      },
       "LargeCopy": {
         "properties": {
           "large_image_url": {
@@ -14267,7 +14592,7 @@
                 "type": "null"
               }
             ],
-            "description": "The newest taste_seed job, whatever its state"
+            "description": "The newest job that builds the first profile, whatever its state"
           }
         },
         "type": "object",

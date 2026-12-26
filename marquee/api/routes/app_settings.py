@@ -38,7 +38,7 @@ from marquee.api.schemas.settings import (
 )
 from marquee.api.sessions import Session
 from marquee.db.models import ARTWORK_POSTER, Artwork, Job, JobSchedule, Movie
-from marquee.jobs import schedules
+from marquee.jobs import jump_start, schedules
 from marquee.jobs.registry import default_registry
 from marquee.library import api_access, app_settings, notifications, proxy_settings
 from marquee.logging import set_level
@@ -95,7 +95,13 @@ async def get_settings(session: Session) -> AppSettingsInfo:
     return await _info(session, await app_settings.read_all(session))
 
 
-@router.put("/settings", responses={422: {"description": "A value is out of bounds"}})
+@router.put(
+    "/settings",
+    responses={
+        409: {"description": "Run type is held at unranked by jump start (`jump_start_active`)"},
+        422: {"description": "A value is out of bounds"},
+    },
+)
 async def put_settings(
     session: Session, body: AppSettingsUpdate, request: Request
 ) -> AppSettingsInfo:
@@ -104,9 +110,13 @@ async def put_settings(
     name renames nothing: from then on the sync looks for, and a deploy writes, the new
     name. A changed log level applies to this process at once and to the worker by its next
     job. Developer mode applies to this process at once. The proxy applies to the next
-    outbound request of every process; its password is never answered."""
+    outbound request of every process; its password is never answered. While jump start is
+    active, Run type cannot be set to ranked before the taste profile is built; saving it
+    after that ends jump start."""
     changes = body.model_dump(exclude_unset=True)
     password = changes.pop("proxy_password", None)
+    if changes.get("run_type") is not None:
+        await jump_start.before_run_type(session, changes["run_type"])
     try:
         values = await proxy_settings.save(session, changes, password)
     except app_settings.SettingError as exc:

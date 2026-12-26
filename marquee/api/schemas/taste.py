@@ -112,7 +112,9 @@ class SeedPreview(BaseModel):
         description="Exemplar records; the profile is built from them once any exist"
     )
     refusal: str | None = Field(description="Why the seed cannot run; null when it can")
-    job: JobItem | None = Field(description="The newest taste_seed job, whatever its state")
+    job: JobItem | None = Field(
+        description="The newest job that builds the first profile, whatever its state"
+    )
 
 
 class EventItem(BaseModel):

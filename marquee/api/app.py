@@ -46,6 +46,7 @@ from marquee.api.routes import (
     engine_settings,
     health,
     jobs,
+    jump_start,
     library,
     library_folders,
     runs,
@@ -65,6 +66,7 @@ from marquee.db import migrate
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.jobs import queries
 from marquee.jobs.handlers.poster_run import NoTasteProfileError
+from marquee.jobs.jump_start import RunTypeLockedError
 from marquee.library import account as account_store
 from marquee.library import api_access, notifications
 from marquee.library import app_settings as app_settings_store
@@ -225,6 +227,13 @@ def create_app(
             content={"detail": str(exc), "code": "no_taste_profile"},
         )
 
+    @app.exception_handler(RunTypeLockedError)
+    async def run_type_locked(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": str(exc), "code": "jump_start_active"},
+        )
+
     @app.get("/openapi.json", include_in_schema=False)
     async def openapi_json(request: Request) -> JSONResponse:
         if not await auth_dependency.developer_mode(request):
@@ -250,6 +259,7 @@ def create_app(
     api.include_router(deployments.router)
     api.include_router(taste.router)
     api.include_router(taste_map.router)
+    api.include_router(jump_start.router)
     api.include_router(system.router)
     api.include_router(connections.router)
     api.include_router(library_folders.router)
