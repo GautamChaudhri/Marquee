@@ -272,7 +272,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     review_commands = review.add_subparsers(dest="review_command", required=True, metavar="cmd")
     review_list = review_commands.add_parser(
-        "list", help="movies whose latest run waits for a review, policy deploys first"
+        "list", help="movies whose latest run waits for a review, the oldest first"
     )
     review_list.add_argument("--json", action="store_true", help="print them as JSON")
     review_show = review_commands.add_parser(

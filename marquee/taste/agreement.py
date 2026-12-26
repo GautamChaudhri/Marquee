@@ -189,11 +189,11 @@ class Pending:
 async def pending_reviews(
     session: AsyncSession, *, limit: int | None = None, leave_out: Collection[int] = ()
 ) -> list[Pending]:
-    """Movies whose latest completed run has no feedback that is not revoked; those the
-    deploy policy deployed first, then the newest runs.
+    """Movies whose latest completed run has no feedback that is not revoked, the one that
+    finished first at the top, so a new run joins the end.
 
     ``leave_out`` names movies not to list: the review list leaves out a movie that is being
-    run again until its new run finishes (:func:`coming_back`).
+    run again until its new run finishes.
     """
     latest = latest_completed_runs()
     reviewed = has_standing_feedback(latest.c.run_id)
@@ -209,7 +209,7 @@ async def pending_reviews(
         .join(latest, latest.c.movie_id == Movie.id)
         .join(PosterRun, PosterRun.id == latest.c.run_id)
         .where(~reviewed, Movie.is_present.is_(True))
-        .order_by(policy.desc(), PosterRun.finished_at.desc().nulls_last(), Movie.sort_title)
+        .order_by(PosterRun.finished_at.asc().nulls_last(), Movie.sort_title, Movie.id)
     )
     if leave_out:
         statement = statement.where(Movie.id.not_in(list(leave_out)))

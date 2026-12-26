@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -183,7 +183,7 @@ async def test_the_review_list(db_session: AsyncSession) -> None:
 
     pending = await agreement.pending_reviews(session)
 
-    assert pending[0].movie_id == deployed and pending[0].policy_deployed
+    assert [p.movie_id for p in pending if p.policy_deployed] == [deployed]
     assert {p.movie_id for p in pending} == {reviewed, waiting, deployed, revoked_only}
     assert await agreement.run_reviewed(session, old)
     assert not await agreement.run_reviewed(session, run)
@@ -224,6 +224,51 @@ async def test_a_pending_review_counts_its_designs(db_session: AsyncSession) -> 
 
     assert pending[stacked].designs == 4
     assert pending[bare].designs == 0
+
+
+async def test_the_review_list_starts_with_the_run_that_finished_first(
+    db_session: AsyncSession,
+) -> None:
+    """So a run that finishes while the list is open joins its end. A run the deploy policy
+    deployed waits in its turn; the same moment goes by title, then by movie; no time, last."""
+    finished = {"Last": 9, "First": 1, "Beta": 5, "Alpha": 5, "Never": None}
+    expected = []
+    for n, (title, minute) in enumerate(finished.items(), start=1):
+        movie = await _movie(db_session, n)
+        (await db_session.get_one(Movie, movie)).sort_title = title.lower()
+        run = await db_session.get_one(PosterRun, await _run(db_session, movie))
+        run.finished_at = None if minute is None else NOW + timedelta(minutes=minute)
+        expected.append((title, movie, run.id))
+    twin = await _movie(db_session, 9)
+    (await db_session.get_one(Movie, twin)).sort_title = "beta"
+    run = await db_session.get_one(PosterRun, await _run(db_session, twin))
+    run.finished_at = NOW + timedelta(minutes=5)
+    by_title = {title: movie for title, movie, _ in expected}
+    db_session.add(
+        Deployment(
+            movie_id=by_title["Last"],
+            artwork_kind="poster",
+            action="deploy",
+            initiated_by="policy",
+            run_id=next(run_id for title, _, run_id in expected if title == "Last"),
+            file_name="poster.jpg",
+            new_sha256="d" * 64,
+            new_size_bytes=1,
+        )
+    )
+    await db_session.flush()
+
+    pending = await agreement.pending_reviews(db_session)
+
+    assert [p.movie_id for p in pending] == [
+        by_title["First"],
+        by_title["Alpha"],
+        by_title["Beta"],
+        twin,
+        by_title["Last"],
+        by_title["Never"],
+    ]
+    assert [p.policy_deployed for p in pending] == [False] * 4 + [True, False]
 
 
 async def test_no_rebuild_is_due_until_a_first_profile_can_be_built(
