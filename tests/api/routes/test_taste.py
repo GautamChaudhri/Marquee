@@ -391,6 +391,47 @@ async def test_taste_status_and_rebuild(
     assert first.json()["payload"]["force"] is True
 
 
+async def test_no_rebuild_is_due_under_the_minimum_of_a_first_profile(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from marquee.config import pipeline_settings
+
+    movie = Movie(
+        radarr_id=1,
+        title="Heat",
+        sort_title="heat",
+        radarr_path="/radarr/Heat",
+        has_file=True,
+        last_seen_at=NOW,
+    )
+    db_session.add(movie)
+    await db_session.flush()
+    db_session.add(
+        Exemplar(
+            movie_id=movie.id,
+            polarity="positive",
+            weight=1.0,
+            source="seed",
+            state="active",
+            sha256="a" * 64,
+            file_name=f"{'a' * 64}.png",
+            staged_name="Heat.png",
+            created_at=NOW,
+        )
+    )
+    await db_session.commit()
+    for minimum, due in ((2, False), (1, True)):
+        monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", minimum)
+        body = (await client.get("/api/taste", headers=headers)).json()
+        assert (body["profile"], body["rebuild_due"]) == (None, due)
+    preview = (await client.get("/api/taste/seed/preview", headers=headers)).json()
+    assert preview["refusal"] == "Training posters: 1 · Taste profile: Not built"
+
+
 async def test_the_seed_preview_says_what_it_reads_and_the_seed_is_queued_once(
     client: AsyncClient,
     db_session: AsyncSession,

@@ -28,13 +28,15 @@ from marquee.db.models import (
     RunCandidate,
     TasteProfile,
 )
-from marquee.fs.paths import PathMapper, RootMapping
+from marquee.fs.paths import FoldersNotSetError, PathMapper, RootMapping
 from marquee.jobs import jump_start, queue, review
 from marquee.jobs.handlers import KINDS, taste_seed
 from marquee.jobs.handlers.poster_run import enqueue_run, enqueue_runs
+from marquee.jobs.handlers.taste_rebuild import add_rebuild
 from marquee.jobs.registry import CLASS_LIMITS
 from marquee.library import app_settings
 from marquee.taste import jump_start as state_of
+from marquee.taste import seed
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
@@ -421,14 +423,11 @@ async def test_beside_posters_already_chosen_even_a_large_library_is_read(
     assert len(await _jobs(sessions, "taste_seed", "queued")) == 1
 
 
-async def test_a_library_marquee_wrote_to_is_not_read_as_hand_picked(
-    sessions: Sessions,
-) -> None:
-    movies = await _library(sessions, 10, posters=2)
+async def _deployed(sessions: Sessions, movie_id: int) -> None:
     async with sessions() as session:
         session.add(
             Deployment(
-                movie_id=movies[5],
+                movie_id=movie_id,
                 artwork_kind="poster",
                 action="deploy",
                 initiated_by="owner",
@@ -438,12 +437,103 @@ async def test_a_library_marquee_wrote_to_is_not_read_as_hand_picked(
             )
         )
         await session.commit()
-    with pytest.raises(
-        jump_start.JumpStartRefusedError, match="^Not started: Marquee has deployed 1 posters, so"
-    ):
-        await _start(sessions, True)
-    # There is nothing it could read, so there is nothing to ask.
-    assert (await _start(sessions)).hand_picked is None
+
+
+async def _end_read(sessions: Sessions, state: str, error: str | None = None) -> None:
+    """The worker's part in the queued read of the library, which makes nothing."""
+    job = await _claim(sessions)
+    assert (job.kind, job.payload) == ("taste_seed", taste_seed.READ_ONLY)
+    async with sessions() as session:
+        if state == "succeeded":
+            await queue.succeed(session, job.id, {"exemplars": 0})
+        else:
+            assert state == "failed"
+            await queue.fail(session, job.id, error or "No", permanent=True)
+
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def not_set(_session: AsyncSession) -> PathMapper:
+        raise FoldersNotSetError()
+
+    monkeypatch.setattr(taste_seed.library_folders, "mapper", not_set)
+
+
+async def test_a_library_marquee_wrote_to_is_still_asked_about_and_read(
+    sessions: Sessions,
+) -> None:
+    """The seed refuses such a library whole; the read takes only what is the library's own.
+    So it is never too large a library to read either: the seed could not build from it."""
+    movies = await _library(sessions, 20, posters=TARGET)
+    await _deployed(sessions, movies[-1])
+    with pytest.raises(jump_start.AnswerRequiredError):
+        await _start(sessions)
+    assert (await _start(sessions, True)).state == "active"
+    assert len(await _jobs(sessions, "taste_seed", "queued")) == 1
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_read_that_failed_can_be_tried_again_after_a_choice_was_deployed(
+    sessions: Sessions, stopped: bool
+) -> None:
+    await _library(sessions, 20, posters=2)
+    await _start(sessions, True)
+    await _end_read(sessions, "failed", "The share did not answer")
+    chosen = await _run_next(sessions, "succeed")
+    await _answer(sessions, chosen, "select")
+    await _deployed(sessions, chosen)
+    if stopped:
+        async with sessions() as session:
+            await jump_start.stop(session)
+
+    found = await _start(sessions)
+
+    assert (found.state, found.hand_picked, found.problem) == ("active", True, None)
+    assert [job.state for job in await _jobs(sessions, "taste_seed")] == ["failed", "queued"]
+
+
+async def test_only_the_first_start_is_refused_for_a_library_that_cannot_be_read(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _library(sessions, 20, posters=2)
+    with monkeypatch.context() as patch:
+        _unreadable(patch)
+        with pytest.raises(jump_start.JumpStartRefusedError, match="^Not started: Library folders"):
+            await _start(sessions, True)
+    assert await _state(sessions) == state_of.State()
+
+    await _start(sessions, True)
+    await _end_read(sessions, "failed", "The share did not answer")
+    async with sessions() as session:
+        await queue.request_cancel(session, (await _state(sessions)).batches[0])
+    _unreadable(monkeypatch)
+    problem = state_of.Problem("library", "Library posters: Not read: The share did not answer")
+    for _ in range(2):
+        # Repeated, then going on after a stop: the runs are queued, the reason stays.
+        found = await _start(sessions, True)
+        assert (found.state, found.problem) == ("active", problem)
+        assert len(await _queued(sessions)) == IN_PLAY
+        async with sessions() as session:
+            assert (await jump_start.stop(session)).state == "stopped"
+        assert await _queued(sessions) == []
+    assert len(await _jobs(sessions, "taste_seed")) == 1
+
+
+async def test_a_staged_set_that_cannot_be_used_refuses_no_start(sessions: Sessions) -> None:
+    """Not even of a library that would be enough: the seed cannot build from that set."""
+    await _library(sessions, 20, posters=TARGET)
+    seed.SeedPaths.from_settings().staged_dir.mkdir(parents=True)
+    found = await _start(sessions, True)
+    assert (found.state, found.library_posters) == ("active", TARGET)
+    assert len(await _jobs(sessions, "taste_seed", "queued")) == 1
+
+
+async def test_a_read_that_made_nothing_is_not_queued_again(sessions: Sessions) -> None:
+    await _library(sessions, 20, posters=2)
+    await _start(sessions, True)
+    await _end_read(sessions, "succeeded")
+    found = await _start(sessions, True)
+    assert found.problem is None
+    assert len(await _jobs(sessions, "taste_seed")) == 1
 
 
 async def test_hand_picked_with_no_library_poster_is_refused(sessions: Sessions) -> None:
@@ -512,6 +602,33 @@ async def test_a_failed_run_is_replaced_and_a_cancelled_one_is_not(sessions: Ses
     async with sessions() as session:
         await queue.request_cancel(session, (await _state(sessions)).batches[0])
     assert len(await _queued(sessions)) == 1
+
+
+@pytest.mark.parametrize("ending", ["skipped", "failed", "cancelled", "cancelled while queued"])
+async def test_a_build_that_ends_without_a_profile_tops_the_queue_up(
+    sessions: Sessions, ending: str
+) -> None:
+    """While a build is queued nothing is; what called for a run meanwhile is not lost."""
+    await _library(sessions, 30)
+    await _start(sessions)
+    async with sessions() as session:
+        build, _ = await add_rebuild(session, "a" * 64)
+        await session.commit()
+    async with sessions() as session:
+        await queue.request_cancel(session, (await _jobs(sessions, "poster_run"))[0].id)
+        assert await jump_start.top_up(session) is None
+        assert len(await _queued(sessions)) == IN_PLAY - 1
+        if ending == "cancelled while queued":
+            await queue.request_cancel(session, build.id)
+        else:
+            assert (await _claim(sessions)).id == build.id
+            if ending == "skipped":
+                await queue.succeed(session, build.id, {"skipped": "Liked posters: 4 of 5"})
+            elif ending == "failed":
+                await queue.fail(session, build.id, "The GPU process stopped", permanent=True)
+            else:
+                await queue.mark_cancelled(session, build.id, "Canceled")
+    assert len(await _queued(sessions)) == IN_PLAY
 
 
 async def test_a_run_with_attempts_left_is_not_replaced(sessions: Sessions) -> None:
@@ -711,6 +828,48 @@ async def test_stop_cancels_only_the_runs_jump_start_queued(sessions: Sessions) 
             await jump_start.stop(session)
 
 
+async def test_stop_cancels_a_queued_read_and_a_start_queues_it_again(
+    sessions: Sessions,
+) -> None:
+    await _library(sessions, 20, posters=2)
+    await _start(sessions, True)
+    async with sessions() as session:
+        await jump_start.stop(session)
+    (read,) = await _jobs(sessions, "taste_seed")
+    assert read.state == "cancelled" and await _queued(sessions) == []
+
+    assert (await _start(sessions)).problem is None
+    assert [job.state for job in await _jobs(sessions, "taste_seed")] == ["cancelled", "queued"]
+
+    # One that has begun finishes, and what it read stays.
+    running = await _claim(sessions)
+    async with sessions() as session:
+        await jump_start.stop(session)
+    async with sessions() as session:
+        still = await session.get_one(Job, running.id)
+        assert (still.state, still.cancel_requested) == ("running", False)
+
+
+async def test_stop_leaves_a_full_seed_alone(sessions: Sessions) -> None:
+    await _library(sessions, 20, posters=2)
+    await _start(sessions, False)
+    async with sessions() as session:
+        full, _ = await taste_seed.add_seed(session)
+        await session.commit()
+        await jump_start.stop(session)
+    assert [job.state for job in await _jobs(sessions, "taste_seed")] == ["queued"]
+
+
+async def test_a_batch_that_was_stopped_can_still_be_cancelled(sessions: Sessions) -> None:
+    await _library(sessions, 20)
+    await _start(sessions)
+    running = await _claim(sessions)
+    async with sessions() as session:
+        await jump_start.stop(session)
+        await queue.request_cancel(session, (await _state(sessions)).batches[0])
+        assert (await session.get_one(Job, running.id, populate_existing=True)).cancel_requested
+
+
 async def test_start_goes_on_where_it_stopped(sessions: Sessions) -> None:
     movies = await _library(sessions, 30, posters=1)
     await _start(sessions, False)
@@ -737,7 +896,9 @@ async def test_once_the_profile_is_built_there_is_nothing_to_stop(
     await _start(sessions)
     installation.write_bytes(b"a profile")
     async with sessions() as session:
-        with pytest.raises(jump_start.JumpStartRefusedError):
+        with pytest.raises(
+            jump_start.JumpStartRefusedError, match="^Not stopped: A taste profile exists$"
+        ):
             await jump_start.stop(session)
     assert (await _state(sessions)).active
 

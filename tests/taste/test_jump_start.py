@@ -355,8 +355,22 @@ async def test_a_build_that_left_no_profile_is_the_problem(
     await _job(db_session, "taste_rebuild", "failed", error="An older one")
     await _job(db_session, "taste_rebuild", state, **values)
 
-    expected = jump_start.Problem("profile", text) if text else None
+    line = f"Taste profile: Not built: {text}"
+    expected = jump_start.Problem("profile", line) if text else None
     assert (await _status(db_session)).problem == expected
+
+
+@pytest.mark.db
+async def test_a_read_that_made_nothing_still_read_the_library(db_session: AsyncSession) -> None:
+    """Every movie it staged already had a liked poster, so no row says it was read."""
+    assert not await jump_start.library_was_read(db_session)
+    await _job(db_session, "taste_seed", "succeeded", payload={"build": False})
+    assert await jump_start.library_was_read(db_session)
+    # A full seed is another job, and a newer read that failed did not read it.
+    await _job(db_session, "taste_seed", "failed", payload={}, error="No")
+    assert await jump_start.library_was_read(db_session)
+    await _job(db_session, "taste_seed", "failed", payload={"build": False}, error="No")
+    assert not await jump_start.library_was_read(db_session)
 
 
 @pytest.mark.db

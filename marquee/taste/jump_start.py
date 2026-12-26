@@ -67,6 +67,7 @@ SEED_JOB = "taste_seed"
 """The kinds of the jobs the status reads (:mod:`marquee.jobs`, which is above this package,
 names them; a test holds them equal)."""
 
+PROFILE_NOT_BUILT = "Taste profile: Not built: {reason}"
 RUNS_HELD = "Runs: Not queued: Newest {count} runs failed"
 LIBRARY_NOT_READ = "Library posters: Not read: {reason}"
 CANCELED = "Canceled"
@@ -280,6 +281,13 @@ async def _newest(session: AsyncSession, *conditions: ColumnElement[bool]) -> Jo
     return await session.scalar(select(Job).where(*conditions).order_by(Job.id.desc()).limit(1))
 
 
+async def _newest_read(session: AsyncSession) -> Job | None:
+    """The newest read of the library that builds no profile."""
+    return await _newest(
+        session, Job.kind == SEED_JOB, Job.payload["build"].as_boolean().is_(False)
+    )
+
+
 async def phase(session: AsyncSession) -> Phase:
     """How far an active jump start is."""
     if rebuild.profile_exists():
@@ -289,8 +297,12 @@ async def phase(session: AsyncSession) -> Phase:
 
 
 async def library_was_read(session: AsyncSession) -> bool:
-    """Whether the library's posters have become training posters."""
-    return bool(await session.scalar(select(exists().where(Exemplar.source == SOURCE_SEED))))
+    """Whether the library's posters have become training posters, or were read and none of
+    them could: their movies all had a liked poster."""
+    if await session.scalar(select(exists().where(Exemplar.source == SOURCE_SEED))):
+        return True
+    newest = await _newest_read(session)
+    return newest is not None and newest.state == "succeeded"
 
 
 def _reason(job: Job) -> str | None:
@@ -309,7 +321,7 @@ async def _problem(
     if liked >= target():
         newest = await _newest(session, Job.kind == REBUILD_JOB)
         reason = _reason(newest) if newest is not None else None
-        return Problem("profile", reason) if reason else None
+        return Problem("profile", PROFILE_NOT_BUILT.format(reason=reason)) if reason else None
     if (
         open_movies
         and not being_run
@@ -318,9 +330,7 @@ async def _problem(
     ):
         return Problem("runs", RUNS_HELD.format(count=BRAKE_RUNS))
     if state.hand_picked and not await library_was_read(session):
-        newest = await _newest(
-            session, Job.kind == SEED_JOB, Job.payload["build"].as_boolean().is_(False)
-        )
+        newest = await _newest_read(session)
         if newest is not None and (reason := _reason(newest)):
             return Problem("library", LIBRARY_NOT_READ.format(reason=reason))
     return None

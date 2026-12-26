@@ -313,7 +313,7 @@ async def test_the_seed_refuses_as_the_command_does(
         await handler.taste_seed(_context(await _job(sessions), None))
     assert not seed.SeedPaths.from_settings().staged_set_exists()
 
-    # Exemplar records from feedback: the profile is built from them.
+    # Exemplar records from feedback: the profile is built from them, once there is one.
     async with sessions() as session:
         data = b"a poster from feedback"
         session.add(
@@ -330,6 +330,11 @@ async def test_the_seed_refuses_as_the_command_does(
             )
         )
         await session.commit()
+    with pytest.raises(PermanentJobError, match="^Training posters: 1 · Taste profile: Not built$"):
+        await handler.taste_seed(_context(await _job(sessions), None))
+    path = Path(pipeline_settings.TASTE_PROFILE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"a profile")
     with pytest.raises(
         PermanentJobError,
         match="^The taste profile is already built from 1 training posters. Rebuild it instead.$",
@@ -546,18 +551,40 @@ async def test_a_read_that_reaches_the_minimum_queues_the_first_build(
 async def test_a_read_refuses_what_it_cannot_do(
     sessions: async_sessionmaker[AsyncSession], library: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    await _hand_picked(sessions)
     with pytest.raises(PermanentJobError, match="^Library not synced yet$"):
         await _read(sessions, None)
-    ids = await _library(sessions, library)
-    await _hand_picked(sessions)
+    await _library(sessions, library)
 
     # No model is needed to read, so none is asked for.
     monkeypatch.setattr(seed, "missing_models", lambda models=None: ["CLIP"])
     async with sessions() as session:
         assert (await handler.read_preview(session)).refusal is None
+
+    async def not_set(_session: AsyncSession) -> PathMapper:
+        raise FoldersNotSetError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(handler.library_folders, "mapper", not_set)
+        with pytest.raises(PermanentJobError, match="Library folders"):
+            await _read(sessions, None)
+
+    path = Path(pipeline_settings.TASTE_PROFILE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"a profile")
+    with pytest.raises(PermanentJobError, match="^A taste profile exists$"):
+        await _read(sessions, None)
+    assert await _exemplars(sessions) == []
+
+
+async def _deployed(
+    sessions: async_sessionmaker[AsyncSession], movie_id: int, origin: str = "marquee"
+) -> None:
+    """Marquee wrote this movie's poster."""
+    async with sessions() as session:
         session.add(
             Deployment(
-                movie_id=ids["dunkirk"],
+                movie_id=movie_id,
                 artwork_kind="poster",
                 action="deploy",
                 initiated_by="owner",
@@ -566,16 +593,60 @@ async def test_a_read_refuses_what_it_cannot_do(
                 new_size_bytes=1,
             )
         )
+        await session.execute(
+            update(Artwork).where(Artwork.movie_id == movie_id).values(origin=origin)
+        )
         await session.commit()
-    with pytest.raises(PermanentJobError, match="^Marquee has deployed 1 posters"):
-        await _read(sessions, None)
 
-    path = Path(pipeline_settings.TASTE_PROFILE_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"a profile")
-    with pytest.raises(PermanentJobError, match="^A taste profile exists$"):
-        await _read(sessions, None)
-    assert await _exemplars(sessions) == []
+
+async def test_a_read_goes_on_after_a_choice_deployed_and_never_takes_marquees_poster(
+    sessions: async_sessionmaker[AsyncSession], library: Path
+) -> None:
+    """The full seed is refused then. The read is not: Heat's poster is Marquee's now, and is
+    not the owner's; Alien's is still the library's own."""
+    ids = await _library(sessions, library)
+    await _hand_picked(sessions)
+    await _deployed(sessions, ids["heat"])
+    with pytest.raises(PermanentJobError, match="^Marquee has deployed 1 posters"):
+        await handler.taste_seed(_context(await _job(sessions), None))
+
+    result = await _read(sessions, _reader())
+
+    assert (result["exemplars"], result["message"]) == (1, "Library posters read: 1")
+    async with sessions() as session:
+        assert (await session.scalars(select(Exemplar.movie_id))).all() == [ids["alien"]]
+
+
+@pytest.mark.parametrize("broken", ["file missing", "record unreadable", "movie gone"])
+async def test_a_staged_set_that_cannot_be_used_is_read_again(
+    sessions: async_sessionmaker[AsyncSession], library: Path, broken: str
+) -> None:
+    ids = await _library(sessions, library)
+    await _hand_picked(sessions)
+    await _read(sessions, _reader())
+    expected = await _exemplars(sessions)
+    paths = seed.SeedPaths.from_settings()
+    async with sessions() as session:
+        await session.execute(delete(Exemplar))
+        if broken == "movie gone":
+            await session.execute(delete(Artwork).where(Artwork.movie_id == ids["heat"]))
+            await session.execute(delete(Movie).where(Movie.id == ids["heat"]))
+            expected = [row for row in expected if "Heat (1995).png" not in row]
+        await session.commit()
+    if broken == "file missing":
+        (paths.staged_dir / "Heat (1995).png").unlink()
+    elif broken == "record unreadable":
+        paths.record.write_text("not a record")
+    if broken != "movie gone":
+        # The full seed still asks for a decision about the set.
+        with pytest.raises(PermanentJobError):
+            await handler.taste_seed(_context(await _job(sessions), _child()))
+
+    result = await _read(sessions, _reader())
+
+    assert (result["reused"], result["exemplars"]) == (False, len(expected))
+    assert await _exemplars(sessions) == expected and expected
+    assert len(seed.load_staged_weights(paths)) == len(expected)
 
 
 async def test_a_read_that_cannot_be_imported_says_so_and_can_be_repeated(
@@ -612,6 +683,25 @@ async def test_a_read_whose_answer_changed_meanwhile_imports_nothing(
     with pytest.raises(JobCancelledError):
         await _read(sessions, answer_changes)
     assert await _exemplars(sessions) == []
+
+
+@pytest.mark.parametrize("answer", [False, None])
+async def test_a_read_whose_answer_changed_while_it_waited_reads_nothing(
+    sessions: async_sessionmaker[AsyncSession],
+    library: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: bool | None,
+) -> None:
+    await _library(sessions, library)
+    await _hand_picked(sessions, answer)
+
+    async def never(*_args: object) -> list:
+        raise AssertionError("the library was loaded")
+
+    monkeypatch.setattr(seed, "load_library", never)
+    with pytest.raises(JobCancelledError):
+        await _read(sessions, None)
+    assert not seed.SeedPaths.from_settings().staged_set_exists()
 
 
 async def test_a_poster_that_changes_during_a_read_is_said_in_the_reads_words(

@@ -69,6 +69,11 @@ SEED_WEIGHT = 1.0
 RECORD_FORMAT = 2
 TITLE_BOX_FEATURE = "title_height_frac"
 
+NOT_SYNCED = "Library not synced yet"
+ALREADY_BUILT = (
+    "The taste profile is already built from {records} training posters. Rebuild it instead."
+)
+POSTERS_BUT_NO_PROFILE = "Training posters: {records} · Taste profile: Not built"
 PROGRESS_READING = "Reading library posters"
 PROGRESS_BUILDING = "Building the profile"
 """The two messages a ``taste_seed`` job's progress carries; the web app tells its stages
@@ -241,7 +246,7 @@ async def load_library(session: AsyncSession, mapper: PathMapper) -> list[Librar
     sync recorded. Raises :class:`SeedError` when the database holds no movie at all (no
     sync has run)."""
     if not await session.scalar(select(Movie.id).limit(1)):
-        raise SeedError("Library not synced yet")
+        raise SeedError(NOT_SYNCED)
     pattern = await app_settings.read(session, "poster_file_name")
     rows = await session.execute(
         select(Movie, Artwork.origin)
@@ -320,15 +325,17 @@ async def exemplar_refusal(session: AsyncSession) -> str | None:
     """Why no seed may run, in any form, or ``None``.
 
     Once exemplar records exist, the profile is built from them; a seed would overwrite it
-    with one built from the staged set alone, losing every exemplar feedback added.
+    with one built from the staged set alone, losing every exemplar feedback added. Before
+    the first profile they come from a jump start.
     """
+    from marquee.taste import rebuild
+
     records = int(await session.scalar(select(func.count()).select_from(ExemplarRow)) or 0)
-    if records:
-        return (
-            f"The taste profile is already built from {records} training posters. "
-            "Rebuild it instead."
-        )
-    return None
+    if not records:
+        return None
+    if await rebuild.is_first(session):
+        return POSTERS_BUT_NO_PROFILE.format(records=records)
+    return ALREADY_BUILT.format(records=records)
 
 
 async def library_written(session: AsyncSession) -> str | None:
@@ -336,7 +343,8 @@ async def library_written(session: AsyncSession) -> str | None:
 
     Once Marquee has written a poster, the library holds the AI's picks beside the owner's,
     so a scan could read Marquee's picks as the owner's. The command's ``--rescan`` and the
-    job's scan are refused for it.
+    job's scan are refused for it. The jump start's read is not: it takes only posters
+    recorded as the library's own, of movies with no liked poster.
     """
     deployed = int(await session.scalar(select(func.count()).select_from(Deployment)) or 0)
     if deployed:

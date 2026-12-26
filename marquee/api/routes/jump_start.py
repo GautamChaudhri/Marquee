@@ -49,8 +49,9 @@ async def start_jump_start(session: Session, body: JumpStartRequest) -> JumpStar
 
 @router.post("/jump-start/stop", responses=REFUSED)
 async def stop_jump_start(session: Session) -> JumpStartStatus:
-    """Stop jump start before the profile is built. The runs it queued are canceled; one that
-    is running finishes, and those awaiting review stay. Liked posters keep counting."""
+    """Stop jump start before the profile is built. The runs it queued, and a queued read of
+    the library, are canceled; what is running finishes, and the runs awaiting review stay.
+    Liked posters keep counting."""
     try:
         return JumpStartStatus.model_validate(await jump_start.stop(session))
     except jump_start.JumpStartRefusedError as exc:

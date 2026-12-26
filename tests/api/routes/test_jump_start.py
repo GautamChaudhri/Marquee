@@ -7,12 +7,12 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from marquee.config import pipeline_settings, settings
 from marquee.db.engine import create_session_factory
-from marquee.db.models import Artwork, Job, Movie
+from marquee.db.models import Artwork, Exemplar, Job, Movie
 from marquee.fs.paths import PathMapper, RootMapping
 from marquee.jobs.handlers import taste_seed
 
@@ -51,6 +51,20 @@ def profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+def _library_poster(movie_id: int) -> Artwork:
+    return Artwork(
+        movie_id=movie_id,
+        artwork_kind="poster",
+        file_name="poster.jpg",
+        sha256="0" * 64,
+        size_bytes=1,
+        file_modified_at=NOW,
+        origin="library",
+        first_seen_at=NOW,
+        last_seen_at=NOW,
+    )
+
+
 async def _library(db_engine: AsyncEngine, count: int, *, posters: int = 0) -> None:
     async with create_session_factory(db_engine)() as session:
         for n in range(1, count + 1):
@@ -67,19 +81,15 @@ async def _library(db_engine: AsyncEngine, count: int, *, posters: int = 0) -> N
             session.add(movie)
             await session.flush()
             if n <= posters:
-                session.add(
-                    Artwork(
-                        movie_id=movie.id,
-                        artwork_kind="poster",
-                        file_name="poster.jpg",
-                        sha256="0" * 64,
-                        size_bytes=1,
-                        file_modified_at=NOW,
-                        origin="library",
-                        first_seen_at=NOW,
-                        last_seen_at=NOW,
-                    )
-                )
+                session.add(_library_poster(movie.id))
+        await session.commit()
+
+
+async def _ended(db_engine: AsyncEngine, kind: str, state: str, error: str | None = None) -> None:
+    """A job of this kind, in this state."""
+    async with create_session_factory(db_engine)() as session:
+        finished = None if state == "queued" else NOW
+        session.add(Job(kind=kind, job_class="gpu", state=state, error=error, finished_at=finished))
         await session.commit()
 
 
@@ -178,6 +188,116 @@ async def test_stop_answers_where_it_stands_and_refuses_twice(
         409,
         "Not stopped: Jump start is not active",
     )
+
+
+async def test_a_first_start_refuses_a_library_that_is_enough_or_cannot_be_read(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    async def start() -> tuple[int, str]:
+        response = await client.post(
+            "/api/jump-start/start", json={"hand_picked": True}, headers=headers
+        )
+        return response.status_code, response.json()["detail"]
+
+    await _library(db_engine, 40)
+    assert await start() == (
+        409,
+        "Not started: No posters named poster found in the movie folders. Set the poster file "
+        "name in Settings, Automation, then sync the library.",
+    )
+    async with create_session_factory(db_engine)() as session:
+        for movie_id in (await session.scalars(select(Movie.id).order_by(Movie.id))).all()[:31]:
+            session.add(_library_poster(movie_id))
+        await session.commit()
+    assert await start() == (
+        409,
+        "Not started: 31 hand-picked library posters are enough. "
+        "Build the taste profile from them.",
+    )
+    assert (await client.get("/api/jump-start", headers=headers)).json()["state"] == "off"
+
+
+async def test_finish_is_refused_while_it_is_not_active(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine, profile: Path
+) -> None:
+    await _library(db_engine, 4)
+    profile.write_bytes(b"a profile")
+    response = await client.post(
+        "/api/jump-start/finish", json={"run_type": "ranked"}, headers=headers
+    )
+    assert (response.status_code, response.json()["detail"]) == (
+        409,
+        "Not saved: Jump start is not active",
+    )
+
+
+async def test_stop_while_the_profile_is_built_and_once_it_is(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine, profile: Path
+) -> None:
+    await _library(db_engine, 4)
+    await client.post("/api/jump-start/start", json={}, headers=headers)
+    await _ended(db_engine, "taste_rebuild", "queued")
+    building = (await client.get("/api/jump-start", headers=headers)).json()
+    assert (building["phase"], building["locked"]) == ("building", True)
+    stopped = await client.post("/api/jump-start/stop", headers=headers)
+    assert (stopped.status_code, stopped.json()["state"]) == (200, "stopped")
+    # The build goes on: only what jump start queued is canceled.
+    assert await _queued(db_engine, "taste_rebuild") == 1
+
+    await client.post("/api/jump-start/start", json={}, headers=headers)
+    profile.write_bytes(b"a profile")
+    ready = await client.post("/api/jump-start/stop", headers=headers)
+    assert (ready.status_code, ready.json()["detail"]) == (
+        409,
+        "Not stopped: A taste profile exists",
+    )
+
+
+async def test_runs_that_fail_and_a_build_that_fails_are_problems(
+    client: AsyncClient, headers: dict[str, str], db_engine: AsyncEngine
+) -> None:
+    async def problem() -> dict | None:
+        return (await client.get("/api/jump-start", headers=headers)).json()["problem"]
+
+    await _library(db_engine, 50)
+    await client.post("/api/jump-start/start", json={}, headers=headers)
+    assert await problem() is None
+    async with create_session_factory(db_engine)() as session:
+        await session.execute(
+            update(Job).where(Job.kind == "poster_run").values(state="failed", finished_at=NOW)
+        )
+        await session.commit()
+    assert await problem() == {
+        "kind": "runs",
+        "text": "Runs: Not queued: Newest 5 runs failed",
+    }
+
+    async with create_session_factory(db_engine)() as session:
+        for movie_id in (await session.scalars(select(Movie.id).order_by(Movie.id))).all()[:30]:
+            session.add(
+                Exemplar(
+                    movie_id=movie_id,
+                    polarity="positive",
+                    weight=1.0,
+                    source="seed",
+                    state="active",
+                    sha256=f"{movie_id:064x}",
+                    file_name=f"{movie_id:064x}.png",
+                    staged_name=f"{movie_id}.png",
+                    created_at=NOW,
+                )
+            )
+        await session.commit()
+    await _ended(db_engine, "taste_rebuild", "cancelled")
+    assert await problem() == {
+        "kind": "profile",
+        "text": "Taste profile: Not built: Canceled",
+    }
+    await _ended(db_engine, "taste_rebuild", "failed", error="The GPU process stopped")
+    assert await problem() == {
+        "kind": "profile",
+        "text": "Taste profile: Not built: The GPU process stopped",
+    }
 
 
 async def test_a_problem_is_answered_with_its_kind(

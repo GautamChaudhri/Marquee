@@ -6,10 +6,10 @@ is above the taste package.
 
 :func:`top_up` keeps enough movies in play. It runs when jump start starts, after an answer or
 an undo on any run (:mod:`marquee.jobs.review`), and when a run fails or completes, the
-library read ends, or a library sync succeeds (:func:`job_ended`, called by
-:mod:`marquee.jobs.queue`). A cancelled run is no reason for it: whoever cancelled the runs is
-not answered with new ones. Every change of the state and every top-up holds one lock, so two
-at once queue once. A top-up never fails or undoes what it followed.
+library read or a build of the profile ends, or a library sync succeeds (:func:`job_ended`,
+called by :mod:`marquee.jobs.queue`). A cancelled run is no reason for it: whoever cancelled
+the runs is not answered with new ones. Every change of the state and every top-up holds one
+lock, so two at once queue once. A top-up never fails or undoes what it followed.
 
 When the newest runs all failed, a failure queues no replacement; anything else that calls for
 a top-up queues a single run, to see whether runs work again, and the first that completes
@@ -44,6 +44,7 @@ LIBRARY_IS_ENOUGH = (
 )
 ANSWER_REQUIRED = "Hand-picked: Required"
 NOT_STOPPED = "Not stopped: Jump start is not active"
+NOTHING_TO_STOP = "Not stopped: A taste profile exists"
 NOT_BUILT = "Not saved: The taste profile is not built"
 NOT_ACTIVE = "Not saved: Jump start is not active"
 RUN_TYPE_LOCKED = "Run type: Locked to Unranked until jump start is complete"
@@ -81,8 +82,10 @@ async def start(session: AsyncSession, hand_picked: bool | None) -> jump_start.S
 
     ``hand_picked``: whether the library's posters are the owner's own choices. Without an
     answer the stored one stands. Safe to repeat: it queues a library read that has not
-    succeeded and tops the queue up. Raises :class:`JumpStartRefusedError` and
-    :class:`AnswerRequiredError`.
+    succeeded and tops the queue up. Only the first start is refused for the library's posters
+    (they cannot be read, or are enough for a profile on their own): one that is repeated, or
+    that goes on after a stop, reads them if it can and queues runs either way. Raises
+    :class:`JumpStartRefusedError` and :class:`AnswerRequiredError`.
     """
     from marquee.jobs.handlers import taste_seed
 
@@ -90,7 +93,7 @@ async def start(session: AsyncSession, hand_picked: bool | None) -> jump_start.S
     state = await jump_start.read(session)
     answer = hand_picked if hand_picked is not None else state.hand_picked
     if not await session.scalar(select(Movie.id).limit(1)):
-        raise JumpStartRefusedError(NOT_STARTED.format(reason=taste_seed.NOT_SYNCED))
+        raise JumpStartRefusedError(NOT_STARTED.format(reason=seed.NOT_SYNCED))
     if not await rebuild.is_first(session):
         raise JumpStartRefusedError(NOT_STARTED.format(reason=taste_seed.PROFILE_EXISTS))
     library = await taste_seed.read_preview(session)
@@ -101,12 +104,19 @@ async def start(session: AsyncSession, hand_picked: bool | None) -> jump_start.S
         and not await jump_start.library_was_read(session)
         and not await taste_seed.in_flight(session)
     ):
-        if library.refusal is not None:
-            raise JumpStartRefusedError(NOT_STARTED.format(reason=library.refusal))
-        if library.posters >= jump_start.target() and await seed.exemplar_refusal(session) is None:
+        first = state.state not in ("active", "stopped")
+        reason = library.refusal
+        if (
+            reason is None
+            and first
+            and library.posters >= jump_start.target()
+            and await taste_seed.seed_is_open(session)
+        ):
             reason = LIBRARY_IS_ENOUGH.format(count=library.posters)
+        if reason is None:
+            await taste_seed.add_read(session)
+        elif first:
             raise JumpStartRefusedError(NOT_STARTED.format(reason=reason))
-        await taste_seed.add_read(session)
     await jump_start.write(
         session,
         replace(
@@ -124,15 +134,20 @@ async def start(session: AsyncSession, hand_picked: bool | None) -> jump_start.S
 
 
 async def stop(session: AsyncSession) -> jump_start.Status:
-    """Stop queueing runs, and cancel the queued ones. A run that is running finishes, and
-    the runs awaiting review stay."""
+    """Stop queueing runs, and cancel the queued ones and a queued read of the library. What
+    is running finishes, and the runs awaiting review stay."""
+    from marquee.jobs.handlers import taste_seed
+
     await jump_start.lock(session)
     state = await jump_start.read(session)
-    if not state.active or rebuild.profile_exists():
+    if not state.active:
         raise JumpStartRefusedError(NOT_STOPPED)
+    if rebuild.profile_exists():
+        raise JumpStartRefusedError(NOTHING_TO_STOP)
     await jump_start.write(session, replace(state, state="stopped"))
     for batch_id in state.batches:
         await batch.cancel_batch(session, batch_id, stop_running=False)
+    await taste_seed.cancel_queued_read(session)
     await session.commit()
     logger.info("TASTE | jump start: stopped")
     return await status(session)
@@ -177,13 +192,13 @@ async def before_run_type(session: AsyncSession, run_type: str) -> None:
 
 async def job_ended(session: AsyncSession, job: Job) -> None:
     """A job's change was committed. Tops the queue up when it is one that calls for it:
-    a run that completed or failed, a read of the library that ended in any way, and a sync
-    that succeeded."""
+    a run that completed or failed, a read of the library or a build of the profile that ended
+    in any way (nothing is queued while they are in progress), and a sync that succeeded."""
     if job.state not in FINAL_STATES:
         return
     if job.kind == jump_start.RUN_JOB and job.state != "cancelled":
         await top_up(session, probe=job.state != "failed")
-    elif job.kind == jump_start.SEED_JOB or (
+    elif job.kind in (jump_start.SEED_JOB, jump_start.REBUILD_JOB) or (
         job.kind == "library_sync" and job.state == "succeeded"
     ):
         await top_up(session)

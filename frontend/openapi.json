@@ -3868,7 +3868,7 @@
           "jump start"
         ],
         "summary": "Stop Jump Start",
-        "description": "Stop jump start before the profile is built. The runs it queued are canceled; one that\nis running finishes, and those awaiting review stay. Liked posters keep counting.",
+        "description": "Stop jump start before the profile is built. The runs it queued, and a queued read of\nthe library, are canceled; what is running finishes, and the runs awaiting review stay.\nLiked posters keep counting.",
         "operationId": "stop_jump_start_api_jump_start_stop_post",
         "responses": {
           "200": {

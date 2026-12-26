@@ -808,6 +808,17 @@ def test_the_seed_is_refused_in_every_form_once_exemplar_records_exist(
             "'Heat (1995).png')",
             [movie_id, "a" * 64, f"{'a' * 64}.png"],
         )
+    # They came from a jump start: no profile was ever built from them.
+    for argv in ([], ["--reuse"], ["--rescan"], ["--dry-run"]):
+        assert cli.main(["taste", "seed", *argv]) == 1
+        assert "Training posters: 1 · Taste profile: Not built" in capsys.readouterr().err, argv
+    with psycopg.connect(settings.database_url_sync, autocommit=True) as conn:
+        conn.execute(
+            "insert into taste_profiles (sha256, revision, source, positives, negatives, "
+            "positive_movie_ids, file_name, is_active) values "
+            "(%s, %s, 'seed', 1, 0, '[]', %s, true)",
+            ["b" * 64, "c" * 64, f"{'b' * 64}.npz"],
+        )
     for argv in ([], ["--reuse"], ["--rescan"], ["--dry-run"]):
         assert cli.main(["taste", "seed", *argv]) == 1
         err = capsys.readouterr().err

@@ -37,6 +37,7 @@ from marquee.jobs.store import (
 )
 from marquee.library import notifications
 
+CANCELED_BEFORE_START = "Canceled before start"
 BACKOFF_BASE_S = 30
 BACKOFF_CAP_S = 600
 ORPHANED = "The worker stopped while the job was running"
@@ -275,7 +276,7 @@ async def request_cancel(session: AsyncSession, job_id: int) -> Job:
     if job is not None:
         await session.commit()
         return job
-    if await cancel_queued(session, job_id, "Canceled before start"):
+    if await cancel_queued(session, job_id, CANCELED_BEFORE_START):
         await session.commit()
         job = await session.get(Job, job_id, populate_existing=True)
         assert job is not None

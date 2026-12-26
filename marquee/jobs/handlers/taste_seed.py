@@ -25,8 +25,11 @@ began. Nothing here changes what the seed decides.
 owner chose the library's posters by hand and there are too few of them for a profile: they
 are staged by the same code and become training posters
 (:func:`marquee.taste.seed.import_posters`), and no profile is built or registered. It runs
-while there has never been a profile, training posters the owner chose meanwhile or not. When
-those and the library's reach the minimum together, it queues the first build itself.
+while there has never been a profile, whatever the owner chose or Marquee deployed meanwhile:
+it takes only posters recorded as the library's own, of movies with no liked poster. A staged
+set on disk that cannot be used is replaced by reading the library again. When the owner's
+choices and the library's posters reach the minimum together, it queues the first build
+itself.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import exists, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from marquee.cancellation import JobCancelledError
 from marquee.db.engine import create_engine, create_session_factory
@@ -56,7 +59,6 @@ from marquee.taste import exemplars, feedback, jump_start, rebuild, seed
 logger = logging.getLogger(__name__)
 
 KIND = "taste_seed"
-NOT_SYNCED = "Library not synced yet"
 CHILD_FUNCTION = "marquee.jobs.handlers.gpu:taste_seed"
 READ_FUNCTION = "marquee.jobs.handlers.gpu:library_read"
 READ_ONLY = {"build": False}
@@ -85,6 +87,32 @@ async def _already_imported(session: AsyncSession, paths: seed.SeedPaths) -> dic
     }
 
 
+async def _still_hand_picked(session: AsyncSession) -> None:
+    """The owner may answer again while the read waits or runs: then the library's posters
+    are a tool's, and teach nothing."""
+    if not (await jump_start.read(session)).hand_picked:
+        raise JobCancelledError(jump_start.CANCELED)
+
+
+async def _import_library(
+    sessions: async_sessionmaker[AsyncSession], paths: seed.SeedPaths
+) -> tuple[seed.ImportReport, Job | None]:
+    """Make the staged posters training posters, and queue the first build when they are
+    enough for it. Nothing is written when the report holds a problem."""
+    async with sessions() as session:
+        await jump_start.lock(session)
+        await _still_hand_picked(session)
+        report = await seed.import_posters(session, paths=paths)
+        build: Job | None = None
+        if report.created and not report.problems:
+            await rebuild.lock_first_profile(session)
+            liked = await feedback.active_positive_count(session)
+            if await rebuild.could_publish(session, liked):
+                build, _ = await add_rebuild(session, await exemplars.revision(session))
+            await session.commit()
+        return report, build
+
+
 async def _library_read(ctx: JobContext) -> dict[str, Any]:
     """Stage the library's posters and make them training posters, with no profile built."""
     started = time.perf_counter()
@@ -93,41 +121,36 @@ async def _library_read(ctx: JobContext) -> dict[str, Any]:
     sessions = create_session_factory(engine)
     try:
         async with sessions() as session:
+            await _still_hand_picked(session)
             found = await read_preview(session)
-            if found.refusal is not None:
-                raise PermanentJobError(found.refusal)
-            movies: list[seed.LibraryMovie] = []
-            if found.staged is None:
+        if found.refusal is not None:
+            raise PermanentJobError(found.refusal)
+
+        # A staged set already on disk is used as it is, as the seed does, if it can be.
+        library: dict[str, Any] | None = None
+        reused = found.staged is not None
+        if reused:
+            report, build = await _import_library(sessions, paths)
+            for problem in report.problems:
+                logger.warning(
+                    "TASTE | job %d: staged set not used, reading the library again: %s",
+                    ctx.job_id,
+                    problem,
+                )
+            reused = not report.problems
+        if not reused:
+            async with sessions() as session:
                 try:
                     mapper = await library_folders.mapper(session)
                     movies = await seed.load_library(session, mapper)
                 except (PathMappingError, seed.SeedError) as exc:
                     raise PermanentJobError(str(exc)) from exc
-            await session.commit()
-
-        # A staged set already on disk is used as it is, as the seed does.
-        library: dict[str, Any] | None = None
-        if found.staged is None:
             library = (await ctx.gpu(READ_FUNCTION, {"movies": movies}))["library"]
-
-        async with sessions() as session:
-            await jump_start.lock(session)
-            if not (await jump_start.read(session)).hand_picked:
-                # The owner's answer changed while the posters were read: they are a tool's.
-                raise JobCancelledError("Canceled")
-            report = await seed.import_posters(session, paths=paths)
+            report, build = await _import_library(sessions, paths)
             if report.problems:
-                await session.rollback()
                 for problem in report.problems:
                     logger.error("TASTE | job %d: library not imported: %s", ctx.job_id, problem)
                 raise PermanentJobError(NOT_IMPORTED.format(count=len(report.problems)))
-            build: Job | None = None
-            if report.created:
-                await rebuild.lock_first_profile(session)
-                liked = await feedback.active_positive_count(session)
-                if await rebuild.could_publish(session, liked):
-                    build, _ = await add_rebuild(session, await exemplars.revision(session))
-            await session.commit()
         logger.info(
             "TASTE | job %d: %d library posters read, %d made training posters",
             ctx.job_id,
@@ -137,7 +160,7 @@ async def _library_read(ctx: JobContext) -> dict[str, Any]:
         return {
             "skipped": None,
             "message": POSTERS_READ.format(count=report.entries),
-            "reused": found.staged is not None,
+            "reused": reused,
             "library": library,
             "exemplars": report.created,
             "rebuild_job_id": build.id if build is not None else None,
@@ -256,6 +279,16 @@ async def add_read(session: AsyncSession) -> tuple[Job, bool]:
     return await queue.add_job(session, TASTE_SEED, READ_ONLY, priority=FIRST_PROFILE_PRIORITY)
 
 
+async def cancel_queued_read(session: AsyncSession) -> None:
+    """Cancel a read of :func:`add_read` that has not begun, in the caller's transaction (not
+    committed). One that is running finishes, and a full seed is left alone."""
+    queued = await session.scalars(
+        select(Job.id).where(Job.kind == KIND, Job.payload == READ_ONLY, Job.state == "queued")
+    )
+    for job_id in queued.all():
+        await queue.cancel_queued(session, job_id, queue.CANCELED_BEFORE_START)
+
+
 @dataclass(frozen=True)
 class Preview:
     """What a seed would use, and why it cannot run, if it cannot. Reads only."""
@@ -279,42 +312,70 @@ class ReadPreview:
     refusal: str | None
 
 
-async def _library_or_staged(
-    session: AsyncSession, movie_ids: list[int]
-) -> tuple[int | None, str | None]:
-    """The size of the staged set already on disk, if there is one, and why neither it nor
-    the library can be read, or ``None``."""
+async def _staged_set() -> tuple[int | None, str | None]:
+    """The size of the staged set already on disk, or why the one there cannot be used;
+    neither when there is none."""
     paths = seed.SeedPaths.from_settings()
-    if await asyncio.to_thread(paths.staged_set_exists):
-        try:
-            return len(await asyncio.to_thread(seed.load_staged_weights, paths)), None
-        except (seed.SeedError, OSError, ValueError, KeyError) as exc:
-            return None, describe_error(exc)
-    if not await session.scalar(select(Movie.id).limit(1)):
-        return None, NOT_SYNCED
-    if (written := await seed.library_written(session)) is not None:
-        return None, written
+    if not await asyncio.to_thread(paths.staged_set_exists):
+        return None, None
+    try:
+        return len(await asyncio.to_thread(seed.load_staged_weights, paths)), None
+    except (seed.SeedError, OSError, ValueError, KeyError) as exc:
+        return None, describe_error(exc)
+
+
+async def _library_refusal(session: AsyncSession, movie_ids: list[int]) -> str | None:
+    """Why the library's posters cannot be read, or ``None``."""
     if not movie_ids:
         name = str(await app_settings.read(session, "poster_file_name"))
-        return None, (
+        return (
             f"No posters named {name} found in the movie folders. Set the poster file name "
             "in Settings, Automation, then sync the library."
         )
     try:
         await library_folders.mapper(session)
     except PathMappingError as exc:
-        return None, str(exc)
-    return None, None
+        return str(exc)
+    return None
+
+
+async def _seed_source(
+    session: AsyncSession, movie_ids: list[int]
+) -> tuple[int | None, str | None]:
+    """What a full seed builds from while no training poster exists: the size of the staged
+    set already on disk, if there is one, and why neither it nor the library can be read, or
+    ``None``."""
+    staged, unusable = await _staged_set()
+    if staged is not None or unusable is not None:
+        return staged, unusable
+    if not await session.scalar(select(Movie.id).limit(1)):
+        return None, seed.NOT_SYNCED
+    if (written := await seed.library_written(session)) is not None:
+        return None, written
+    return None, await _library_refusal(session, movie_ids)
+
+
+async def seed_is_open(session: AsyncSession) -> bool:
+    """Whether the full seed could build the profile from the library's posters, once the
+    models are there. Reads only."""
+    if await seed.exemplar_refusal(session) is not None:
+        return False
+    return (await _seed_source(session, await seed.recorded_posters(session)))[1] is None
 
 
 async def read_preview(session: AsyncSession) -> ReadPreview:
     """What :func:`add_read`'s job would do now. Allowed while there has never been a
-    profile; training posters that already exist do not stand in its way. Reads only."""
+    profile; neither training posters that already exist nor a staged set that cannot be used
+    stand in its way. Reads only."""
     movie_ids = await seed.recorded_posters(session)
     if not await rebuild.is_first(session):
         return ReadPreview(len(movie_ids), None, PROFILE_EXISTS)
-    staged, refusal = await _library_or_staged(session, movie_ids)
-    return ReadPreview(len(movie_ids) if staged is None else staged, staged, refusal)
+    if not await session.scalar(select(Movie.id).limit(1)):
+        return ReadPreview(0, None, seed.NOT_SYNCED)
+    staged, _ = await _staged_set()
+    if staged is not None:
+        return ReadPreview(staged, staged, None)
+    return ReadPreview(len(movie_ids), None, await _library_refusal(session, movie_ids))
 
 
 async def preview(session: AsyncSession) -> Preview:
@@ -326,5 +387,5 @@ async def preview(session: AsyncSession) -> Preview:
     if refusal is None and (missing := await asyncio.to_thread(seed.missing_models)):
         refusal = missing_models(missing)
     if refusal is None:
-        staged, refusal = await _library_or_staged(session, movie_ids)
+        staged, refusal = await _seed_source(session, movie_ids)
     return Preview(movie_ids, staged, exemplar_count, refusal, job)
