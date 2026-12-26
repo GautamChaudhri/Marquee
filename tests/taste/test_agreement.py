@@ -18,6 +18,7 @@ from marquee.db.models import (
     RunCandidate,
     TasteProfile,
 )
+from marquee.library import queries
 from marquee.taste import agreement, feedback
 
 pytestmark = pytest.mark.db
@@ -187,6 +188,8 @@ async def test_the_review_list(db_session: AsyncSession) -> None:
     assert {p.movie_id for p in pending} == {reviewed, waiting, deployed, revoked_only}
     assert await agreement.run_reviewed(session, old)
     assert not await agreement.run_reviewed(session, run)
+    assert await queries.count_awaiting_review(session) == len(pending)
+    assert await queries.count_awaiting_review(session, {waiting}) == len(pending) - 1
     status = await agreement.status(session)
     assert status.pending_reviews == 4
     assert status.profile is None and not status.rebuild_due

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { PendingReview } from '#lib/api/types.ts';
 import {
-	beingRunLine,
 	canUndo,
 	runMeta,
 	eventLine,
 	folderLine,
 	movieLabel,
 	nextRun,
+	pipelineLine,
 	rankConfirmation,
 	recordedLine,
 	rejectConfirmation,
@@ -167,12 +167,16 @@ describe('the line under a run page’s title', () => {
 	});
 });
 
-describe('running movies again', () => {
-	it('says how many reruns are in progress', () => {
-		expect(beingRunLine(1)).toBe('Reruns in progress: 1');
-		expect(beingRunLine(3)).toBe('Reruns in progress: 3');
+describe('the runs on their way to the list', () => {
+	it('counts those running and those queued, each only while there are any', () => {
+		expect(pipelineLine({ running: 1, queued: 5 })).toBe('Running: 1 · Queued: 5');
+		expect(pipelineLine({ running: 1, queued: 0 })).toBe('Running: 1');
+		expect(pipelineLine({ running: 0, queued: 13 })).toBe('Queued: 13');
+		expect(pipelineLine({ running: 0, queued: 0 })).toBe('');
 	});
+});
 
+describe('running movies again', () => {
 	it('asks with the number of movies, and says how long and where they come back', () => {
 		expect(rerunAllConfirmation(21)).toEqual({
 			title: 'Rerun all 21 movies?',

@@ -32,7 +32,7 @@ from marquee.db.models import (
     TasteProfile,
 )
 from marquee.db.models.deployment import INITIATED_BY_POLICY
-from marquee.db.models.run import RUN_COMPLETED, RUN_RANKED, RUN_UNRANKED, in_product_loop
+from marquee.db.models.run import RUN_RANKED, RUN_UNRANKED
 from marquee.db.models.taste import (
     ACTION_REJECT,
     ACTION_REMOVE,
@@ -313,25 +313,6 @@ async def _shown_by_unranked(session: AsyncSession, run_ids: list[int]) -> dict[
         if len(run.first) < TOP_DESIGNS:
             run.first.append(row.id if row.sha256 is not None else None)
     return shown
-
-
-async def coming_back(session: AsyncSession, being_run: Collection[int]) -> int:
-    """How many of ``being_run`` (movies with a run queued or running) already have a
-    completed run of the product loop: each is being run again, and its new run waits for a
-    review when it finishes. A movie on its first run is not counted."""
-    if not being_run:
-        return 0
-    count = await session.scalar(
-        select(func.count(func.distinct(PosterRun.movie_id)))
-        .join(Movie, Movie.id == PosterRun.movie_id)
-        .where(
-            PosterRun.movie_id.in_(list(being_run)),
-            PosterRun.state == RUN_COMPLETED,
-            in_product_loop(),
-            Movie.is_present.is_(True),
-        )
-    )
-    return count or 0
 
 
 @dataclass(frozen=True)

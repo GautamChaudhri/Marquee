@@ -292,13 +292,22 @@ class PendingItem(BaseModel):
     )
 
 
-class PendingList(BaseModel):
-    items: list[PendingItem]
-    being_run: int = Field(
-        description="Movies being run again: a run of the product loop is queued or running "
-        "for a movie that already has a completed one. Each is left out of items until its "
-        "run finishes, and its new run then waits here"
+class RunsInPipeline(BaseModel):
+    """The movies whose run is on its way to the Review list, counted at one moment."""
+
+    running: int = Field(description="Movies with a run in progress")
+    queued: int = Field(description="Movies with a run waiting to start")
+
+
+class PendingList(RunsInPipeline):
+    items: list[PendingItem] = Field(
+        description="The run that finished first is first. A movie with a run queued or "
+        "running is left out until that run finishes"
     )
+
+
+class ReviewSummary(RunsInPipeline):
+    awaiting: int = Field(description="How many runs the Review list holds")
 
 
 class TallyItem(BaseModel):

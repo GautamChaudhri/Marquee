@@ -69,9 +69,9 @@ async def _every_route_answers_401(schema: dict, offline_client: AsyncClient) ->
     # /api/taste/seed (POST); unranked runs added
     # /api/runs/{run_id}/candidates/{candidate_id}/large (POST); jump start added
     # /api/jump-start (GET) and /api/jump-start/{start,stop,finish} (POST).
-    assert len(api_paths) == 88
+    assert len(api_paths) == 89
     operations = [(method, path) for path in api_paths for method in schema["paths"][path]]
-    assert len(operations) == 102
+    assert len(operations) == 103
     assert set(operations) >= OPEN | UNTIL_THE_ACCOUNT
     for method, path in operations:
         if (method, path) in OPEN:

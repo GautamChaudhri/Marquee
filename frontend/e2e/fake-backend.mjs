@@ -489,6 +489,7 @@ function initialState() {
 		jobs,
 		events,
 		nextJob: 30,
+		nextRun: 40,
 		nextEvent: 1,
 		last: {},
 		// What the review routes keep: answers, exemplars, keys used, request bodies received,
@@ -2865,14 +2866,48 @@ function moviesBeingRun() {
 	);
 }
 
-/** How many movies are being run again: being run, with a completed run of the product loop
- *  already. A movie on its first run is not counted. */
-function beingRunAgain() {
-	return [...moviesBeingRun()].filter((movieId) =>
-		Object.values(state.runs).some(
-			(r) => r.movie_id === movieId && r.state === 'completed' && !r.masked
-		)
-	).length;
+/** The movies with a run running, and queued: what the review list and its summary count. */
+function runsInPipeline() {
+	const movies = (jobState) =>
+		new Set(
+			state.jobs
+				.filter((j) => j.kind === 'poster_run' && j.state === jobState)
+				.map((j) => j.payload.movie_id)
+		).size;
+	return { running: movies('running'), queued: movies('queued') };
+}
+
+/** What a finished run leaves. A movie on its first run gets a completed one that awaits a
+ *  review, ranked or unranked as the run type said when it started; one that was run again
+ *  comes back with the run it had. */
+function leaveRun(job, now) {
+	const movie = state.movies.find((m) => m.id === job.payload.movie_id);
+	if (!movie) return;
+	const had = Object.values(state.runs)
+		.filter((r) => r.movie_id === movie.id && r.state === 'completed' && !r.masked)
+		.map((r) => r.id);
+	if (had.length > 0) {
+		movie.latest_run_id = Math.max(...had);
+		return;
+	}
+	const id = state.nextRun++;
+	const unranked = job.runType === 'unranked';
+	const candidates = ['1A', '2A', '2B', '3A', '4A'].map((stack, i) =>
+		unranked
+			? shownRow(id, id * 100 + i + 1, stack)
+			: candidateRow(id, id * 100 + i + 1, i + 1, stack, { pick: i === 0 })
+	);
+	const run = unranked
+		? unrankedRow(id, movie.id, candidates)
+		: runRow(id, movie.id, 'completed', candidates);
+	state.runs[id] = {
+		...run,
+		job_id: job.id,
+		started_at: job.started_at,
+		finished_at: now,
+		blind: unranked ? null : true
+	};
+	movie.latest_run_id = id;
 }
 
 /** The movie as the API gives it: `awaiting_review` is whether the review list holds it. */
@@ -2944,7 +2979,12 @@ function pendingReviews() {
 				design_image_urls: designImageUrls(run)
 			};
 		})
-		.sort((a, b) => Number(b.policy_deployed) - Number(a.policy_deployed) || b.run_id - a.run_id);
+		.sort(
+			(a, b) =>
+				Date.parse(a.finished_at) - Date.parse(b.finished_at) ||
+				a.title.localeCompare(b.title) ||
+				a.movie_id - b.movie_id
+		);
 }
 
 function publicRun(run) {
@@ -3628,9 +3668,10 @@ function seedPreview() {
 	};
 }
 
-// Jobs made through the API move on by themselves, like a worker would run them.
+// Jobs made through the API move on by themselves, like a worker would run them: the oldest
+// first (the list holds the newest first).
 setInterval(() => {
-	for (const job of state.jobs) {
+	for (const job of [...state.jobs].reverse()) {
 		if (!job.auto) continue;
 		const now = new Date().toISOString();
 		if (job.kind === 'taste_seed' && advanceSeed(job, now)) continue;
@@ -3642,6 +3683,7 @@ setInterval(() => {
 				updated_at: now,
 				progress: { current: 1, total: 2, message: 'working' }
 			});
+			if (job.kind === 'poster_run') job.runType = state.appSettings.run_type;
 			addEvent(state, job.id, 'started');
 		} else if (job.state === 'running') {
 			Object.assign(job, {
@@ -3656,10 +3698,7 @@ setInterval(() => {
 				else state.noProfile = false;
 			}
 			addEvent(state, job.id, 'succeeded');
-			if (job.kind === 'poster_run') {
-				const movie = state.movies.find((m) => m.id === job.payload.movie_id);
-				if (movie) movie.latest_run_id = 11;
-			}
+			if (job.kind === 'poster_run') leaveRun(job, now);
 			if (job.kind === 'batch' && job.payload.evaluation_id) {
 				state.evaluationResults[job.payload.evaluation_id] = evaluationResults(
 					job.payload.evaluation_id
@@ -3705,10 +3744,10 @@ setInterval(() => {
 	}
 }, 700);
 
-// The `auto` flag is the fake's own; the API has no such field. `subject` is the movie the
-// payload names, as the API gives it.
+// `auto`, `held`, and `runType` are the fake's own; the API has no such fields. `subject` is
+// the movie the payload names, as the API gives it.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-const publicJob = ({ auto, held, ...job }) => {
+const publicJob = ({ auto, held, runType, ...job }) => {
 	const movie = state.movies.find((m) => m.id === job.payload?.movie_id);
 	return {
 		...job,
@@ -3969,7 +4008,9 @@ function route(req, res, url) {
 		return send(res, 200, page(items, query));
 	}
 	if (path === '/api/review' && method === 'GET')
-		return send(res, 200, { items: pendingReviews(), being_run: beingRunAgain() });
+		return send(res, 200, { ...runsInPipeline(), items: pendingReviews() });
+	if (path === '/api/review/summary' && method === 'GET')
+		return send(res, 200, { ...runsInPipeline(), awaiting: pendingReviews().length });
 	// A batch of runs for the movies named: one parent, and a child for each movie that has no
 	// run queued or running already. The parent finishes with its last child.
 	if (path === '/api/runs/batch/preview' && method === 'GET') {
@@ -4354,6 +4395,8 @@ createServer((req, res) => {
 		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
 		state.production = url.searchParams.get('production') === '1';
 		state.holdJobs = url.searchParams.get('hold') === '1';
+		if (url.searchParams.get('idle') === '1')
+			state.jobs = state.jobs.filter((j) => j.state !== 'queued');
 		state.rerunRequired = url.searchParams.get('rerunRequired') === '1';
 		// The Activity page: the worker's state, its GPU, two more issues, and a batch.
 		state.worker = url.searchParams.get('worker') ?? 'standby';

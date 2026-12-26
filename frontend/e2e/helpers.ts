@@ -30,6 +30,8 @@ export async function resetBackend(
 		deployedBy?: 'owner';
 		maintenance?: boolean;
 		hold?: boolean;
+		/** No run is queued (by default one of Arrival, its first, waits and never starts). */
+		idle?: boolean;
 		map?:
 			| 'ready'
 			| 'stale'
@@ -102,6 +104,7 @@ export async function resetBackend(
 	if (options.deployedBy) params.set('deployedBy', options.deployedBy);
 	if (options.maintenance) params.set('maintenance', '1');
 	if (options.hold) params.set('hold', '1');
+	if (options.idle) params.set('idle', '1');
 	if (options.rerunRequired) params.set('rerunRequired', '1');
 	if (options.evaluations) params.set('evaluations', options.evaluations);
 	if (options.residual) params.set('residual', options.residual);

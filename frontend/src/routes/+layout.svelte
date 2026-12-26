@@ -9,10 +9,11 @@
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
 	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
 	import { pressOnce } from '#lib/heldKey.ts';
+	import { follow } from '#lib/poll.ts';
 	import { standsAlone } from '#lib/shell.ts';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
-	import { pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
+	import { pendingReviews, refreshPendingReviews, reviewWait } from '#lib/stores/review.ts';
 	import Nav from '#lib/ui/Nav.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
 	import TopBar from '#lib/ui/TopBar.svelte';
@@ -84,16 +85,26 @@
 			: [])
 	]);
 
-	// The Review entry's number and the Settings entry's mark: read when the shell first shows
-	// (after sign-in, too: the sign-in page is bare, and the layout stays mounted), and again
-	// after each answer, or each sync, save, or check.
+	// The Settings entry's mark and the access rules: read when the shell first shows (after
+	// sign-in, too: the sign-in page is bare, and the layout stays mounted), and again after
+	// each save or check.
 	$effect(() => {
 		if (bare) return;
 		untrack(() => {
-			void refreshPendingReviews();
 			void refreshConnections();
 			void refreshAccess();
 		});
+	});
+
+	// The Review entry's number: read at the same moment, after each answer, and by itself,
+	// since runs finish while any page is open. The Review list reads itself on the same rule
+	// and gives the number, so there the entry and the list always say the same.
+	const listed = $derived(route === '/review');
+	$effect(() => {
+		if (bare || listed) return;
+		const count = follow(refreshPendingReviews, reviewWait);
+		void count.now();
+		return count.stop;
 	});
 </script>
 

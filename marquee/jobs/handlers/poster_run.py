@@ -34,6 +34,7 @@ import logging
 import shutil
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -544,18 +545,39 @@ async def enqueue_run(session: AsyncSession, movie_id: int) -> tuple[Job, bool]:
     return await queue.enqueue(session, POSTER_RUN, {"movie_id": movie_id})
 
 
-async def movies_being_run(session: AsyncSession) -> set[int]:
-    """The movies with a run of the product loop queued or running.
+@dataclass(frozen=True)
+class Pipeline:
+    """The movies with a run of the product loop on its way, by id. A movie has at most one."""
+
+    running: frozenset[int]
+    queued: frozenset[int]
+
+    @property
+    def movies(self) -> frozenset[int]:
+        return self.running | self.queued
+
+
+async def in_pipeline(session: AsyncSession) -> Pipeline:
+    """The movies with a run of the product loop queued or running, read at one moment.
 
     A blind evaluation's masked runs are another kind and never count; a job that has
     finished, however it finished, no longer does.
     """
-    found = await session.scalars(
-        select(Job.payload["movie_id"].as_integer()).where(
+    rows = await session.execute(
+        select(Job.payload["movie_id"].as_integer(), Job.state).where(
             Job.kind == POSTER_RUN.name, Job.state.in_(ACTIVE_STATES)
         )
     )
-    return {movie_id for movie_id in found if movie_id is not None}
+    found = [(movie_id, state) for movie_id, state in rows if movie_id is not None]
+    return Pipeline(
+        running=frozenset(movie_id for movie_id, state in found if state == "running"),
+        queued=frozenset(movie_id for movie_id, state in found if state == "queued"),
+    )
+
+
+async def movies_being_run(session: AsyncSession) -> set[int]:
+    """The movies with a run of the product loop queued or running (:func:`in_pipeline`)."""
+    return set((await in_pipeline(session)).movies)
 
 
 async def enqueue_runs(

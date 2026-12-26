@@ -152,12 +152,7 @@ def wanted_in_play(liked: int, target: int) -> int:
 
 async def in_play(session: AsyncSession, being_run: Collection[int]) -> int:
     """The movies awaiting review, and those with a run queued or running (``being_run``)."""
-    waiting = await session.scalar(
-        select(func.count())
-        .select_from(Movie)
-        .where(Movie.is_present.is_(True), queries.awaiting_review(being_run))
-    )
-    return int(waiting or 0) + len(being_run)
+    return await queries.count_awaiting_review(session, being_run) + len(being_run)
 
 
 def _open(hand_picked: bool | None, being_run: Collection[int]) -> ColumnElement[bool]:

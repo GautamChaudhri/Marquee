@@ -165,10 +165,19 @@ export function runMeta(
 		.join(' · ');
 }
 
-/** What the Review page says while movies are being run again (`n` above zero). */
-export function beingRunLine(n: number): string {
-	return `Reruns in progress: ${n}`;
+/** The Review list's line about the runs on their way to it: each count only while it is above
+ *  zero, so nothing at all with none. */
+export function pipelineLine(runs: { running: number; queued: number }): string {
+	return [
+		runs.running > 0 ? `Running: ${runs.running}` : null,
+		runs.queued > 0 ? `Queued: ${runs.queued}` : null
+	]
+		.filter((part) => part !== null)
+		.join(' · ');
 }
+
+/** What stands beside those counts. */
+export const PIPELINE_NOTE = 'Runs are listed here as they finish.';
 
 /** How long a run of one movie takes, for the "Rerun all" estimate (measured: 17 to 28 s). */
 export const RUN_SECONDS = 20;

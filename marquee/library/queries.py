@@ -121,6 +121,16 @@ def awaiting_review(leave_out: Collection[int] = ()) -> ColumnElement[bool]:
     return condition
 
 
+async def count_awaiting_review(session: AsyncSession, leave_out: Collection[int] = ()) -> int:
+    """How many runs the Review list holds, one a movie."""
+    count = await session.scalar(
+        select(func.count())
+        .select_from(Movie)
+        .where(Movie.is_present.is_(True), awaiting_review(leave_out))
+    )
+    return int(count or 0)
+
+
 def _order(sort: MovieSort, order: SortOrder | None = None) -> tuple[ColumnElement, ...]:
     if sort == "year":
         primary = (

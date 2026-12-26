@@ -4,7 +4,8 @@ import { expect, test } from './fixtures';
 import { failNext, queueRuns, receivedBodies, releaseJobs, resetBackend, signIn } from './helpers';
 
 // The fake's review list holds four runs: Film 06 (13), Film 05 (12), Film 08 (17), and one of
-// Heat. Run 10 is Film 05's older run, and 20 a masked run of Heat. Every job the fake makes
+// Heat. Run 10 is Film 05's older run, and 20 a masked run of Heat. Arrival's first run is
+// queued and never starts, so the line above the list counts it too. Every job the fake makes
 // with `hold` waits where it starts until `releaseJobs()`.
 
 /** The list re-reads itself every four seconds while movies are being run again; a run the
@@ -66,7 +67,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await page.goto('/review');
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(4);
-	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 1 /);
 	// The top bar's worker badge, in Label: value, the same words in its title.
 	const badge = page.getByTestId('worker-badge');
 	await expect(badge).toContainText('Worker: Attention');
@@ -88,10 +89,10 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await expect(dialog).toHaveCount(0);
 	expect(await receivedBodies('/api/runs/batch')).toEqual([{ movie_ids: movies, rerun: true }]);
 
-	// Every movie leaves the list, and the page says how many are being run again.
+	// Every movie leaves the list, and the page counts their runs.
 	await expect(rows).toHaveCount(0);
-	const away = page.getByTestId('being-run');
-	await expect(away).toContainText('Reruns in progress: 4');
+	const away = page.getByTestId('pipeline');
+	await expect(away).toContainText(/^Queued: 5 /);
 	await expect(away.getByRole('link', { name: 'View in Activity' })).toHaveAttribute(
 		'href',
 		'/activity'
@@ -99,10 +100,10 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	await expect(page.getByText('No runs awaiting review')).toHaveCount(0);
 	await expect(page.getByTestId('rerun-all')).toHaveCount(0);
 
-	// The runs finish: the movies come back without a reload, and the line goes.
+	// The runs finish: the movies come back without a reload, and leave the count.
 	await releaseJobs();
 	await expect(rows).toHaveCount(4, COMES_BACK);
-	await expect(away).toHaveCount(0);
+	await expect(away).toContainText(/^Queued: 1 /);
 	await expect(page.getByTestId('rerun-all')).toBeVisible();
 });
 
@@ -126,7 +127,7 @@ test('Rerun all works the same in the gallery, at 390 px', async ({ page }) => {
 	await dialog.getByRole('button', { name: 'Rerun all' }).click();
 
 	await expect(tiles).toHaveCount(0);
-	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 4/);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 5 /);
 	await noSidewaysScroll(page);
 	await releaseJobs();
 	await expect(tiles).toHaveCount(4, COMES_BACK);
@@ -145,11 +146,11 @@ test('a Rerun all the API refuses keeps the dialog open with the reason', async 
 		'Not queued: The fake failed this request on purpose'
 	);
 	await expect(page.getByTestId('review-row')).toHaveCount(4);
-	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 1 /);
 	// It can be tried again from the same dialog.
 	await dialog.getByRole('button', { name: 'Rerun all' }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 4/);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 5 /);
 });
 
 test('Rerun sends one request, lands on the list, and the movie is away until its run finishes', async ({
@@ -174,12 +175,12 @@ test('Rerun sends one request, lands on the list, and the movie is away until it
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(3);
 	await expect(rows.filter({ hasText: 'Film 05' })).toHaveCount(0);
-	await expect(page.getByTestId('being-run')).toContainText('Reruns in progress: 1');
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 2 /);
 
 	await releaseJobs();
 	await expect(rows.filter({ hasText: 'Film 05' })).toHaveCount(1, COMES_BACK);
 	await expect(rows).toHaveCount(4);
-	await expect(page.getByTestId('being-run')).toHaveCount(0);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 1 /);
 });
 
 test('Rerun is on every run page, a reviewed, older, or masked run’s too', async ({ page }) => {
@@ -223,7 +224,7 @@ test('Rerun at 390 px', async ({ page }) => {
 	await page.getByTestId('rerun-movie').click();
 	await page.waitForURL((url) => url.pathname === '/review');
 	await expect(page.getByTestId('review-row')).toHaveCount(3);
-	await expect(page.getByTestId('being-run')).toHaveText(/^Reruns in progress: 1/);
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 2 /);
 	await noSidewaysScroll(page);
 });
 
@@ -242,5 +243,5 @@ test('Rerun all with every run queued already says nothing new was queued', asyn
 	await expect(
 		page.getByText('Runs queued: 0 · Reason: Every movie is already queued or running')
 	).toBeVisible();
-	await expect(page.getByTestId('being-run')).toContainText('Reruns in progress: 4');
+	await expect(page.getByTestId('pipeline')).toContainText(/^Queued: 5 /);
 });

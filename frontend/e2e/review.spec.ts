@@ -72,8 +72,9 @@ test('the queue lists the runs waiting, with their pictures and marks', async ({
 	await page.goto('/review');
 	const rows = page.getByTestId('review-row');
 	await expect(rows).toHaveCount(4);
-	await expect(rows.first()).toContainText('Film 06');
-	await expect(rows.first()).toContainText('Deployed by: Deploy policy');
+	// The run that finished first is first; one the deploy policy deployed waits in its turn.
+	await expect(rows.locator('h2')).toContainText(['Film 05', 'Film 06', 'Film 08', 'Heat']);
+	await expect(rows.nth(1)).toContainText('Deployed by: Deploy policy');
 	const film05 = rows.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
 	// Its counts alone: which run it is, and when it ran, its own page says.
@@ -258,8 +259,8 @@ test('the gallery shows each run’s top pick alone, opens its review, and is re
 	await expect(page.getByTestId('review-row')).toHaveCount(0);
 	const tiles = page.getByTestId('review-tile');
 	await expect(tiles).toHaveCount(4);
-	await expect(tiles.first()).toContainText('Film 06');
-	await expect(tiles.first()).toContainText('Deployed by: Deploy policy');
+	await expect(tiles).toContainText(['Film 05', 'Film 06', 'Film 08', 'Heat']);
+	await expect(tiles.nth(1)).toContainText('Deployed by: Deploy policy');
 	const film05 = tiles.filter({ hasText: 'Film 05' });
 	await expect(film05).toContainText('Blind');
 	await expect(film05.locator('img')).toHaveCount(1);
@@ -298,7 +299,7 @@ test('the gallery shows each run’s top pick alone, opens its review, and is re
 });
 
 test('an empty queue says so', async ({ page }) => {
-	await resetBackend({ review: 'none' });
+	await resetBackend({ review: 'none', idle: true });
 	await page.goto('/review');
 	await expect(page.getByText('No runs awaiting review', { exact: true })).toBeVisible();
 });
@@ -1234,7 +1235,7 @@ test('an undo or a next run that fails says so where it was pressed', async ({ p
 
 test('with no other run waiting, Next run says so', async ({ page }) => {
 	await page.route('**/api/review', (route) =>
-		route.fulfill({ json: { items: [], being_run: 0 } })
+		route.fulfill({ json: { items: [], running: 0, queued: 0 } })
 	);
 	await page.goto('/review/12');
 	await expect(page.getByTestId('preview-caption')).toHaveText('Preview: Top pick');

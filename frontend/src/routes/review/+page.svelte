@@ -7,8 +7,13 @@
 	import QueueTile from '#lib/features/review/QueueTile.svelte';
 	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
 	import { asQueueView, QUEUE_VIEWS, queueView } from '#lib/features/review/queue.ts';
-	import { beingRunLine, rerunAllConfirmation } from '#lib/features/review/review.ts';
-	import { pendingReviews } from '#lib/stores/review.ts';
+	import {
+		PIPELINE_NOTE,
+		pipelineLine,
+		rerunAllConfirmation
+	} from '#lib/features/review/review.ts';
+	import { follow } from '#lib/poll.ts';
+	import { beginReviewRead, reviewWait } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -19,55 +24,49 @@
 	import TextLink from '#lib/ui/TextLink.svelte';
 	import Toolbar from '#lib/ui/Toolbar.svelte';
 
-	/** While movies are being run again, the list is read again this often, so each comes back
-	 *  without a reload when its run finishes. */
-	const FOLLOW_MS = 4000;
-
 	let items = $state<PendingReview[] | null>(null);
-	/** Movies being run again: left out of the list until their runs finish. */
-	let beingRun = $state(0);
+	/** Movies with a run running, and queued: left out of the list until those runs finish. */
+	let pipeline = $state({ running: 0, queued: 0 });
 	let error = $state<string | null>(null);
 
 	const view = $derived(asQueueView($queueView));
+	const coming = $derived(pipelineLine(pipeline));
 
-	let timer: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
+	let asked = 0;
+	let answered = 0;
 
-	/** Read the list. A quiet read (while following runs) leaves the page as it is when it
-	 *  fails, and the next one tries again. */
-	async function load(quiet = false) {
+	/** Read the list. A quiet read (the list following the runs by itself) leaves the page as
+	 *  it is when it fails, and the next one tries again. An answer older than the newest one
+	 *  is dropped: it could show a movie the page has just sent to be run again. */
+	async function read(quiet: boolean) {
+		const seq = ++asked;
 		if (!quiet) error = null;
+		const count = beginReviewRead();
 		const result = await call(api.GET('/api/review'));
-		if (gone) return;
-		if (result.ok) {
-			error = null;
-			items = result.data.items;
-			beingRun = result.data.being_run;
-			pendingReviews.set(result.data.items.length);
-		} else if (!quiet) {
+		if (gone || seq < answered) return;
+		if (!result.ok && quiet) return;
+		answered = seq;
+		if (!result.ok) {
 			error = result.message;
+			return;
 		}
-		follow();
+		error = null;
+		const { running, queued } = result.data;
+		items = result.data.items;
+		pipeline = { running, queued };
+		count({ awaiting: items.length, running, queued });
 	}
 
-	/** Read the list again soon while any movie is being run again; stop once none is. */
-	function follow() {
-		clearTimeout(timer);
-		timer = undefined;
-		if (beingRun === 0) return;
-		timer = setTimeout(() => {
-			if (document.hidden) follow();
-			else void load(true);
-		}, FOLLOW_MS);
-	}
+	const list = follow(read, reviewWait);
 
 	onMount(() => {
-		void load();
+		void list.now();
 	});
 
 	onDestroy(() => {
 		gone = true;
-		clearTimeout(timer);
+		list.stop();
 	});
 
 	// ── Rerun all ────────────────────────────────────────────────────────
@@ -100,7 +99,7 @@
 		}
 		asking = false;
 		if (result.data.queued === 0) toast(NO_RUNS_QUEUED);
-		await load();
+		await list.now();
 	}
 </script>
 
@@ -112,7 +111,7 @@
      many runs wait is the side menu's number beside Review, on this screen too. -->
 <div class="top">
 	<Toolbar testid="review-toolbar">
-		<TextProfileButton labelled onApplied={() => void load(true)} />
+		<TextProfileButton labelled onApplied={() => void read(true)} />
 		{#snippet actions()}
 			{#if items && items.length > 0}
 				<Segmented
@@ -131,20 +130,23 @@
 	</Toolbar>
 </div>
 
-{#if beingRun > 0}
-	<div class="away" data-testid="being-run">
-		<Notice message={beingRunLine(beingRun)}>
-			{#snippet action()}<TextLink inline href="/activity">View in Activity</TextLink>{/snippet}
+{#if coming}
+	<div class="coming">
+		<Notice message={coming} testid="pipeline">
+			{#snippet action()}
+				<span>{PIPELINE_NOTE}</span>
+				<span class="end"><TextLink href="/activity">View in Activity</TextLink></span>
+			{/snippet}
 		</Notice>
 	</div>
 {/if}
 
 {#if error}
-	<Notice tone="bad" message="Failed to load: {error}" onRetry={() => void load()} />
+	<Notice tone="bad" message="Failed to load: {error}" onRetry={() => void list.now()} />
 {:else if items === null}
 	<Notice tone="loading" message="Loading…" />
 {:else if items.length === 0}
-	{#if beingRun === 0}<Notice message="No runs awaiting review" />{/if}
+	{#if !coming}<Notice message="No runs awaiting review" />{/if}
 {:else if view === 'gallery'}
 	<ul class="gallery" data-testid="review-gallery">
 		{#each items as item (item.run_id)}
@@ -177,8 +179,11 @@
 	.top {
 		margin-bottom: var(--space-16);
 	}
-	.away {
-		margin-bottom: var(--space-12);
+	.coming {
+		margin-bottom: var(--space-16);
+	}
+	.end {
+		margin-left: auto;
 	}
 	ul {
 		list-style: none;

@@ -177,7 +177,8 @@ async def test_feedback_is_recorded_once_per_key(
     assert (detail["blind"], detail["reviewed"]) == (None, True)
     assert (await client.get("/api/review", headers=headers)).json() == {
         "items": [],
-        "being_run": 0,
+        "running": 0,
+        "queued": 0,
     }
 
     image = await client.get(created[0]["image_url"], headers=headers)
@@ -600,10 +601,18 @@ async def test_the_review_queue_carries_its_pictures(
     assert picture.status_code == 200 and picture.content == b"Alpha 1"
 
 
-async def _review(client: AsyncClient, headers: dict) -> tuple[dict[str, int], int]:
-    """The review list as {title: run id}, and how many movies it says are being run again."""
+async def _review(client: AsyncClient, headers: dict) -> tuple[dict[str, int], int, int]:
+    """The review list as {title: run id}, and how many movies it says have a run in progress
+    and a run queued. The summary must say the same of the same moment."""
     body = (await client.get("/api/review", headers=headers)).json()
-    return {item["title"]: item["run_id"] for item in body["items"]}, body["being_run"]
+    summary = (await client.get("/api/review/summary", headers=headers)).json()
+    assert summary == {
+        "awaiting": len(body["items"]),
+        "running": body["running"],
+        "queued": body["queued"],
+    }
+    listed = {item["title"]: item["run_id"] for item in body["items"]}
+    return listed, body["running"], body["queued"]
 
 
 async def _set_state(session: AsyncSession, job: Job, state: str) -> None:
@@ -624,6 +633,7 @@ async def test_a_movie_being_run_again_leaves_the_review_list_until_its_run_fini
     assert await _review(client, headers) == (
         {"Alpha": alpha["run"], "Beta": beta["run"], "Gamma": gamma["run"]},
         0,
+        0,
     )
 
     queued, _ = await enqueue_run(db_session, alpha["movie"])
@@ -641,10 +651,10 @@ async def test_a_movie_being_run_again_leaves_the_review_list_until_its_run_fini
     )
     await db_session.commit()
     # Left out, counted; the old runs, their rows and folders, are untouched.
-    assert await _review(client, headers) == ({"Gamma": gamma["run"]}, 2)
+    assert await _review(client, headers) == ({"Gamma": gamma["run"]}, 1, 1)
     assert await db_session.get(PosterRun, alpha["run"]) is not None
 
-    # Beta's run completes: its new run waits for a review, and only Alpha is still counted.
+    # Beta's run completes: its new run waits for a review, and only Alpha is still on its way.
     new_run = (
         await db_session.scalars(select(PosterRun).where(PosterRun.job_id == running.id))
     ).one()
@@ -653,6 +663,7 @@ async def test_a_movie_being_run_again_leaves_the_review_list_until_its_run_fini
     await _set_state(db_session, running, "succeeded")
     assert await _review(client, headers) == (
         {"Beta": new_run.id, "Gamma": gamma["run"]},
+        0,
         1,
     )
 
@@ -660,6 +671,7 @@ async def test_a_movie_being_run_again_leaves_the_review_list_until_its_run_fini
     await _set_state(db_session, queued, "failed")
     assert await _review(client, headers) == (
         {"Alpha": alpha["run"], "Beta": new_run.id, "Gamma": gamma["run"]},
+        0,
         0,
     )
 
@@ -674,10 +686,10 @@ async def test_a_reviewed_movie_run_again_is_counted_and_its_new_run_comes_back(
         json={"action": "approval", "idempotency_key": "a", "deploy": False},
     )
     assert answered.status_code == 201
-    assert await _review(client, headers) == ({}, 0)
+    assert await _review(client, headers) == ({}, 0, 0)
 
     job, _ = await enqueue_run(db_session, alpha["movie"])
-    assert await _review(client, headers) == ({}, 1)
+    assert await _review(client, headers) == ({}, 0, 1)
 
     db_session.add(
         PosterRun(
@@ -690,12 +702,12 @@ async def test_a_reviewed_movie_run_again_is_counted_and_its_new_run_comes_back(
         )
     )
     await _set_state(db_session, job, "succeeded")
-    items, being_run = await _review(client, headers)
+    items, running, queued = await _review(client, headers)
     assert list(items) == ["Alpha"] and items["Alpha"] != alpha["run"]
-    assert being_run == 0
+    assert (running, queued) == (0, 0)
 
 
-async def test_a_masked_run_a_finished_job_or_a_first_run_changes_nothing(
+async def test_a_masked_run_and_a_finished_job_change_nothing_and_a_first_run_is_counted(
     client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
 ) -> None:
     alpha = await _run(db_session, data_dir, title="Alpha", n=1)
@@ -707,7 +719,7 @@ async def test_a_masked_run_a_finished_job_or_a_first_run_changes_nothing(
     for state in ("succeeded", "failed", "cancelled"):
         job, _ = await enqueue_run(db_session, beta["movie"])
         await _set_state(db_session, job, state)
-    # A first run of a movie with no completed run: not in the list, and not "run again".
+    # A first run of a movie with no completed run is on its way to the list too.
     first = Movie(
         radarr_id=9,
         title="Delta",
@@ -720,9 +732,13 @@ async def test_a_masked_run_a_finished_job_or_a_first_run_changes_nothing(
     )
     db_session.add(first)
     await db_session.commit()
-    await enqueue_run(db_session, first.id)
+    waiting = {"Alpha": alpha["run"], "Beta": beta["run"]}
+    assert await _review(client, headers) == (waiting, 0, 0)
+    job, _ = await enqueue_run(db_session, first.id)
 
-    assert await _review(client, headers) == ({"Alpha": alpha["run"], "Beta": beta["run"]}, 0)
+    assert await _review(client, headers) == (waiting, 0, 1)
+    await _set_state(db_session, job, "running")
+    assert await _review(client, headers) == (waiting, 1, 0)
 
 
 async def test_running_the_whole_review_list_again_empties_it(
@@ -744,7 +760,7 @@ async def test_running_the_whole_review_list_again_empties_it(
         json={"movie_ids": [alpha["movie"], beta["movie"]]},
     )
     assert queued.status_code == 202 and queued.json()["queued"] == 2
-    assert await _review(client, headers) == ({}, 2)
+    assert await _review(client, headers) == ({}, 0, 2)
 
 
 async def test_feedback_is_listed_newest_first_with_its_movie(
@@ -1195,7 +1211,7 @@ async def test_the_library_marks_exactly_the_movies_the_review_list_holds(
 
     movies = (await client.get("/api/movies", headers=headers)).json()["items"]
     marked = {item["title"] for item in movies if item["awaiting_review"]}
-    listed, _ = await _review(client, headers)
+    listed, _, _ = await _review(client, headers)
     assert marked == set(listed) == {"Gamma"}
     one = await client.get(f"/api/movies/{gamma['movie']}", headers=headers)
     assert one.json()["awaiting_review"] is True
@@ -1211,10 +1227,10 @@ async def test_the_menus_count_leaves_out_a_movie_being_run_again(
     await enqueue_run(db_session, alpha["movie"])  # Alpha waits for a review and is run again
 
     status_count = (await client.get("/api/taste", headers=headers)).json()["pending_reviews"]
-    listed, being_run = await _review(client, headers)
+    listed, _, queued = await _review(client, headers)
     movies = (await client.get("/api/movies", headers=headers)).json()["items"]
     marked = [item["title"] for item in movies if item["awaiting_review"]]
-    assert being_run == 1
+    assert queued == 1
     assert status_count == len(listed) == len(marked) == 1
     assert set(listed) == set(marked) == {"Beta"}
 
@@ -1464,7 +1480,7 @@ async def test_an_unranked_run_in_the_review_queue_is_used_or_dismissed(
         assert [e["source_file"] for e in result["exemplars"]["created"]] == taught
         assert (result["exemplars"]["ended"], result["exemplars"]["reactivated"]) == ([], [])
         assert (result["jobs"]["rebuild"] is not None) == bool(taught)
-        listed, _ = await _review(client, headers)
+        listed, _, _ = await _review(client, headers)
         assert set(listed) == {"Alpha"}
         of_run = (await client.get(f"{url}/feedback", headers=headers)).json()["items"]
         assert body["action"] in {event["action"] for event in of_run}
@@ -1474,7 +1490,7 @@ async def test_an_unranked_run_in_the_review_queue_is_used_or_dismissed(
         assert "dismiss" not in {event["action"] for event in of_taste["items"]}
         undone = await client.post(f"/api/feedback/{result['event']['id']}/revoke", headers=headers)
         assert undone.status_code == 201, undone.text
-        listed, _ = await _review(client, headers)
+        listed, _, _ = await _review(client, headers)
         assert set(listed) == {"Alpha", "Beta"}
     status = (await client.get("/api/taste", headers=headers)).json()
     assert status["agreement"]["blind"]["reviewed"] == 0 and status["pending_reviews"] == 2

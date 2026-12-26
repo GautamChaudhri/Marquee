@@ -46,6 +46,7 @@ from marquee.api.schemas.taste import (
     Polarity,
     RebuildRequest,
     RemoveRequest,
+    ReviewSummary,
     RevokeRequest,
     SeedPreview,
     TasteStatus,
@@ -66,10 +67,11 @@ from marquee.jobs.handlers.poster_run import (
     EvaluationMoviesError,
     EvaluationRefusedError,
     enqueue_evaluation,
+    in_pipeline,
     movies_being_run,
 )
 from marquee.jobs.handlers.taste_rebuild import enqueue_rebuild
-from marquee.library.queries import escape_like, movie_names
+from marquee.library.queries import count_awaiting_review, escape_like, movie_names
 from marquee.taste import agreement, evaluation, exemplars, feedback
 
 logger = logging.getLogger(__name__)
@@ -130,16 +132,30 @@ def _http(exc: feedback.FeedbackError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
 
+@router.get("/review/summary")
+async def review_summary(session: Session) -> ReviewSummary:
+    """How many runs `GET /api/review` lists, and how many are on their way there, without
+    the list itself: what the side menu asks for on every page."""
+    pipeline = await in_pipeline(session)
+    return ReviewSummary(
+        awaiting=await count_awaiting_review(session, pipeline.movies),
+        running=len(pipeline.running),
+        queued=len(pipeline.queued),
+    )
+
+
 @router.get("/review")
 async def review_list(session: Session) -> PendingList:
-    """Movies whose latest completed run has no feedback that stands; policy deploys first.
+    """Movies whose latest completed run has no feedback that stands, the one that finished
+    first at the top.
 
     A movie with a run queued or running is left out until that run finishes, and counted.
     """
-    being_run = await movies_being_run(session)
-    rows = await agreement.pending_reviews(session, leave_out=being_run)
+    pipeline = await in_pipeline(session)
+    rows = await agreement.pending_reviews(session, leave_out=pipeline.movies)
     return PendingList(
-        being_run=await agreement.coming_back(session, being_run),
+        running=len(pipeline.running),
+        queued=len(pipeline.queued),
         items=[
             PendingItem(
                 movie_id=row.movie_id,

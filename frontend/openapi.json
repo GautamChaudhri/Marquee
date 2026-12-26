@@ -2555,13 +2555,43 @@
         }
       }
     },
+    "/api/review/summary": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "summary": "Review Summary",
+        "description": "How many runs `GET /api/review` lists, and how many are on their way there, without\nthe list itself: what the side menu asks for on every page.",
+        "operationId": "review_summary_api_review_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewSummary"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/review": {
       "get": {
         "tags": [
           "review"
         ],
         "summary": "Review List",
-        "description": "Movies whose latest completed run has no feedback that stands; policy deploys first.\n\nA movie with a run queued or running is left out until that run finishes, and counted.",
+        "description": "Movies whose latest completed run has no feedback that stands, the one that finished\nfirst at the top.\n\nA movie with a run queued or running is left out until that run finishes, and counted.",
         "operationId": "review_list_api_review_get",
         "responses": {
           "200": {
@@ -12771,23 +12801,30 @@
       },
       "PendingList": {
         "properties": {
+          "running": {
+            "type": "integer",
+            "title": "Running",
+            "description": "Movies with a run in progress"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "description": "Movies with a run waiting to start"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PendingItem"
             },
             "type": "array",
-            "title": "Items"
-          },
-          "being_run": {
-            "type": "integer",
-            "title": "Being Run",
-            "description": "Movies being run again: a run of the product loop is queued or running for a movie that already has a completed one. Each is left out of items until its run finishes, and its new run then waits here"
+            "title": "Items",
+            "description": "The run that finished first is first. A movie with a run queued or running is left out until that run finishes"
           }
         },
         "type": "object",
         "required": [
-          "items",
-          "being_run"
+          "running",
+          "queued",
+          "items"
         ],
         "title": "PendingList"
       },
@@ -13808,6 +13845,32 @@
           "queued"
         ],
         "title": "ReviewApplied"
+      },
+      "ReviewSummary": {
+        "properties": {
+          "running": {
+            "type": "integer",
+            "title": "Running",
+            "description": "Movies with a run in progress"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "description": "Movies with a run waiting to start"
+          },
+          "awaiting": {
+            "type": "integer",
+            "title": "Awaiting",
+            "description": "How many runs the Review list holds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running",
+          "queued",
+          "awaiting"
+        ],
+        "title": "ReviewSummary"
       },
       "ReviewTextProfile": {
         "properties": {
