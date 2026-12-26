@@ -5,14 +5,17 @@ import {
 	asPass,
 	comesNext,
 	endWords,
+	isPassPage,
 	NEW_PASS,
 	nextFrom,
+	opensLine,
 	placeIn,
 	previousLine,
 	rerun,
 	skipped,
 	titleOf,
 	undone,
+	withoutPass,
 	type Pass,
 	type PreviousAnswer
 } from './pass';
@@ -24,7 +27,9 @@ const list = (movies: number[], coming = { running: 0, queued: 0 }): PendingList
 	items: movies.map(item),
 	...coming
 });
-const run = (movie: number) => ({ id: movie + 10, movie_id: movie });
+const run = (movie: number, id = movie + 10) => ({ id, movie_id: movie });
+/** A later run of a movie, listed. */
+const later = (movie: number, id: number) => ({ ...item(movie), run_id: id }) as PendingReview;
 const result = (id: number, deploy: number | null = 7, note: string | null = null) =>
 	({
 		event: { id, action: 'select', context: {} },
@@ -42,16 +47,36 @@ describe('what comes next', () => {
 	it('is the first run of the list whose movie the pass is not through with', () => {
 		expect(opens(NEW_PASS, list([1, 2, 3]))).toBe(1);
 		// Answered: gone from the list. Skipped: still in it, and passed over.
-		const after = skipped(answer(NEW_PASS, 1), 2);
+		const after = skipped(answer(NEW_PASS, 1), run(2));
 		expect(opens(after, list([2, 3]))).toBe(3);
 		// Not the list's order of a moment ago, but its order now.
 		expect(opens(after, list([2, 4, 3]))).toBe(4);
 	});
 
-	it('never offers a movie twice, whatever run of it is listed', () => {
+	it('never offers an answered or a skipped movie twice, whatever run of it is listed', () => {
+		const now = { ...list([]), items: [later(1, 99)] };
+		expect(comesNext(answer(NEW_PASS, 1), now)).toEqual({ kind: 'end' });
+		expect(comesNext(skipped(NEW_PASS, run(1)), now)).toEqual({ kind: 'end' });
+	});
+
+	it('offers the new run of a rerun, last, and not the run that was rerun', () => {
 		const after = rerun(NEW_PASS, run(1), 'Film 1 (2000)');
-		const again = { ...item(1), run_id: 99 };
-		expect(comesNext(after, { ...list([]), items: [again] })).toEqual({ kind: 'end' });
+		// On its way; failed, with the run that was rerun back in the list; finished.
+		expect(opens(after, list([], { running: 1, queued: 0 }))).toBe('wait');
+		expect(opens(after, list([1]))).toBe('end');
+		const now = { ...list([2]), items: [item(2), later(1, 99)] };
+		expect(opens(after, now)).toBe(2);
+		expect(comesNext(answer(after, 2), { ...now, items: [later(1, 99)] })).toEqual({
+			kind: 'run',
+			run: later(1, 99)
+		});
+		// Rerun once more: neither of the two runs, and then the third.
+		const twice = rerun(after, run(1, 99), 'Film 1 (2000)');
+		expect(comesNext(twice, { ...now, items: [item(1), later(1, 99)] })).toEqual({ kind: 'end' });
+		expect(opens(twice, { ...now, items: [later(1, 100)] })).toBe(1);
+		// Answered, it is through for good.
+		const done = answered(after, run(1, 99), 'Film 1 (2000)', result(5));
+		expect(opens(done, { ...now, items: [later(1, 100)] })).toBe('end');
 	});
 
 	it('reaches a run that finished during the pass after the ones listed before it', () => {
@@ -70,7 +95,7 @@ describe('what comes next', () => {
 	});
 
 	it('waits with none left while a run is running or queued, and else has ended', () => {
-		const pass = skipped(NEW_PASS, 1);
+		const pass = skipped(NEW_PASS, run(1));
 		expect(opens(pass, list([1], { running: 1, queued: 0 }))).toBe('wait');
 		expect(opens(pass, list([1], { running: 0, queued: 3 }))).toBe('wait');
 		expect(opens(pass, list([1]))).toBe('end');
@@ -79,40 +104,50 @@ describe('what comes next', () => {
 	});
 
 	it('is named by the bar as the step after the open movie', () => {
-		expect(nextFrom(NEW_PASS, list([1, 2, 3]), 1)?.movie_id).toBe(2);
+		expect(nextFrom(NEW_PASS, list([1, 2, 3]), run(1))?.movie_id).toBe(2);
 		// The browser's Back opened a movie the pass was through with.
-		expect(nextFrom(skipped(NEW_PASS, 1), list([1, 2, 3]), 1)?.movie_id).toBe(2);
-		expect(nextFrom(skipped(NEW_PASS, 1), list([1, 2]), 2)).toBeNull();
-		expect(nextFrom(NEW_PASS, list([1], { running: 1, queued: 0 }), 1)).toBeNull();
+		const after = skipped(NEW_PASS, run(1));
+		expect(nextFrom(after, list([1, 2, 3]), run(1))?.movie_id).toBe(2);
+		expect(nextFrom(after, list([1, 2]), run(2))).toBeNull();
+		expect(nextFrom(NEW_PASS, list([1], { running: 1, queued: 0 }), run(1))).toBeNull();
 	});
 });
 
 describe('the place in the pass', () => {
 	it('counts the movies done, and beside them the ones to come', () => {
-		expect(placeIn(NEW_PASS, list([1, 2, 3]), 1)).toEqual({ place: 1, of: 3 });
-		const after = skipped(answer(NEW_PASS, 1), 2);
-		expect(placeIn(after, list([2, 3]), 3)).toEqual({ place: 3, of: 3 });
+		expect(placeIn(NEW_PASS, list([1, 2, 3]), run(1))).toEqual({ place: 1, of: 3 });
+		const after = skipped(answer(NEW_PASS, 1), run(2));
+		expect(placeIn(after, list([2, 3]), run(3))).toEqual({ place: 3, of: 3 });
 		// A run that finished meanwhile is one more to come.
-		expect(placeIn(after, list([2, 3, 4]), 3)).toEqual({ place: 3, of: 4 });
+		expect(placeIn(after, list([2, 3, 4]), run(3))).toEqual({ place: 3, of: 4 });
+	});
+
+	it('counts a rerun as a step, and its new run as one more', () => {
+		const after = rerun(NEW_PASS, run(1), 'Film 1 (2000)');
+		expect(placeIn(after, list([2]), run(2))).toEqual({ place: 2, of: 2 });
+		const now = { ...list([]), items: [item(2), later(1, 99)] };
+		expect(placeIn(after, now, run(2))).toEqual({ place: 2, of: 3 });
+		const last = { ...list([]), items: [later(1, 99)] };
+		expect(placeIn(answer(after, 2), last, run(1, 99))).toEqual({ place: 3, of: 3 });
 	});
 
 	it('stays the same while the answer of the open movie is on its way out', () => {
-		const at = placeIn(NEW_PASS, list([1, 2, 3]), 1);
-		expect(placeIn(answer(NEW_PASS, 1), list([1, 2, 3]), 1)).toEqual(at);
-		expect(placeIn(answer(NEW_PASS, 1), list([2, 3]), 1)).toEqual(at);
+		const at = placeIn(NEW_PASS, list([1, 2, 3]), run(1));
+		expect(placeIn(answer(NEW_PASS, 1), list([1, 2, 3]), run(1))).toEqual(at);
+		expect(placeIn(answer(NEW_PASS, 1), list([2, 3]), run(1))).toEqual(at);
 	});
 
 	it('is a movie’s own when it is met again, and counts one the list has not', () => {
-		const after = skipped(skipped(NEW_PASS, 1), 2);
-		expect(placeIn(after, list([1, 2, 3]), 1)).toEqual({ place: 1, of: 3 });
-		expect(placeIn(NEW_PASS, list([2, 3]), 1)).toEqual({ place: 1, of: 3 });
+		const after = skipped(skipped(NEW_PASS, run(1)), run(2));
+		expect(placeIn(after, list([1, 2, 3]), run(1))).toEqual({ place: 1, of: 3 });
+		expect(placeIn(NEW_PASS, list([2, 3]), run(1))).toEqual({ place: 1, of: 3 });
 	});
 });
 
 describe('what a pass keeps', () => {
 	it('an answer: its movie, and the line for the next page', () => {
 		const pass = answered(NEW_PASS, run(1), 'Film 1 (2000)', result(12, null, 'Folder missing'));
-		expect(pass.done).toEqual([{ movie: 1, how: 'reviewed' }]);
+		expect(pass.done).toEqual([{ movie: 1, run: 11, how: 'reviewed' }]);
 		expect(pass.previous).toEqual({
 			kind: 'answer',
 			runId: 11,
@@ -127,37 +162,91 @@ describe('what a pass keeps', () => {
 
 	it('the last answer through a skip, but not that it was undone', () => {
 		const pass = answer(NEW_PASS, 1);
-		expect(skipped(pass, 2).previous).toBe(pass.previous);
+		expect(skipped(pass, run(2)).previous).toBe(pass.previous);
 		const back = undone(pass, pass.previous as PreviousAnswer, true);
 		expect(back).toEqual({
 			done: [],
 			previous: { kind: 'undone', runId: 11, movieId: 1, eventId: 101, wrote: true }
 		});
-		expect(skipped(back, 1)).toEqual({ done: [{ movie: 1, how: 'skipped' }], previous: null });
+		expect(skipped(back, run(1))).toEqual({
+			done: [{ movie: 1, run: 11, how: 'skipped' }],
+			previous: null
+		});
 	});
 
 	it('an undo that is answered late leaves the answer given since', () => {
 		const first = answer(NEW_PASS, 1);
 		const second = answer(first, 2);
 		const after = undone(second, first.previous as PreviousAnswer, false);
-		expect(after.done).toEqual([{ movie: 2, how: 'reviewed' }]);
+		expect(after.done).toEqual([{ movie: 2, run: 12, how: 'reviewed' }]);
 		expect(after.previous).toBe(second.previous);
 	});
 
+	it('an undo of a new run’s answer offers that run again, and not the one rerun', () => {
+		const queued = rerun(NEW_PASS, run(1), 'Film 1 (2000)');
+		const pass = answered(queued, run(1, 99), 'Film 1 (2000)', result(5));
+		const after = undone(pass, pass.previous as PreviousAnswer, false);
+		expect(after.done).toEqual(queued.done);
+		expect(comesNext(after, { ...list([]), items: [item(1), later(1, 99)] })).toEqual({
+			kind: 'run',
+			run: later(1, 99)
+		});
+	});
+
 	it('one place for each movie: an answer replaces a skip, a skip replaces nothing', () => {
-		const pass = skipped(skipped(NEW_PASS, 1), 2);
+		const pass = skipped(skipped(NEW_PASS, run(1)), run(2));
 		expect(answer(pass, 1).done).toEqual([
-			{ movie: 1, how: 'reviewed' },
-			{ movie: 2, how: 'skipped' }
+			{ movie: 1, run: 11, how: 'reviewed' },
+			{ movie: 2, run: 12, how: 'skipped' }
 		]);
-		expect(skipped(answer(NEW_PASS, 1), 1).done).toEqual([{ movie: 1, how: 'reviewed' }]);
+		const reviewed = [{ movie: 1, run: 11, how: 'reviewed' }];
+		expect(skipped(answer(NEW_PASS, 1), run(1)).done).toEqual(reviewed);
 	});
 
 	it('is read back from what was stored, and anything else is no pass', () => {
-		const pass = skipped(answer(NEW_PASS, 1), 2);
+		const pass = skipped(answer(NEW_PASS, 1), run(2));
 		expect(asPass(JSON.stringify(pass))).toEqual(pass);
+		const queued = rerun(NEW_PASS, run(1), 'Film 1 (2000)');
+		expect(asPass(JSON.stringify(queued))).toEqual(queued);
+		const back = undone(answer(NEW_PASS, 1), answer(NEW_PASS, 1).previous as PreviousAnswer, true);
+		expect(asPass(JSON.stringify(back))).toEqual(back);
 		for (const raw of [null, '', '{', '[]', '{}', '{"done":[1]}', '{"done":[{"movie":1}]}'])
 			expect(asPass(raw)).toBeNull();
+	});
+
+	it('goes on without a line about the previous movie that cannot be read', () => {
+		const pass = answer(NEW_PASS, 1);
+		const whole = pass.previous as PreviousAnswer;
+		const broken = [
+			undefined,
+			7,
+			'answer',
+			{},
+			{ kind: 'answer' },
+			{ kind: 'moved', runId: 11 },
+			{ ...whole, eventId: undefined },
+			{ ...whole, title: 5 },
+			{ kind: 'rerun', runId: 11 },
+			{ kind: 'undone', runId: 11, movieId: 1 }
+		];
+		for (const previous of broken)
+			expect(asPass(JSON.stringify({ ...pass, previous }))).toEqual({ ...pass, previous: null });
+	});
+});
+
+describe('the pages of a pass', () => {
+	const url = (path: string) => new URL(path, 'http://marquee.test');
+
+	it('are a run opened in it and the page where it waits and ends', () => {
+		for (const path of ['/review/all', '/review/12?pass=1', '/review/12?tab=rejected&pass=1'])
+			expect(isPassPage(url(path)), path).toBe(true);
+		for (const path of ['/', '/review', '/review?pass=1', '/review/12', '/movies/12?pass=1'])
+			expect(isPassPage(url(path)), path).toBe(false);
+	});
+
+	it('lose only the flag outside it', () => {
+		expect(withoutPass(url('/review/12?pass=1'))).toBe('/review/12');
+		expect(withoutPass(url('/review/12?pass=1&tab=rejected'))).toBe('/review/12?tab=rejected');
 	});
 });
 
@@ -216,7 +305,25 @@ describe('what is said', () => {
 	it('at the end: the reviews, and the skips when there were any', () => {
 		const pass = answer(answer(NEW_PASS, 1), 2);
 		expect(endWords(pass)).toEqual({ board: 'Reviews complete', line: 'Reviewed: 2' });
-		expect(endWords(skipped(pass, 3)).line).toBe('Reviewed: 2 · Skipped: 1');
+		expect(endWords(skipped(pass, run(3))).line).toBe('Reviewed: 2 · Skipped: 1');
+	});
+
+	it('at the end each movie by what was done to it last, and a rerun as neither', () => {
+		const queued = rerun(rerun(NEW_PASS, run(1), 'Film 1'), run(2), 'Film 2');
+		expect(endWords(queued).line).toBe('Reviewed: 0');
+		const one = answered(queued, run(1, 99), 'Film 1', result(5));
+		expect(endWords(one).line).toBe('Reviewed: 1');
+		expect(endWords(skipped(one, run(2, 98))).line).toBe('Reviewed: 1 · Skipped: 1');
+		// Answered, then met again and rerun: on its way.
+		expect(endWords(rerun(answer(NEW_PASS, 1), run(1), 'Film 1')).line).toBe('Reviewed: 0');
+	});
+
+	it('aloud when a run opens: the place and the movie', () => {
+		const at = { place: 3, of: 8 };
+		expect(opensLine(at, { title: 'Film 08', year: 1958 })).toBe(
+			'Review all · 3 of 8 · Film 08 (1958)'
+		);
+		expect(opensLine(at, { title: 'Film 08', year: null })).toBe('Review all · 3 of 8 · Film 08');
 	});
 
 	it('a movie by its page, else by the list, else by its run', () => {

@@ -3,7 +3,7 @@
 	import { thumbnailUrl } from '#lib/features/library/poster.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Icon from '#lib/ui/Icon.svelte';
-	import { PASS_TEXT } from './pass.ts';
+	import { PASS_TEXT, placeLine, type Place } from './pass.ts';
 	import { movieLabel } from './review.ts';
 
 	/** The bar over every page of a "Review all" pass: the way back to the list, where the open
@@ -11,13 +11,17 @@
 	 *  for runs has no movie open, so it gives none of the last three. */
 	let {
 		at = null,
+		said = '',
 		next = null,
 		busy = false,
 		disabled = false,
 		onSkip
 	}: {
-		/** "3 of 12"; null until the list is read. */
-		at?: { place: number; of: number } | null;
+		/** Null until the list is read. */
+		at?: Place | null;
+		/** Read out as it changes: which movie has opened. The bar stays as the page goes from
+		 *  one run to the next, and the page's title is read before its movie is known. */
+		said?: string;
 		next?: PendingReview | null;
 		/** The next page is on its way. */
 		busy?: boolean;
@@ -38,8 +42,9 @@
 <div class="pass" role="group" aria-label={PASS_TEXT.name} data-testid="pass-bar">
 	<a class="back" href="/review"><Icon name="chevron-left" size={14} />{PASS_TEXT.back}</a>
 	<p class="where" data-testid="pass-place">
-		{PASS_TEXT.name}{#if at}<span>{` · ${at.place} of ${at.of}`}</span>{/if}
+		{PASS_TEXT.name}{#if at}<span>{` · ${placeLine(at)}`}</span>{/if}
 	</p>
+	<p class="sr-only" role="status" data-testid="pass-said">{said}</p>
 	{#if onSkip}
 		<div class="ahead">
 			{#if next}

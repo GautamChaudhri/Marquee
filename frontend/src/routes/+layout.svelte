@@ -6,6 +6,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import WorkerBadge from '#lib/features/jobs/WorkerBadge.svelte';
 	import DeveloperModeBanner from '#lib/features/settings/DeveloperModeBanner.svelte';
+	import { isPassPage, pass } from '#lib/features/review/pass.ts';
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
 	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
 	import { pressOnce } from '#lib/heldKey.ts';
@@ -98,15 +99,22 @@
 	});
 
 	// The Review entry's number: read at the same moment, after each answer, and by itself,
-	// since runs finish while any page is open. The Review list, and the page where a pass waits
-	// for runs, read the list on the same rule and give the number, so there the entry and the
-	// list always say the same.
-	const listed = $derived(route === '/review' || route === '/review/all');
+	// since runs finish while any page is open. The Review list and the pages of a pass read the
+	// list on the same rule and give the number, so there the entry and the list always say the
+	// same.
+	const passing = $derived(isPassPage(page.url));
+	const listed = $derived(route === '/review' || passing);
 	$effect(() => {
 		if (bare || listed) return;
 		const count = follow(refreshPendingReviews, reviewWait);
 		void count.now();
 		return count.stop;
+	});
+
+	// A "Review all" pass ends when a page outside it opens. The Review list ends it by itself,
+	// once it has taken what the pass did last.
+	$effect(() => {
+		if (!passing && route !== '/review') pass.set(null);
 	});
 </script>
 

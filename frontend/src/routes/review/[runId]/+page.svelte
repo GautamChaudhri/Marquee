@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -39,9 +39,11 @@
 	import {
 		answered,
 		comesNext,
+		IN_SIGHT_MS,
 		isInPass,
 		NEW_PASS,
 		nextFrom,
+		opensLine,
 		pass,
 		PASS_HREF,
 		PASS_TEXT,
@@ -51,6 +53,7 @@
 		skipped,
 		titleOf,
 		undone,
+		withoutPass,
 		type PreviousAnswer
 	} from '#lib/features/review/pass.ts';
 	import PassBar from '#lib/features/review/PassBar.svelte';
@@ -78,7 +81,9 @@
 	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
-	import { pendingReviews, readReviewList, refreshPendingReviews } from '#lib/stores/review.ts';
+	import { follow } from '#lib/poll.ts';
+	import { stillHere } from '#lib/stillHere.ts';
+	import { readReviewList, refreshPendingReviews, reviewWait } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
 		providerLabel,
@@ -208,6 +213,7 @@
 			else runError = result.message;
 			return;
 		}
+		if (!run) shownAt = performance.now();
 		run = result.data;
 		previewId = initialPreview(result.data);
 		const fresh = groupIntoCards(result.data.candidates);
@@ -274,6 +280,7 @@
 		rerunBusy = false;
 		rerunError = null;
 		skipBusy = false;
+		skipError = null;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			return;
@@ -340,9 +347,10 @@
 	/** Queue a run of this movie (or find the one already queued or running) and go back to
 	 *  the review list, which leaves the movie out until its run finishes. */
 	async function rerunThis() {
-		if (!run) return;
+		if (!run || unseen()) return;
 		// The movie the button was pressed for, whichever run is open by the time it is queued.
 		const { id, movie_id } = run;
+		const wanted = stillWanted();
 		rerunBusy = true;
 		rerunError = null;
 		if (!(await mayRun())) {
@@ -352,7 +360,7 @@
 		const result = await call(
 			api.POST('/api/movies/{movie_id}/run', { params: { path: { movie_id } } })
 		);
-		if (id !== runId) return;
+		if (!wanted()) return;
 		if (!result.ok) {
 			rerunBusy = false;
 			rerunError = result.message;
@@ -360,7 +368,7 @@
 		}
 		if (inPass) {
 			const title = titleOf({ id, movie_id }, movie, queue);
-			pass.update((now) => rerun(now ?? NEW_PASS, { id, movie_id }, title));
+			pass.update((now) => now && rerun(now, { id, movie_id }, title));
 			await openNext();
 			return;
 		}
@@ -369,54 +377,95 @@
 
 	// ── "Review all" ─────────────────────────────────────────────────────
 
-	/** The page was opened by a "Review all" pass, which goes on to the next run by itself. */
-	const inPass = $derived(isInPass(page.url.searchParams));
+	/** The page was opened by a "Review all" pass, which goes on to the next run by itself. The
+	 *  flag alone starts none: the browser's Back can lead here once the pass is over. */
+	const flagged = $derived(isInPass(page.url.searchParams));
+	const inPass = $derived(flagged && $pass !== null);
 	/** The Review list as last read, for the pass's bar. */
 	let queue = $state<PendingList | null>(null);
 	let queueAsked = 0;
 	let queueUsed = 0;
 	let skipBusy = $state(false);
+	let skipError = $state<string | null>(null);
+	/** When the open run was first in sight. */
+	let shownAt = 0;
 
-	const movieId = $derived(
-		run?.movie_id ?? queue?.items.find((item) => item.run_id === runId)?.movie_id ?? null
-	);
+	let gone = false;
+	onDestroy(() => (gone = true));
+
+	/** Whether what is asked now may still act on the page when its reply comes. The run's id
+	 *  does not tell: a page that was left keeps its last one. */
+	function stillWanted(): () => boolean {
+		const here = stillHere();
+		return () => !gone && here();
+	}
+
+	/** In a pass, the run has only just opened: a press now was meant for the one before. */
+	function unseen(): boolean {
+		return inPass && performance.now() - shownAt < IN_SIGHT_MS;
+	}
+
+	$effect(() => {
+		if (flagged && !inPass) void goto(withoutPass(page.url), { replace: true, reset: false });
+	});
+
+	/** The open run, once its page or the list says whose it is. */
+	const open = $derived.by(() => {
+		const movie_id =
+			run?.movie_id ?? queue?.items.find((item) => item.run_id === runId)?.movie_id ?? null;
+		return movie_id === null ? null : { id: runId, movie_id };
+	});
 	/** What the pass did last. An undo is said on the page of its own movie alone. */
 	const previous = $derived.by(() => {
 		const last = inPass ? $pass?.previous : null;
 		return last?.kind === 'undone' && last.runId !== runId ? null : last;
 	});
 	const inQueue = $derived(
-		queue && movieId !== null
+		queue && open
 			? {
-					at: placeIn($pass ?? NEW_PASS, queue, movieId),
-					next: nextFrom($pass ?? NEW_PASS, queue, movieId)
+					at: placeIn($pass ?? NEW_PASS, queue, open),
+					next: nextFrom($pass ?? NEW_PASS, queue, open)
 				}
 			: null
 	);
 
-	async function readQueue(): Promise<PendingList | null> {
+	/** What the bar reads out: said once for each run that opens, however its place changes. */
+	let said = $state('');
+	let saidOf: number | null = null;
+	$effect(() => {
+		const known = movie ?? queue?.items.find((item) => item.run_id === runId);
+		if (!inPass || !inQueue || !known || saidOf === runId) return;
+		saidOf = runId;
+		said = opensLine(inQueue.at, known);
+	});
+
+	async function readQueue() {
 		const seq = ++queueAsked;
 		const result = await readReviewList();
-		if (!result.ok) return null;
-		if (seq > queueUsed) {
+		if (result.ok && seq > queueUsed) {
 			queueUsed = seq;
 			queue = result.data;
 		}
-		return result.data;
+		return result;
 	}
 
-	// The side menu's number follows the runs by itself. Once it says that the list has another
-	// length than the one held here, the bar's is read again.
+	// The bar follows the list as the list's own page does, and tries again after a failed read.
 	$effect(() => {
-		if (inPass && queue?.items.length !== $pendingReviews) void readQueue();
+		if (!inPass) return;
+		const list = follow(readQueue, reviewWait);
+		void list.now();
+		return list.stop;
 	});
 
 	/** Open what the pass comes to next, by the list as it is now. With no run left, or a list
 	 *  that could not be read, the pass's own page says so. */
 	async function openNext() {
-		const id = runId;
+		const wanted = stillWanted();
 		const list = await readQueue();
-		if (id !== runId) return;
+		if (wanted()) await openFrom(list.ok ? list.data : null);
+	}
+
+	async function openFrom(list: PendingList | null) {
 		const step = list && comesNext(get(pass) ?? NEW_PASS, list);
 		await goto(step?.kind === 'run' ? passRunHref(step.run.run_id) : PASS_HREF);
 	}
@@ -424,14 +473,21 @@
 	/** Leave the movie in the list and go on; the pass does not come to it again. */
 	async function skip() {
 		if (skipBusy || sending !== null || rerunBusy) return;
-		const id = runId;
+		const wanted = stillWanted();
 		skipBusy = true;
-		// Neither the run nor the list may be read yet; the list then says whose run this is.
-		const movie =
-			movieId ?? (await readQueue())?.items.find((item) => item.run_id === id)?.movie_id ?? null;
-		if (id !== runId) return;
-		if (movie !== null) pass.update((now) => skipped(now ?? NEW_PASS, movie));
-		await openNext();
+		skipError = null;
+		const list = await readQueue();
+		if (!wanted()) return;
+		if (!list.ok) {
+			skipBusy = false;
+			skipError = list.message;
+			return;
+		}
+		// Read now, too, when the run itself could not be. A run that is not listed is not met.
+		const skippedRun = open;
+		if (skippedRun) pass.update((now) => now && skipped(now, skippedRun));
+		await openFrom(list.data);
+		skipBusy = false;
 	}
 
 	/** The previous movie's answer was undone: its page is open again. */
@@ -467,6 +523,7 @@
 		if (skipBusy) return;
 		const id = runId;
 		const of = run;
+		const wanted = stillWanted();
 		confirming = null;
 		failure = null;
 		sending = next.action;
@@ -477,11 +534,11 @@
 			api.POST('/api/runs/{run_id}/feedback', { params: { path: { run_id: id } }, body })
 		);
 		if (result.ok) void refreshPendingReviews();
-		if (id !== runId) return;
+		if (!wanted()) return;
 		if (result.ok && inPass && of) {
 			keys.settled();
 			// The next page says what was recorded. This one stays as it is until that opens.
-			pass.update((now) => answered(now ?? NEW_PASS, of, titleOf(of, movie, queue), result.data));
+			pass.update((now) => now && answered(now, of, titleOf(of, movie, queue), result.data));
 			await openNext();
 			return;
 		}
@@ -510,6 +567,7 @@
 
 	/** Send now, or ask first when the decision says to. */
 	function ask(next: Answer, confirmation: Omit<NonNullable<typeof confirming>, 'answer'> | null) {
+		if (unseen()) return;
 		if (!confirmation) {
 			void send(next);
 			return;
@@ -791,11 +849,17 @@
 {#if inPass}
 	<PassBar
 		at={inQueue?.at}
+		{said}
 		next={inQueue?.next}
 		busy={skipBusy}
 		disabled={sending !== null || rerunBusy}
 		onSkip={() => void skip()}
 	/>
+	{#if skipError}
+		<div class="skipped">
+			<Notice tone="bad" message="Failed to load: {skipError}" onRetry={() => void skip()} />
+		</div>
+	{/if}
 	{#if previous}
 		<PreviousNotice
 			{previous}
@@ -1162,7 +1226,8 @@
 		gap: var(--space-12);
 		scroll-margin: calc(var(--header-h) + var(--space-12)) 0 var(--space-12);
 	}
-	.notices {
+	.notices,
+	.skipped {
 		margin-bottom: var(--space-16);
 	}
 	.after {

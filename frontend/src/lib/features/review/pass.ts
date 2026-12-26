@@ -3,10 +3,10 @@
  *  A run page opened in a pass carries `?pass=1`; without it the page knows nothing of any of
  *  this. `/review/all` starts a pass and stands where it has no run to show: while it waits
  *  for runs, and at its end. The pass itself is kept in the tab's session storage, so a
- *  reload goes on with it; reaching the Review list ends it. */
+ *  reload goes on with it; any page outside it ends it. */
 import { browser } from '$app/env';
 import { writable } from 'svelte/store';
-import type { FeedbackResult, Job, PendingList, PendingReview } from '#lib/api/types.ts';
+import type { FeedbackResult, Job, PendingList, PendingReview, RunDetail } from '#lib/api/types.ts';
 import { isFinal, skipReason, STATE_WORDS } from '#lib/features/jobs/jobs.ts';
 import { phrase } from '#lib/format.ts';
 import { eventLine, movieLabel } from './review.ts';
@@ -25,8 +25,15 @@ export const PASS_TEXT = {
 /** How long the end screen stands before the list opens. */
 export const END_MS = 1_500;
 
+/** How long a run of the pass has been in sight before it can be answered. The next movie's
+ *  buttons stand where the last one's stood, so a second press would answer it unseen. */
+export const IN_SIGHT_MS = 600;
+
 const HOW = ['reviewed', 'skipped', 'rerun'] as const;
 export type How = (typeof HOW)[number];
+
+/** A run, by what a pass goes by. */
+type RunOf = Pick<RunDetail, 'id' | 'movie_id'>;
 
 /** The movie the pass last did something to, for the line about it on the next page. */
 export type Previous =
@@ -51,8 +58,8 @@ export type Previous =
 export type PreviousAnswer = Extract<Previous, { kind: 'answer' }>;
 
 export interface Pass {
-	/** The movies this pass is through with, in the order it met them. None is offered again. */
-	done: { movie: number; how: How }[];
+	/** The runs this pass is through with, in the order it met them. */
+	done: { movie: number; run: number; how: How }[];
 	previous: Previous | null;
 }
 
@@ -66,11 +73,30 @@ const KEY = 'marquee:review-pass';
 export function asPass(raw: string | null): Pass | null {
 	try {
 		const value = JSON.parse(raw ?? 'null') as Pass | null;
-		const known = (d: Pass['done'][number]) => Number.isInteger(d.movie) && HOW.includes(d.how);
+		const known = (d: Pass['done'][number]) =>
+			Number.isInteger(d.movie) && Number.isInteger(d.run) && HOW.includes(d.how);
 		if (!Array.isArray(value?.done) || !value.done.every(known)) return null;
-		return { done: value.done, previous: value.previous ?? null };
+		return { done: value.done, previous: asPrevious(value.previous) };
 	} catch {
 		return null;
+	}
+}
+
+/** What was said last, or nothing: the pass goes on without a line it cannot read. */
+function asPrevious(value: Previous | null | undefined): Previous | null {
+	const ids = (...all: unknown[]) => all.every(Number.isInteger);
+	const texts = (...all: unknown[]) => all.every((text) => typeof text === 'string');
+	switch (value?.kind) {
+		case 'answer':
+			return ids(value.runId, value.movieId, value.eventId) && texts(value.title, value.said)
+				? { ...value, deployJob: value.deployJob ?? null, refused: value.refused ?? null }
+				: null;
+		case 'rerun':
+			return ids(value.runId) && texts(value.title) ? value : null;
+		case 'undone':
+			return ids(value.runId, value.movieId, value.eventId) ? value : null;
+		default:
+			return null;
 	}
 }
 
@@ -95,33 +121,60 @@ export function isInPass(params: Pick<URLSearchParams, 'get'>): boolean {
 	return params.get('pass') === '1';
 }
 
+/** The same page outside a pass. */
+export function withoutPass(url: Pick<URL, 'pathname' | 'search'>): string {
+	const params = new URLSearchParams(url.search);
+	params.delete('pass');
+	return url.pathname + (params.size > 0 ? `?${params}` : '');
+}
+
+/** Whether a page belongs to a pass: any other ends it. */
+export function isPassPage(url: {
+	pathname: string;
+	searchParams: Pick<URLSearchParams, 'get'>;
+}): boolean {
+	if (url.pathname === PASS_HREF) return true;
+	return /^\/review\/\d+$/.test(url.pathname) && isInPass(url.searchParams);
+}
+
 // ── What happens in a pass ───────────────────────────────────────────────
 
-/** The pass is through with a movie. One met again (the browser's Back) keeps its place; a skip
+/** Where in the pass's steps this run was dealt with; -1 while it is still to come. A movie
+ *  answered or skipped is dealt with, whatever run of it is listed later. One that was rerun is
+ *  so for the run that was rerun alone: its new run is reviewed in the same pass. */
+function stepOf(pass: Pass, run: RunOf): number {
+	const same = pass.done.findIndex((d) => d.run === run.id);
+	if (same >= 0) return same;
+	const last = pass.done.findLastIndex((d) => d.movie === run.movie_id);
+	return last >= 0 && pass.done[last]!.how !== 'rerun' ? last : -1;
+}
+
+/** The pass is through with a run. One met again (the browser's Back) keeps its place; a skip
  *  does not take back what was done to it before. */
-function through(pass: Pass, movie: number, how: How): Pass['done'] {
-	if (!pass.done.some((d) => d.movie === movie)) return [...pass.done, { movie, how }];
-	if (how === 'skipped') return pass.done;
-	return pass.done.map((d) => (d.movie === movie ? { movie, how } : d));
+function through(pass: Pass, run: RunOf, how: How): Pass['done'] {
+	const step = { movie: run.movie_id, run: run.id, how };
+	const at = stepOf(pass, run);
+	if (at < 0) return [...pass.done, step];
+	return how === 'skipped' ? pass.done : pass.done.with(at, step);
 }
 
 /** Skipped: nothing is sent, so the last answer keeps its line, and its Undo with it. */
-export function skipped(pass: Pass, movie: number): Pass {
+export function skipped(pass: Pass, run: RunOf): Pass {
 	const { previous } = pass;
 	return {
-		done: through(pass, movie, 'skipped'),
+		done: through(pass, run, 'skipped'),
 		previous: previous?.kind === 'undone' ? null : previous
 	};
 }
 
 export function answered(
 	pass: Pass,
-	run: { id: number; movie_id: number },
+	run: RunOf,
 	title: string,
 	result: Pick<FeedbackResult, 'event' | 'jobs' | 'deploy_note'>
 ): Pass {
 	return {
-		done: through(pass, run.movie_id, 'reviewed'),
+		done: through(pass, run, 'reviewed'),
 		previous: {
 			kind: 'answer',
 			runId: run.id,
@@ -135,9 +188,9 @@ export function answered(
 	};
 }
 
-export function rerun(pass: Pass, run: { id: number; movie_id: number }, title: string): Pass {
+export function rerun(pass: Pass, run: RunOf, title: string): Pass {
 	return {
-		done: through(pass, run.movie_id, 'rerun'),
+		done: through(pass, run, 'rerun'),
 		previous: { kind: 'rerun', runId: run.id, title }
 	};
 }
@@ -148,7 +201,7 @@ export function undone(pass: Pass, answer: PreviousAnswer, wrote: boolean): Pass
 	const { runId, movieId, eventId } = answer;
 	const standing = pass.previous?.kind === 'answer' && pass.previous.eventId === eventId;
 	return {
-		done: pass.done.filter((d) => d.movie !== movieId),
+		done: pass.done.filter((d) => d.run !== runId),
 		previous: standing ? { kind: 'undone', runId, movieId, eventId, wrote } : pass.previous
 	};
 }
@@ -158,12 +211,12 @@ export function undone(pass: Pass, answer: PreviousAnswer, wrote: boolean): Pass
 export type Step = { kind: 'run'; run: PendingReview } | { kind: 'wait' } | { kind: 'end' };
 
 function open(pass: Pass, items: PendingReview[]): PendingReview[] {
-	return items.filter((item) => !pass.done.some((d) => d.movie === item.movie_id));
+	return items.filter((item) => stepOf(pass, { id: item.run_id, movie_id: item.movie_id }) < 0);
 }
 
-/** What a pass opens next, by the Review list as it is now: its first run of a movie the pass
- *  is not through with. The list ends with the run that finished last, so runs that finish
- *  during the pass are reached after the ones listed before them. */
+/** What a pass opens next, by the Review list as it is now: its first run the pass is not
+ *  through with. The list ends with the run that finished last, so runs that finish during the
+ *  pass, a rerun's among them, are reached after the ones listed before them. */
 export function comesNext(pass: Pass, list: PendingList): Step {
 	const [run] = open(pass, list.items);
 	if (run) return { kind: 'run', run };
@@ -171,21 +224,22 @@ export function comesNext(pass: Pass, list: PendingList): Step {
 }
 
 /** The run a page in the pass goes on to, by the list it holds; null when none is listed. */
-export function nextFrom(pass: Pass, list: PendingList, movie: number): PendingReview | null {
-	const step = comesNext(skipped(pass, movie), list);
+export function nextFrom(pass: Pass, list: PendingList, run: RunOf): PendingReview | null {
+	const step = comesNext(skipped(pass, run), list);
 	return step.kind === 'run' ? step.run : null;
 }
 
-/** Where the open movie stands, as in "3 of 12": the movies the pass was through with before
- *  it, and beside those the ones still to come. */
-export function placeIn(
-	pass: Pass,
-	list: PendingList,
-	movie: number
-): { place: number; of: number } {
-	const before = pass.done.findIndex((d) => d.movie === movie);
+export interface Place {
+	place: number;
+	of: number;
+}
+
+/** Where the open run stands, as in "3 of 12": the runs the pass was through with before it,
+ *  and beside those the ones still to come. */
+export function placeIn(pass: Pass, list: PendingList, run: RunOf): Place {
+	const before = stepOf(pass, run);
 	const ahead = open(pass, list.items);
-	const counted = before >= 0 || ahead.some((item) => item.movie_id === movie);
+	const counted = before >= 0 || ahead.some((item) => item.run_id === run.id);
 	return {
 		place: (before >= 0 ? before : pass.done.length) + 1,
 		of: pass.done.length + ahead.length + (counted ? 0 : 1)
@@ -193,6 +247,17 @@ export function placeIn(
 }
 
 // ── What is said ─────────────────────────────────────────────────────────
+
+/** "3 of 12" */
+export function placeLine({ place, of }: Place): string {
+	return `${place} of ${of}`;
+}
+
+/** What is read out when a run opens in the pass: "Review all · 3 of 12 · Die Hard (1988)". */
+export function opensLine(at: Place, movie: { title: string; year?: number | null }): string {
+	const { title, year = null } = movie;
+	return [PASS_TEXT.name, placeLine(at), movieLabel({ title, year })].join(' · ');
+}
 
 /** The line about the previous movie. `job` is its deploy as last read. `wrote`: its poster is
  *  in the folder. */
@@ -233,7 +298,7 @@ export function endWords(pass: Pass): { board: string; line: string } {
 
 /** The title and year a run's movie goes by, from its page or, before that is read, the list. */
 export function titleOf(
-	run: { id: number; movie_id: number },
+	run: RunOf,
 	movie: { title: string; year?: number | null } | null,
 	list: PendingList | null
 ): string {

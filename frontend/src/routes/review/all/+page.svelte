@@ -32,6 +32,8 @@
 	let error = $state<string | null>(null);
 
 	let gone = false;
+	/** It was decided what comes after this page: a read still on its way decides nothing more. */
+	let over = false;
 	let asked = 0;
 	let used = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +42,7 @@
 		const seq = ++asked;
 		if (!quiet) error = null;
 		const result = await readReviewList();
-		if (gone || seq < used) return;
+		if (gone || over || seq < used) return;
 		if (!result.ok) {
 			if (!quiet) error = result.message;
 			return;
@@ -54,6 +56,7 @@
 			return;
 		}
 		// Whatever opens now takes this page's place, so the browser's Back does not lead here.
+		over = true;
 		queue.stop();
 		if (step.kind === 'run') await goto(passRunHref(step.run.run_id), { replace: true });
 		else await end();

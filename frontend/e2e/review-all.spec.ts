@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { E2E_API_KEY, FAKE_URL } from '../playwright.config';
-import { answers, fits, holdPosts, open, passes } from './checks';
+import { answers, fits, holdNext, holdPosts, open, passes } from './checks';
 import { expect, test } from './fixtures';
 import {
 	failNext,
@@ -15,10 +15,14 @@ import {
 
 // "Review all": a pass through the Review list. The fake's list holds Film 05 (run 12), Film 06
 // (13), Film 08 (17), and Heat (20), in that order; the last two have nothing to choose from.
-// With `idle` nothing else is on its way. Films 40 on have never been run. The end screen is shown, so motion is on.
+// With `idle` nothing else is on its way. Films 40 on have never been run, and a new run's number
+// is 40 or more. The end screen is shown, so motion is on.
 
 /** A run the fake lets go finishes in under two seconds, and is read within four more. */
 const ARRIVES = { timeout: 12_000 };
+
+/** A run of the pass takes no answer until it has been in sight this long. */
+const IN_SIGHT_MS = 650;
 
 const bar = (page: Page) => page.getByTestId('pass-bar');
 const place = (page: Page) => page.getByTestId('pass-place');
@@ -55,6 +59,40 @@ async function watchEnd(page: Page): Promise<() => boolean> {
 	return () => seen;
 }
 
+/** The pass as the tab keeps it; null when there is none. */
+const stored = (page: Page) => page.evaluate(() => sessionStorage.getItem('marquee:review-pass'));
+
+/** Cancel the run of this movie that is queued. */
+async function cancelRunOf(movieId: number) {
+	const headers = { 'x-api-key': E2E_API_KEY };
+	const jobs = await fetch(`${FAKE_URL}/api/jobs?state=queued`, { headers });
+	const { items } = (await jobs.json()) as {
+		items: { id: number; subject: { movie_id: number } | null }[];
+	};
+	const job = items.find((item) => item.subject?.movie_id === movieId)!;
+	const answer = await fetch(`${FAKE_URL}/api/jobs/${job.id}/cancel`, { method: 'POST', headers });
+	expect(answer.ok).toBe(true);
+}
+
+/** Press "Use this poster", Enter, and "Rerun" the moment this movie's page has its posters:
+ *  sooner than a test could from outside. */
+async function pressOnSight(page: Page, title: string) {
+	await page.evaluate((title) => {
+		const seen = new MutationObserver(() => {
+			const button = document.querySelector<HTMLButtonElement>('[data-testid="use-poster"]');
+			if (document.querySelector('h1')?.textContent?.trim() !== title) return;
+			if (!button || button.disabled) return;
+			seen.disconnect();
+			button.click();
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+			if (location.search)
+				document.querySelector<HTMLElement>('[data-testid="rerun-movie"]')!.click();
+			document.body.dataset.pressed = title;
+		});
+		seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+	}, title);
+}
+
 /** Start a pass from the list's button. */
 async function start(page: Page) {
 	await signIn(page, '/review');
@@ -62,11 +100,12 @@ async function start(page: Page) {
 	await at(page, 'Film 05', 12);
 }
 
-/** The pass has this movie open, and its posters. */
+/** The pass has this movie open, and its posters, for long enough to answer. */
 async function at(page: Page, title: string, runId: number) {
 	await expect(film(page)).toHaveText(title);
 	expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/review/${runId}?pass=1`);
 	await expect(page.getByTestId('preview')).toBeVisible();
+	await page.waitForTimeout(IN_SIGHT_MS);
 }
 
 /** Use the previewed poster, saying yes to replacing the owner's own when it is asked. */
@@ -147,15 +186,66 @@ test('a pass: an answer, a skip, and a rerun each open the next movie', async ({
 	await expect(next(page)).toHaveCount(0);
 	await skip(page).click();
 
-	// The rerun's run is on its way; once back in the list it is not offered again.
+	// The rerun's run is on its way, and is opened in the same pass, after all the others.
 	await expect(page.getByTestId('pass-waiting')).toContainText('Queued: 1');
 	await releaseJobs();
+	await expect(film(page)).toHaveText('Film 08', ARRIVES);
+	await at(page, 'Film 08', 40);
+	await expect(place(page)).toHaveText('Review all · 5 of 5');
+	await skip(page).click();
 	const end = page.getByTestId('pass-end');
-	await expect(end).toBeVisible(ARRIVES);
-	await expect(end).toContainText('Reviewed: 1 · Skipped: 2');
+	await expect(end).toBeVisible();
+	await expect(end).toContainText('Reviewed: 1 · Skipped: 3');
 	await page.waitForURL((url) => url.pathname === '/review');
-	await expect(titles(page)).toContainText(['Film 06', 'Film 08', 'Heat']);
-	await expect(titles(page)).toHaveCount(3);
+	await expect(titles(page)).toHaveText([/^Film 06/, /^Heat/, /^Film 08/]);
+});
+
+test('a rerun that comes to nothing: the run that was rerun is not offered again', async ({
+	page
+}) => {
+	await resetBackend({ idle: true, hold: true });
+	await start(page);
+	await page.getByTestId('rerun-movie').click();
+	await at(page, 'Film 06', 13);
+	await skip(page).click();
+	await at(page, 'Film 08', 17);
+	await skip(page).click();
+	await at(page, 'Heat', 20);
+	await skip(page).click();
+	await expect(page.getByTestId('pass-waiting')).toContainText('Queued: 1');
+	await cancelRunOf(5);
+	expect(await listed()).toContain('Film 05');
+	await expect(page.getByTestId('pass-end')).toBeVisible(ARRIVES);
+	// The rerun counts as neither.
+	await expect(page.getByTestId('pass-end').getByRole('status')).toHaveText(
+		'Reviewed: 0 · Skipped: 3'
+	);
+});
+
+test('a second press does not answer the movie that has just opened', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await start(page);
+	await pressOnSight(page, 'Film 06');
+	await use(page);
+	await expect.poll(() => page.evaluate(() => document.body.dataset.pressed)).toBe('Film 06');
+	await page.waitForTimeout(IN_SIGHT_MS);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(await receivedBodies('/api/runs/13/feedback')).toEqual([]);
+	expect(await lastBackendRequest('/api/movies/6/run')).toEqual({});
+	await at(page, 'Film 06', 13);
+	// In sight for a moment, it takes an answer like any other.
+	await use(page);
+	await at(page, 'Film 08', 17);
+	expect(await receivedBodies('/api/runs/13/feedback')).toHaveLength(1);
+});
+
+test('a run opened by itself takes an answer at once', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await signIn(page, '/review');
+	await expect(titles(page)).toHaveCount(4);
+	await pressOnSight(page, 'Film 06');
+	await titles(page).nth(1).getByRole('link').click();
+	await expect(page.getByRole('dialog', { name: 'Replace your poster?' })).toBeVisible();
 });
 
 test('Undo on the next page returns to the movie, whose run is listed again', async ({ page }) => {
@@ -271,6 +361,149 @@ test('"Skip" waits while an answer is on its way', async ({ page }) => {
 	await expect(place(page)).toHaveText('Review all · 2 of 4');
 });
 
+test.describe('a page of the pass that was left does nothing more', () => {
+	/** Asked on Film 05's page, and what is held until the page is left. */
+	const asks: Record<string, (page: Page) => Promise<() => Promise<void> | void>> = {
+		'an answer': async (page) => {
+			const release = await holdPosts(page, '**/api/runs/12/feedback');
+			await use(page);
+			return release;
+		},
+		'a skip': async (page) => {
+			const release = await holdNext(page, '**/api/review');
+			await skip(page).click();
+			return release;
+		},
+		'a rerun': async (page) => {
+			const release = await holdPosts(page, '**/api/movies/5/run');
+			await page.getByTestId('rerun-movie').click();
+			return release;
+		}
+	};
+	const leaves: Record<string, { go: (page: Page) => Promise<void>; path: string }> = {
+		'for the list': {
+			go: (page) => bar(page).getByRole('link', { name: 'Back to Review' }).click(),
+			path: '/review'
+		},
+		'for the Library': {
+			go: (page) => page.getByRole('navigation').getByRole('link', { name: 'Library' }).click(),
+			path: '/'
+		}
+	};
+	for (const [what, ask] of Object.entries(asks))
+		for (const [where, { go, path }] of Object.entries(leaves))
+			test(`${what}, left ${where} before its reply`, async ({ page }) => {
+				await resetBackend({ idle: true });
+				await start(page);
+				const release = await ask(page);
+				await page.waitForTimeout(200);
+				await go(page);
+				await page.waitForURL((url) => url.pathname === path);
+				await release();
+				// The reply is in, and whatever it leads to had its time.
+				await page.waitForTimeout(700);
+				expect(new URL(page.url()).pathname).toBe(path);
+				expect(await stored(page)).toBeNull();
+			});
+});
+
+test('a page outside the pass ends it: the next one starts over', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await start(page);
+	await skip(page).click();
+	await at(page, 'Film 06', 13);
+	await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click();
+	await page.waitForURL((url) => url.pathname === '/');
+	await expect.poll(() => stored(page)).toBeNull();
+	await page.goto('/review/all');
+	await at(page, 'Film 05', 12);
+	await expect(place(page)).toHaveText('Review all · 1 of 4');
+	// A run opened by itself is outside it as well.
+	await skip(page).click();
+	await at(page, 'Film 06', 13);
+	await page.goto('/review/17');
+	await expect(film(page)).toHaveText('Film 08');
+	await expect(bar(page)).toHaveCount(0);
+	await expect(page.locator('main').getByRole('link', { name: 'Review' })).toHaveText('Review');
+	expect(await stored(page)).toBeNull();
+});
+
+test('a pass met again at its own address goes on', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await start(page);
+	await skip(page).click();
+	await at(page, 'Film 06', 13);
+	await page.goto('/review/all');
+	await at(page, 'Film 06', 13);
+	await expect(place(page)).toHaveText('Review all · 2 of 4');
+});
+
+test('the address of a run in a pass that is over opens the run by itself', async ({ page }) => {
+	await resetBackend({ idle: true });
+	await start(page);
+	await skip(page).click();
+	await at(page, 'Film 06', 13);
+	await bar(page).getByRole('link', { name: 'Back to Review' }).click();
+	await expect(titles(page)).toHaveCount(4);
+	await page.goBack();
+	await expect(film(page)).toHaveText('Film 06');
+	await expect.poll(() => new URL(page.url()).search).toBe('');
+	await expect(bar(page)).toHaveCount(0);
+	await expect(page.locator('main').getByRole('link', { name: 'Review' })).toHaveText('Review');
+	expect(await stored(page)).toBeNull();
+	await use(page);
+	await expect(page.getByTestId('answer-result')).toBeVisible();
+	await expect(film(page)).toHaveText('Film 06');
+	// Only the flag goes from the address.
+	await page.goto('/review/12?tab=rejected&pass=1');
+	await expect(film(page)).toHaveText('Film 05');
+	await expect.poll(() => new URL(page.url()).search).toBe('?tab=rejected');
+	await expect(page.getByRole('tab', { name: /Rejected/ })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	await expect(bar(page)).toHaveCount(0);
+});
+
+test('the movie that opens is read out once, with its place', async ({ page }) => {
+	await resetBackend({ idle: true, hold: true });
+	await start(page);
+	const said = bar(page).getByRole('status');
+	await expect(said).toHaveText('Review all · 1 of 4 · Film 05 (1955)');
+	const region = await said.elementHandle();
+	await skip(page).click();
+	await expect(said).toHaveText('Review all · 2 of 4 · Film 06 (1956)');
+	// The same region throughout, or its change would not be read.
+	expect(await region!.evaluate((el) => el.isConnected)).toBe(true);
+	// One more run to come changes the place in sight, and nothing is read again.
+	await queueRuns([40]);
+	await releaseJobs();
+	await expect(place(page)).toHaveText('Review all · 2 of 5', { timeout: 25_000 });
+	await expect(said).toHaveText('Review all · 2 of 4 · Film 06 (1956)');
+});
+
+test('the bar reads the list again after it could not', async ({ page }) => {
+	await resetBackend({ idle: true, hold: true });
+	// A run on its way: the list is then read every four seconds.
+	await queueRuns([40]);
+	await signIn(page, '/review');
+	await expect(titles(page)).toHaveCount(4);
+	let reads = 0;
+	// The first opens the run; the second is the bar's own.
+	await page.route('**/api/review', (route) =>
+		++reads === 2
+			? route.fulfill({ status: 503, json: { detail: 'Database: Starting' } })
+			: route.fallback()
+	);
+	await page.getByTestId('review-all').click();
+	await expect(film(page)).toHaveText('Film 05');
+	await expect.poll(() => reads).toBe(2);
+	await expect(place(page)).toHaveText('Review all');
+	await expect(next(page)).toHaveCount(0);
+	await expect(place(page)).toHaveText('Review all · 1 of 4', { timeout: 8_000 });
+	await expect(next(page)).toContainText('Film 06');
+});
+
 test('a reload goes on with the pass', async ({ page }) => {
 	await resetBackend({ idle: true });
 	await start(page);
@@ -347,9 +580,7 @@ test('with no run left it waits for those on their way, and opens the one that a
 	await expect(place(page)).toHaveText('Review all');
 	await expect(skip(page)).toHaveCount(0);
 	await expect(bar(page).getByRole('link', { name: 'Back to Review' })).toBeVisible();
-	// The last answer can be undone from here too.
 	await expect(previous(page)).toContainText('Previous: Film 05 (1955)');
-	await expect(previous(page).getByRole('button', { name: 'Undo' })).toBeVisible();
 	// A reload waits on.
 	await page.reload();
 	await expect(waiting).toContainText('Queued: 2');
@@ -358,6 +589,66 @@ test('with no run left it waits for those on their way, and opens the one that a
 	await expect(film(page)).toHaveText('Film 40', ARRIVES);
 	await expect(place(page)).toHaveText('Review all · 5 of 6', ARRIVES);
 	expect(new URL(page.url()).search).toBe('?pass=1');
+});
+
+test('the last answer can be undone while the pass waits', async ({ page }) => {
+	await resetBackend({ idle: true, hold: true });
+	await start(page);
+	await queueRuns([40]);
+	for (const [title, runId] of [
+		['Film 06', 13],
+		['Film 08', 17],
+		['Heat', 20]
+	] as const) {
+		await skip(page).click();
+		await at(page, title, runId);
+	}
+	// Heat has nothing to choose from; Film 05 is gone back to, and answered last.
+	await skip(page).click();
+	await expect(page.getByTestId('pass-waiting')).toBeVisible();
+	await page.goto('/review/12?pass=1');
+	await at(page, 'Film 05', 12);
+	await use(page);
+	await expect(page.getByTestId('pass-waiting')).toContainText('Queued: 1');
+	await expect(previous(page)).toContainText('Previous: Film 05 (1955) · Top pick kept');
+	await previous(page).getByRole('button', { name: 'Undo' }).click();
+	await at(page, 'Film 05', 12);
+	await expect(previous(page)).toContainText(/^Answer \d+: Undone/);
+	expect(await listed()).toContain('Film 05');
+	await skip(page).click();
+	await expect(page.getByTestId('pass-waiting')).toBeVisible();
+	await expect(previous(page)).toHaveCount(0);
+});
+
+test('two reads that both find nothing left end the pass once', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await resetBackend({ idle: true });
+	await signIn(page);
+	await only(page, ['Film 05']);
+	await page.goto('/review/all');
+	await at(page, 'Film 05', 12);
+	await skip(page).click();
+	await page.waitForURL((url) => url.pathname === '/review');
+	await expect(page.locator('.toast')).toHaveCount(1);
+
+	// The same, with a second read asked for while the first is on its way.
+	await page.goto('/review/all');
+	await at(page, 'Film 05', 12);
+	const held: (() => Promise<void>)[] = [];
+	await page.route('**/api/review', async (route) => {
+		if (new URL(page.url()).pathname !== '/review/all') return route.fallback();
+		await new Promise<void>((go) => held.push(async () => go()));
+		await route.fallback();
+	});
+	await skip(page).click();
+	await expect.poll(() => held.length).toBe(1);
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect.poll(() => held.length).toBe(2);
+	for (const go of held) await go();
+	await page.waitForURL((url) => url.pathname === '/review');
+	await expect(titles(page)).toHaveCount(1);
+	await page.waitForTimeout(500);
+	await expect(page.locator('.toast')).toHaveCount(1);
 });
 
 test('at the end the sign says so, and then the list, where the last answer can be undone', async ({
@@ -453,13 +744,30 @@ test('a list that cannot be read is said, and "Try again" goes on', async ({ pag
 	await page.route('**/api/review', (route) =>
 		down ? route.fulfill({ status: 503, json: { detail: 'Database: Starting' } }) : route.fallback()
 	);
+	// Skipped, the movie stays open, and "Skip" can be pressed again.
 	await skip(page).click();
-	await expect(page.getByRole('alert')).toHaveText(/Failed to load: Database: Starting/);
-	expect(new URL(page.url()).pathname).toBe('/review/all');
+	const failed = page.getByRole('alert').filter({ hasText: 'Failed to load: Database: Starting' });
+	await expect(failed).toBeVisible();
+	await at(page, 'Film 05', 12);
+	await expect(skip(page)).toBeEnabled();
+	await skip(page).click();
+	await expect(failed).toBeVisible();
 	down = false;
-	await page.getByRole('button', { name: 'Try again' }).click();
+	await failed.getByRole('button', { name: 'Try again' }).click();
 	await at(page, 'Film 06', 13);
+	await expect(failed).toHaveCount(0);
 	await expect(place(page)).toHaveText('Review all · 2 of 4');
+
+	// Answered, the movie is done with: the pass's own page says it.
+	down = true;
+	await use(page);
+	await expect(failed).toBeVisible();
+	expect(new URL(page.url()).pathname).toBe('/review/all');
+	await expect(previous(page)).toContainText('Previous: Film 06 (1956)');
+	down = false;
+	await failed.getByRole('button', { name: 'Try again' }).click();
+	await at(page, 'Film 08', 17);
+	await expect(place(page)).toHaveText('Review all · 3 of 4');
 });
 
 test('the keys in a pass: n skips, p does nothing, and the legend says so', async ({ page }) => {
