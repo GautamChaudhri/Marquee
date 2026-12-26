@@ -74,7 +74,11 @@ async def registered_profile(sessions: async_sessionmaker[AsyncSession]) -> None
 
 
 async def _run(
-    sessions: async_sessionmaker[AsyncSession], radarr_id: int = 1, **movie: object
+    sessions: async_sessionmaker[AsyncSession],
+    radarr_id: int = 1,
+    *,
+    posters: str = "poster",
+    **movie: object,
 ) -> dict[str, int]:
     async with sessions() as session:
         row = Movie(
@@ -102,7 +106,7 @@ async def _run(
         ids = {"movie": row.id, "run": run.id}
         ledger = []
         for n in (1, 2, 3):
-            data = f"poster {n}".encode()
+            data = f"{posters} {n}".encode()
             (folder / f"r{n}.jpg").write_bytes(data)
             candidate = RunCandidate(
                 run_id=run.id,
@@ -368,7 +372,9 @@ async def no_profile(
 async def test_two_answers_at_once_that_make_the_minimum_queue_the_first_profile(
     sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first, second = await _run(sessions), await _run(sessions, radarr_id=2)
+    first = await _run(sessions)
+    # Its own posters: two answers at once that keep the very same file can fail each other.
+    second = await _run(sessions, radarr_id=2, posters="another poster")
     both_recorded = asyncio.Barrier(2)
     record = feedback.record
 
