@@ -5,11 +5,14 @@ import {
 	chosenOf,
 	factsOf,
 	guidance,
+	JUMP_TEXT,
+	noneQueued,
 	noProfileBlock,
 	offerOf,
 	reachedTarget,
 	refusedLine,
-	startedLine
+	startedLine,
+	type Queue
 } from './jumpStart';
 
 const jump = (change: Partial<JumpStart> = {}): JumpStart => ({
@@ -189,6 +192,36 @@ describe('what the banner says to do', () => {
 		expect(guidance(active({ movies: 12, available: 0 }), 12).note).toBe(
 			'Movies in library: 12 · Required: 30'
 		);
+	});
+});
+
+describe('jump start waiting for runs that nothing brings', () => {
+	const queue = (change: Partial<Queue> = {}): Queue => ({
+		listed: 10,
+		coming: 0,
+		held: false,
+		...change
+	});
+	const waiting = active({ liked: 12, available: 5 });
+
+	it('is said when no run is left and too few movies are listed', () => {
+		expect(JUMP_TEXT.noneQueued).toBe('Runs queued: None');
+		expect(noneQueued(waiting, queue())).toBe(true);
+		expect(noneQueued(waiting, queue({ listed: 17 }))).toBe(true);
+	});
+
+	it.each<[string, JumpStart, Queue | null]>([
+		['not while the list is not known', waiting, null],
+		['not while a run is on its way', waiting, queue({ coming: 1 })],
+		['not with enough movies listed', waiting, queue({ listed: 18 })],
+		['not when no movie is left to queue', { ...waiting, available: 0 }, queue()],
+		['not while the library is read', { ...waiting, reading: true }, queue()],
+		['not beside a problem', { ...waiting, problem: { kind: 'runs', text: 'x' } }, queue()],
+		['not by a list from before runs could be queued', waiting, queue({ held: true })],
+		['not while the profile is built', { ...waiting, phase: 'building' }, queue()],
+		['not once it is stopped', { ...waiting, state: 'stopped', phase: null }, queue()]
+	])('%s', (_, jump, list) => {
+		expect(noneQueued(jump, list)).toBe(false);
 	});
 });
 

@@ -11,14 +11,15 @@ Marquee works on movies managed by Radarr. It runs on an NVIDIA GPU when it find
 the CPU otherwise; the Processor setting on the Settings page chooses.
 
 > **Scope:** Movie posters only. Marquee builds its models, builds a taste profile from the
-> posters already in your library or from 30 you choose, and ranks each movie's TMDB posters
-> as a job (single movie or batch), recording every run and candidate in PostgreSQL. Chosen posters are written into
-> the movie folder with byte-for-byte backup and restore. The web interface covers Library,
-> Review, Taste (including the Taste Map and blind evaluations), Activity, and Settings
-> (Connections, Automation, Engine, Notifications, Backups and storage, and System). A learned
-> correction activates automatically once enough feedback is collected. Everything runs in one
-> Docker container, with scheduled database dumps and rule-based retention. See
-> [docs/architecture.md#deferred](docs/architecture.md#deferred) for deferred work.
+> posters already in your library or from 30 you choose, and ranks each movie's TMDB posters as
+> a job (single movie or batch), recording every run and candidate in PostgreSQL. Chosen
+> posters are written into the movie folder with byte-for-byte backup and restore. The web
+> interface covers Library, Review, Taste (including the Taste Map and blind evaluations),
+> Activity, and Settings (Connections, Automation, Engine, Notifications, Backups and storage,
+> and System). A learned correction activates automatically once enough feedback is collected.
+> Everything runs in one Docker container, with scheduled database dumps and rule-based
+> retention. See [docs/architecture.md#deferred](docs/architecture.md#deferred) for deferred
+> work.
 
 ## Why
 
@@ -167,7 +168,8 @@ in your library, because Marquee cannot tell your own choices from files a tool 
 1. Marquee queues unranked runs of movies chosen at random: as many as posters are missing,
    and a fifth more (36 for 30). A run that fails and a movie you dismiss are made up for by
    another one. When the newest five runs all failed, no more are queued, and the Review page
-   says so with "Try again".
+   says so with "Try again". A canceled run is not replaced: when none is left, the Review page
+   says "Runs queued: None" with "Try again".
 2. You choose a poster for each movie on the Review page. Each is written to its movie's
    folder and counts toward the 30. Run type stays Unranked until the profile is built, and
    "Run new movies" is paused.
@@ -193,10 +195,10 @@ above the list says how many runs are still running and queued.
 
 Opening one movie stays on it after your answer, with Undo and "Next run". **"Review all"**,
 offered when two or more runs are listed, goes through the whole list instead: each answer
-opens the next movie, runs that finish meanwhile join the end (it waits for them), and the
-list opens again when none is left. "Skip" leaves a movie in the list and does not show it again in that pass, and
-"Undo" for the movie before stands at the top of the next one. "Back to Review" ends the pass
-at any point; what you answered stays answered.
+opens the next movie, runs that finish meanwhile join the end (it waits for them), and the list
+opens again when none is left. "Skip" leaves a movie in the list and does not show it again in
+that pass, and "Undo" for the movie before stands at the top of the next one. "Back to Review"
+ends the pass at any point; what you answered stays answered.
 
 ### Without a GPU
 

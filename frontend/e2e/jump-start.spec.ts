@@ -33,6 +33,7 @@ const banner = (page: Page) => page.getByTestId('jump-start-banner');
 const facts = (page: Page) => page.getByTestId('jump-start-facts');
 const block = (page: Page) => page.getByTestId('jump-start-block');
 const problem = (page: Page) => page.getByTestId('jump-start-problem');
+const noneQueued = (page: Page) => page.getByTestId('jump-start-none-queued');
 const rows = (page: Page) => page.getByTestId('review-row');
 
 /** Pick an answer: the radio itself is not drawn, its label is what is pressed. */
@@ -47,6 +48,18 @@ async function elsewhere(act: 'start' | 'stop' | 'finish', body: object = {}) {
 		body: JSON.stringify(body)
 	});
 	expect(answer.ok, await answer.clone().text()).toBe(true);
+}
+
+/** Cancel every run that is queued, as "Cancel batch" does. */
+async function cancelRuns() {
+	const headers = { 'x-api-key': E2E_API_KEY };
+	const found = await fetch(`${FAKE_URL}/api/jobs?kind=poster_run&state=queued&page_size=200`, {
+		headers
+	});
+	for (const { id } of (await found.json()).items) {
+		const answer = await fetch(`${FAKE_URL}/api/jobs/${id}/cancel`, { method: 'POST', headers });
+		expect(answer.ok).toBe(true);
+	}
 }
 
 /** What the page asks the API to change from here on. */
@@ -685,6 +698,18 @@ test('a reply that comes after its page was left changes no page', async ({ page
 	await late('/api/jump-start/start', again, 409);
 	await link(/Review/).click();
 	await late('/api/jump-start/start', again);
+	change.body = null;
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await holdJobs();
+	await elsewhere('start');
+	await cancelRuns();
+	await page.reload();
+	const more = () => noneQueued(page).getByRole('button', { name: 'Try again' }).click(ARRIVES);
+	await link(/Review/).click();
+	await late('/api/jump-start/start', more, 409);
+	await link(/Review/).click();
+	await late('/api/jump-start/start', more);
+	await releaseJobs();
 	change.body = { liked: 3, problem: { kind: 'profile', text: 'Taste profile: Not built' } };
 	await page.reload();
 	await link(/Review/).click();
@@ -819,6 +844,123 @@ test('what keeps jump start from going on is said, with a way to try again', asy
 	expect(await receivedBodies('/api/taste/rebuild')).toHaveLength(2);
 });
 
+test('with every queued run canceled the banner says so, and queues them again', async ({
+	page
+}) => {
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await holdJobs();
+	await elsewhere('start');
+	const change: { body: object | null } = { body: null };
+	await answers(page, '**/api/jump-start', (body) => Object.assign(body, change.body));
+	await signIn(page, '/activity');
+	const review = () =>
+		page
+			.getByRole('navigation')
+			.getByRole('link', { name: /Review/ })
+			.click();
+	await review();
+	await expect(page.locator('main')).toContainText('Queued: 4');
+	await expect(noneQueued(page)).toHaveCount(0);
+
+	await page
+		.getByRole('navigation')
+		.getByRole('link', { name: /Activity/ })
+		.click();
+	await page.locator('tr:has([data-testid="batch-toggle"]) .id a').click();
+	await page.getByRole('button', { name: 'Cancel batch' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Cancel batch' }).click();
+	await expect(page.locator('main')).toContainText('Canceled: 4');
+	await review();
+	await expect(noneQueued(page)).toHaveText(/^\s*Runs queued: None\s*Try again\s*$/);
+	await expect(banner(page)).toContainText('Choose one for each movie below.');
+	await expect(problem(page)).toHaveCount(0);
+
+	// Nothing to try again for: none could be queued, or something else is said.
+	const no = [
+		[{ available: 0 }, 'Movies left to queue: None.'],
+		[{ problem: { kind: 'runs', text: 'Newest 5 runs failed' } }, 'Newest 5 runs failed'],
+		[{ reading: true }, 'Reading library posters']
+	] as const;
+	for (const [body, said] of no) {
+		change.body = body;
+		await page.reload();
+		await expect(banner(page)).toContainText(said);
+		await expect(page.getByTestId('review-toolbar')).toBeVisible();
+		await expect(noneQueued(page)).toHaveCount(0);
+	}
+	change.body = null;
+	await page.reload();
+
+	// A refusal leaves it there.
+	const again = noneQueued(page).getByRole('button', { name: 'Try again' });
+	await failNext('/api/jump-start/start', 409);
+	await again.click();
+	await expect(
+		page.getByText('Not started: The fake failed this request on purpose')
+	).toBeVisible();
+	await expect(noneQueued(page)).toBeVisible();
+
+	await again.click();
+	await expect(noneQueued(page)).toHaveCount(0);
+	await expect(banner(page).getByRole('heading', { name: 'Jump start' })).toBeFocused();
+	await expect(page.locator('main')).toContainText('Queued: 4');
+	expect((await receivedBodies('/api/jump-start/start')).at(-1)).toEqual({ hand_picked: null });
+
+	// Only the Review page says it.
+	await cancelRuns();
+	await page.goto('/taste');
+	await expect(block(page)).toContainText('Chosen: 0 of 3');
+	await expect(page.getByText('Runs queued: None')).toHaveCount(0);
+});
+
+test('"Runs queued: None" does not flash where runs are only not counted yet', async ({ page }) => {
+	await resetBackend({ ...NONE, posters: 3, minLiked: 5 });
+	await holdJobs();
+	await elsewhere('start', { hand_picked: true });
+	// The mark stays if the line was ever drawn.
+	await page.addInitScript(() => {
+		new MutationObserver(() => {
+			if (document.querySelector('[data-testid="jump-start-none-queued"]'))
+				sessionStorage.setItem('flashed', 'yes');
+		}).observe(document, { childList: true, subtree: true });
+	});
+	const flashed = () => page.evaluate(() => sessionStorage.getItem('flashed'));
+	// The list comes well after the status, so for a while they do not match.
+	await page.route('**/api/review', async (route) => {
+		await new Promise((done) => setTimeout(done, 400));
+		await route.continue();
+	});
+	const change: { body: object | null } = { body: null };
+	await answers(page, '**/api/jump-start', (body) => Object.assign(body, change.body));
+	await signIn(page, '/review');
+	await expect(facts(page)).toContainText('Reading library posters');
+	await releaseJobs();
+	await expect(facts(page)).toHaveText('Chosen: 2 of 5', ARRIVES);
+	await expect(rows(page).first()).toBeVisible(ARRIVES);
+	expect(await flashed()).toBeNull();
+
+	// A list from before "Try again" that comes after it knows nothing of the runs it queued.
+	await page.goto('/');
+	await resetBackend({ ...NONE, posters: 0, minLiked: 3 });
+	await holdJobs();
+	await elsewhere('start');
+	await cancelRuns();
+	await page.unroute('**/api/review');
+	await page.route('**/api/review', async (route) => {
+		const response = await route.fetch();
+		await new Promise((done) => setTimeout(done, 1_500));
+		await route.fulfill({ response });
+	});
+	change.body = { problem: { kind: 'runs', text: 'Newest 5 runs failed' } };
+	await page.goto('/review');
+	await expect(problem(page)).toBeVisible();
+	change.body = null;
+	await problem(page).getByRole('button', { name: 'Try again' }).click();
+	await expect(banner(page).getByRole('heading', { name: 'Jump start' })).toBeFocused();
+	await expect(page.locator('main')).toContainText('Queued: 4');
+	expect(await flashed()).toBeNull();
+});
+
 test('the Taste page follows jump start, and shows the profile once it is built', async ({
 	page
 }) => {
@@ -922,6 +1064,7 @@ for (const theme of ['dark', 'light'] as const)
 			for (const [what, body] of [
 				['a problem', { liked: 3, problem: { kind: 'profile', text: 'Taste profile: Not built' } }],
 				['nothing left', { target: 30, available: 0 }],
+				['no run queued', { target: 30 }],
 				['building', { phase: 'building', liked: 3 }],
 				['ready', { phase: 'ready', liked: 3 }]
 			] as const) {

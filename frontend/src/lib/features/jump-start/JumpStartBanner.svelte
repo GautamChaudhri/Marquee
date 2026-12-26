@@ -22,26 +22,28 @@
 		factsOf,
 		guidance,
 		JUMP_TEXT,
+		noneQueued,
 		refusedLine,
-		STOP_CONFIRMATION
+		STOP_CONFIRMATION,
+		type Queue
 	} from './jumpStart.ts';
 	import JumpStartProblem from './JumpStartProblem.svelte';
 
 	let {
-		inPlay,
+		queue,
 		onChanged,
 		onOver
 	}: {
-		/** The movies on the list or on their way to it; null while that is not known. */
-		inPlay: number | null;
-		/** Runs were queued or canceled. */
-		onChanged: () => void;
+		/** The movies on the list and on their way to it; null while that is not known. */
+		queue: Queue | null;
+		/** Runs were queued or canceled: read the list again. */
+		onChanged: () => Promise<void>;
 		/** Jump start was stopped or is complete, and the button that did it is gone. */
 		onOver: () => void;
 	} = $props();
 
 	const jump = $derived($jumpStart?.state === 'active' ? $jumpStart : null);
-	const said = $derived(jump ? guidance(jump, inPlay) : null);
+	const said = $derived(jump ? guidance(jump, queue && queue.listed + queue.coming) : null);
 
 	let heading = $state<HTMLElement>();
 
@@ -64,7 +66,7 @@
 			return;
 		}
 		asking = false;
-		onChanged();
+		void onChanged();
 		await tick();
 		onOver();
 	}
@@ -134,6 +136,12 @@
 					<JumpStartProblem
 						problem={jump.problem}
 						toTaste
+						onRetried={onChanged}
+						onSolved={() => heading?.focus()}
+					/>
+				{:else if noneQueued(jump, queue)}
+					<JumpStartProblem
+						problem={{ kind: 'canceled', text: JUMP_TEXT.noneQueued }}
 						onRetried={onChanged}
 						onSolved={() => heading?.focus()}
 					/>

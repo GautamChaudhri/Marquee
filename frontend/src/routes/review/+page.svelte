@@ -43,14 +43,30 @@
 
 	const view = $derived(asQueueView($queueView));
 	const coming = $derived(pipelineLine(pipeline));
-	const inPlay = $derived(items && items.length + pipeline.running + pipeline.queued);
 	let title = $state<HTMLElement>();
 	/** One gold button: jump start's offer of ranked runs comes before "Review all". */
 	const offering = $derived($jumpStart?.phase === 'ready');
 
 	let gone = false;
 	let asked = 0;
-	let answered = 0;
+	let answered = $state(0);
+	/** The newest read sent before jump start could queue runs again: it was reading the library,
+	 *  or had a problem. */
+	let heldUntil = $state(0);
+	let holding = false;
+	onDestroy(
+		jumpStart.subscribe((jump) => {
+			if (holding) heldUntil = asked;
+			holding = !!jump?.reading || !!jump?.problem;
+		})
+	);
+	const queue = $derived(
+		items && {
+			listed: items.length,
+			coming: pipeline.running + pipeline.queued,
+			held: answered <= heldUntil
+		}
+	);
 
 	/** Read the list. A quiet read (the list following the runs by itself) leaves the page as
 	 *  it is when it fails, and the next one tries again. An answer older than the newest one
@@ -136,7 +152,7 @@
 
 <h1 class="sr-only" tabindex="-1" bind:this={title}>Review</h1>
 
-<JumpStartBanner {inPlay} onChanged={() => void list.now()} onOver={() => title?.focus()} />
+<JumpStartBanner {queue} onChanged={() => list.now()} onOver={() => title?.focus()} />
 
 <!-- One row: the text profile runs use, how the list is shown, and the page's own action. How
      many runs wait is the side menu's number beside Review, on this screen too. -->

@@ -15,6 +15,7 @@ export const JUMP_TEXT = {
 	inProgress: 'Jump start: In progress',
 	nothingLeft:
 		'Movies left to queue: None. Run a movie from the Library, or add movies in Radarr and sync.',
+	noneQueued: 'Runs queued: None',
 	ready:
 		'Ranked runs check and rank the posters and name a top pick. ' +
 		'Run type can be changed later in Settings.',
@@ -172,6 +173,28 @@ export function guidance(
 	if (movies < target) return { text, note: tooSmall(movies, target) };
 	const short = inPlay !== null && liked + inPlay < target;
 	return { text, note: short && available === 0 ? JUMP_TEXT.nothingLeft : null };
+}
+
+/** What the Review list says of jump start's runs, by its newest read. */
+export interface Queue {
+	/** Movies awaiting a choice. */
+	listed: number;
+	/** Movies with a run running or queued. */
+	coming: number;
+	/** That read was sent before jump start could queue runs again, after it had read the library
+	 *  or had a problem: the runs it queues then are not in this count. */
+	held: boolean;
+}
+
+/** Whether jump start waits for runs that nothing brings: those queued were canceled, which it
+ *  does not make up for by itself. `queue`: null while it is not known. */
+export function noneQueued(
+	jump: Pick<JumpStart, 'phase' | 'liked' | 'target' | 'reading' | 'available' | 'problem'>,
+	queue: Queue | null
+): boolean {
+	if (jump.phase !== 'collecting' || jump.reading || jump.problem) return false;
+	if (queue === null || queue.held || queue.coming > 0) return false;
+	return jump.liked + queue.listed < jump.target && jump.available > 0;
 }
 
 /** Whether a change (an answer) is the one that gave a first profile enough posters. */
