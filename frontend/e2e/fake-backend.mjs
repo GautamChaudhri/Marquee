@@ -512,6 +512,8 @@ function initialState() {
 		otherMovies: {},
 		// Jump start: what the API stores (the state, the answer about the library's posters, the
 		// batches it queued) and how many liked posters a first profile needs.
+		/** How many answers the newest rebuild learned from. */
+		taught: 0,
 		jump: { state: 'off', handPicked: null, batches: [] },
 		target: 30,
 		// The connections: what is stored (never a key: the hint only), what the next test,
@@ -3546,7 +3548,8 @@ function tasteStatus() {
 				},
 		profile_ready: !state.noProfile,
 		revision: teaching().length ? 'a'.repeat(64) : 'f'.repeat(64),
-		rebuild_due: teaching().length > 0 && !(isFirstProfile() && likedNow() < state.target),
+		rebuild_due:
+			teaching().length > state.taught && !(isFirstProfile() && likedNow() < state.target),
 		agreement: { blind, by_profile: {}, by_month: {}, not_blind: notBlind, unknown: tally() },
 		residual: (() => {
 			const residual = residualState(state.residual);
@@ -3889,7 +3892,7 @@ setInterval(() => {
 			});
 			if (job.kind === 'taste_rebuild') {
 				if (state.rebuildSkipped) job.result = { skipped: state.rebuildSkipped };
-				else state.noProfile = false;
+				else Object.assign(state, { noProfile: false, taught: teaching().length });
 			}
 			addEvent(state, job.id, 'succeeded');
 			if (job.kind === 'poster_run') leaveRun(job, now);
@@ -4543,8 +4546,11 @@ createServer((req, res) => {
 		state = initialState();
 		apiKey = KEY;
 		resetAccount(url.searchParams.get('setup') ?? 'complete');
-		if (url.searchParams.get('posters') === 'none')
-			for (const movie of state.movies) Object.assign(movie, { poster: null, poster_origin: null });
+		// Only the films up to this one hold a poster: too few for a first profile.
+		const posters = url.searchParams.get('posters');
+		if (posters !== null)
+			for (const movie of state.movies.filter((m) => m.id > Number(posters)))
+				Object.assign(movie, { poster: null, poster_origin: null });
 		// An installation not yet set up has never synced.
 		if (setupCompletedAt === null) state.jobs = state.jobs.filter((j) => j.kind !== 'library_sync');
 		// Nor has it learned from any poster.

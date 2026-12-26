@@ -1,21 +1,23 @@
 <script lang="ts">
-	/** Step 5: the first library sync, followed to its end, then what it found; the first
-	 *  taste profile; the API key for scripts; and "Open Marquee", which marks setup finished. A sync already running
-	 *  when the page opens (a reload) is followed, not queued again. */
+	/** Step 5: the first library sync, followed to its end, then what it found; the first taste
+	 *  profile, or jump start; the API key for scripts; and "Open Marquee", which marks setup
+	 *  finished. A sync already running when the page opens (a reload) is followed, not queued
+	 *  again. */
 	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { SystemInfo } from '#lib/api/types.ts';
 	import { SyncNow } from '#lib/features/library/syncNow.svelte.ts';
 	import { describeJob, isFinal, STATE_WORDS } from '#lib/features/jobs/jobs.ts';
+	import FirstProfile from '#lib/features/jump-start/FirstProfile.svelte';
 	import ApiKeyCard from '#lib/features/settings/ApiKeyCard.svelte';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
+	import { jumpStart } from '#lib/stores/jumpStart.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import CardHead from '#lib/ui/CardHead.svelte';
 	import Notice from '#lib/ui/Notice.svelte';
 	import Row from '#lib/ui/Row.svelte';
 	import StepFooter from './StepFooter.svelte';
-	import TastePanel from './TastePanel.svelte';
 
 	let { onBack }: { onBack: () => void } = $props();
 
@@ -55,8 +57,9 @@
 			refused = result.message;
 			return;
 		}
-		// A full load: the server then sees setup finished and serves the library.
-		window.location.assign('/');
+		// A full load: the server then sees setup finished and serves the app. Jump start's
+		// posters are chosen on the Review page.
+		window.location.assign($jumpStart?.state === 'active' ? '/review' : '/');
 	}
 
 	/** Read what the step shows, and follow a sync found under way. */
@@ -108,7 +111,7 @@
 	{/if}
 </Card>
 
-<TastePanel {synced} />
+<FirstProfile place="setup" {synced} />
 
 {#if keyHint !== null}
 	<ApiKeyCard hint={keyHint} hidden={$developerMode} />

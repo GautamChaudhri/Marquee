@@ -211,33 +211,43 @@ async function signedInAtSync(page: import('@playwright/test').Page) {
 	await expect(board(page)).toHaveText('Step 5 of 5: First sync');
 }
 
+/** Say that the library's posters are the owner's own choices: enough of them build a profile. */
+async function handPicked(page: import('@playwright/test').Page) {
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+}
+
 test('the first taste profile is built from the library posters once the sync is done', async ({
 	page
 }) => {
 	await resetBackend({ setup: 'incomplete' });
 	await signedInAtSync(page);
-	const panel = page.getByTestId('setup-taste');
-	await expect(panel.getByTestId('setup-profile')).toHaveText('Not built');
+	const panel = page.getByTestId('first-profile');
+	await expect(panel.getByTestId('first-profile-status')).toHaveText('Not built');
 	await expect(panel).toContainText('Requires: Library sync');
-	await expect(panel.getByTestId('setup-seed')).toHaveCount(0);
+	await expect(panel.getByTestId('first-profile-build')).toHaveCount(0);
 
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
-	await expect(panel.getByTestId('setup-seed-count')).toHaveText(/^\d+$/);
-	const count = Number(await panel.getByTestId('setup-seed-count').textContent());
-	await panel.getByTestId('setup-seed').click();
+	await handPicked(page);
+	await expect(panel.getByTestId('first-profile-count')).toHaveText(/^\d+$/);
+	const count = Number(await panel.getByTestId('first-profile-count').textContent());
+	await panel.getByTestId('first-profile-build').click();
 
 	// The wall fills as the posters are read, then the profile is built.
-	await expect(panel.getByTestId('setup-posters-read')).toHaveText(`${count} of ${count}`, {
+	await expect(panel.getByTestId('first-profile-read')).toHaveText(`${count} of ${count}`, {
 		timeout: 15_000
 	});
-	await expect(panel.getByTestId('setup-wall').locator('img')).toHaveCount(Math.min(count, 32));
-	await expect(panel.getByTestId('setup-profile')).toHaveText('Built', { timeout: 15_000 });
-	await expect(panel.getByTestId('setup-seed')).toHaveCount(0);
+	await expect(panel.getByTestId('first-profile-wall').locator('img')).toHaveCount(
+		Math.min(count, 32)
+	);
+	await expect(panel.getByTestId('first-profile-status')).toHaveText('Built', { timeout: 15_000 });
+	await expect(panel.getByTestId('first-profile-build')).toHaveCount(0);
 
 	// A reload finds it built and offers nothing more.
 	await page.reload();
-	await expect(page.getByTestId('setup-taste').getByTestId('setup-profile')).toHaveText('Built');
+	await expect(page.getByTestId('first-profile').getByTestId('first-profile-status')).toHaveText(
+		'Built'
+	);
 	await expect(page.getByTestId('setup-open')).toBeEnabled();
 });
 
@@ -253,12 +263,13 @@ test('a refused sync or build says so once, and can be asked again', async ({ pa
 	await expect(page.getByTestId('setup-sync-note')).toHaveCount(0);
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
 
+	await handPicked(page);
 	await failNext('/api/taste/seed', 409);
-	await page.getByTestId('setup-seed').click();
-	await expect(page.getByTestId('setup-seed-refused')).toHaveText(why);
+	await page.getByTestId('first-profile-build').click();
+	await expect(page.getByTestId('first-profile-refused')).toHaveText(why);
 	expect(await page.getByText(why).count()).toBe(1);
-	await page.getByTestId('setup-seed').click();
-	await expect(page.getByTestId('setup-seed-refused')).toHaveCount(0);
+	await page.getByTestId('first-profile-build').click();
+	await expect(page.getByTestId('first-profile-refused')).toHaveCount(0);
 });
 
 test('a reload while the profile is being built follows the same job', async ({ page }) => {
@@ -266,10 +277,11 @@ test('a reload while the profile is being built follows the same job', async ({ 
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
-	await page.getByTestId('setup-seed').click();
-	await expect(page.getByTestId('setup-profile')).not.toHaveText('Not built');
+	await handPicked(page);
+	await page.getByTestId('first-profile-build').click();
+	await expect(page.getByTestId('first-profile-status')).not.toHaveText('Not built');
 	await page.reload();
-	await expect(page.getByTestId('setup-profile')).toHaveText('Built', { timeout: 15_000 });
+	await expect(page.getByTestId('first-profile-status')).toHaveText('Built', { timeout: 15_000 });
 	const jobs = (await (
 		await fetch(`${FAKE_URL}/api/jobs?kind=taste_seed`, {
 			headers: { 'x-api-key': E2E_API_KEY }
@@ -314,12 +326,12 @@ test('"Try again" after a failed load follows the taste profile already being bu
 	await queue('/api/taste/seed');
 	await failNext('/api/taste/seed/preview', 500, 'GET');
 	await page.reload();
-	const panel = page.getByTestId('setup-taste');
+	const panel = page.getByTestId('first-profile');
 	await expect(panel.getByRole('alert')).toContainText('Failed to load:');
 	await panel.getByRole('button', { name: 'Try again' }).click();
-	await expect(panel.getByTestId('setup-profile')).toHaveText('Queued');
+	await expect(panel.getByTestId('first-profile-status')).toHaveText('Queued');
 	await releaseJobs();
-	await expect(panel.getByTestId('setup-profile')).toHaveText('Built', { timeout: 15_000 });
+	await expect(panel.getByTestId('first-profile-status')).toHaveText('Built', { timeout: 15_000 });
 });
 
 test('only the way on is gold: an optional source saves with a plain button', async ({ page }) => {
@@ -346,15 +358,15 @@ test('only the way on is gold: an optional source saves with a plain button', as
 test('with no poster in the library the reason is shown, and setup still finishes', async ({
 	page
 }) => {
-	await resetBackend({ setup: 'incomplete', posters: 'none' });
+	await resetBackend({ setup: 'incomplete', posters: 0 });
 	await signedInAtSync(page);
 	await page.getByTestId('setup-sync').click();
 	await expect(page.getByTestId('setup-sync-state')).toHaveText('Succeeded', { timeout: 15_000 });
-	await expect(page.getByTestId('setup-seed-note')).toContainText(
+	await expect(page.getByTestId('first-profile-note')).toContainText(
 		'No posters named poster found in the movie folders.'
 	);
-	await expect(page.getByTestId('setup-seed-later')).toBeVisible();
-	await expect(page.getByTestId('setup-seed')).toHaveCount(0);
+	await expect(page.getByTestId('jump-start-start')).toBeVisible();
+	await expect(page.getByTestId('first-profile-build')).toHaveCount(0);
 	await page.getByTestId('setup-open').click();
 	await expect(page).toHaveURL(/\/$/);
 });

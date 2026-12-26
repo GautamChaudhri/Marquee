@@ -6,6 +6,9 @@
 	import { AnswerFeed } from '#lib/features/taste/answerFeed.svelte.ts';
 	import AnswerRows from '#lib/features/taste/AnswerRows.svelte';
 	import AnswersDialog from '#lib/features/taste/AnswersDialog.svelte';
+	import FirstProfile from '#lib/features/jump-start/FirstProfile.svelte';
+	import { noProfileBlock } from '#lib/features/jump-start/jumpStart.ts';
+	import JumpStartBlock from '#lib/features/jump-start/JumpStartBlock.svelte';
 	import BuildProfile from '#lib/features/taste/BuildProfile.svelte';
 	import {
 		changeSince,
@@ -26,6 +29,7 @@
 	import TasteMapCard from '#lib/features/taste/TasteMapCard.svelte';
 	import { formatDay } from '#lib/format.ts';
 	import { pressOnce } from '#lib/heldKey.ts';
+	import { jumpStart, refreshJumpStart } from '#lib/stores/jumpStart.ts';
 	import { refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Badge from '#lib/ui/Badge.svelte';
@@ -69,6 +73,7 @@
 			return;
 		}
 		status = result.data;
+		if (!result.data.profile_ready) void refreshJumpStart();
 		run.sync(result.data.evaluation.running);
 	}
 
@@ -156,12 +161,10 @@
 	);
 	const liked = $derived(status?.exemplars['active']?.['positive'] ?? 0);
 	const disliked = $derived(status?.exemplars['active']?.['negative'] ?? 0);
-	const records = $derived(
-		Object.values(status?.exemplars ?? {})
-			.flatMap((byPolarity) => Object.values(byPolarity))
-			.reduce((sum, n) => sum + n, 0)
-	);
 	const ready = $derived(status?.profile_ready ?? false);
+	/** What stands in the profile's place: a profile that was registered and is not ready was
+	 *  lost. */
+	const block = $derived(noProfileBlock(status !== null && status.profile !== null, $jumpStart));
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
 </script>
@@ -218,7 +221,15 @@
 				>
 			{/if}
 		</header>
-		{#if !ready}<BuildProfile {liked} {records} onBuilt={changed} />{/if}
+		{#if !ready}
+			{#if block === 'rebuild'}
+				<BuildProfile {liked} problem={$jumpStart?.problem?.text} onBuilt={changed} />
+			{:else if block === 'active'}
+				<JumpStartBlock onBuilt={changed} />
+			{:else}
+				<FirstProfile place="taste" onBuilt={changed} />
+			{/if}
+		{/if}
 
 		<div class="pair">
 			<Card pad="even" labelledby="taste-placement" testid="evaluation-card">

@@ -72,7 +72,8 @@ test('a first build answered after the page is left is not followed', async ({ p
 	await signIn(page);
 	const release = await holdPosts(page, '**/api/taste/seed');
 	await page.goto('/taste');
-	const button = page.getByTestId('build-profile-start');
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+	const button = page.getByTestId('first-profile-build');
 	await button.click();
 	await expect(button).toBeDisabled();
 	await leftOut(page, release, '/api/taste/seed');
@@ -84,7 +85,7 @@ test('a page that is left while it asks about the profile opens no popup elsewhe
 	await resetBackend({ profile: 'none', map: 'none' });
 	await signIn(page);
 	await page.goto('/taste');
-	await expect(page.getByTestId('build-profile-start')).toBeVisible();
+	await expect(page.getByTestId('first-profile')).toBeVisible();
 	const release = await holdNext(page, '**/api/taste');
 	await page.getByRole('button', { name: 'Run blind evaluation' }).click();
 	await page

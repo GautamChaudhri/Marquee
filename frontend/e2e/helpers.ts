@@ -84,8 +84,9 @@ export async function resetBackend(
 		/** How far setup has come: `complete` by default; `fresh` (no account), `incomplete`
 		 *  (the account only), or `updated` (set up before accounts existed: no account). */
 		setup?: 'complete' | 'fresh' | 'incomplete' | 'updated';
-		/** `none`: no movie has a poster, so a seed has nothing to read. */
-		posters?: 'none';
+		/** Only the films up to this number have a poster; 0: none has, so a seed has nothing to
+		 *  read. */
+		posters?: number;
 		/** No taste profile: `none` (nothing learned from yet), or `lost` (its posters are kept). */
 		profile?: 'none' | 'lost';
 		/** Only the films up to this number: a library too small for a first profile. */
@@ -134,7 +135,7 @@ export async function resetBackend(
 	if (options.setup) params.set('setup', options.setup);
 	if (options.profile) params.set('profile', options.profile);
 	if (options.rebuildSkipped) params.set('rebuildSkipped', '1');
-	if (options.posters) params.set('posters', options.posters);
+	if (options.posters !== undefined) params.set('posters', String(options.posters));
 	if (options.movies) params.set('movies', String(options.movies));
 	if (options.checks) params.set('checks', options.checks);
 	if (options.unranked) params.set('unranked', '1');

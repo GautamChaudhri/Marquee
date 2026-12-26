@@ -66,7 +66,12 @@ for (const theme of ['dark', 'light'] as const) {
 
 		await resetBackend({ profile: 'none', map: 'none' });
 		await open(page, '/taste', theme);
-		await expect(page.getByTestId('build-profile-start')).toBeVisible();
+		await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+		await expect(page.getByTestId('first-profile-build')).toBeVisible();
 		await passes(page, 'no profile');
+		await resetBackend({ profile: 'lost', map: 'none' });
+		await open(page, '/taste', theme);
+		await expect(page.getByTestId('build-profile-start')).toBeVisible();
+		await passes(page, 'a lost profile');
 	});
 }

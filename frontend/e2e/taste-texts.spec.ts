@@ -274,8 +274,9 @@ test('a rebuild that fails with no reason, and a build that does', async ({ page
 
 	await resetBackend({ profile: 'none', hold: true });
 	await page.goto('/taste');
-	await page.getByTestId('build-profile-start').click();
-	await expect(page.getByTestId('build-profile-reason')).toContainText(
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+	await page.getByTestId('first-profile-build').click();
+	await expect(page.getByTestId('first-profile-reason')).toContainText(
 		'Not built: Reason not recorded'
 	);
 });

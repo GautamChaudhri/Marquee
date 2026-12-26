@@ -32,7 +32,8 @@ test('Taste at 390 px: before the first profile', async ({ page }) => {
 	await resetBackend({ profile: 'none', map: 'none' });
 	await signIn(page);
 	await page.goto('/taste');
-	await expect(page.getByTestId('build-profile-start')).toBeInViewport({ ratio: 1 });
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+	await expect(page.getByTestId('first-profile-build')).toBeInViewport({ ratio: 1 });
 	await fits(page, page.locator('main'));
 	await page.goto('/movies/2');
 	await page.getByRole('button', { name: /^Run/ }).first().click();

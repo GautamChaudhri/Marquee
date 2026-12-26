@@ -64,13 +64,11 @@ test('the dialog leads to the Taste page, which builds the profile from the libr
 	await expect(page).toHaveURL(/\/taste$/);
 
 	await expect(page.getByTestId('taste-status')).toContainText('Taste profile: Not built');
-	await expect(page.getByTestId('build-profile')).toContainText(
-		'Required before any run · Built from: Library posters'
-	);
-	await expect(page.getByTestId('build-profile-count')).toHaveText(/^[1-9]\d*$/);
-	await page.getByTestId('build-profile-start').click();
-	await expect(page.getByTestId('build-profile-job')).toContainText(/^Build: .+ · Job \d+/);
-	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+	await expect(page.getByTestId('first-profile-count')).toHaveText(/^[1-9]\d*$/);
+	await page.getByTestId('first-profile-build').click();
+	await expect(page.getByTestId('first-profile-status')).toHaveText(/^(Queued|Reading|Building)/);
+	await expect(page.getByTestId('first-profile')).toHaveCount(0, { timeout: 15_000 });
 	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile\s+Up to date/);
 
 	await page.goto('/movies/2');
@@ -86,19 +84,23 @@ test('a profile that was lost is built again from the posters it learned from', 
 	await resetBackend({ profile: 'lost' });
 	await signIn(page);
 	await page.goto('/taste');
-	await expect(page.getByTestId('build-profile')).toContainText('Built from: Liked posters');
+	await expect(page.getByTestId('build-profile')).toContainText(
+		'Required before any ranked run · Built from: Liked posters'
+	);
+	await expect(page.getByTestId('build-profile-count')).toHaveText(/^[1-9]\d*$/);
 	await page.getByTestId('build-profile-start').click();
+	await expect(page.getByTestId('build-profile-job')).toContainText(/^Build: .+ · Job \d+/);
 	await expect(page.getByTestId('build-profile')).toHaveCount(0, { timeout: 15_000 });
 });
 
-test('a profile that cannot be built says why on the page', async ({ page }) => {
-	await resetBackend({ profile: 'none', posters: 'none' });
+test('a profile that cannot be built from the library says why on the page', async ({ page }) => {
+	await resetBackend({ profile: 'none', posters: 0 });
 	await signIn(page);
 	await page.goto('/taste');
-	await expect(page.getByTestId('build-profile-reason')).toContainText(
+	await expect(page.getByTestId('first-profile-note')).toContainText(
 		'No posters named poster found in the movie folders'
 	);
-	await expect(page.getByTestId('build-profile-start')).toHaveCount(0);
+	await expect(page.getByTestId('first-profile-build')).toHaveCount(0);
 });
 
 test('a rebuild with too few posters keeps its reason on the page', async ({ page }) => {
@@ -123,7 +125,8 @@ test('the map’s card is read again once the first profile is built', async ({ 
 	const line = page.getByTestId('taste-map-line');
 	await expect(line).toHaveText('Taste profile: Not built');
 	built = true;
-	await page.getByTestId('build-profile-start').click();
+	await page.getByTestId('hand-picked').getByText('Yes', { exact: true }).click();
+	await page.getByTestId('first-profile-build').click();
 	await expect(page.getByTestId('taste-status')).toContainText(/Taste profile\s+Up to date/, {
 		timeout: 15_000
 	});
