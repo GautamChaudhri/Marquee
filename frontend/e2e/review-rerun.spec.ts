@@ -42,6 +42,17 @@ async function atTopRight(page: Page, button: string, firstRow: string) {
 	expect(box.x).toBeGreaterThan(main.x + main.width / 2);
 }
 
+/** The Review list's toolbar ends with "Rerun all" and then the page's main button. */
+async function endsToolbar(page: Page) {
+	await atTopRight(page, 'review-all', '[data-testid="review-toolbar"]');
+	const rerun = (await page.getByTestId('rerun-all').boundingBox())!;
+	const all = (await page.getByTestId('review-all').boundingBox())!;
+	// On a phone the main button may take a line of its own under it.
+	if (Math.abs(rerun.y - all.y) <= 1) expect(all.x).toBeGreaterThanOrEqual(rerun.x + rerun.width);
+	else expect(all.y).toBeGreaterThanOrEqual(rerun.y + rerun.height);
+	expect(Math.max(rerun.x + rerun.width, all.x + all.width)).toBeCloseTo(all.x + all.width, 0);
+}
+
 /** The run page's actions stand in its header: Rerun, then the keyboard help at the end. */
 async function inHeader(page: Page) {
 	const rerun = (await page.getByTestId('rerun-movie').boundingBox())!;
@@ -72,7 +83,7 @@ test('Rerun all asks first, sends one batch of every movie listed, and they come
 	const badge = page.getByTestId('worker-badge');
 	await expect(badge).toContainText('Worker: Attention');
 	await expect(badge).toHaveAttribute('title', 'Worker: Attention · Queued: 1 · Issues: 1');
-	await atTopRight(page, 'rerun-all', '[data-testid="review-toolbar"]');
+	await endsToolbar(page);
 
 	// It asks first, with the number; Cancel sends nothing.
 	await page.getByTestId('rerun-all').click();
@@ -116,7 +127,7 @@ test('Rerun all works the same in the gallery, at 390 px', async ({ page }) => {
 	await views.getByRole('button', { name: 'Gallery' }).click();
 	const tiles = page.getByTestId('review-tile');
 	await expect(tiles).toHaveCount(4);
-	await atTopRight(page, 'rerun-all', '[data-testid="review-toolbar"]');
+	await endsToolbar(page);
 	await noSidewaysScroll(page);
 
 	await page.getByTestId('rerun-all').click();

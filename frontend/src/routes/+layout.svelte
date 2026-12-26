@@ -25,6 +25,7 @@
 		'/': 'Library',
 		'/movies/[id]': 'Movie',
 		'/review': 'Review',
+		'/review/all': 'Review',
 		'/review/[runId]': 'Review',
 		'/taste': 'Taste',
 		'/taste/map': 'Taste map',
@@ -97,9 +98,10 @@
 	});
 
 	// The Review entry's number: read at the same moment, after each answer, and by itself,
-	// since runs finish while any page is open. The Review list reads itself on the same rule
-	// and gives the number, so there the entry and the list always say the same.
-	const listed = $derived(route === '/review');
+	// since runs finish while any page is open. The Review list, and the page where a pass waits
+	// for runs, read the list on the same rule and give the number, so there the entry and the
+	// list always say the same.
+	const listed = $derived(route === '/review' || route === '/review/all');
 	$effect(() => {
 		if (bare || listed) return;
 		const count = follow(refreshPendingReviews, reviewWait);

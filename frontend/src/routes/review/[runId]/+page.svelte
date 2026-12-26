@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, call } from '#lib/api/client.ts';
@@ -9,6 +10,7 @@
 		FeedbackRequest,
 		FeedbackResult,
 		Movie,
+		PendingList,
 		RunDetail
 	} from '#lib/api/types.ts';
 	import AnswerResult from '#lib/features/review/AnswerResult.svelte';
@@ -34,7 +36,26 @@
 		type Ranking,
 		type Shown
 	} from '#lib/features/review/panel.ts';
+	import {
+		answered,
+		comesNext,
+		isInPass,
+		NEW_PASS,
+		nextFrom,
+		pass,
+		PASS_HREF,
+		PASS_TEXT,
+		passRunHref,
+		placeIn,
+		rerun,
+		skipped,
+		titleOf,
+		undone,
+		type PreviousAnswer
+	} from '#lib/features/review/pass.ts';
+	import PassBar from '#lib/features/review/PassBar.svelte';
 	import PreviewCard from '#lib/features/review/PreviewCard.svelte';
+	import PreviousNotice from '#lib/features/review/PreviousNotice.svelte';
 	import RankPanel from '#lib/features/review/RankPanel.svelte';
 	import RejectedSections from '#lib/features/review/RejectedSections.svelte';
 	import MovieTextSettings from '#lib/features/text-profiles/MovieTextSettings.svelte';
@@ -57,7 +78,7 @@
 	import UnrankedBadge from '#lib/features/runs/UnrankedBadge.svelte';
 	import { formatDuration, formatWhen } from '#lib/format.ts';
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
-	import { refreshPendingReviews } from '#lib/stores/review.ts';
+	import { pendingReviews, readReviewList, refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
 		providerLabel,
@@ -252,6 +273,7 @@
 		nextNote = null;
 		rerunBusy = false;
 		rerunError = null;
+		skipBusy = false;
 		if (!Number.isInteger(id) || id < 1) {
 			notFound = true;
 			return;
@@ -336,7 +358,88 @@
 			rerunError = result.message;
 			return;
 		}
+		if (inPass) {
+			const title = titleOf({ id, movie_id }, movie, queue);
+			pass.update((now) => rerun(now ?? NEW_PASS, { id, movie_id }, title));
+			await openNext();
+			return;
+		}
 		await goto('/review');
+	}
+
+	// ── "Review all" ─────────────────────────────────────────────────────
+
+	/** The page was opened by a "Review all" pass, which goes on to the next run by itself. */
+	const inPass = $derived(isInPass(page.url.searchParams));
+	/** The Review list as last read, for the pass's bar. */
+	let queue = $state<PendingList | null>(null);
+	let queueAsked = 0;
+	let queueUsed = 0;
+	let skipBusy = $state(false);
+
+	const movieId = $derived(
+		run?.movie_id ?? queue?.items.find((item) => item.run_id === runId)?.movie_id ?? null
+	);
+	/** What the pass did last. An undo is said on the page of its own movie alone. */
+	const previous = $derived.by(() => {
+		const last = inPass ? $pass?.previous : null;
+		return last?.kind === 'undone' && last.runId !== runId ? null : last;
+	});
+	const inQueue = $derived(
+		queue && movieId !== null
+			? {
+					at: placeIn($pass ?? NEW_PASS, queue, movieId),
+					next: nextFrom($pass ?? NEW_PASS, queue, movieId)
+				}
+			: null
+	);
+
+	async function readQueue(): Promise<PendingList | null> {
+		const seq = ++queueAsked;
+		const result = await readReviewList();
+		if (!result.ok) return null;
+		if (seq > queueUsed) {
+			queueUsed = seq;
+			queue = result.data;
+		}
+		return result.data;
+	}
+
+	// The side menu's number follows the runs by itself. Once it says that the list has another
+	// length than the one held here, the bar's is read again.
+	$effect(() => {
+		if (inPass && queue?.items.length !== $pendingReviews) void readQueue();
+	});
+
+	/** Open what the pass comes to next, by the list as it is now. With no run left, or a list
+	 *  that could not be read, the pass's own page says so. */
+	async function openNext() {
+		const id = runId;
+		const list = await readQueue();
+		if (id !== runId) return;
+		const step = list && comesNext(get(pass) ?? NEW_PASS, list);
+		await goto(step?.kind === 'run' ? passRunHref(step.run.run_id) : PASS_HREF);
+	}
+
+	/** Leave the movie in the list and go on; the pass does not come to it again. */
+	async function skip() {
+		if (skipBusy || sending !== null || rerunBusy) return;
+		const id = runId;
+		skipBusy = true;
+		// Neither the run nor the list may be read yet; the list then says whose run this is.
+		const movie =
+			movieId ?? (await readQueue())?.items.find((item) => item.run_id === id)?.movie_id ?? null;
+		if (id !== runId) return;
+		if (movie !== null) pass.update((now) => skipped(now ?? NEW_PASS, movie));
+		await openNext();
+	}
+
+	/** The previous movie's answer was undone: its page is open again. */
+	async function afterPreviousUndo(answer: PreviousAnswer, wrote: boolean, here: boolean) {
+		pass.update((now) => now && undone(now, answer, wrote));
+		if (!here) return;
+		if (answer.runId === runId) void loadEvents(runId);
+		else await goto(passRunHref(answer.runId));
 	}
 
 	// ── Answers ──────────────────────────────────────────────────────────
@@ -360,7 +463,10 @@
 	/** Send an answer for the run it was made on. The next run may be open when the reply
 	 *  comes: what it says is then about a run that is no longer here, and is left out. */
 	async function send(next: Answer, retry = false) {
+		// "Skip" was pressed first: the next movie is opening.
+		if (skipBusy) return;
 		const id = runId;
+		const of = run;
 		confirming = null;
 		failure = null;
 		sending = next.action;
@@ -372,6 +478,13 @@
 		);
 		if (result.ok) void refreshPendingReviews();
 		if (id !== runId) return;
+		if (result.ok && inPass && of) {
+			keys.settled();
+			// The next page says what was recorded. This one stays as it is until that opens.
+			pass.update((now) => answered(now ?? NEW_PASS, of, titleOf(of, movie, queue), result.data));
+			await openNext();
+			return;
+		}
 		sending = null;
 		if (result.ok) {
 			keys.settled();
@@ -654,6 +767,11 @@
 		) {
 			e.preventDefault();
 			useThis(previewed.id);
+		} else if (inPass) {
+			// A pass goes one way: "n" is its "Skip".
+			if (e.key !== 'n') return;
+			e.preventDefault();
+			void skip();
 		} else if (e.key === 'n' && !nextBusy) {
 			e.preventDefault();
 			void stepQueue(1);
@@ -670,10 +788,27 @@
 	<title>{movie ? `Review ${movie.title} · Marquee` : 'Review · Marquee'}</title>
 </svelte:head>
 
+{#if inPass}
+	<PassBar
+		at={inQueue?.at}
+		next={inQueue?.next}
+		busy={skipBusy}
+		disabled={sending !== null || rerunBusy}
+		onSkip={() => void skip()}
+	/>
+	{#if previous}
+		<PreviousNotice
+			{previous}
+			runHref={previous.runId === runId ? null : passRunHref(previous.runId)}
+			onUndone={afterPreviousUndo}
+		/>
+	{/if}
+{/if}
+
 <PageHeader
 	title={run ? (movie?.title ?? `Run ${run.id}`) : null}
 	href={movie ? `/movies/${movie.id}` : undefined}
-	back={{ href: '/review', label: 'Review' }}
+	back={inPass ? null : { href: '/review', label: 'Review' }}
 >
 	{#if run}
 		{#if movie?.year}<span>{movie.year}</span>{/if}
@@ -739,7 +874,11 @@
 					<span><kbd>←</kbd>/<kbd>→</kbd> Previous or next design</span>
 					<span><kbd>Space</kbd> Zoom</span>
 					<span><kbd>Enter</kbd> Use this poster</span>
-					<span><kbd>n</kbd>/<kbd>p</kbd> Next or previous run</span>
+					{#if inPass}
+						<span><kbd>n</kbd> {PASS_TEXT.skip}</span>
+					{:else}
+						<span><kbd>n</kbd>/<kbd>p</kbd> Next or previous run</span>
+					{/if}
 					<span><kbd>?</kbd> Show or hide shortcuts</span>
 				</p>
 			{/if}
@@ -748,7 +887,9 @@
 				<Notice message={readOnly} testid="read-only">
 					{#snippet action()}
 						{#if latest && latest !== run?.id}
-							<TextLink inline href="/review/{latest}">Latest run: {latest}</TextLink>
+							<TextLink inline href={inPass ? passRunHref(latest) : `/review/${latest}`}
+								>Latest run: {latest}</TextLink
+							>
 						{/if}
 					{/snippet}
 				</Notice>

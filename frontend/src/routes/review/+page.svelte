@@ -1,8 +1,19 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { get } from 'svelte/store';
+	import { goto } from '$app/navigation';
 	import { api, call } from '#lib/api/client.ts';
 	import type { PendingReview } from '#lib/api/types.ts';
 	import { NO_RUNS_QUEUED } from '#lib/features/library/runMissing.ts';
+	import {
+		pass,
+		PASS_HREF,
+		PASS_TEXT,
+		passRunHref,
+		undone,
+		type PreviousAnswer
+	} from '#lib/features/review/pass.ts';
+	import PreviousNotice from '#lib/features/review/PreviousNotice.svelte';
 	import QueueCard from '#lib/features/review/QueueCard.svelte';
 	import QueueTile from '#lib/features/review/QueueTile.svelte';
 	import TextProfileButton from '#lib/features/text-profiles/TextProfileButton.svelte';
@@ -67,6 +78,21 @@
 		list.stop();
 	});
 
+	// ── Review all ───────────────────────────────────────────────────────
+
+	/** A "Review all" pass that led here is over. What it did last is said once more, so that
+	 *  the last answer of a pass can be undone too. */
+	const over = get(pass);
+	pass.set(null);
+	const previous = over?.previous && over.previous.kind !== 'undone' ? over.previous : null;
+
+	/** Undone: the pass goes on, with that movie open again. */
+	async function afterUndo(answer: PreviousAnswer, wrote: boolean, here: boolean) {
+		if (!here || !over) return;
+		pass.set(undone(over, answer, wrote));
+		await goto(passRunHref(answer.runId));
+	}
+
 	// ── Rerun all ────────────────────────────────────────────────────────
 
 	let asking = $state(false);
@@ -124,9 +150,17 @@
 					Rerun all
 				</Button>
 			{/if}
+			{#if items && items.length > 1}
+				<Button variant="primary" href={PASS_HREF} data-testid="review-all">{PASS_TEXT.name}</Button
+				>
+			{/if}
 		{/snippet}
 	</Toolbar>
 </div>
+
+{#if previous}
+	<PreviousNotice {previous} runHref="/review/{previous.runId}" onUndone={afterUndo} />
+{/if}
 
 {#if coming}
 	<div class="coming">
