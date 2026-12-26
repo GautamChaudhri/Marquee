@@ -88,10 +88,13 @@ export function offerOf(
 	if (own >= jump.target && preview.refusal === null) return { kind: 'build' };
 
 	const missing = Math.max(jump.target - jump.liked - own, 0);
-	const toChoose = `Posters to choose: ${missing}`;
+	const line = [
+		own > 0 && `From the library: ${own}`,
+		(missing > 0 || own === 0) && `Posters to choose: ${missing}`
+	];
 	return {
 		kind: 'start',
-		line: own > 0 ? `From the library: ${own} · ${toChoose}` : toChoose,
+		line: line.filter(Boolean).join(' · '),
 		note: startNote(jump, missing, own)
 	};
 }
@@ -118,7 +121,8 @@ function tooSmall(movies: number, target: number): string {
 
 /** The line once it has started. `coming`: the movies with a run running or queued. */
 export function startedLine(jump: Pick<JumpStart, 'reading'>, coming: number): string {
-	return `Started · ${jump.reading ? READING : `Runs queued: ${coming}`}`;
+	if (jump.reading) return `Started · ${READING}`;
+	return coming > 0 ? `Started · Runs queued: ${coming}` : 'Started';
 }
 
 // ── While it is active ───────────────────────────────────────────────────

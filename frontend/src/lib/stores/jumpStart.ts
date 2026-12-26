@@ -1,7 +1,7 @@
 /** Jump start, as the API last gave it: the guided start of an installation with too few
- *  hand-picked posters for a first taste profile. Null until it is read. The layout reads it
- *  when the shell shows, the Review list reads it with itself while it is active, and an answer
- *  or an undo is followed by a read. Reads are numbered as the Review count's are, so an older
+ *  hand-picked posters for a first taste profile. Null until it is read. While it is active
+ *  it is followed with the Review list or its count (`followReviews`), and an answer or an undo
+ *  is followed by a read. Reads are numbered as the Review count's are, so an older
  *  answer never takes a newer one's place. */
 import { writable } from 'svelte/store';
 import { api, call, type ApiResult } from '#lib/api/client.ts';

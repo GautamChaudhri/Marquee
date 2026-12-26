@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** Jump start on the Review list, where its posters are chosen: how far it is and what to do;
 	 *  that the profile is being built; and, once it is, the choice of ranked runs. */
+	import { tick } from 'svelte';
 	import {
 		stopJumpStart,
 		finishJumpStart,
@@ -27,12 +28,15 @@
 
 	let {
 		inPlay,
-		onChanged
+		onChanged,
+		onOver
 	}: {
 		/** The movies on the list or on their way to it; null while that is not known. */
 		inPlay: number | null;
 		/** Runs were queued or canceled. */
 		onChanged: () => void;
+		/** Jump start was stopped or is complete, and the button that did it is gone. */
+		onOver: () => void;
 	} = $props();
 
 	const jump = $derived($jumpStart?.state === 'active' ? $jumpStart : null);
@@ -56,6 +60,8 @@
 		}
 		asking = false;
 		onChanged();
+		await tick();
+		onOver();
 	}
 
 	// ── The run type, once the profile is built ──────────────────────────
@@ -72,6 +78,8 @@
 			return;
 		}
 		if (runType === 'ranked') toast(JUMP_TEXT.ranked, 'good');
+		await tick();
+		onOver();
 	}
 </script>
 

@@ -25,7 +25,7 @@
 		rerunAllConfirmation
 	} from '#lib/features/review/review.ts';
 	import { jumpStart } from '#lib/stores/jumpStart.ts';
-	import { followReviewList, readReviewList } from '#lib/stores/review.ts';
+	import { followReviews, readReviewList } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -44,6 +44,7 @@
 	const view = $derived(asQueueView($queueView));
 	const coming = $derived(pipelineLine(pipeline));
 	const inPlay = $derived(items && items.length + pipeline.running + pipeline.queued);
+	let title = $state<HTMLElement>();
 	/** One gold button: jump start's offer of ranked runs comes before "Review all". */
 	const offering = $derived($jumpStart?.phase === 'ready');
 
@@ -71,7 +72,7 @@
 		pipeline = { running, queued };
 	}
 
-	const list = followReviewList(read);
+	const list = followReviews(read);
 
 	onMount(() => {
 		void list.now();
@@ -133,9 +134,9 @@
 
 <svelte:head><title>Review · Marquee</title></svelte:head>
 
-<h1 class="sr-only">Review</h1>
+<h1 class="sr-only" tabindex="-1" bind:this={title}>Review</h1>
 
-<JumpStartBanner {inPlay} onChanged={() => void list.now()} />
+<JumpStartBanner {inPlay} onChanged={() => void list.now()} onOver={() => title?.focus()} />
 
 <!-- One row: the text profile runs use, how the list is shown, and the page's own action. How
      many runs wait is the side menu's number beside Review, on this screen too. -->

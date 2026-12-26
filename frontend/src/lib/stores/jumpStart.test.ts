@@ -61,7 +61,7 @@ describe('the Review list beside it', () => {
 		vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
 		const reads = (now: object | null) => {
 			store.jumpStart.set(now as never);
-			const list = review.followReviewList(review.readReviewList);
+			const list = review.followReviews(review.readReviewList);
 			void list.now();
 			list.stop();
 			return asked
@@ -79,7 +79,7 @@ describe('the Review list beside it', () => {
 		vi.useFakeTimers();
 		vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} });
 		store.jumpStart.set(null);
-		const list = review.followReviewList(review.readReviewList);
+		const list = review.followReviews(review.readReviewList);
 		void list.now();
 		const answer = (path: string, value: unknown) =>
 			asked

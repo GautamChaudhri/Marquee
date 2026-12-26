@@ -10,12 +10,10 @@
 	import { tabFromParam } from '#lib/features/settings/settings.ts';
 	import NoProfileDialog from '#lib/features/taste/NoProfileDialog.svelte';
 	import { pressOnce } from '#lib/heldKey.ts';
-	import { follow } from '#lib/poll.ts';
 	import { standsAlone } from '#lib/shell.ts';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
-	import { refreshJumpStart } from '#lib/stores/jumpStart.ts';
-	import { pendingReviews, refreshPendingReviews, reviewWait } from '#lib/stores/review.ts';
+	import { followReviews, pendingReviews, refreshPendingReviews } from '#lib/stores/review.ts';
 	import Nav from '#lib/ui/Nav.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
 	import TopBar from '#lib/ui/TopBar.svelte';
@@ -88,19 +86,18 @@
 			: [])
 	]);
 
-	// The Settings entry's mark, the access rules, and jump start: read when the shell first
-	// shows (after sign-in, too: the sign-in page is bare, and the layout stays mounted), and
-	// again after each save, check, or answer.
+	// The Settings entry's mark and the access rules: read when the shell first shows (after
+	// sign-in, too: the sign-in page is bare, and the layout stays mounted), and again after
+	// each save or check.
 	$effect(() => {
 		if (bare) return;
 		untrack(() => {
 			void refreshConnections();
 			void refreshAccess();
-			void refreshJumpStart();
 		});
 	});
 
-	// The Review entry's number: read at the same moment, after each answer, and by itself,
+	// The Review entry's number, and jump start with it: read at the same moment, after each answer, and by itself,
 	// since runs finish while any page is open. The Review list and the pages of a pass read the
 	// list on the same rule and give the number, so there the entry and the list always say the
 	// same.
@@ -108,7 +105,7 @@
 	const listed = $derived(route === '/review' || passing);
 	$effect(() => {
 		if (bare || listed) return;
-		const count = follow(refreshPendingReviews, reviewWait);
+		const count = followReviews(refreshPendingReviews);
 		void count.now();
 		return count.stop;
 	});

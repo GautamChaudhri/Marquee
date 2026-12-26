@@ -75,7 +75,7 @@ describe('the one thing to do without a profile', () => {
 		const refusal = 'Training posters: 4 · Taste profile: Not built';
 		expect(offerOf(jump({ liked: 4 }), library(40, { refusal }), true, true)).toEqual({
 			kind: 'start',
-			line: 'From the library: 40 · Posters to choose: 0',
+			line: 'From the library: 40',
 			note: null
 		});
 	});
@@ -122,6 +122,8 @@ describe('the one thing to do without a profile', () => {
 	it('once started, says how many runs are coming, or that the library is read first', () => {
 		expect(startedLine(active(), 36)).toBe('Started · Runs queued: 36');
 		expect(startedLine(active({ reading: true }), 0)).toBe('Started · Reading library posters');
+		// Not counted yet, or all finished.
+		expect(startedLine(active(), 0)).toBe('Started');
 	});
 });
 

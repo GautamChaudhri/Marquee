@@ -56,10 +56,10 @@ export async function readReviewList(): Promise<ApiResult<PendingList>> {
 	return result;
 }
 
-/** Follow the Review list on a page that shows it or walks it; `read` is the page's own read.
- *  With each comes how far jump start is, while it is active or not known yet, and both are in
- *  before the next wait is decided. */
-export function followReviewList(read: (quiet: boolean) => Promise<unknown>) {
+/** Follow the runs that wait for a review: `read` gives the list, or its counts. With each read
+ *  comes how far jump start is, while it is active or not known yet, and both are in before the
+ *  next wait is decided. The layout follows them on every page that does not itself. */
+export function followReviews(read: (quiet: boolean) => Promise<unknown>) {
 	const standing = () => {
 		const jump = get(jumpStart);
 		return jump === null || jump.state === 'active' ? refreshJumpStart() : null;

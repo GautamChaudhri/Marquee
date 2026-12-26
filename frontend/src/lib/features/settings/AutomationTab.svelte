@@ -157,6 +157,8 @@
 		}
 		apply(result.data);
 		toast('Saved', 'good');
+		// With the profile built, saving a run type ends jump start.
+		if (paused) void refreshJumpStart();
 	}
 
 	/** Jump start was started after this tab was opened: its row says so, and shows the run type

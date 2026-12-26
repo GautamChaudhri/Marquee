@@ -2,7 +2,7 @@
 	/** The Taste page while there is no taste profile and Marquee has liked posters to build one
 	 *  from: enough for a first one, or those a lost one was built from. When it cannot be built,
 	 *  the reason stays here. */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
 	import JobNote from '#lib/features/jobs/JobNote.svelte';
@@ -33,7 +33,23 @@
 		build.note ?? (reason ? `Not built: ${reason}` : build.job === null ? problem : null)
 	);
 
-	onDestroy(() => build.stop());
+	// A build under way, which an answer queued, is followed: a press answers that same job.
+	onMount(async () => {
+		const mine = build.job;
+		const result = await call(
+			api.GET('/api/jobs', {
+				params: { query: { kind: ['taste_rebuild'], state: ['queued', 'running'], limit: 1 } }
+			})
+		);
+		if (!gone && result.ok && result.data.items.length > 0 && build.job === mine)
+			void build.start();
+	});
+
+	let gone = false;
+	onDestroy(() => {
+		gone = true;
+		build.stop();
+	});
 </script>
 
 <ProfileBlock from="Liked posters" testid="build-profile">

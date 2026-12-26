@@ -5,15 +5,14 @@
 	 *  builds from them; one already under way when the page opens is followed, not queued again.
 	 *  Otherwise jump start is started, and setup then says how many runs are on their way. It
 	 *  never holds up "Open Marquee". */
-	import { onDestroy } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { api, call } from '#lib/api/client.ts';
 	import type { SeedPreview } from '#lib/api/types.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
 	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import { buildReason } from '#lib/features/taste/taste.ts';
-	import { follow } from '#lib/poll.ts';
 	import { jumpStart, refreshJumpStart, startJumpStart } from '#lib/stores/jumpStart.ts';
-	import { refreshPendingReviews, reviewWait, runsComing } from '#lib/stores/review.ts';
+	import { followReviews, refreshPendingReviews, runsComing } from '#lib/stores/review.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import CardHead from '#lib/ui/CardHead.svelte';
@@ -38,14 +37,18 @@
 	let {
 		place,
 		synced = true,
-		onBuilt = () => {}
+		onBuilt = () => {},
+		onStarted = () => line?.focus()
 	}: {
 		/** The Taste page's header says that there is no profile, so the card does not. */
 		place: 'setup' | 'taste';
 		/** Nothing is known of the library before its first sync. */
 		synced?: boolean;
-		/** A build ended. */
+		/** A build ended, or a profile was found. */
 		onBuilt?: () => void;
+		/** Jump start started, and the button that did it is gone: put the focus where its news
+		 *  is. */
+		onStarted?: () => void;
 	} = $props();
 
 	let preview = $state<SeedPreview | null>(null);
@@ -70,7 +73,6 @@
 	const postersDone = $derived(postersRead(job, total));
 	const tiles = $derived(preview ? wallTiles(preview.movie_ids) : []);
 	const showWall = $derived(building || stage === 'built');
-	const reason = $derived(built || building ? null : buildReason(job));
 
 	const PROFILE_WORDS = {
 		queued: 'Queued',
@@ -82,7 +84,7 @@
 	const profileWord = $derived.by(() => {
 		if (built) return PROFILE_WORDS.built;
 		if (jump?.phase === 'building') return PROFILE_WORDS.building;
-		return stage !== null && stage !== 'built' ? PROFILE_WORDS[stage] : 'Not built';
+		return building || reason ? PROFILE_WORDS[stage as 'failed'] : 'Not built';
 	});
 
 	// ── The question and the one action ──────────────────────────────────
@@ -107,26 +109,46 @@
 		open && preview && jump ? offerOf(jump, preview, asked, handPicked) : null
 	);
 	const variant = $derived(place === 'taste' ? 'primary' : 'secondary');
-	/** Why the library's posters are not asked about. */
+	/** Why the last build from the library left nothing: of interest while another could be made. */
+	const reason = $derived(
+		built || building || started || offer?.kind === 'start' ? null : buildReason(job)
+	);
+	/** Why there can be none. Training posters that exist already are no reason to give: jump
+	 *  start counts them. */
 	const libraryNote = $derived(
-		offer?.kind === 'start' && !asked && jump?.state === 'off' && !reason
-			? (preview?.refusal ?? null)
+		offer?.kind === 'start' && jump?.state === 'off' && preview?.exemplars === 0
+			? preview.refusal
 			: null
 	);
+	const refused = $derived(startNote ?? (offer?.kind === 'build' ? action.note : null));
 	const later = $derived(place === 'setup' && offer?.kind === 'build');
 
 	async function start() {
 		starting = true;
 		startNote = null;
 		const result = await startJumpStart(handPicked);
-		// The Taste page has already gone on to its next block when this comes back.
-		if (result.ok) void refreshPendingReviews();
-		if (gone) return;
 		starting = false;
-		if (result.ok) return;
+		if (result.ok) {
+			void refreshPendingReviews();
+			await tick();
+			// On the Taste page another block has this one's place by now.
+			if (document.activeElement === document.body) onStarted();
+			return;
+		}
+		if (gone) return;
 		if (result.status === 422) required = result.message;
 		else startNote = refusedLine('Not started', result.message);
+		// Something changed since this was read: what is offered may be another thing now.
+		void read();
 	}
+
+	function build() {
+		startNote = null;
+		void action.start();
+	}
+
+	/** The line that says it has started. */
+	let line = $state<HTMLElement>();
 
 	// ── Reading ──────────────────────────────────────────────────────────
 
@@ -149,6 +171,7 @@
 		error = null;
 		preview = found.data;
 		ready = taste.data.profile_ready;
+		if (ready) onBuilt();
 	}
 
 	/** Read where things stand, and follow a build found under way. */
@@ -163,13 +186,11 @@
 		if (synced) void load();
 	});
 
-	// Started: the runs on their way, until this page is left.
+	// Started: the runs on their way, until setup is left. On the Taste page the layout follows
+	// them.
 	$effect(() => {
-		if (!started) return;
-		const standing = follow(
-			() => Promise.all([refreshJumpStart(), refreshPendingReviews()]),
-			reviewWait
-		);
+		if (!started || place === 'taste') return;
+		const standing = followReviews(refreshPendingReviews);
 		void standing.now();
 		return standing.stop;
 	});
@@ -184,11 +205,8 @@
 	<CardHead title="Taste profile" id="taste-profile">
 		{#snippet actions()}
 			{#if offer?.kind === 'build'}
-				<Button
-					{variant}
-					busy={action.active}
-					onclick={() => void action.start()}
-					data-testid="first-profile-build">Build taste profile</Button
+				<Button {variant} busy={action.active} onclick={build} data-testid="first-profile-build"
+					>Build taste profile</Button
 				>
 			{:else if offer?.kind === 'start'}
 				<Button
@@ -250,7 +268,9 @@
 			</Row>
 		{:else if started && jump && !built}
 			<Row label={JUMP_TEXT.name}>
-				<span role="status" data-testid="jump-start-line">{startedLine(jump, $runsComing)}</span>
+				<span tabindex="-1" bind:this={line} data-testid="jump-start-line"
+					>{startedLine(jump, $runsComing)}</span
+				>
 			</Row>
 		{/if}
 		{#if started && jump?.problem}<JumpStartProblem problem={jump.problem} />{/if}
@@ -278,13 +298,8 @@
 				</div>
 			{/if}
 		{/if}
-		{#if action.note ?? startNote}
-			<Notice
-				plain
-				tone="bad"
-				message={(action.note ?? startNote)!}
-				testid="first-profile-refused"
-			/>
+		{#if refused}
+			<Notice plain tone="bad" message={refused} testid="first-profile-refused" />
 		{/if}
 		{#if synced && reason}
 			<Notice

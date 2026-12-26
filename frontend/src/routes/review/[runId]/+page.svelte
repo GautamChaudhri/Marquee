@@ -84,7 +84,7 @@
 	import { PRESSED, pressOnce } from '#lib/heldKey.ts';
 	import { stillHere } from '#lib/stillHere.ts';
 	import { jumpStart, refreshJumpStart } from '#lib/stores/jumpStart.ts';
-	import { followReviewList, readReviewList, refreshPendingReviews } from '#lib/stores/review.ts';
+	import { followReviews, readReviewList, refreshPendingReviews } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import {
 		providerLabel,
@@ -453,7 +453,7 @@
 	// The bar follows the list as the list's own page does, and tries again after a failed read.
 	$effect(() => {
 		if (!inPass) return;
-		const list = followReviewList(readQueue);
+		const list = followReviews(readQueue);
 		void list.now();
 		return list.stop;
 	});

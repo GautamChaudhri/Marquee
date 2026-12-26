@@ -165,6 +165,7 @@
 	/** What stands in the profile's place: a profile that was registered and is not ready was
 	 *  lost. */
 	const block = $derived(noProfileBlock(status !== null && status.profile !== null, $jumpStart));
+	let progress = $state<JumpStartBlock>();
 	const learning = $derived(status ? learningFigure(status.residual) : null);
 	const blind = $derived(status?.agreement.blind ?? null);
 </script>
@@ -225,9 +226,9 @@
 			{#if block === 'rebuild'}
 				<BuildProfile {liked} problem={$jumpStart?.problem?.text} onBuilt={changed} />
 			{:else if block === 'active'}
-				<JumpStartBlock onBuilt={changed} />
+				<JumpStartBlock bind:this={progress} onBuilt={changed} />
 			{:else}
-				<FirstProfile place="taste" onBuilt={changed} />
+				<FirstProfile place="taste" onBuilt={changed} onStarted={() => progress?.focus()} />
 			{/if}
 		{/if}
 

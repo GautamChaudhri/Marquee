@@ -17,7 +17,7 @@
 	import PreviousNotice from '#lib/features/review/PreviousNotice.svelte';
 	import { pipelineLine } from '#lib/features/review/review.ts';
 	import MarqueeSign from '#lib/features/setup/MarqueeSign.svelte';
-	import { followReviewList, readReviewList } from '#lib/stores/review.ts';
+	import { followReviews, readReviewList } from '#lib/stores/review.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Notice from '#lib/ui/Notice.svelte';
 	import TextLink from '#lib/ui/TextLink.svelte';
@@ -61,7 +61,7 @@
 		else await end();
 	}
 
-	const queue = followReviewList(read);
+	const queue = followReviews(read);
 
 	/** The end: the sign for a moment, then the list. With less motion asked for, the list at
 	 *  once, which says the same in a line. A pass that met no movie has nothing to say. */
