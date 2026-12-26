@@ -36,7 +36,7 @@ from marquee.jobs import queue, review
 from marquee.jobs.handlers import poster_write
 from marquee.jobs.registry import JobContext, JobKind
 from marquee.jobs.worker import Worker
-from marquee.taste import exemplars, feedback
+from marquee.taste import exemplars, feedback, rebuild
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
@@ -454,6 +454,7 @@ async def test_undoing_a_select_recorded_before_it_taught_changes_and_queues_not
 
 
 @pytest.mark.parametrize("state", ["queued", "running"])
+@pytest.mark.usefixtures("no_profile")
 async def test_an_answer_that_teaches_is_refused_while_the_library_is_read(
     sessions: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
@@ -514,6 +515,71 @@ async def test_an_answer_that_teaches_is_refused_while_the_library_is_read(
         )
         await session.commit()
     assert (await _answer(sessions, waiting["run"], "a", deploy=False)).created
+
+
+async def test_with_a_profile_no_answer_is_refused_for_a_seed_job(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    from marquee.jobs.handlers.taste_seed import add_seed
+
+    ids = await _run(sessions)
+    async with sessions() as session:
+        await add_seed(session)
+        await session.commit()
+    answered = await _answer(sessions, ids["run"], "a", deploy=False)
+    assert answered.created
+    async with sessions() as session:
+        assert (await review.revoke(session, event_id=answered.outcome.event.id)).created
+
+
+@pytest.mark.usefixtures("no_profile")
+async def test_an_answer_refused_while_the_library_is_read_did_nothing_to_files(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """A refusal rolls the records back, and cannot bring a file back: so it comes first."""
+    from marquee.jobs.handlers.taste_seed import add_read
+
+    ids, other = await _run(sessions), await _run(sessions, radarr_id=2, posters="another")
+    chosen = await _answer(sessions, ids["run"], "a")
+    assert chosen.deploy_job is not None
+    fetched = poster_write._staged_path(chosen.deploy_job.id)
+    fetched.parent.mkdir(parents=True, exist_ok=True)
+    fetched.write_bytes(b"the original, fetched by an attempt that failed")
+    kept = sorted(settings.exemplars_dir.iterdir())
+    async with sessions() as session:
+        await add_read(session)
+        await session.commit()
+
+    async with sessions() as session:
+        with pytest.raises(feedback.FeedbackRefusedError, match="^Not recorded: Library"):
+            await review.revoke(session, event_id=chosen.outcome.event.id)
+    with pytest.raises(feedback.FeedbackRefusedError, match="^Not recorded: Library"):
+        await _answer(sessions, other["run"], "b")
+
+    assert fetched.is_file() and sorted(settings.exemplars_dir.iterdir()) == kept
+    async with sessions() as session:
+        assert (await session.get_one(Job, chosen.deploy_job.id)).state == "queued"
+
+
+@pytest.mark.usefixtures("no_profile")
+async def test_a_read_queued_while_an_answer_waits_for_another_is_seen(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.jobs.handlers.taste_seed import add_read
+
+    ids = await _run(sessions)
+    wait = rebuild.lock_first_profile
+
+    async def meanwhile(session: AsyncSession) -> None:
+        await wait(session)
+        async with sessions() as other:
+            await add_read(other)
+            await other.commit()
+
+    monkeypatch.setattr(rebuild, "lock_first_profile", meanwhile)
+    with pytest.raises(feedback.FeedbackRefusedError, match="^Not recorded: Library"):
+        await _answer(sessions, ids["run"], "a", deploy=False)
+    assert await _count(sessions, PreferenceEvent) == await _count(sessions, Exemplar) == 0
 
 
 # ── Two picks in quick succession ─────────────────────────────────────────

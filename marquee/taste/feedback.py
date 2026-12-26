@@ -577,6 +577,11 @@ async def record(
     return outcome
 
 
+def revoke_key(event_id: int) -> str:
+    """The idempotency key of an undo sent without one."""
+    return f"revoke:{event_id}"
+
+
 async def revoke(
     session: AsyncSession, *, event_id: int, idempotency_key: str | None = None
 ) -> Outcome:
@@ -586,7 +591,7 @@ async def revoke(
     library: restoring a deployment is how a poster is put back. The default key is
     ``revoke:<event id>``, so asking twice returns the same revoke.
     """
-    key = check_key(idempotency_key or f"revoke:{event_id}")
+    key = check_key(idempotency_key or revoke_key(event_id))
     if (existing := await event_by_key(session, key)) is not None:
         return await replay(session, existing)
     target = await session.get(PreferenceEvent, event_id)

@@ -8,9 +8,10 @@ minimum of liked posters), and commits once. :func:`revoke` and :func:`remove` l
 no deploy. The API and the command line call these; the taste package cannot, because
 queueing a job is above it.
 
-While the library's posters are being read (a ``taste_seed`` job queued or running), every
-answer but a ``dismiss`` and its undo is refused and nothing is recorded: the seed's import
-was made for an installation with no training poster yet.
+While an installation that never had a taste profile has its library's posters read (a
+``taste_seed`` job queued or running), every answer but a ``dismiss`` and its undo is refused
+and nothing is recorded: the seed's import was made for an installation with no training
+poster yet.
 
 A choice whose poster cannot be written, because the movie's folder is read-only or closed to
 Marquee, is refused before anything is recorded. A refused deploy (the movie has no folder to write to) does not undo the feedback: the
@@ -34,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
 from marquee.db.models import Job, Movie, PosterRun, PreferenceEvent
-from marquee.db.models.taste import ACTION_DISMISS
+from marquee.db.models.taste import ACTION_DISMISS, ACTION_REMOVE
 from marquee.jobs import jump_start
 from marquee.jobs.handlers import taste_seed
 from marquee.jobs.handlers.poster_write import (
@@ -83,20 +84,34 @@ async def _replayed(session: AsyncSession, outcome: feedback.Outcome) -> ReviewR
     return ReviewResult(outcome=outcome, deploy_job=deploy, rebuild_job=rebuild)
 
 
-async def _refuse_during_library_read(session: AsyncSession, event: PreferenceEvent) -> None:
-    """Asked last, just before the commit, so that a read queued meanwhile is seen."""
-    if event.action == ACTION_DISMISS:
+async def _refuse_during_library_read(
+    session: AsyncSession, action: str | None, *, undoes: int | None = None
+) -> None:
+    """Refuse an answer that changes the training posters while the library's are read for
+    the first profile. ``undoes``: the event an undo takes back.
+
+    Asked twice: before anything is done, because a refusal takes back what was recorded and
+    not what was done to files, and last, when a read queued meanwhile is seen.
+    """
+    if undoes is not None:
+        undone = await session.get(PreferenceEvent, undoes)
+        action = undone.action if undone is not None else None
+    if action == ACTION_DISMISS or not await rebuild.is_first(session):
         return
-    if event.revokes_event_id is not None:
-        undone = await session.get(PreferenceEvent, event.revokes_event_id)
-        if undone is not None and undone.action == ACTION_DISMISS:
-            return
     if await taste_seed.in_flight(session):
         raise feedback.FeedbackRefusedError(LIBRARY_BEING_READ)
 
 
+async def _refuse_first(
+    session: AsyncSession, idempotency_key: str, action: str | None, *, undoes: int | None = None
+) -> None:
+    """:func:`_refuse_during_library_read` before anything is done. A key already used is a
+    replay, which changes nothing and is answered."""
+    if await feedback.event_by_key(session, idempotency_key) is None:
+        await _refuse_during_library_read(session, action, undoes=undoes)
+
+
 async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bool) -> ReviewResult:
-    await _refuse_during_library_read(session, outcome.event)
     result = ReviewResult(outcome=outcome)
     if deploy and outcome.deploy_candidate_id is not None:
         try:
@@ -116,6 +131,10 @@ async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bo
             )
         else:
             result.rebuild_note = rebuild.too_few_liked(liked)
+    # Last: the wait for another answer's lock is behind it, and only the commit follows.
+    await _refuse_during_library_read(
+        session, outcome.event.action, undoes=outcome.event.revokes_event_id
+    )
     return result
 
 
@@ -165,6 +184,7 @@ async def submit(
 ) -> ReviewResult:
     """Record feedback on a run, queue what it calls for, and commit once."""
     try:
+        await _refuse_first(session, idempotency_key, action)
         if deploy:
             await _refuse_unwritable(session, run_id, action, idempotency_key)
         outcome = await feedback.record(
@@ -204,6 +224,8 @@ async def revoke(
     """Revoke one earlier event, cancel its poster write if that has not happened yet, queue
     the rebuild the revoke calls for, and commit once."""
     try:
+        key = idempotency_key or feedback.revoke_key(event_id)
+        await _refuse_first(session, key, None, undoes=event_id)
         outcome = await feedback.revoke(session, event_id=event_id, idempotency_key=idempotency_key)
         if outcome.replayed:
             return await _replayed(session, outcome)
@@ -220,6 +242,7 @@ async def revoke(
 async def remove(session: AsyncSession, *, exemplar_id: int, idempotency_key: str) -> ReviewResult:
     """Stop learning from one exemplar, queue the rebuild it calls for, and commit once."""
     try:
+        await _refuse_first(session, idempotency_key, ACTION_REMOVE)
         outcome = await feedback.remove(
             session, exemplar_id=exemplar_id, idempotency_key=idempotency_key
         )
