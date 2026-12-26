@@ -8,6 +8,10 @@ minimum of liked posters), and commits once. :func:`revoke` and :func:`remove` l
 no deploy. The API and the command line call these; the taste package cannot, because
 queueing a job is above it.
 
+While the library's posters are being read (a ``taste_seed`` job queued or running), every
+answer but a ``dismiss`` and its undo is refused and nothing is recorded: the seed's import
+was made for an installation with no training poster yet.
+
 A choice whose poster cannot be written, because the movie's folder is read-only or closed to
 Marquee, is refused before anything is recorded. A refused deploy (the movie has no folder to write to) does not undo the feedback: the
 exemplars are the owner's statement, the deploy is a separate matter. The result says why.
@@ -28,7 +32,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
-from marquee.db.models import Job, Movie, PosterRun
+from marquee.db.models import Job, Movie, PosterRun, PreferenceEvent
+from marquee.db.models.taste import ACTION_DISMISS
+from marquee.jobs.handlers import taste_seed
 from marquee.jobs.handlers.poster_write import (
     WriteRefusedError,
     add_deploy,
@@ -36,9 +42,11 @@ from marquee.jobs.handlers.poster_write import (
     folder_refusal,
 )
 from marquee.jobs.handlers.taste_rebuild import TASTE_REBUILD, add_rebuild
-from marquee.taste import feedback, rebuild
+from marquee.taste import exemplars, feedback, rebuild
 
 logger = logging.getLogger(__name__)
+
+LIBRARY_BEING_READ = "Not recorded: Library posters are being read"
 
 
 @dataclass
@@ -47,6 +55,8 @@ class ReviewResult:
     deploy_job: Job | None = None
     deploy_note: str | None = None
     rebuild_job: Job | None = None
+    rebuild_note: str | None = None
+    """Why the changed training posters queued no rebuild."""
 
     @property
     def created(self) -> bool:
@@ -71,7 +81,20 @@ async def _replayed(session: AsyncSession, outcome: feedback.Outcome) -> ReviewR
     return ReviewResult(outcome=outcome, deploy_job=deploy, rebuild_job=rebuild)
 
 
+async def _refuse_during_library_read(session: AsyncSession, event: PreferenceEvent) -> None:
+    """Asked last, just before the commit, so that a read queued meanwhile is seen."""
+    if event.action == ACTION_DISMISS:
+        return
+    if event.revokes_event_id is not None:
+        undone = await session.get(PreferenceEvent, event.revokes_event_id)
+        if undone is not None and undone.action == ACTION_DISMISS:
+            return
+    if await taste_seed.in_flight(session):
+        raise feedback.FeedbackRefusedError(LIBRARY_BEING_READ)
+
+
 async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bool) -> ReviewResult:
+    await _refuse_during_library_read(session, outcome.event)
     result = ReviewResult(outcome=outcome)
     if deploy and outcome.deploy_candidate_id is not None:
         try:
@@ -80,13 +103,17 @@ async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bo
             )
         except WriteRefusedError as exc:
             result.deploy_note = str(exc)
-    if outcome.revision_changed and await rebuild.could_publish(
-        session, await feedback.active_positive_count(session)
-    ):
+    if outcome.revision_changed:
         assert outcome.revision_after is not None
-        result.rebuild_job, _ = await add_rebuild(
-            session, outcome.revision_after, event_id=outcome.event.id
-        )
+        await rebuild.lock_first_profile(session)
+        liked = await feedback.active_positive_count(session)
+        if await rebuild.could_publish(session, liked):
+            # Counted again under the lock: another answer may have changed the set since.
+            result.rebuild_job, _ = await add_rebuild(
+                session, await exemplars.revision(session), event_id=outcome.event.id
+            )
+        else:
+            result.rebuild_note = rebuild.too_few_liked(liked)
     return result
 
 

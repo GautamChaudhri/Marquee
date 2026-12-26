@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 PROFILE_SUFFIX = ".npz"
 NO_PROFILE = "No taste profile exists, and a run needs one. Build it on the Taste page."
 TOO_FEW_LIKED = "Liked posters: {liked} of {minimum} required"
+# pg_advisory_xact_lock key: while a profile would be the first, answers count one at a time.
+FIRST_PROFILE_LOCK = 0x4D51_2600
 KEEP_NEWEST = 5
 _PROFILE_NAME = re.compile(r"[0-9a-f]{64}\.npz")
 
@@ -180,6 +182,13 @@ async def is_first(session: AsyncSession) -> bool:
     return not profile_exists() and await session.scalar(select(TasteProfile.id).limit(1)) is None
 
 
+def too_few_liked(liked: int) -> str:
+    """Why nothing is built from this many liked posters."""
+    from marquee.config import pipeline_settings
+
+    return TOO_FEW_LIKED.format(liked=liked, minimum=pipeline_settings.TASTE_SEEDING_MIN_POSTERS)
+
+
 async def could_publish(session: AsyncSession, liked: int) -> bool:
     """Whether a rebuild from ``liked`` liked posters is worth queueing. Only one is not: a
     first profile from fewer than ``TASTE_SEEDING_MIN_POSTERS``, which :func:`plan_build`
@@ -187,6 +196,17 @@ async def could_publish(session: AsyncSession, liked: int) -> bool:
     from marquee.config import pipeline_settings
 
     return liked >= pipeline_settings.TASTE_SEEDING_MIN_POSTERS or not await is_first(session)
+
+
+async def lock_first_profile(session: AsyncSession) -> None:
+    """While a profile would be the first, wait for every other answer in progress.
+
+    An answer counts the liked posters inside its own transaction, which another movie's
+    answer does not see: without this, two answers at 28 of 30 would both count 29, and
+    neither would queue the build. Held until the caller's transaction ends.
+    """
+    if await is_first(session):
+        await session.execute(select(func.pg_advisory_xact_lock(FIRST_PROFILE_LOCK)))
 
 
 # ── The registry ──────────────────────────────────────────────────────────
@@ -340,7 +360,7 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
                 row.file_name, row.file_name, row.sha256, row.weight, row.movie_id
             )
     minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
-    too_few = TOO_FEW_LIKED.format(liked=len(positives), minimum=minimum)
+    too_few = too_few_liked(len(positives))
     if len(positives) < minimum and await is_first(session):
         raise TooFewPostersError(too_few)
     if not positives and not profile_exists():

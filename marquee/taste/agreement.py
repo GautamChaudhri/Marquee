@@ -441,6 +441,7 @@ async def status(session: AsyncSession, *, leave_out: Collection[int] = ()) -> S
         counts.setdefault(state, {})[polarity] = int(count)
     profile = await rebuild.active_profile(session)
     revision = await exemplars.revision(session)
+    liked = counts.get("active", {}).get("positive", 0)
     pairs = build_residual_pairs(await feedback.residual_events(session))
     return Status(
         exemplars=counts,
@@ -449,7 +450,7 @@ async def status(session: AsyncSession, *, leave_out: Collection[int] = ()) -> S
         rebuild_due=(
             profile.revision != revision
             if profile is not None
-            else any(by.get("positive") for state, by in counts.items() if state == "active")
+            else liked > 0 and await rebuild.could_publish(session, liked)
         ),
         agreement=await agreement(session),
         residual_subjects=len({pair.subject for pair in pairs}),

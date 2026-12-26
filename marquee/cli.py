@@ -1775,6 +1775,8 @@ def _print_review_result(result: Any, title: str) -> None:
         print(f"deploy    not deployed: {result.deploy_note}")
     if result.rebuild_job is not None:
         print(f"rebuild   job {result.rebuild_job.id} taste_rebuild")
+    elif result.rebuild_note:
+        print(f"rebuild   not queued: {result.rebuild_note}")
 
 
 async def _follow_review(sessions: Any, result: Any) -> None:

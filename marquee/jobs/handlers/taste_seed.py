@@ -30,11 +30,12 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.db.engine import create_engine, create_session_factory
 from marquee.db.models import Exemplar, Job, Movie
+from marquee.db.models.job import ACTIVE_STATES
 from marquee.fs.paths import PathMappingError
 from marquee.jobs import queue
 from marquee.jobs.gpu_child import describe_error
@@ -149,6 +150,13 @@ async def latest(session: AsyncSession) -> Job | None:
     """The newest ``taste_seed`` job, whatever its state."""
     return await session.scalar(
         select(Job).where(Job.kind == KIND).order_by(Job.id.desc()).limit(1)
+    )
+
+
+async def in_flight(session: AsyncSession) -> bool:
+    """Whether the library's posters are being read, or are about to be."""
+    return bool(
+        await session.scalar(select(exists().where(Job.kind == KIND, Job.state.in_(ACTIVE_STATES))))
     )
 
 

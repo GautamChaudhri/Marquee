@@ -351,6 +351,165 @@ async def test_no_first_profile_is_queued_below_the_minimum(
     assert lost.rebuild_job is not None and lost.rebuild_job.priority == 0
 
 
+@pytest.fixture
+async def no_profile(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An installation that never had a taste profile, whose first one needs two posters."""
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 2)
+    async with sessions() as session:
+        await session.execute(delete(TasteProfile))
+        await session.commit()
+
+
+@pytest.mark.usefixtures("no_profile")
+async def test_two_answers_at_once_that_make_the_minimum_queue_the_first_profile(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = await _run(sessions), await _run(sessions, radarr_id=2)
+    both_recorded = asyncio.Barrier(2)
+    record = feedback.record
+
+    async def together(*args: Any, **kwargs: Any) -> feedback.Outcome:
+        """Both answers are recorded, neither committed, before either counts."""
+        outcome = await record(*args, **kwargs)
+        async with asyncio.timeout(30):
+            await both_recorded.wait()
+        return outcome
+
+    monkeypatch.setattr(feedback, "record", together)
+    results = await asyncio.gather(
+        *(
+            _answer(sessions, ids["run"], key, deploy=False)
+            for ids, key in ((first, "one"), (second, "two"))
+        )
+    )
+    (job,) = [result.rebuild_job for result in results if result.rebuild_job is not None]
+    (note,) = [result.rebuild_note for result in results if result.rebuild_note is not None]
+    assert note == "Liked posters: 1 of 2 required"
+    async with sessions() as session:
+        # It builds the set as it is now, with both posters in it.
+        assert job.payload["revision"] == await exemplars.revision(session)
+        assert await feedback.active_positive_count(session) == 2
+
+
+@pytest.mark.usefixtures("no_profile")
+async def test_an_unranked_choice_counts_toward_the_first_profile(
+    sessions: async_sessionmaker[AsyncSession], unranked_run: Callable[..., Any]
+) -> None:
+    movies = [(await _run(sessions, radarr_id=n))["movie"] for n in (1, 2)]
+    runs_of = [await _unranked(sessions, unranked_run, movie_id) for movie_id in movies]
+    results = [
+        await _answer(
+            sessions,
+            ids["run"],
+            f"k{ids['run']}",
+            action="select",
+            candidate_id=ids["one-a.jpg"],
+            deploy=False,
+        )
+        for ids in runs_of
+    ]
+    below, at = results
+    assert (below.rebuild_job, below.rebuild_note) == (None, "Liked posters: 1 of 2 required")
+    assert at.rebuild_job is not None and at.rebuild_note is None
+    assert at.rebuild_job.payload["revision"] == at.outcome.revision_after
+
+
+async def test_undoing_a_select_recorded_before_it_taught_changes_and_queues_nothing(
+    sessions: async_sessionmaker[AsyncSession], unranked_run: Callable[..., Any]
+) -> None:
+    ids = await _unranked(sessions, unranked_run, (await _run(sessions))["movie"])
+    async with sessions() as session:
+        run = await session.get(PosterRun, ids["run"])
+        assert run is not None
+        old = PreferenceEvent(
+            movie_id=run.movie_id,
+            run_id=run.id,
+            action="select",
+            chosen_source_file="one-a.jpg",
+            idempotency_key="old",
+            exposed=[],
+            context={},
+            created_at=NOW,
+        )
+        session.add(old)
+        await session.commit()
+        undone = await review.revoke(session, event_id=old.id)
+    changes = undone.outcome.changes
+    assert undone.outcome.event.revokes_event_id == old.id
+    assert (changes.created, changes.ended, changes.reactivated) == ([], [], [])
+    assert (undone.rebuild_job, undone.rebuild_note) == (None, None)
+
+
+# ── While the library's posters are being read ────────────────────────────
+
+
+@pytest.mark.parametrize("state", ["queued", "running"])
+async def test_an_answer_that_teaches_is_refused_while_the_library_is_read(
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    unranked_run: Callable[..., Any],
+    state: str,
+) -> None:
+    from marquee.config import pipeline_settings
+    from marquee.jobs.handlers.taste_seed import add_seed
+
+    # So that removing the only training poster is not refused for its own reason.
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 0)
+    earlier = await _run(sessions)
+    made = await _answer(sessions, earlier["run"], "earlier", deploy=False)
+    waiting = await _run(sessions, radarr_id=2)
+    unranked = await _unranked(sessions, unranked_run, (await _run(sessions, radarr_id=3))["movie"])
+    async with sessions() as session:
+        read, _ = await add_seed(session)
+        read.state = state
+        await session.commit()
+        exemplar_id = await session.scalar(select(Exemplar.id))
+    assert exemplar_id is not None
+    before = [await _count(sessions, model) for model in (PreferenceEvent, Exemplar, Job)]
+
+    async def refused(call: Callable[[AsyncSession], Any]) -> None:
+        async with sessions() as session:
+            with pytest.raises(feedback.FeedbackRefusedError) as caught:
+                await call(session)
+        assert str(caught.value) == "Not recorded: Library posters are being read"
+
+    await refused(
+        lambda s: review.submit(s, run_id=waiting["run"], action="approval", idempotency_key="a")
+    )
+    await refused(
+        lambda s: review.submit(
+            s,
+            run_id=unranked["run"],
+            action="select",
+            candidate_id=unranked["one-a.jpg"],
+            idempotency_key="b",
+        )
+    )
+    await refused(lambda s: review.revoke(s, event_id=made.outcome.event.id))
+    await refused(lambda s: review.remove(s, exemplar_id=exemplar_id, idempotency_key="c"))
+    assert [await _count(sessions, m) for m in (PreferenceEvent, Exemplar, Job)] == before
+    # What an answer sent twice recorded the first time is still answered.
+    again = await _answer(sessions, earlier["run"], "earlier", deploy=False)
+    assert not again.created
+
+    # A dismiss makes and ends no training poster, so it and its undo go through.
+    dismissed = await _answer(sessions, unranked["run"], "d", action="dismiss")
+    async with sessions() as session:
+        undone = await review.revoke(session, event_id=dismissed.outcome.event.id)
+    assert undone.created
+
+    async with sessions() as session:
+        await session.execute(
+            update(Job).where(Job.kind == "taste_seed").values(state="failed", finished_at=NOW)
+        )
+        await session.commit()
+    assert (await _answer(sessions, waiting["run"], "a", deploy=False)).created
+
+
 # ── Two picks in quick succession ─────────────────────────────────────────
 
 

@@ -37,7 +37,7 @@ from marquee.jobs import queue
 from marquee.jobs.handlers.taste_map import add_map
 from marquee.jobs.registry import JobContext, JobDataError, JobKind, PermanentJobError
 from marquee.library import engine_settings
-from marquee.taste import exemplars, rebuild, residuals
+from marquee.taste import exemplars, feedback, rebuild, residuals
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,12 @@ async def taste_rebuild(ctx: JobContext) -> dict[str, Any]:
         marker = await asyncio.to_thread(rebuild.read_marker, build_dir)
         if revision != current:
             await asyncio.to_thread(_remove, build_dir)
-            return {**base, "skipped": "Replaced by a newer rebuild", "current_revision": current}
+            async with sessions() as session:
+                liked = await feedback.active_positive_count(session)
+                queued = await rebuild.could_publish(session, liked)
+            # A change that leaves too few liked posters for a first profile queued none.
+            why = "Replaced by a newer rebuild" if queued else rebuild.too_few_liked(liked)
+            return {**base, "skipped": why, "current_revision": current}
         if (
             active is not None
             and active.revision == current

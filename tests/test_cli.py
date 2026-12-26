@@ -992,6 +992,25 @@ def test_review_commands(
     assert status["residual"]["min_pairs"] == 200 and status["pending_reviews"] == 1
 
 
+@pytest.mark.db
+def test_a_review_below_the_minimum_says_why_nothing_is_rebuilt(
+    jobs_database: object,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "data" / "p.npz")
+    ids = _review_run(_add_movie(1, "Heat", 1995), tmp_path / "data" / "runs")
+    code = cli.main(["review", "approve", str(ids["run"])])
+    out = capsys.readouterr().out
+    assert code == 0 and "rebuild   not queued: Liked posters: 1 of 30 required\n" in out
+    assert cli.main(["taste", "status"]) == 0
+    assert "rebuild   not due" in capsys.readouterr().out
+
+
 def test_id_lists() -> None:
     import argparse
 

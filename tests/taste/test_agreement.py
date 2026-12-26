@@ -226,6 +226,27 @@ async def test_a_pending_review_counts_its_designs(db_session: AsyncSession) -> 
     assert pending[bare].designs == 0
 
 
+async def test_no_rebuild_is_due_until_a_first_profile_can_be_built(
+    db_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unranked_run: Any
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(pipeline_settings, "TASTE_PROFILE_PATH", tmp_path / "profile.npz")
+    ids = await unranked_run(db_session, await _movie(db_session, 1))
+    assert not (await agreement.status(db_session)).rebuild_due
+    await feedback.record(
+        db_session,
+        run_id=ids["run"],
+        action="select",
+        candidate_id=ids["one-a.jpg"],
+        idempotency_key="k",
+    )
+    for minimum, due in ((2, False), (1, True)):
+        monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", minimum)
+        assert (await agreement.status(db_session)).rebuild_due is due
+
+
 async def test_an_unranked_run_is_reviewed_by_its_own_answers_and_counted_nowhere(
     db_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unranked_run: Any
 ) -> None:

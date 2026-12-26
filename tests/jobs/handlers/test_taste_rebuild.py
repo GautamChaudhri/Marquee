@@ -240,6 +240,25 @@ async def test_a_superseded_revision_is_skipped(sessions: async_sessionmaker[Asy
     assert result["skipped"] == "Replaced by a newer rebuild"
 
 
+async def test_an_out_of_date_first_build_below_the_minimum_says_what_is_missing(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An undo took the count back under the minimum: no newer rebuild was queued."""
+    ids = await _records(sessions)
+    liked = len(ids["movies"])
+
+    async def skipped(minimum: int) -> str:
+        monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", minimum)
+        result = await handler.taste_rebuild(
+            _context(await _job(sessions), {"revision": "f" * 64, "force": False}, None)
+        )
+        assert result["current_revision"] == ids["revision"]
+        return result["skipped"]
+
+    assert await skipped(liked + 1) == f"Liked posters: {liked} of {liked + 1} required"
+    assert await skipped(liked) == "Replaced by a newer rebuild"
+
+
 async def test_force_builds_even_when_up_to_date(
     sessions: async_sessionmaker[AsyncSession], _scratch: Path
 ) -> None:
