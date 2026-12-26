@@ -10,9 +10,9 @@ winner into the media folder, and learns from how you re-rank or override its ch
 Marquee works on movies managed by Radarr. It runs on an NVIDIA GPU when it finds one, and on
 the CPU otherwise; the Processor setting on the Settings page chooses.
 
-> **Scope:** Movie posters only. Marquee builds its models, seeds a taste profile from the
-> posters already in your library, and ranks each movie's TMDB posters as a job (single movie
-> or batch), recording every run and candidate in PostgreSQL. Chosen posters are written into
+> **Scope:** Movie posters only. Marquee builds its models, builds a taste profile from the
+> posters already in your library or from 30 you choose, and ranks each movie's TMDB posters
+> as a job (single movie or batch), recording every run and candidate in PostgreSQL. Chosen posters are written into
 > the movie folder with byte-for-byte backup and restore. The web interface covers Library,
 > Review, Taste (including the Taste Map and blind evaluations), Activity, and Settings
 > (Connections, Automation, Engine, Notifications, Backups and storage, and System). A learned
@@ -60,7 +60,9 @@ title. The cheapest signals run first:
 To choose every poster yourself, set "Run type" to Unranked (Settings, Automation). A run then
 only fetches the posters and groups them by design: nothing is checked, scored, or deployed by
 itself, no taste profile is needed, and Review shows every poster. The one you choose is
-deployed and marked `Unranked`; it does not change what Marquee has learned.
+deployed and marked `Unranked`, and Marquee learns from it: it becomes a training poster of
+the taste profile, as one you choose in a ranked run does. Dismissing the run teaches nothing,
+and an undo takes the poster back out.
 
 ## Running Marquee with Docker
 
@@ -115,10 +117,10 @@ docker compose ps                    # wait until it says (healthy)
 #    the poster file name and when Marquee may write posters; then runs the first library
 #    sync.
 
-# 5. On setup's last page, once the sync is done, press "Build taste profile": a worker job
-#    reads the posters already in your library and builds the first taste profile from them.
-#    Runs need that profile and are refused until it is built; the Taste page builds it too.
-#    The page also shows the API key for scripts. "Open Marquee" finishes setup.
+# 5. On setup's last page, once the sync is done, start the first taste profile: "Build taste
+#    profile" when your library holds 30 posters you picked by hand, "Start jump start" when
+#    it does not (see "The first taste profile" below). The Taste page offers the same. The
+#    page also shows the API key for scripts. "Open Marquee" finishes setup.
 
 # 6. Check it.
 docker compose exec marquee marquee doctor
@@ -146,12 +148,55 @@ from a prompt or from standard input, never from an argument), then sync with `m
 and build the profile with `marquee taste seed` and `marquee taste import-seed`. Setup stays
 open in the browser until it is finished there.
 
-**A small library.** `marquee taste seed` builds the first taste profile from however many
-posters you picked by hand, but rebuilding the profile from your feedback needs at least 50
-active positive exemplars (`TASTE_SEEDING_MIN_POSTERS`). With fewer, a rebuild is skipped, which
-is not a failure: Marquee ranks with the
-seeded profile and records every answer you give; each poster you choose in a review adds a
-positive, and the first rebuild happens once there are 50.
+### The first taste profile
+
+Ranked runs need a taste profile, and a profile needs 30 posters you like
+(`TASTE_SEEDING_MIN_POSTERS`). Setup's last page asks one question about the posters it found
+in your library, because Marquee cannot tell your own choices from files a tool wrote:
+
+- **Hand-picked posters: Yes, and there are 30 or more.** "Build taste profile" builds the
+  profile from them.
+- **Yes, but fewer than 30.** They count toward the 30, and jump start collects the rest.
+- **No** (Radarr or a media server wrote them), **or the library has no posters.** Jump start
+  collects all 30. After a No, library posters are not learned from, and "Use this poster"
+  replaces one without asking first. That stays so after jump start has ended or was stopped.
+  The replaced file is backed up every time, and the movie's page puts it back.
+
+**Jump start** goes like this:
+
+1. Marquee queues unranked runs of movies chosen at random: as many as posters are missing,
+   and a fifth more (36 for 30). A run that fails and a movie you dismiss are made up for by
+   another one. When the newest five runs all failed, no more are queued, and the Review page
+   says so with "Try again".
+2. You choose a poster for each movie on the Review page. Each is written to its movie's
+   folder and counts toward the 30. Run type stays Unranked until the profile is built, and
+   "Run new movies" is paused.
+3. The 30th choice builds the profile by itself: in seconds on a GPU, in a few minutes on the
+   CPU. The Review page then offers "Switch to Ranked" and "Keep Unranked"; nothing switches
+   by itself, and Run type can be changed later in Settings.
+
+"Stop jump start" on the Review page ends it early: queued runs are canceled, Run type stays
+Unranked and can be changed again, and the posters chosen so far stay. Every later choice
+still counts, the 30th still builds the profile, and "Start jump start" on the Taste page goes
+on where it stopped. A library with fewer than 30 movies that can be run stays in jump start
+until more are added. An update never starts jump start in an existing installation.
+
+`marquee taste seed`, the command, asks nothing: it builds a first profile from however many
+library posters there are. Later rebuilds need 30 liked posters; with fewer a rebuild is
+skipped, which is not a failure, and Marquee goes on with the profile it has.
+
+### The Review page
+
+Review lists the movies whose newest run waits for your answer, the one that finished first at
+the top. The list and the count beside "Review" in the menu refresh by themselves, and a line
+above the list says how many runs are still running and queued.
+
+Opening one movie stays on it after your answer, with Undo and "Next run". **"Review all"**,
+offered when two or more runs are listed, goes through the whole list instead: each answer
+opens the next movie, runs that finish meanwhile join the end (it waits for them), and the
+list opens again when none is left. "Skip" leaves a movie in the list and does not show it again in that pass, and
+"Undo" for the movie before stands at the top of the next one. "Back to Review" ends the pass
+at any point; what you answered stays answered.
 
 ### Without a GPU
 
@@ -715,8 +760,8 @@ records, one per movie, each keeping a copy of its image under `data/ml/exemplar
 registers the taste profile file as it is. From then on the profile is built from those
 records, and `marquee taste seed` is refused in every form.
 
-`marquee review list` shows the movies whose latest run you have not reviewed, the ones the
-deploy policy deployed first, and `marquee review show <run>` shows a run's ranked candidates
+`marquee review list` shows the movies whose latest run you have not reviewed, the one that
+finished first at the top, and `marquee review show <run>` shows a run's ranked candidates
 with their ids. Each act of feedback goes to a movie's latest run and is recorded once, with
 a copy of everything you were shown:
 
@@ -733,7 +778,7 @@ a copy of everything you were shown:
   choice replaced comes back. It does not touch your library; `marquee restore` does that.
 
 These answer a ranked run. An unranked run is answered in the web app: use one of its posters,
-or dismiss it.
+which replaces the movie's exemplar at full weight, or dismiss it, which changes none.
 
 Approve, pick, and rank also deploy the chosen poster unless given `--no-deploy`. Whenever
 the exemplars change, a `taste_rebuild` job builds a new taste profile from them on the GPU
@@ -776,7 +821,8 @@ design you picked in a review, a poster you put back or replaced by hand); `all`
 replacing your own posters too (each still backed up). The run type has no `.env` line:
 Ranked, or Unranked, which names no pick and so leaves the deploy policy unused.
 `RUN_NEW_MOVIES` (default `false`) makes the worker run every movie that has
-never been run after each library sync. Once Marquee has written a poster,
+never been run after each library sync; it is paused while jump start is in progress. Once
+Marquee has written a poster,
 `marquee taste seed --rescan` is refused: the library then holds Marquee's picks beside
 yours, and the staged copies in `data/ml/seed/` stay the record of your own.
 
@@ -930,7 +976,8 @@ Backups and storage, and System). On a run's review page each card is one design
 folded under it; keep the top pick, use another design, customize the ranking with a hate pile
 (with buttons, keyboard shortcuts, or dragging), or reject all, and inspect rejected candidates
 and their OCR/gate evidence. Choosing or saving a poster writes it to the movie's folder (backing
-up the current poster first), asking before replacing your own poster; Undo takes an answer back
+up the current poster first), asking before replacing your own poster (never while "Hand-picked
+posters" is No); Undo takes an answer back
 without touching the folder (restore the previous poster from the movie's Poster history).
 
 ## Development
