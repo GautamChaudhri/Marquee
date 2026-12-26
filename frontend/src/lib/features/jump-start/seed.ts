@@ -1,4 +1,4 @@
-/** Step 5's taste profile panel: which stage the seed job is at, and the small wall of
+/** The build of a first profile from the library: which stage the seed job is at, and the small wall of
  *  library posters that fills as the job reads them. */
 import type { Job } from '#lib/api/types.ts';
 

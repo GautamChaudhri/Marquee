@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDING, READING, postersRead, seedStage, wallTiles } from './taste';
+import { BUILDING, READING, postersRead, seedStage, wallTiles } from './seed';
 
 const job = (state: string, message: string | null = null, current: number | null = null) =>
 	({

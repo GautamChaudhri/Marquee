@@ -2,9 +2,11 @@
  *  every page, and a page reads it again after an answer or an undo; the Review list sets it
  *  from its own read. Reads are numbered: an answer to an older one that arrives after a newer
  *  one is dropped, so the number never steps back. */
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { api, call, type ApiResult } from '#lib/api/client.ts';
 import type { PendingList } from '#lib/api/types.ts';
+import { follow } from '#lib/poll.ts';
+import { jumpStart, refreshJumpStart } from './jumpStart.ts';
 
 export const pendingReviews = writable<number | null>(null);
 
@@ -13,11 +15,14 @@ export const RUNS_COMING_MS = 4_000;
 export const NO_RUNS_COMING_MS = 15_000;
 
 /** Movies with a run queued or running, by the newest answer. */
-let coming = 0;
+export const runsComing = writable(0);
 
-/** When to read the Review list, or its count, again. */
+/** When to read the Review list, or its count, again. Jump start queues runs when the library
+ *  has been read, and offers ranked ones when the profile is built. */
 export function reviewWait(): number {
-	return coming > 0 ? RUNS_COMING_MS : NO_RUNS_COMING_MS;
+	const jump = get(jumpStart);
+	const soon = get(runsComing) > 0 || jump?.reading || jump?.phase === 'building';
+	return soon ? RUNS_COMING_MS : NO_RUNS_COMING_MS;
 }
 
 export interface ReviewCounts {
@@ -35,7 +40,7 @@ export function beginReviewRead(): (counts: ReviewCounts) => void {
 	return ({ awaiting, running, queued }) => {
 		if (seq < applied) return;
 		applied = seq;
-		coming = running + queued;
+		runsComing.set(running + queued);
 		pendingReviews.set(awaiting);
 	};
 }
@@ -49,6 +54,17 @@ export async function readReviewList(): Promise<ApiResult<PendingList>> {
 		show({ awaiting: items.length, running, queued });
 	}
 	return result;
+}
+
+/** Follow the Review list on a page that shows it or walks it; `read` is the page's own read.
+ *  With each comes how far jump start is, while it is active or not known yet, and both are in
+ *  before the next wait is decided. */
+export function followReviewList(read: (quiet: boolean) => Promise<unknown>) {
+	const standing = () => {
+		const jump = get(jumpStart);
+		return jump === null || jump.state === 'active' ? refreshJumpStart() : null;
+	};
+	return follow((quiet) => Promise.all([read(quiet), standing()]), reviewWait);
 }
 
 export async function refreshPendingReviews(): Promise<void> {

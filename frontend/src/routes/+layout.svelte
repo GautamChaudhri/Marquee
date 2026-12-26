@@ -14,6 +14,7 @@
 	import { standsAlone } from '#lib/shell.ts';
 	import { developerMode, refreshAccess } from '#lib/stores/access.ts';
 	import { connectionsAttention, refreshConnections } from '#lib/stores/connections.ts';
+	import { refreshJumpStart } from '#lib/stores/jumpStart.ts';
 	import { pendingReviews, refreshPendingReviews, reviewWait } from '#lib/stores/review.ts';
 	import Nav from '#lib/ui/Nav.svelte';
 	import Toasts from '#lib/ui/Toasts.svelte';
@@ -87,14 +88,15 @@
 			: [])
 	]);
 
-	// The Settings entry's mark and the access rules: read when the shell first shows (after
-	// sign-in, too: the sign-in page is bare, and the layout stays mounted), and again after
-	// each save or check.
+	// The Settings entry's mark, the access rules, and jump start: read when the shell first
+	// shows (after sign-in, too: the sign-in page is bare, and the layout stays mounted), and
+	// again after each save, check, or answer.
 	$effect(() => {
 		if (bare) return;
 		untrack(() => {
 			void refreshConnections();
 			void refreshAccess();
+			void refreshJumpStart();
 		});
 	});
 
