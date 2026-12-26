@@ -214,9 +214,9 @@ async def list_feedback(
     page: Annotated[int, Query(ge=1, description="Page number, from 1")] = 1,
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> FeedbackList:
-    """Every act of feedback on taste, revokes included, newest first, each with its movie's
-    title and year and the revoke that undid it. The answers to unranked runs say nothing about
-    taste and are left out."""
+    """Every act of feedback that can make or end a training poster, revokes included, newest
+    first, each with its movie's title and year and the revoke that undid it. A dismissed
+    unranked run is left out."""
     found = await agreement.list_events(session, movie_id=movie_id, page=page, page_size=page_size)
     revoked = await feedback.revoked_ids(session)
     return FeedbackList(

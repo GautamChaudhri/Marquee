@@ -919,7 +919,11 @@ def test_review_commands(
 
     import psycopg
 
+    from marquee.config import pipeline_settings
+
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    # One liked poster is enough for a first profile here, so the answer queues its rebuild.
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 1)
 
     def run(*argv: str) -> tuple[int, str, str]:
         code = cli.main(list(argv))

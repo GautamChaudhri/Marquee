@@ -256,7 +256,9 @@ async def test_an_unranked_run_is_reviewed_by_its_own_answers_and_counted_nowher
         await feedback.revoke(db_session, event_id=outcome.event.id)
         assert [p.run_id for p in await agreement.pending_reviews(db_session)] == [ids["run"]]
         assert await agreement.agreement(db_session) == before
+    # The answers list holds what made and ended a training poster, not the dismiss.
     listed = await agreement.list_events(db_session)
-    assert listed.total == 1 and len(listed.items) == 1
-    assert (await agreement.list_events(db_session, movie_id=movie_id)).total == 0
+    assert [event.action for event, _title, _year in listed.items] == ["revoke", "select", "rank"]
+    assert listed.total == 3
+    assert (await agreement.list_events(db_session, movie_id=movie_id)).total == 2
     assert (await agreement.status(db_session)).residual_pairs == 0

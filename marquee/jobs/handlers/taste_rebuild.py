@@ -42,6 +42,9 @@ from marquee.taste import exemplars, rebuild, residuals
 logger = logging.getLogger(__name__)
 
 CHILD_FUNCTION = "marquee.jobs.handlers.gpu:taste_rebuild"
+FIRST_PROFILE_PRIORITY = 10
+"""The priority of what makes the first taste profile: ahead of the queued runs (0), which wait
+in the same class and could otherwise hold it back until the last of them."""
 _REVISION = re.compile(r"[0-9a-f]{64}")
 
 
@@ -271,12 +274,14 @@ async def add_rebuild(
 ) -> tuple[Job, bool]:
     """Queue a rebuild of this exemplar revision in the caller's transaction (not committed).
 
-    A rebuild of the same revision already queued or running is returned instead.
+    A rebuild of the same revision already queued or running is returned instead. One that
+    would make the first profile goes ahead of the queued runs.
     """
     payload: dict[str, Any] = {"revision": revision, "force": force}
     if event_id is not None:
         payload["event_id"] = event_id
-    return await queue.add_job(session, TASTE_REBUILD, payload)
+    priority = FIRST_PROFILE_PRIORITY if await rebuild.is_first(session) else 0
+    return await queue.add_job(session, TASTE_REBUILD, payload, priority=priority)
 
 
 async def enqueue_rebuild(session: AsyncSession, *, force: bool = False) -> tuple[Job, bool]:

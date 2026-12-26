@@ -15,10 +15,10 @@ reject     none                 none                         the same, from ever
                                                              when none is named
 ========== ==================== ============================ =================================
 
-An unranked run takes two answers of its own, and only those: ``select`` (the candidate named
-is deployed) and ``dismiss`` (nothing is). They settle the run and teach nothing: no exemplar
-is made or ended, nothing that learns or counts agreement reads them
-(:func:`marquee.db.models.taste.about_taste`), and their revoke changes no exemplar either.
+An unranked run takes two answers of its own, and only those. ``select`` deploys the candidate
+named and makes it a positive at 1.0, which replaces the active one, as an override does.
+``dismiss`` settles the run and does neither. Nothing was ranked, so agreement and the learned
+correction read neither of them (:func:`marquee.db.models.taste.about_taste`).
 
 An override that names the pick is recorded as an approval. A hated candidate whose bytes are
 the movie's active positive ends that positive. When one event hates more hard negatives than
@@ -50,10 +50,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.artwork import runs
 from marquee.config import pipeline_settings
-from marquee.db.models import Exemplar, PosterRun, PreferenceEvent, RunCandidate
+from marquee.db.models import Exemplar, Movie, PosterRun, PreferenceEvent, RunCandidate
 from marquee.db.models.run import RUN_COMPLETED, RUN_UNRANKED, in_product_loop
 from marquee.db.models.taste import (
     ACTION_APPROVAL,
+    ACTION_DISMISS,
     ACTION_OVERRIDE,
     ACTION_RANK,
     ACTION_REJECT,
@@ -277,8 +278,44 @@ async def _is_downloaded(run: PosterRun, row: RunCandidate) -> bool:
     return await asyncio.to_thread((runs.run_dir(run.run_folder) / row.source_file).is_file)
 
 
+async def _like(
+    session: AsyncSession,
+    changes: exemplars.Changes,
+    *,
+    movie: Movie,
+    run: PosterRun,
+    chosen: RunCandidate,
+    weight: float,
+    event_id: int,
+    now: datetime,
+) -> None:
+    """Make the candidate the movie's active positive: its own 500 px file from the run's
+    folder is kept, and the positive it had is superseded."""
+    assert chosen.sha256 is not None
+    kept = await asyncio.to_thread(
+        exemplars.keep_file, runs.run_dir(run.run_folder) / chosen.source_file, chosen.sha256
+    )
+    await exemplars.set_positive(
+        session,
+        changes,
+        movie_id=movie.id,
+        weight=weight,
+        sha256=chosen.sha256,
+        file_name=kept,
+        staged_name=exemplars.staged_name_for(
+            movie.title, movie.year, Path(chosen.source_file).suffix
+        ),
+        event_id=event_id,
+        source_file=chosen.source_file,
+        now=now,
+        provider=chosen.provider,
+        provider_ref=chosen.provider_ref,
+    )
+
+
 async def _record_unranked(
     session: AsyncSession,
+    movie: Movie,
     run: PosterRun,
     *,
     action: str,
@@ -287,7 +324,8 @@ async def _record_unranked(
     extra: bool,
 ) -> Outcome:
     """An answer to an unranked run, whose movie is locked: ``select`` or ``dismiss``. It is
-    kept as an event with nothing shown and no profile, and no exemplar changes."""
+    kept as an event with nothing shown and no profile. The poster a ``select`` names becomes
+    the movie's liked training poster; a ``dismiss`` changes no exemplar."""
     if extra or (candidate_id is not None) != (action == ACTION_SELECT):
         raise FeedbackRefusedError(
             "Invalid request", f"a {action} takes no order, and only a select names a poster"
@@ -301,8 +339,9 @@ async def _record_unranked(
             raise FeedbackRefusedError("Poster not among those shown")
         if not await _is_downloaded(run, chosen):
             raise FeedbackRefusedError("File not downloaded, so the poster cannot be chosen")
+    now = datetime.now(UTC)
     event = PreferenceEvent(
-        movie_id=run.movie_id,
+        movie_id=movie.id,
         run_id=run.id,
         action=action,
         chosen_source_file=chosen.source_file if chosen else None,
@@ -310,24 +349,37 @@ async def _record_unranked(
         exposed=[],
         context={"selected_candidate": chosen.source_file} if chosen else {},
         idempotency_key=idempotency_key,
-        created_at=datetime.now(UTC),
+        created_at=now,
     )
     session.add(event)
     await session.flush()
-    revision = await exemplars.revision(session)
+    outcome = Outcome(
+        event=event,
+        deploy_candidate_id=chosen.id if chosen else None,
+        revision_before=await exemplars.revision(session),
+    )
+    if chosen is not None:
+        await _like(
+            session,
+            outcome.changes,
+            movie=movie,
+            run=run,
+            chosen=chosen,
+            weight=exemplars.CHOICE_WEIGHT,
+            event_id=event.id,
+            now=now,
+        )
+    outcome.revision_after = await exemplars.revision(session)
     logger.info(
-        "FEEDBACK | event %d: %s on unranked run %d of movie %d",
+        "FEEDBACK | event %d: %s on unranked run %d of movie %d; %d exemplar(s) made, %d ended",
         event.id,
         action,
         run.id,
-        run.movie_id,
+        movie.id,
+        len(outcome.changes.created),
+        len(outcome.changes.ended),
     )
-    return Outcome(
-        event=event,
-        deploy_candidate_id=chosen.id if chosen else None,
-        revision_before=revision,
-        revision_after=revision,
-    )
+    return outcome
 
 
 async def record(
@@ -377,6 +429,7 @@ async def record(
     if run.run_type == RUN_UNRANKED:
         return await _record_unranked(
             session,
+            movie,
             run,
             action=action,
             idempotency_key=idempotency_key,
@@ -477,27 +530,17 @@ async def record(
     if chosen is not None and (
         action != ACTION_APPROVAL or await exemplars.active_positive(session, movie.id) is None
     ):
-        assert chosen.sha256 is not None
-        kept = await asyncio.to_thread(
-            exemplars.keep_file, folder / chosen.source_file, chosen.sha256
-        )
-        await exemplars.set_positive(
+        await _like(
             session,
             changes,
-            movie_id=movie.id,
+            movie=movie,
+            run=run,
+            chosen=chosen,
             weight=exemplars.APPROVAL_WEIGHT
             if action == ACTION_APPROVAL
             else exemplars.CHOICE_WEIGHT,
-            sha256=chosen.sha256,
-            file_name=kept,
-            staged_name=exemplars.staged_name_for(
-                movie.title, movie.year, Path(chosen.source_file).suffix
-            ),
             event_id=event.id,
-            source_file=chosen.source_file,
             now=now,
-            provider=chosen.provider,
-            provider_ref=chosen.provider_ref,
         )
     hated_rows = [by_id[n] for n in dict.fromkeys(hated_ids)]
     for row in hated_rows:
@@ -560,10 +603,10 @@ async def revoke(
     now = datetime.now(UTC)
     revision_before = await exemplars.revision(session)
     changes = exemplars.Changes()
-    # An unranked run's answer changed no exemplar, so its undo changes none either.
+    # A dismiss changed no exemplar, so its undo changes none either.
     newly_ended = (
         []
-        if target.action in UNRANKED_ACTIONS
+        if target.action == ACTION_DISMISS
         else await exemplars.revoke_event(session, changes, event_id=target.id, now=now)
     )
     # The event is written once, after the exemplars changed, so its context can say what
@@ -767,8 +810,8 @@ def residual_event(event: PreferenceEvent, revoked_by: int | None) -> ResidualEv
 
 
 async def residual_events(session: AsyncSession) -> list[ResidualEvent]:
-    """Every event about taste, oldest first, in the shape the residual reads. A remove showed
-    nothing and is never a training row, so it is left out."""
+    """Every event that compares posters, oldest first, in the shape the residual reads. A
+    remove showed nothing and is never a training row, so it is left out."""
     revoked = await revoked_ids(session)
     events = await session.scalars(
         select(PreferenceEvent)

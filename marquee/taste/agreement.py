@@ -33,7 +33,13 @@ from marquee.db.models import (
 )
 from marquee.db.models.deployment import INITIATED_BY_POLICY
 from marquee.db.models.run import RUN_COMPLETED, RUN_RANKED, RUN_UNRANKED, in_product_loop
-from marquee.db.models.taste import ACTION_REJECT, ACTION_REMOVE, ACTION_REVOKE, about_taste
+from marquee.db.models.taste import (
+    ACTION_REJECT,
+    ACTION_REMOVE,
+    ACTION_REVOKE,
+    about_taste,
+    about_training_posters,
+)
 from marquee.library.queries import has_standing_feedback, latest_completed_runs, posters_of
 from marquee.taste import exemplars, feedback, rebuild
 
@@ -338,10 +344,10 @@ class EventPage:
 async def list_events(
     session: AsyncSession, *, movie_id: int | None = None, page: int = 1, page_size: int = 50
 ) -> EventPage:
-    """Preference events about taste, newest first, revokes included, with each movie's title
-    and year. An unranked run's answers are not among them (``feedback.events_of_run`` has
-    them)."""
-    conditions = [about_taste()]
+    """The preference events that can make or end a training poster, newest first, revokes
+    included, with each movie's title and year. A dismissed unranked run is not among them
+    (``feedback.events_of_run`` has it)."""
+    conditions = [about_training_posters()]
     if movie_id is not None:
         conditions.append(PreferenceEvent.movie_id == movie_id)
     total = await session.scalar(

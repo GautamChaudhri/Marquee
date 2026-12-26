@@ -63,7 +63,12 @@ class PipelineSettings(BaseSettings):
     # what was seeded (movies.json). The first taste profile is built from them, and they
     # stay as the lasting record of those picks.
     TASTE_SEEDING_DIR: Path = _DATA_ML_DIR / "seed"
-    TASTE_SEEDING_MIN_POSTERS: int = 50
+    # How many liked posters a taste profile built from the owner's answers needs: a first
+    # profile is not built below it, a rebuild below it keeps the current profile, and
+    # "Stop learning from this" never goes below it. Jump start collects this many. Measured:
+    # in a blind evaluation with the profile cut down to N random posters, the gains flatten
+    # past about 25 to 30.
+    TASTE_SEEDING_MIN_POSTERS: int = 30
 
     PREFERRED_LANG: str = "en"
 

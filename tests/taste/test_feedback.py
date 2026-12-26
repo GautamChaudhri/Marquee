@@ -1010,34 +1010,103 @@ async def test_a_removal_is_no_review_and_no_training_row(
 # ── an unranked run's two answers ─────────────────────────────────────────
 
 
-@pytest.mark.parametrize("action", ["select", "dismiss"])
-async def test_an_unranked_answer_teaches_nothing_and_its_undo_changes_nothing(
-    db_session: AsyncSession, unranked_run: Callable[..., Any], action: str
+async def test_a_select_makes_the_poster_the_liked_one_and_its_undo_brings_the_other_back(
+    db_session: AsyncSession, unranked_run: Callable[..., Any]
 ) -> None:
     movie_id = await _movie(db_session)
     seed = await _seed_positive(db_session, movie_id)
     await _profile(db_session, [movie_id])
     ids = await unranked_run(db_session, movie_id)
     before = await exemplars.revision(db_session)
-    chosen = ids["fanart-7.jpg"] if action == "select" else None
+    chosen = ids["fanart-7.jpg"]
 
     outcome = await feedback.record(
-        db_session, run_id=ids["run"], action=action, candidate_id=chosen, idempotency_key="k"
+        db_session, run_id=ids["run"], action="select", candidate_id=chosen, idempotency_key="k"
     )
 
     event = outcome.event
-    assert (event.action, event.run_id) == (action, ids["run"])
-    assert event.chosen_source_file == ("fanart-7.jpg" if chosen else None)
+    assert (event.action, event.run_id) == ("select", ids["run"])
+    assert event.chosen_source_file == "fanart-7.jpg"
+    # Nothing was ranked: nothing was shown in an order, by no profile, and it is not blind.
     assert event.exposed == [] and event.pick_source_file is None
     assert (event.profile_sha256, event.scorer_name, event.blind) == (None, None, None)
     assert outcome.deploy_candidate_id == chosen
+    (made,) = outcome.changes.created
+    assert (made.polarity, made.weight, made.state) == ("positive", 1.0, "active")
+    assert (made.source, made.source_file, made.event_id) == ("feedback", "fanart-7.jpg", event.id)
+    assert (made.provider, made.provider_ref) == ("fanart", "7")
+    assert made.staged_name == "Black Widow (2021).jpg"
+    assert (
+        exemplars.read_kept(made.file_name, made.sha256)
+        == (ids["folder"] / "fanart-7.jpg").read_bytes()
+    )
+    assert outcome.changes.ended == [seed] and seed.state == "superseded"
+    assert outcome.revision_changed
+    assert outcome.revision_after == await exemplars.revision(db_session) != before
+    # It compares no posters, so the learned correction has no row of it.
+    assert await feedback.residual_events(db_session) == []
+
+    again = await feedback.record(
+        db_session, run_id=ids["run"], action="select", candidate_id=chosen, idempotency_key="k"
+    )
+    assert again.replayed and again.event is event
+
+    undone = await feedback.revoke(db_session, event_id=event.id)
+    assert undone.event.revokes_event_id == event.id and undone.revision_changed
+    assert undone.changes.ended == [made] and made.state == "revoked"
+    assert undone.changes.reactivated == [seed] and seed.state == "active"
+    assert await exemplars.revision(db_session) == before
+    assert await feedback.residual_events(db_session) == []
+    assert [e.action for e in await feedback.events_of_run(db_session, ids["run"])] == [
+        "select",
+        "revoke",
+    ]
+
+
+async def test_a_select_gives_a_movie_its_first_liked_poster(
+    db_session: AsyncSession, unranked_run: Callable[..., Any]
+) -> None:
+    movie_id = await _movie(db_session)
+    ids = await unranked_run(db_session, movie_id)
+    assert await feedback.active_positive_count(db_session) == 0
+    outcome = await feedback.record(
+        db_session,
+        run_id=ids["run"],
+        action="select",
+        candidate_id=ids["one-a.jpg"],
+        idempotency_key="k",
+    )
+    assert outcome.changes.ended == [] and len(outcome.changes.created) == 1
+    assert await feedback.active_positive_count(db_session) == 1
+    await feedback.revoke(db_session, event_id=outcome.event.id)
+    assert await feedback.active_positive_count(db_session) == 0
+
+
+async def test_a_dismiss_teaches_nothing_and_its_undo_changes_nothing(
+    db_session: AsyncSession, unranked_run: Callable[..., Any]
+) -> None:
+    movie_id = await _movie(db_session)
+    seed = await _seed_positive(db_session, movie_id)
+    await _profile(db_session, [movie_id])
+    ids = await unranked_run(db_session, movie_id)
+    before = await exemplars.revision(db_session)
+
+    outcome = await feedback.record(
+        db_session, run_id=ids["run"], action="dismiss", idempotency_key="k"
+    )
+
+    event = outcome.event
+    assert (event.action, event.run_id, event.chosen_source_file) == ("dismiss", ids["run"], None)
+    assert event.exposed == [] and event.pick_source_file is None
+    assert (event.profile_sha256, event.scorer_name, event.blind) == (None, None, None)
+    assert outcome.deploy_candidate_id is None
     assert not outcome.revision_changed
     assert (outcome.changes.created, outcome.changes.ended) == ([], [])
     assert (await _exemplars(db_session)) == [seed] and seed.state == "active"
     assert await feedback.residual_events(db_session) == []
 
     again = await feedback.record(
-        db_session, run_id=ids["run"], action=action, candidate_id=chosen, idempotency_key="k"
+        db_session, run_id=ids["run"], action="dismiss", idempotency_key="k"
     )
     assert again.replayed and again.event is event
 
@@ -1045,10 +1114,9 @@ async def test_an_unranked_answer_teaches_nothing_and_its_undo_changes_nothing(
     assert undone.event.revokes_event_id == event.id and not undone.revision_changed
     assert (undone.changes.ended, undone.changes.reactivated) == ([], [])
     assert seed.state == "active" and await exemplars.revision(db_session) == before
-    # Neither the answer nor its undo is a training row; the run's own list has both.
     assert await feedback.residual_events(db_session) == []
     assert [e.action for e in await feedback.events_of_run(db_session, ids["run"])] == [
-        action,
+        "dismiss",
         "revoke",
     ]
 

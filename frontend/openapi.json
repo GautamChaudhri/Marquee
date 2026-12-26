@@ -2713,7 +2713,7 @@
           "review"
         ],
         "summary": "List Feedback",
-        "description": "Every act of feedback on taste, revokes included, newest first, each with its movie's\ntitle and year and the revoke that undid it. The answers to unranked runs say nothing about\ntaste and are left out.",
+        "description": "Every act of feedback that can make or end a training poster, revokes included, newest\nfirst, each with its movie's title and year and the revoke that undid it. A dismissed\nunranked run is left out.",
         "operationId": "list_feedback_api_feedback_get",
         "security": [
           {

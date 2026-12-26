@@ -302,12 +302,38 @@ async def test_too_few_positives_are_skipped_and_the_profile_stays(
     assert rebuild.file_sha256(_scratch) == seed.sha256
 
 
-async def test_with_no_profile_a_rebuild_makes_the_first_from_any_number_of_posters(
+@pytest.mark.parametrize(("liked", "built"), [(29, False), (30, True)])
+async def test_a_first_profile_needs_the_minimum(
+    sessions: async_sessionmaker[AsyncSession],
+    _scratch: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    liked: int,
+    built: bool,
+) -> None:
+    default = type(pipeline_settings).model_fields["TASTE_SEEDING_MIN_POSTERS"].default
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", default)
+    ids = await _records(sessions, positives=liked)
+    result = await handler.taste_rebuild(
+        _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
+    )
+    if built:
+        assert result["skipped"] is None and result["positives"] == liked
+        assert rebuild.file_sha256(_scratch) == result["sha256"]
+        return
+    assert result == {
+        "revision": ids["revision"],
+        "skipped": "Liked posters: 29 of 30 required",
+    }
+    assert not _scratch.exists()
+
+
+async def test_a_lost_profile_is_built_again_from_fewer_than_the_minimum(
     sessions: async_sessionmaker[AsyncSession], _scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 50)
     ids = await _records(sessions, positives=3)
-    assert not _scratch.exists()
+    await _seed_profile(sessions, _scratch)  # registered, and then its file went missing
+    _scratch.unlink()
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 50)
     result = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": ids["revision"]}, _fake_child([]))
     )
@@ -315,14 +341,36 @@ async def test_with_no_profile_a_rebuild_makes_the_first_from_any_number_of_post
     assert rebuild.file_sha256(_scratch) == result["sha256"]
 
 
+@pytest.mark.parametrize("lost", [False, True])
 async def test_with_no_profile_and_no_poster_a_rebuild_says_so(
-    sessions: async_sessionmaker[AsyncSession],
+    sessions: async_sessionmaker[AsyncSession], _scratch: Path, lost: bool
 ) -> None:
+    if lost:
+        await _seed_profile(sessions, _scratch)
+        _scratch.unlink()
     ids = await _records(sessions, positives=0, negatives=0)
     result = await handler.taste_rebuild(
         _context(await _job(sessions), {"revision": ids["revision"]}, None)
     )
-    assert result["skipped"] == "No liked posters"
+    assert result["skipped"] == ("No liked posters" if lost else "Liked posters: 0 of 2 required")
+
+
+async def test_only_the_first_profile_goes_ahead_of_the_queued_runs(
+    sessions: async_sessionmaker[AsyncSession], _scratch: Path
+) -> None:
+    ids = await _records(sessions)
+    async with sessions() as session:
+        first, _ = await handler.add_rebuild(session, ids["revision"])
+        assert first.priority == handler.FIRST_PROFILE_PRIORITY > 0
+        await session.rollback()
+    await _seed_profile(sessions, _scratch)
+    async with sessions() as session:
+        later, _ = await handler.add_rebuild(session, ids["revision"])
+        assert later.priority == 0
+        await session.rollback()
+    _scratch.unlink()  # a lost profile is not a first one
+    async with sessions() as session:
+        assert (await handler.add_rebuild(session, ids["revision"]))[0].priority == 0
 
 
 async def test_a_profile_file_that_went_missing_is_put_back_from_its_copy(

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from PIL import Image
-from sqlalchemy import func, literal_column, select, update
+from sqlalchemy import delete, func, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.artwork import deploy
@@ -30,6 +30,7 @@ from marquee.db.models import (
     PosterRun,
     PreferenceEvent,
     RunCandidate,
+    TasteProfile,
 )
 from marquee.jobs import queue, review
 from marquee.jobs.handlers import poster_write
@@ -52,10 +53,32 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "data"
 
 
-async def _run(sessions: async_sessionmaker[AsyncSession], **movie: object) -> dict[str, int]:
+@pytest.fixture(autouse=True)
+async def registered_profile(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """A taste profile was built here, so a changed set of training posters is rebuilt from.
+    A test of an installation that never had one deletes the row."""
+    async with sessions() as session:
+        session.add(
+            TasteProfile(
+                sha256="a" * 64,
+                revision="b" * 64,
+                source="seed",
+                positives=30,
+                negatives=0,
+                positive_movie_ids=[],
+                file_name=f"{'a' * 64}.npz",
+                is_active=True,
+            )
+        )
+        await session.commit()
+
+
+async def _run(
+    sessions: async_sessionmaker[AsyncSession], radarr_id: int = 1, **movie: object
+) -> dict[str, int]:
     async with sessions() as session:
         row = Movie(
-            radarr_id=1,
+            radarr_id=radarr_id,
             title="Dunkirk",
             sort_title="dunkirk",
             year=2017,
@@ -67,7 +90,10 @@ async def _run(sessions: async_sessionmaker[AsyncSession], **movie: object) -> d
         session.add(row)
         await session.flush()
         run = PosterRun(
-            movie_id=row.id, state="completed", run_folder="00000001-dunkirk", started_at=NOW
+            movie_id=row.id,
+            state="completed",
+            run_folder=f"{radarr_id:08d}-dunkirk",
+            started_at=NOW,
         )
         session.add(run)
         await session.flush()
@@ -270,11 +296,59 @@ async def test_a_refused_removal_writes_nothing(
     (made,) = picked.outcome.changes.created
     async with sessions() as session:
         with pytest.raises(
-            feedback.FeedbackRefusedError, match="At least 50 liked training posters are required"
+            feedback.FeedbackRefusedError, match="At least 30 liked training posters are required"
         ):
             await review.remove(session, exemplar_id=made.id, idempotency_key="rm")
     assert await _count(sessions, PreferenceEvent) == 1
     assert await _count(sessions, Job) == jobs
+
+
+async def test_no_first_profile_is_queued_below_the_minimum(
+    sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from marquee.config import pipeline_settings
+
+    monkeypatch.setattr(pipeline_settings, "TASTE_SEEDING_MIN_POSTERS", 2)
+    async with sessions() as session:
+        await session.execute(delete(TasteProfile))
+        await session.commit()
+    first, second = await _run(sessions), await _run(sessions, radarr_id=2)
+
+    async def choose(ids: dict[str, int], key: str) -> review.ReviewResult:
+        async with sessions() as session:
+            return await review.submit(
+                session,
+                run_id=ids["run"],
+                action="override",
+                candidate_id=ids["r2"],
+                idempotency_key=key,
+                deploy=False,
+            )
+
+    one = await choose(first, "one")
+    assert one.outcome.revision_changed and one.rebuild_job is None
+    two = await choose(second, "two")  # the one that makes the minimum
+    assert two.rebuild_job is not None and two.rebuild_job.priority > 0
+    async with sessions() as session:
+        undone = await review.revoke(session, event_id=two.outcome.event.id)
+    assert undone.outcome.revision_changed and undone.rebuild_job is None
+
+    # A profile that was registered and lost its file is rebuilt from what there is.
+    async with sessions() as session:
+        session.add(
+            TasteProfile(
+                sha256="c" * 64,
+                revision="d" * 64,
+                source="rebuild",
+                positives=2,
+                negatives=0,
+                positive_movie_ids=[],
+                file_name=f"{'c' * 64}.npz",
+            )
+        )
+        await session.commit()
+        lost = await review.revoke(session, event_id=one.outcome.event.id)
+    assert lost.rebuild_job is not None and lost.rebuild_job.priority == 0
 
 
 # ── Two picks in quick succession ─────────────────────────────────────────
@@ -875,7 +949,7 @@ async def _unranked(
         return await make(session, movie_id)
 
 
-async def test_a_select_deploys_the_poster_as_unranked_and_rebuilds_nothing(
+async def test_a_select_deploys_the_poster_as_unranked_and_teaches_it(
     sessions: async_sessionmaker[AsyncSession],
     movie_folder: Path,
     database_url: str,
@@ -891,17 +965,20 @@ async def test_a_select_deploys_the_poster_as_unranked_and_rebuilds_nothing(
         sessions, ids["run"], "k", action="select", candidate_id=ids["one-b.jpg"]
     )
 
-    assert result.deploy_job is not None and result.rebuild_job is None
+    assert result.deploy_job is not None and result.rebuild_job is not None
     assert await _run_ids(sessions) == {ids["run"]}  # the answered run is the movie's only one
     again = await _answer(sessions, ids["run"], "k", action="select", candidate_id=ids["one-b.jpg"])
-    assert not again.created and await _count(sessions, Job) == 2  # the run's own, and the write
+    assert not again.created and again.rebuild_job is not None
+    assert await _count(sessions, Job) == 3  # the run's own, the write, and the rebuild
     await _drain_writes(database_url)
     assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["one-b.jpg"]
     async with sessions() as session:
         (deployment,) = list(await session.scalars(select(Deployment)))
     assert (deployment.run_type, deployment.run_id) == ("unranked", ids["run"])
     assert deployment.initiated_by == "owner" and deployment.backup_file is not None
-    assert await _count(sessions, Exemplar) == 0
+    async with sessions() as session:
+        (liked,) = list(await session.scalars(select(Exemplar)))
+    assert (liked.polarity, liked.state, liked.source_file) == ("positive", "active", "one-b.jpg")
 
     # The record of how it was chosen outlives the run.
     ranked = await _add_run(sessions, older["movie"])
@@ -922,7 +999,7 @@ async def test_a_ranked_choice_is_recorded_as_ranked(
         assert await session.scalar(select(Deployment.run_type)) == "ranked"
 
 
-async def test_undoing_a_select_cancels_a_write_that_has_not_happened(
+async def test_undoing_a_select_cancels_its_write_and_takes_the_poster_back(
     sessions: async_sessionmaker[AsyncSession],
     movie_folder: Path,
     database_url: str,
@@ -937,11 +1014,13 @@ async def test_undoing_a_select_cancels_a_write_that_has_not_happened(
     assert chosen.deploy_job is not None
     async with sessions() as session:
         undone = await review.revoke(session, event_id=chosen.outcome.event.id)
-    assert undone.rebuild_job is None
+    assert undone.rebuild_job is not None
     assert (await _job(sessions, chosen.deploy_job.id)).state == "cancelled"
     await _drain_writes(database_url)
     assert (movie_folder / "poster.jpg").read_bytes() == ORIGINALS["r1.jpg"]
     assert await _count(sessions, Deployment) == 0
+    async with sessions() as session:
+        assert await feedback.active_positive_count(session) == 0
 
 
 async def test_a_dismiss_queues_nothing_and_removes_the_older_runs(

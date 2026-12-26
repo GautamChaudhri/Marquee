@@ -2,9 +2,11 @@
 
 :func:`submit` records the feedback (:func:`marquee.taste.feedback.record`), queues the
 owner's deploy of the chosen candidate when the action deploys and the caller did not say
-otherwise, queues a ``taste_rebuild`` when the exemplar revision changed, and commits once.
-:func:`revoke` and :func:`remove` likewise, with no deploy. The API and the command line call these; the taste package cannot,
-because queueing a job is above it.
+otherwise, queues a ``taste_rebuild`` when the exemplar revision changed and the build could
+make a profile (:func:`marquee.taste.rebuild.could_publish`: a first profile needs the
+minimum of liked posters), and commits once. :func:`revoke` and :func:`remove` likewise, with
+no deploy. The API and the command line call these; the taste package cannot, because
+queueing a job is above it.
 
 A choice whose poster cannot be written, because the movie's folder is read-only or closed to
 Marquee, is refused before anything is recorded. A refused deploy (the movie has no folder to write to) does not undo the feedback: the
@@ -34,7 +36,7 @@ from marquee.jobs.handlers.poster_write import (
     folder_refusal,
 )
 from marquee.jobs.handlers.taste_rebuild import TASTE_REBUILD, add_rebuild
-from marquee.taste import feedback
+from marquee.taste import feedback, rebuild
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,9 @@ async def _queue(session: AsyncSession, outcome: feedback.Outcome, *, deploy: bo
             )
         except WriteRefusedError as exc:
             result.deploy_note = str(exc)
-    if outcome.revision_changed:
+    if outcome.revision_changed and await rebuild.could_publish(
+        session, await feedback.active_positive_count(session)
+    ):
         assert outcome.revision_after is not None
         result.rebuild_job, _ = await add_rebuild(
             session, outcome.revision_after, event_id=outcome.event.id

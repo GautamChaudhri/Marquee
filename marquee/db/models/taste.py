@@ -59,9 +59,9 @@ ACTIONS = (
 )
 """The names ``marquee.ml.residual.build_residual_pairs`` reads are the first three."""
 UNRANKED_ACTIONS = (ACTION_SELECT, ACTION_DISMISS)
-"""The answers of an unranked run. Nothing was ranked, so they say nothing about taste: they
-make, change, and end no exemplar, and every reader of the events that learns or counts
-leaves them out, with the revokes of them (:func:`about_taste`)."""
+"""The answers of an unranked run. A ``select`` makes a liked training poster; a ``dismiss``
+makes and ends none. Nothing was ranked and no pick was offered, so agreement and the learned
+correction leave both out, with the revokes of them (:func:`about_taste`)."""
 
 POLARITY_POSITIVE = "positive"
 POLARITY_NEGATIVE = "negative"
@@ -157,19 +157,29 @@ class PreferenceEvent(Base):
         return f"<PreferenceEvent id={self.id} movie_id={self.movie_id} action={self.action!r}>"
 
 
-def about_taste() -> ColumnElement[bool]:
-    """The events that say something about taste: every one but an unranked run's answers and
-    the revokes of them."""
+def _all_but(actions: tuple[str, ...]) -> ColumnElement[bool]:
+    """Every event but these actions and the revokes of them."""
     revoked = aliased(PreferenceEvent)
     return and_(
-        PreferenceEvent.action.not_in(UNRANKED_ACTIONS),
+        PreferenceEvent.action.not_in(actions),
         ~exists(
             select(revoked.id).where(
-                revoked.id == PreferenceEvent.revokes_event_id,
-                revoked.action.in_(UNRANKED_ACTIONS),
+                revoked.id == PreferenceEvent.revokes_event_id, revoked.action.in_(actions)
             )
         ),
     )
+
+
+def about_taste() -> ColumnElement[bool]:
+    """The events that compare posters: every one but an unranked run's answers and the
+    revokes of them. What agreement counts and the learned correction trains on."""
+    return _all_but(UNRANKED_ACTIONS)
+
+
+def about_training_posters() -> ColumnElement[bool]:
+    """The events that can make or end a training poster: every one but a ``dismiss`` and the
+    revoke of one. What the Taste page lists."""
+    return _all_but((ACTION_DISMISS,))
 
 
 class Exemplar(Base):

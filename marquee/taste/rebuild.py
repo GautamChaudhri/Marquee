@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 PROFILE_SUFFIX = ".npz"
 NO_PROFILE = "No taste profile exists, and a run needs one. Build it on the Taste page."
+TOO_FEW_LIKED = "Liked posters: {liked} of {minimum} required"
 KEEP_NEWEST = 5
 _PROFILE_NAME = re.compile(r"[0-9a-f]{64}\.npz")
 
@@ -173,6 +174,21 @@ def profile_exists() -> bool:
     return Path(pipeline_settings.TASTE_PROFILE_PATH).is_file()
 
 
+async def is_first(session: AsyncSession) -> bool:
+    """Whether a profile built now would be this installation's first: there is no file, and
+    none was ever registered. A registered profile whose file is gone was lost, not missing."""
+    return not profile_exists() and await session.scalar(select(TasteProfile.id).limit(1)) is None
+
+
+async def could_publish(session: AsyncSession, liked: int) -> bool:
+    """Whether a rebuild from ``liked`` liked posters is worth queueing. Only one is not: a
+    first profile from fewer than ``TASTE_SEEDING_MIN_POSTERS``, which :func:`plan_build`
+    refuses."""
+    from marquee.config import pipeline_settings
+
+    return liked >= pipeline_settings.TASTE_SEEDING_MIN_POSTERS or not await is_first(session)
+
+
 # ── The registry ──────────────────────────────────────────────────────────
 
 
@@ -286,8 +302,8 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
     Positives are staged under their ``staged_name`` (the trainer reads titles from it, and
     orders the profile by it); negatives under their kept name, once per image. Refused when
     two active positives share a staged name, or when there are fewer positives than
-    ``TASTE_SEEDING_MIN_POSTERS``. The minimum guards a profile that exists; when there is
-    none, any liked poster makes a first one, as the seed does.
+    ``TASTE_SEEDING_MIN_POSTERS``: a profile that exists is kept, and a first one is not
+    built. Only a registered profile whose file is gone is built again from whatever there is.
     """
     from marquee.config import pipeline_settings
     from marquee.db.models import Movie
@@ -324,12 +340,13 @@ async def plan_build(session: AsyncSession) -> BuildPlan:
                 row.file_name, row.file_name, row.sha256, row.weight, row.movie_id
             )
     minimum = pipeline_settings.TASTE_SEEDING_MIN_POSTERS
+    too_few = TOO_FEW_LIKED.format(liked=len(positives), minimum=minimum)
+    if len(positives) < minimum and await is_first(session):
+        raise TooFewPostersError(too_few)
     if not positives and not profile_exists():
         raise TooFewPostersError("No liked posters")
     if len(positives) < minimum and profile_exists():
-        raise TooFewPostersError(
-            f"Liked posters: {len(positives)} of {minimum} required · Current profile kept"
-        )
+        raise TooFewPostersError(f"{too_few} · Current profile kept")
     return BuildPlan(
         revision=exemplars.revision_of(rows),
         positives=sorted(positives.values(), key=lambda s: s.name),

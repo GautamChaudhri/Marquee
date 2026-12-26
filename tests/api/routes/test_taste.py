@@ -15,7 +15,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from marquee.config import settings
-from marquee.db.models import Artwork, Exemplar, Job, Movie, PosterRun, RunCandidate
+from marquee.db.models import (
+    Artwork,
+    Exemplar,
+    Job,
+    Movie,
+    PosterRun,
+    RunCandidate,
+    TasteProfile,
+)
 from marquee.jobs.handlers.poster_run import POSTER_RUN_MASKED, enqueue_run
 from marquee.jobs.queue import enqueue
 
@@ -48,6 +56,24 @@ def headers(api_key: str) -> dict[str, str]:
 def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
     return tmp_path / "data"
+
+
+@pytest.fixture
+async def registered_profile(db_session: AsyncSession) -> None:
+    """A taste profile was built here, so a changed set of training posters is rebuilt from."""
+    db_session.add(
+        TasteProfile(
+            sha256="a" * 64,
+            revision="b" * 64,
+            source="seed",
+            positives=30,
+            negatives=0,
+            positive_movie_ids=[],
+            file_name=f"{'a' * 64}.npz",
+            is_active=True,
+        )
+    )
+    await db_session.commit()
 
 
 async def _run(session: AsyncSession, data_dir: Path, title: str = "Alpha", n: int = 1) -> dict:
@@ -106,7 +132,11 @@ async def test_every_review_route_needs_the_key(
 
 
 async def test_feedback_is_recorded_once_per_key(
-    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    registered_profile: None,
 ) -> None:
     ids = await _run(db_session, data_dir)
     body = {
@@ -207,7 +237,11 @@ async def test_feedback_refusals(
 
 
 async def test_revoke(
-    client: AsyncClient, db_session: AsyncSession, headers: dict, data_dir: Path
+    client: AsyncClient,
+    db_session: AsyncSession,
+    headers: dict,
+    data_dir: Path,
+    registered_profile: None,
 ) -> None:
     ids = await _run(db_session, data_dir)
     made = await client.post(
@@ -1341,6 +1375,7 @@ async def test_an_unranked_run_in_the_review_queue_is_used_or_dismissed(
     db_session: AsyncSession,
     headers: dict,
     data_dir: Path,
+    registered_profile: None,
     unranked_run: Callable[..., Any],
 ) -> None:
     ranked = await _run(db_session, data_dir, title="Alpha", n=1)
@@ -1378,20 +1413,24 @@ async def test_an_unranked_run_in_the_review_queue_is_used_or_dismissed(
         "Answer: Only available for an unranked run",
     )
 
-    for key, body in (
-        ("c", {"action": "select", "candidate_id": ids["one-b.jpg"]}),
-        ("d", {"action": "dismiss"}),
+    for key, body, taught, answers in (
+        ("c", {"action": "select", "candidate_id": ids["one-b.jpg"]}, ["one-b.jpg"], 1),
+        ("d", {"action": "dismiss"}, [], 2),
     ):
         made = await answer(ids["run"], key, **body)
         assert made.status_code == 201, made.text
         result = made.json()
-        assert result["exemplars"] == {"created": [], "ended": [], "reactivated": []}
-        assert result["jobs"]["rebuild"] is None
+        assert [e["source_file"] for e in result["exemplars"]["created"]] == taught
+        assert (result["exemplars"]["ended"], result["exemplars"]["reactivated"]) == ([], [])
+        assert (result["jobs"]["rebuild"] is not None) == bool(taught)
         listed, _ = await _review(client, headers)
         assert set(listed) == {"Alpha"}
         of_run = (await client.get(f"{url}/feedback", headers=headers)).json()["items"]
         assert body["action"] in {event["action"] for event in of_run}
-        assert (await client.get("/api/feedback", headers=headers)).json()["total"] == 0
+        # The select and, after it, its undo are listed; the dismiss is not.
+        of_taste = (await client.get("/api/feedback", headers=headers)).json()
+        assert of_taste["total"] == answers
+        assert "dismiss" not in {event["action"] for event in of_taste["items"]}
         undone = await client.post(f"/api/feedback/{result['event']['id']}/revoke", headers=headers)
         assert undone.status_code == 201, undone.text
         listed, _ = await _review(client, headers)
