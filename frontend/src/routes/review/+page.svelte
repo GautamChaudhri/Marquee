@@ -13,7 +13,7 @@
 		rerunAllConfirmation
 	} from '#lib/features/review/review.ts';
 	import { follow } from '#lib/poll.ts';
-	import { beginReviewRead, reviewWait } from '#lib/stores/review.ts';
+	import { readReviewList, reviewWait } from '#lib/stores/review.ts';
 	import { mayRun } from '#lib/stores/tasteProfile.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -42,8 +42,7 @@
 	async function read(quiet: boolean) {
 		const seq = ++asked;
 		if (!quiet) error = null;
-		const count = beginReviewRead();
-		const result = await call(api.GET('/api/review'));
+		const result = await readReviewList();
 		if (gone || seq < answered) return;
 		if (!result.ok && quiet) return;
 		answered = seq;
@@ -55,7 +54,6 @@
 		const { running, queued } = result.data;
 		items = result.data.items;
 		pipeline = { running, queued };
-		count({ awaiting: items.length, running, queued });
 	}
 
 	const list = follow(read, reviewWait);

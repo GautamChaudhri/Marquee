@@ -3,7 +3,8 @@
  *  from its own read. Reads are numbered: an answer to an older one that arrives after a newer
  *  one is dropped, so the number never steps back. */
 import { writable } from 'svelte/store';
-import { api, call } from '#lib/api/client.ts';
+import { api, call, type ApiResult } from '#lib/api/client.ts';
+import type { PendingList } from '#lib/api/types.ts';
 
 export const pendingReviews = writable<number | null>(null);
 
@@ -37,6 +38,17 @@ export function beginReviewRead(): (counts: ReviewCounts) => void {
 		coming = running + queued;
 		pendingReviews.set(awaiting);
 	};
+}
+
+/** Read the Review list, which gives the number too. */
+export async function readReviewList(): Promise<ApiResult<PendingList>> {
+	const show = beginReviewRead();
+	const result = await call(api.GET('/api/review'));
+	if (result.ok) {
+		const { items, running, queued } = result.data;
+		show({ awaiting: items.length, running, queued });
+	}
+	return result;
 }
 
 export async function refreshPendingReviews(): Promise<void> {

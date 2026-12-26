@@ -32,6 +32,7 @@ export type Exemplar = Schemas['ExemplarItem'];
 export type ExemplarList = Schemas['ExemplarList'];
 export type ExemplarChanges = Schemas['ExemplarChanges'];
 export type PendingReview = Schemas['PendingItem'];
+export type PendingList = Schemas['PendingList'];
 export type TasteStatus = Schemas['TasteStatus'];
 export type Tally = Schemas['TallyItem'];
 export type SystemInfo = Schemas['SystemInfo'];
