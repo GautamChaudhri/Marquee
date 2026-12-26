@@ -139,6 +139,26 @@ async def test_cancelling_a_batch(session: AsyncSession) -> None:
     ]
 
 
+async def test_a_batch_can_be_cancelled_without_stopping_what_runs(session: AsyncSession) -> None:
+    parent, children = await _batch(session, 3)
+    running = await queue.claim(session, ["network"])
+    assert running is not None
+
+    job = await batch.cancel_batch(session, parent.id, stop_running=False)
+    await session.commit()
+
+    assert job is not None and (job.state, job.cancel_requested) == ("running", True)
+    states = {c.id: (await _job(session, c.id)) for c in children}
+    assert (states[running.id].state, states[running.id].cancel_requested) == ("running", False)
+    assert {j.state for i, j in states.items() if i != running.id} == {"cancelled"}
+
+    # It finishes, and the batch ends as cancelled, not as failed.
+    assert await queue.succeed(session, running.id, {})
+    done = await _job(session, parent.id)
+    assert done.state == "cancelled"
+    assert done.result == {"total": 3, "succeeded": 1, "failed": 0, "cancelled": 2}
+
+
 async def test_cancelling_a_batch_of_queued_children_finishes_it_at_once(
     session: AsyncSession,
 ) -> None:

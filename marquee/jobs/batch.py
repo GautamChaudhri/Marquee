@@ -205,8 +205,12 @@ async def _settle_again(session: AsyncSession, parent_id: int, parent: Any) -> s
     return state
 
 
-async def cancel_batch(session: AsyncSession, parent_id: int) -> Job | None:
-    """Cancel a running batch: its queued children now, its running ones on request.
+async def cancel_batch(
+    session: AsyncSession, parent_id: int, *, stop_running: bool = True
+) -> Job | None:
+    """Cancel a running batch: its queued children now, its running ones on request. With
+    ``stop_running`` false the running ones are not asked: they finish, and the batch then
+    ends as cancelled.
 
     Returns the parent, or ``None`` when ``parent_id`` is not a running batch. Does not
     commit.
@@ -233,18 +237,20 @@ async def cancel_batch(session: AsyncSession, parent_id: int) -> Job | None:
             .returning(Job.id)
         )
     ).all()
-    asked = (
-        await session.scalars(
-            update(Job)
-            .where(
-                Job.parent_id == parent_id,
-                Job.state == "running",
-                Job.cancel_requested.is_(False),
+    asked: Sequence[int] = ()
+    if stop_running:
+        asked = (
+            await session.scalars(
+                update(Job)
+                .where(
+                    Job.parent_id == parent_id,
+                    Job.state == "running",
+                    Job.cancel_requested.is_(False),
+                )
+                .values(cancel_requested=True)
+                .returning(Job.id)
             )
-            .values(cancel_requested=True)
-            .returning(Job.id)
-        )
-    ).all()
+        ).all()
     events = [
         {"job_id": job_id, "type": "cancelled", "message": "Batch canceled"} for job_id in cancelled
     ] + [{"job_id": job_id, "type": "cancel_requested"} for job_id in asked]

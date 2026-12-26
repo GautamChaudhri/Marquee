@@ -559,13 +559,20 @@ async def movies_being_run(session: AsyncSession) -> set[int]:
 
 
 async def enqueue_runs(
-    session: AsyncSession, movie_ids: Sequence[int], *, payload: dict[str, Any]
+    session: AsyncSession,
+    movie_ids: Sequence[int],
+    *,
+    payload: dict[str, Any],
+    commit: bool = True,
 ) -> tuple[Job, list[Job]]:
-    """Queue one batch of runs. A movie with a run already active is left out. Raises
-    :class:`NoTasteProfileError`."""
+    """Queue one batch of runs. A movie with a run already active is left out. With ``commit``
+    false the caller commits. Raises :class:`NoTasteProfileError`."""
     await require_profile_for_runs(session)
     return await batch.enqueue_batch(
-        session, [(POSTER_RUN, {"movie_id": movie_id}) for movie_id in movie_ids], payload=payload
+        session,
+        [(POSTER_RUN, {"movie_id": movie_id}) for movie_id in movie_ids],
+        payload=payload,
+        commit=commit,
     )
 
 
