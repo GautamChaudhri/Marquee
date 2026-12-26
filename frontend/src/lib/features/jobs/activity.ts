@@ -122,9 +122,10 @@ export interface BatchChildren {
 	error: string | null;
 }
 
-/** The button that queues each run scope; a scope only the command line queues is named for
- *  what it covers. */
+/** The button that queues each run scope, or what queues it by itself; a scope only the command
+ *  line queues is named for what it covers. */
 const SCOPE_NAMES: Record<string, string> = {
+	'jump-start': 'Jump start',
 	'needs-poster': 'Run missing',
 	'never-run': 'Run new movies',
 	'no-poster': 'Run movies with no poster',

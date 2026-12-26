@@ -182,6 +182,7 @@ describe('batches', () => {
 		);
 		expect(batchName(job({ payload: { scope: 'needs-poster', movies: 5 } }))).toBe('Run missing');
 		expect(batchName(job({ payload: { scope: 'never-run', movies: 2 } }))).toBe('Run new movies');
+		expect(batchName(job({ payload: { scope: 'jump-start', movies: 36 } }))).toBe('Jump start');
 		expect(batchName(job({ payload: { movies: 21, rerun: true } }))).toBe('Rerun all');
 		expect(batchName(job({ payload: { movies: 21 } }))).toBe('Run selected movies');
 		expect(batchName(job({ payload: { scope: 'no-poster', movies: 5 } }))).toBe(

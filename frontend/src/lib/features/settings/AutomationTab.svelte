@@ -12,9 +12,11 @@
 		ScheduleState
 	} from '#lib/api/types.ts';
 	import { JobAction } from '#lib/features/jobs/jobAction.svelte.ts';
+	import { JUMP_START_ACTIVE, JUMP_TEXT } from '#lib/features/jump-start/jumpStart.ts';
 	import { isFinal } from '#lib/features/jobs/jobs.ts';
 	import StateBadge from '#lib/features/jobs/StateBadge.svelte';
 	import { formatWhen } from '#lib/format.ts';
+	import { jumpStart, refreshJumpStart } from '#lib/stores/jumpStart.ts';
 	import { toast } from '#lib/stores/toast.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -56,6 +58,10 @@
 	// A Save may ask twice (the policy "All", then a changed poster name); each answer once.
 	let allConfirmed = false;
 	let nameConfirmed = false;
+
+	/** Jump start holds the run type until the profile is built, and queues every run itself. */
+	const locked = $derived($jumpStart?.locked ?? false);
+	const paused = $derived($jumpStart?.state === 'active');
 
 	let nameInfo = $state<PosterNameInfo | null>(null);
 	let nameField = $state<ReturnType<typeof PosterNameField> | null>(null);
@@ -146,10 +152,19 @@
 		saving = false;
 		if (!result.ok) {
 			toast(`Not saved: ${result.message}`, 'bad');
+			if (result.code === JUMP_START_ACTIVE) void readRunType();
 			return;
 		}
 		apply(result.data);
 		toast('Saved', 'good');
+	}
+
+	/** Jump start was started after this tab was opened: its row says so, and shows the run type
+	 *  that was set with it. The other edits stay. */
+	async function readRunType() {
+		const [info] = await Promise.all([call(api.GET('/api/settings')), refreshJumpStart()]);
+		if (!info.ok || !stored || !form) return;
+		stored.run_type = form.run_type = info.data.values.run_type;
 	}
 
 	function revert() {
@@ -160,6 +175,7 @@
 
 	onMount(() => {
 		void load();
+		void refreshJumpStart();
 	});
 	onDestroy(() => {
 		retention.stop();
@@ -193,13 +209,19 @@
 {:else}
 	<Card labelledby="after-run">
 		<CardHead title="Runs and posters" id="after-run" />
-		<Row label="Run type" labelId="run-type-label" note="Applies to: New runs">
+		<Row
+			label="Run type"
+			labelId="run-type-label"
+			note={locked ? JUMP_TEXT.runTypeLocked : 'Applies to: New runs'}
+			noteTestid="run-type-note"
+		>
 			<div class="choice">
 				<Segmented
 					name="run-type"
 					options={RUN_TYPES}
 					bind:value={form.run_type}
 					labelledby="run-type-label"
+					disabled={locked}
 					testid="run-type"
 				/>
 				<InfoTip label="About run types" text={RUN_TYPE_TIP} span />
@@ -213,11 +235,16 @@
 				exampleMovieFile={nameInfo?.example_movie_file ?? null}
 			/>
 		{/if}
-		<Row label="Run new movies" note="Applies to: Movies added by a sync">
+		<Row
+			label="Run new movies"
+			note={paused ? JUMP_TEXT.newMoviesPaused : 'Applies to: Movies added by a sync'}
+			noteTestid="run-new-movies-note"
+		>
 			{#snippet end()}
 				<Switch
 					bind:checked={form!.run_new_movies}
 					label={form!.run_new_movies ? 'On' : 'Off'}
+					disabled={paused}
 					testid="run-new-movies"
 				/>
 			{/snippet}
