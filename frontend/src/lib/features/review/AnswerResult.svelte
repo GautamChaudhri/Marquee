@@ -67,8 +67,8 @@
 
 	const lines = $derived(recordedLine(result.event, status));
 	const folder = $derived(folderLine(result.event.action, result.jobs.deploy, result.deploy_note));
-	/** An unranked run's answers never change the profile, so nothing is said about it. */
-	const teaches = $derived(result.event.action !== 'select' && result.event.action !== 'dismiss');
+	/** A dismissal changes nothing the profile learns from, so nothing is said about it. */
+	const teaches = $derived(result.event.action !== 'dismiss');
 	/** Whether this answer's poster was written, so an undo has one to restore. */
 	const wrote = $derived(result.jobs.deploy ? deployJob?.state === 'succeeded' : false);
 </script>

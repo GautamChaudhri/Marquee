@@ -510,6 +510,10 @@ function initialState() {
 		// movies of map points the fake library does not have, by id.
 		minLiked: 1,
 		otherMovies: {},
+		// Jump start: what the API stores (the state, the answer about the library's posters, the
+		// batches it queued) and how many liked posters a first profile needs.
+		jump: { state: 'off', handPicked: null, batches: [] },
+		target: 30,
 		// The connections: what is stored (never a key: the hint only), what the next test,
 		// save, or check of a connection finds, and every answer the connection routes sent.
 		connections: connectionsState('connected'),
@@ -1530,6 +1534,7 @@ function routeSettings(req, res, path, method) {
 	if (path === '/api/settings' && method === 'PUT') {
 		const refusal = settingsRefusal(req.body);
 		if (refusal) return send(res, 422, { detail: refusal });
+		if (req.body.run_type === 'ranked' && jumpStatus().locked) return send(res, 409, LOCKED);
 		const { proxy_password: password, ...values } = req.body;
 		const after = { ...state.appSettings, ...values };
 		if (after.proxy_enabled && after.proxy_host.trim() === '')
@@ -1553,6 +1558,7 @@ function routeSettings(req, res, path, method) {
 				state.scheduleDue[name] = new Date(Date.now() + value * unit).toISOString();
 		}
 		Object.assign(state.appSettings, req.body);
+		if (req.body.run_type && jumpStatus().phase === 'ready') state.jump.state = 'complete';
 		return send(res, 200, settingsInfo());
 	}
 	if ((m = path.match(/^\/api\/schedules\/([a-z_]+)\/run$/)) && method === 'POST') {
@@ -2465,6 +2471,8 @@ function seedUnranked() {
 		deploy: false
 	});
 	if (status !== 201) throw new Error('The seeded choice was refused');
+	// Its rebuild is long over.
+	state.jobs = state.jobs.filter((j) => j.kind !== 'taste_rebuild');
 	state.deployments.unshift({
 		...state.deployments[0],
 		id: 4,
@@ -2902,6 +2910,162 @@ function leaveRun(job, now) {
 	movie.latest_run_id = id;
 }
 
+// ── Jump start ─────────────────────────────────────────────────────────────
+
+const LOCKED = {
+	detail: 'Run type: Locked to Unranked until jump start is complete',
+	code: 'jump_start_active'
+};
+
+/** No profile was ever built: one built now would be the installation's first. */
+const isFirstProfile = () => Boolean(state.noProfile) && !state.lostProfile;
+const likedNow = () =>
+	state.exemplars.filter((x) => x.polarity === 'positive' && x.state === 'active').length;
+const underWay = (kind, more = () => true) =>
+	state.jobs.some((j) => j.kind === kind && ['queued', 'running'].includes(j.state) && more(j));
+const isRead = (job) => job.payload.build === false;
+const newestOf = (kind, more = () => true) =>
+	state.jobs.filter((j) => j.kind === kind && more(j)).sort((a, b) => b.id - a.id)[0];
+
+/** Movies that can be run: Moon (4) has no TMDB details. */
+const runnable = () => state.movies.filter((m) => m.has_file && m.id !== 4);
+
+/** The movies the queue may take: never run, none liked, none on its way, and none that holds a
+ *  library poster when the owner said those are their own. */
+function openMovies() {
+	const busy = moviesBeingRun();
+	const liked = new Set(
+		state.exemplars
+			.filter((x) => x.polarity === 'positive' && x.state === 'active')
+			.map((x) => x.movie_id)
+	);
+	return runnable().filter(
+		(m) =>
+			!busy.has(m.id) &&
+			!liked.has(m.id) &&
+			latestCompleted(m.id) === null &&
+			!(state.jump.handPicked && m.poster_origin === 'library')
+	);
+}
+
+/** Why a finished job left nothing behind, as the API words it. */
+function leftNothing(job) {
+	if (job?.state === 'cancelled') return 'Canceled';
+	if (job?.state === 'failed') return job.error;
+	return job?.state === 'succeeded' ? (job.result?.skipped ?? null) : null;
+}
+
+function jumpProblem() {
+	if (likedNow() >= state.target) {
+		const reason = leftNothing(newestOf('taste_rebuild'));
+		return reason && { kind: 'profile', text: `Taste profile: Not built: ${reason}` };
+	}
+	const reason = state.jump.handPicked ? leftNothing(newestOf('taste_seed', isRead)) : null;
+	return reason && { kind: 'library', text: `Library posters: Not read: ${reason}` };
+}
+
+function jumpStatus() {
+	const active = state.jump.state === 'active';
+	const building = underWay('taste_rebuild') ? 'building' : 'collecting';
+	const phase = !active ? null : state.noProfile ? building : 'ready';
+	return {
+		state: state.jump.state,
+		phase,
+		target: state.target,
+		liked: likedNow(),
+		movies: runnable().length,
+		available: openMovies().length,
+		hand_picked: state.jump.handPicked,
+		library_posters: seedMovieIds().length,
+		reading: underWay('taste_seed', isRead),
+		locked: active && phase !== 'ready',
+		problem: phase === 'collecting' ? jumpProblem() || null : null
+	};
+}
+
+/** Keep a fifth more runs than posters are missing in play. The API draws them at random; here
+ *  they are the first in the library, so a test knows them. */
+function topUp() {
+	const { phase, reading } = jumpStatus();
+	if (phase !== 'collecting' || reading) return;
+	const wanted = Math.ceil(Math.max(state.target - likedNow(), 0) * 1.2);
+	const short = wanted - pendingReviews().length - moviesBeingRun().size;
+	const drawn = openMovies().slice(0, Math.max(short, 0));
+	if (drawn.length === 0) return;
+	const payload = { scope: 'jump-start', movies: drawn.length };
+	const parent = addJob(state, 'batch', payload, { state: 'running', auto: false });
+	for (const movie of drawn)
+		addJob(state, 'poster_run', { movie_id: movie.id }).parent_id = parent.id;
+	state.jump.batches.push(parent.id);
+}
+
+/** The library's posters become training posters, and nothing is built from them. */
+function likeLibrary(movieIds) {
+	const has = new Set(state.exemplars.map((x) => x.movie_id));
+	const rows = seedExemplars(
+		state.movies.filter((m) => movieIds.includes(m.id) && !has.has(m.id))
+	).map((row) => ({ ...row, state: 'active', ended_at: null, id: state.nextExemplar++ }));
+	state.exemplars.push(...rows);
+}
+
+function startJump(body) {
+	const answer = body.hand_picked ?? state.jump.handPicked;
+	const first = state.jump.state === 'off';
+	const posters = seedMovieIds().length;
+	const refuse = (detail, status = 409) => ({ status, body: { detail } });
+	if (!isFirstProfile()) return refuse('Not started: A taste profile exists');
+	if (answer === null && posters > 0) return refuse('Hand-picked: Required', 422);
+	if (answer && first && posters === 0) return refuse(`Not started: ${seedPreview().refusal}`);
+	if (answer && first && posters >= state.target && seedPreview().refusal === null)
+		return refuse(
+			`Not started: ${posters} hand-picked library posters are enough. Build the taste profile from them.`
+		);
+	const wasRead = newestOf('taste_seed', isRead)?.state === 'succeeded';
+	if (answer && posters > 0 && !wasRead && !underWay('taste_seed'))
+		addJob(state, 'taste_seed', { build: false });
+	Object.assign(state.jump, { state: 'active', handPicked: answer });
+	state.appSettings.run_type = 'unranked';
+	topUp();
+	return { status: 200, body: jumpStatus() };
+}
+
+function stopJump() {
+	const refuse = (detail) => ({ status: 409, body: { detail } });
+	if (state.jump.state !== 'active') return refuse('Not stopped: Jump start is not active');
+	if (!state.noProfile) return refuse('Not stopped: A taste profile exists');
+	state.jump.state = 'stopped';
+	const now = new Date().toISOString();
+	for (const job of state.jobs) {
+		const ours =
+			state.jump.batches.includes(job.parent_id) || (job.kind === 'taste_seed' && isRead(job));
+		if (!ours || job.state !== 'queued') continue;
+		Object.assign(job, { state: 'cancelled', finished_at: now, updated_at: now, auto: false });
+		addEvent(state, job.id, 'cancelled');
+	}
+	return { status: 200, body: jumpStatus() };
+}
+
+function finishJump(body) {
+	const refuse = (detail) => ({ status: 409, body: { detail } });
+	if (state.noProfile) return refuse('Not saved: The taste profile is not built');
+	if (state.jump.state !== 'active') return refuse('Not saved: Jump start is not active');
+	state.jump.state = 'complete';
+	state.appSettings.run_type = body.run_type;
+	return { status: 200, body: jumpStatus() };
+}
+
+function routeJumpStart(req, res, path, method) {
+	if (path === '/api/jump-start' && method === 'GET') return send(res, 200, jumpStatus());
+	const act = {
+		'/api/jump-start/start': startJump,
+		'/api/jump-start/stop': stopJump,
+		'/api/jump-start/finish': finishJump
+	}[path];
+	if (!act || method !== 'POST') return null;
+	const { status, body } = act(req.body ?? {});
+	return send(res, status, body);
+}
+
 /** The movie as the API gives it: `awaiting_review` is whether the review list holds it. */
 function withReview(movie, waiting = new Set(pendingReviews().map((p) => p.movie_id))) {
 	return {
@@ -3035,19 +3199,40 @@ function endExemplar(row, how, eventId) {
 	return row;
 }
 
-/** POST /api/runs/{id}/feedback, as the real API answers it (a smaller rule set). */
-/** An unranked run's two answers: they are kept like the others, and teach nothing. */
-const TEACHES_NOTHING = ['select', 'dismiss'];
-const teaching = () =>
+/** The answers and their undos but those of these actions. */
+const answersBut = (...left) =>
 	state.feedback.filter((e) => {
 		const of = e.revokes_event_id ? state.feedback.find((x) => x.id === e.revokes_event_id) : e;
-		return !TEACHES_NOTHING.includes(of.action);
+		return !left.includes(of.action);
 	});
+/** What changes the posters the profile learns from: a dismissal does not. */
+const teaching = () => answersBut('dismiss');
+/** What agreement and the learned correction count: an unranked run offered no top pick. */
+const aboutTaste = () => answersBut('select', 'dismiss');
+
+/** The rebuild an answer queues, or null while there has been no profile and there are too few
+ *  liked posters for a first one. */
+function queueRebuild(payload = {}) {
+	if (isFirstProfile() && likedNow() < state.target) return null;
+	return addJob(state, 'taste_rebuild', payload).id;
+}
+
+/** The movie's liked poster becomes this one; gives the one it replaces, if any. */
+function likePoster(event, movie, candidate, weight) {
+	const before = state.exemplars.find(
+		(x) => x.movie_id === movie.id && x.polarity === 'positive' && x.state === 'active'
+	);
+	const ended = before ? [endExemplar(before, 'superseded', event.id)] : [];
+	return { created: [newExemplar(event, movie, candidate, 'positive', weight)], ended };
+}
+
+/** An unranked run's two answers: a poster chosen is liked, a dismissal teaches nothing. */
+const UNRANKED_ANSWERS = ['select', 'dismiss'];
 
 function recordChoice(run, movie, body) {
 	const refuse = (status, detail) => ({ status, body: { detail } });
 	if (run.run_type !== 'unranked') return refuse(409, 'Answer: Only available for an unranked run');
-	if (!TEACHES_NOTHING.includes(body.action))
+	if (!UNRANKED_ANSWERS.includes(body.action))
 		return refuse(409, 'Answer: Not available for an unranked run');
 	const extra = ['order', 'hated', 'shown'].filter((key) => (body[key] ?? []).length > 0);
 	if (extra.length || (body.action === 'select') !== (body.candidate_id !== undefined))
@@ -3080,7 +3265,12 @@ function recordChoice(run, movie, body) {
 			movie_id: movie.id,
 			event_id: event.id
 		}).id;
-	const result = feedbackResult(event, [], [], [], jobs, 201);
+	const { created, ended } = chosen
+		? likePoster(event, movie, chosen, 1)
+		: { created: [], ended: [] };
+	if (chosen) jobs.rebuild = queueRebuild();
+	topUp();
+	const result = feedbackResult(event, created, ended, [], jobs, 201);
 	state.keys[body.idempotency_key] = result.body;
 	return result;
 }
@@ -3096,7 +3286,7 @@ function recordFeedback(run, body) {
 				detail: `Run ${run.id} is not the latest run of ${movie.title}. Answer run ${latestCompleted(movie.id)}.`
 			}
 		};
-	if (run.run_type === 'unranked' || TEACHES_NOTHING.includes(body.action))
+	if (run.run_type === 'unranked' || UNRANKED_ANSWERS.includes(body.action))
 		return recordChoice(run, movie, body);
 	const byId = new Map(run.candidates.map((c) => [c.id, c]));
 	const pick = run.candidates.find((c) => c.is_pick);
@@ -3167,7 +3357,8 @@ function recordFeedback(run, body) {
 			event_id: event.id
 		}).id;
 	}
-	if (created.length || ended.length) jobs.rebuild = addJob(state, 'taste_rebuild', {}).id;
+	if (created.length || ended.length) jobs.rebuild = queueRebuild();
+	topUp();
 	const result = feedbackResult(event, created, ended, [], jobs, 201);
 	state.keys[body.idempotency_key] = result.body;
 	return result;
@@ -3298,9 +3489,8 @@ function revokeFeedback(event) {
 		)
 		.map((x) => Object.assign(x, { state: 'active', ended_at: null, ended_by_event_id: null }));
 	revoke.context = { reactivated: reactivated.map((x) => x.id) };
-	const rebuild = TEACHES_NOTHING.includes(event.action)
-		? null
-		: addJob(state, 'taste_rebuild', {}).id;
+	const rebuild = event.action === 'dismiss' ? null : queueRebuild();
+	topUp();
 	const result = feedbackResult(revoke, [], ended, reactivated, { deploy: null, rebuild }, 201);
 	state.keys[key] = result.body;
 	return result;
@@ -3330,7 +3520,7 @@ function tasteStatus() {
 	const blind = tally();
 	const notBlind = tally();
 	const seen = new Set();
-	for (const e of teaching()) {
+	for (const e of aboutTaste()) {
 		if (['revoke', 'remove'].includes(e.action) || e.revoked_by !== null || seen.has(e.run_id))
 			continue;
 		seen.add(e.run_id);
@@ -3343,7 +3533,7 @@ function tasteStatus() {
 	const active = counts.active ?? {};
 	return {
 		exemplars: counts,
-		profile: state.noProfile
+		profile: isFirstProfile()
 			? null
 			: {
 					id: 2,
@@ -3356,7 +3546,7 @@ function tasteStatus() {
 				},
 		profile_ready: !state.noProfile,
 		revision: teaching().length ? 'a'.repeat(64) : 'f'.repeat(64),
-		rebuild_due: teaching().length > 0,
+		rebuild_due: teaching().length > 0 && !(isFirstProfile() && likedNow() < state.target),
 		agreement: { blind, by_profile: {}, by_month: {}, not_blind: notBlind, unknown: tally() },
 		residual: (() => {
 			const residual = residualState(state.residual);
@@ -3593,6 +3783,7 @@ const WORKER_DELAY_MS = Number(process.env.FAKE_WORKER_DELAY_MS ?? 0);
 const SEED_READING = 'Reading library posters';
 const SEED_BUILDING = 'Building the profile';
 function advanceSeed(job, now) {
+	const builds = job.payload.build !== false;
 	const ids = seedMovieIds();
 	const total = ids.length;
 	if (job.state === 'queued') {
@@ -3611,7 +3802,7 @@ function advanceSeed(job, now) {
 	if (progress.message === SEED_READING && progress.current < total) {
 		const step = Math.max(1, Math.ceil(total / 3));
 		job.progress = { ...progress, current: Math.min(total, progress.current + step) };
-	} else if (progress.message === SEED_READING) {
+	} else if (progress.message === SEED_READING && builds) {
 		job.progress = { current: 0, total: total, message: SEED_BUILDING };
 	} else {
 		Object.assign(job, {
@@ -3619,12 +3810,19 @@ function advanceSeed(job, now) {
 			finished_at: now,
 			updated_at: now,
 			progress: null,
-			result: { skipped: null, reused: false, exemplars: total, profile_id: 1 }
+			result: builds
+				? { skipped: null, reused: false, exemplars: total, profile_id: 1 }
+				: { skipped: null, message: `Library posters read: ${total}`, exemplars: total }
 		});
-		state.seeded = total;
-		if (state.noProfile) state.exemplars = seedExemplars(state.movies);
-		state.noProfile = false;
+		if (builds) {
+			if (state.noProfile) state.exemplars = seedExemplars(state.movies);
+			state.noProfile = false;
+		} else {
+			likeLibrary(ids);
+			if (likedNow() >= state.target) queueRebuild();
+		}
 		addEvent(state, job.id, 'succeeded');
+		topUp();
 	}
 	job.updated_at = now;
 	return true;
@@ -3641,10 +3839,14 @@ function seedMovieIds() {
 
 function seedPreview() {
 	const ids = seedMovieIds();
-	const job = state.jobs.filter((j) => j.kind === 'taste_seed').sort((a, b) => b.id - a.id)[0];
-	const exemplars = state.seeded ?? 0;
+	const job = state.jobs
+		.filter((j) => j.kind === 'taste_seed' && j.payload.build !== false)
+		.sort((a, b) => b.id - a.id)[0];
+	const exemplars = state.exemplars.length;
 	let refusal = null;
-	if (exemplars)
+	if (exemplars && isFirstProfile())
+		refusal = `Training posters: ${exemplars} · Taste profile: Not built`;
+	else if (exemplars)
 		refusal = `The taste profile is already built from ${exemplars} training posters. Rebuild it instead.`;
 	else if (ids.length === 0)
 		refusal =
@@ -3691,6 +3893,7 @@ setInterval(() => {
 			}
 			addEvent(state, job.id, 'succeeded');
 			if (job.kind === 'poster_run') leaveRun(job, now);
+			if (['poster_run', 'taste_rebuild', 'library_sync'].includes(job.kind)) topUp();
 			if (job.kind === 'batch' && job.payload.evaluation_id) {
 				state.evaluationResults[job.payload.evaluation_id] = evaluationResults(
 					job.payload.evaluation_id
@@ -4067,6 +4270,10 @@ function route(req, res, url) {
 	}
 	if (path === '/api/feedback' && method === 'GET') return send(res, 200, feedbackList(query));
 	if (path === '/api/taste' && method === 'GET') return send(res, 200, tasteStatus());
+	if (path.startsWith('/api/jump-start')) {
+		const answered = routeJumpStart(req, res, path, method);
+		if (answered !== null) return answered;
+	}
 	if (path === '/api/taste/seed/preview' && method === 'GET') {
 		return send(res, 200, seedPreview());
 	}
@@ -4336,11 +4543,12 @@ createServer((req, res) => {
 		state = initialState();
 		apiKey = KEY;
 		resetAccount(url.searchParams.get('setup') ?? 'complete');
-		state.seeded = setupCompletedAt === null ? 0 : 147;
 		if (url.searchParams.get('posters') === 'none')
 			for (const movie of state.movies) Object.assign(movie, { poster: null, poster_origin: null });
 		// An installation not yet set up has never synced.
 		if (setupCompletedAt === null) state.jobs = state.jobs.filter((j) => j.kind !== 'library_sync');
+		// Nor has it learned from any poster.
+		if (setupCompletedAt === null) Object.assign(state, { noProfile: true, exemplars: [] });
 		state.setupChecks = setupChecksState(url.searchParams.get('checks') ?? 'passing');
 		if (url.searchParams.get('review') === 'none') {
 			for (const id of Object.keys(state.runs)) if (Number(id) !== 11) delete state.runs[id];
@@ -4363,11 +4571,9 @@ createServer((req, res) => {
 		}
 		// No taste profile: from nothing (`none`), or with the posters it learns from (`lost`).
 		const profile = url.searchParams.get('profile');
-		state.noProfile = profile !== null;
-		if (profile === 'none') {
-			state.seeded = 0;
-			state.exemplars = [];
-		}
+		state.noProfile ||= profile !== null;
+		state.lostProfile = profile === 'lost';
+		if (profile === 'none') state.exemplars = [];
 		if (url.searchParams.get('rebuildSkipped') === '1')
 			state.rebuildSkipped = 'Liked posters: 12 of 50 required · Current profile kept';
 		if (url.searchParams.get('noYear') === '1') state.movies.find((m) => m.id === 6).year = null;
@@ -4384,7 +4590,12 @@ createServer((req, res) => {
 		}
 		state.oldReader = url.searchParams.get('oldReader') === '1';
 		state.systemProblems = url.searchParams.get('problems') === '1';
-		if (url.searchParams.get('minLiked')) state.minLiked = Number(url.searchParams.get('minLiked'));
+		// The real API has one number for both: what a removal must leave, and a first profile needs.
+		if (url.searchParams.get('minLiked'))
+			state.minLiked = state.target = Number(url.searchParams.get('minLiked'));
+		// Only films up to this one: a library too small for a first profile.
+		if (url.searchParams.get('movies'))
+			state.movies = state.movies.filter((m) => m.id <= Number(url.searchParams.get('movies')));
 		state.production = url.searchParams.get('production') === '1';
 		state.holdJobs = url.searchParams.get('hold') === '1';
 		if (url.searchParams.get('idle') === '1')

@@ -158,7 +158,9 @@ test('A design with variants opens as a gallery to choose from', async ({ page }
 	]);
 });
 
-test('Using a poster deploys it, teaches nothing, and can be undone', async ({ page }) => {
+test('Using a poster deploys it, makes it a liked training poster, and can be undone', async ({
+	page
+}) => {
 	await page.goto('/review/18');
 	await page.getByRole('button', { name: 'Preview design 2' }).click();
 	await page.getByTestId('use-poster').click();
@@ -167,13 +169,18 @@ test('Using a poster deploys it, teaches nothing, and can be undone', async ({ p
 	const result = page.getByTestId('answer-result');
 	await expect(result).toContainText('Poster chosen');
 	await expect(result.getByTestId('deploy-job')).toContainText('Deploy job');
-	await expect(result).not.toContainText('profile');
-	await expect(result.getByTestId('rebuild-job')).toHaveCount(0);
+	await expect(result.getByTestId('rebuild-job')).toContainText('Taste rebuild');
+	await expect(result.getByTestId('exemplar-changes')).toContainText(
+		'Chosen poster · Liked · Weight: 1.00'
+	);
 	const [body] = await receivedBodies('/api/runs/18/feedback');
 	expect(Object.keys(body!).sort()).toEqual(['action', 'candidate_id', 'idempotency_key']);
 
 	await result.getByRole('button', { name: 'Undo' }).click();
-	await expect(page.getByTestId('undo-result')).toContainText('Undone');
+	const undone = page.getByTestId('undo-result');
+	await expect(undone).toContainText('Undone');
+	await expect(undone).toContainText('Taste rebuild');
+	await expect(undone.getByTestId('exemplar-changes')).toContainText('Removed');
 	await page.goto('/review');
 	await expect(page.getByTestId('review-row').filter({ hasText: 'Film 09' })).toHaveCount(1);
 });

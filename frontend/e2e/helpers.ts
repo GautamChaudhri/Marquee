@@ -14,7 +14,8 @@ import { E2E_API_KEY, E2E_PASSWORD, E2E_USERNAME, FAKE_URL } from '../playwright
  *  `stale` is an older map with a build running, `stale_failed` one whose new build failed,
  *  `stale_idle` one with no build queued, `running` and `failed` no map with a build running
  *  or failed), `mapPoints` how many made-up points it has (60 by default), and `minLiked`
- *  how many liked posters a removal must leave (1 by default), `noPoster` that Film 05 has
+ *  how many liked posters a removal must leave (1 by default) and a first taste profile needs
+ *  (30 by default), `noPoster` that Film 05 has
  *  no poster in its folder, `oldReader` that run evidence comes from the older reader
  *  (nothing drawable), and `needsPoster` how many films from Film 40 on lose their posters
  *  (with no run, each needs one), `noYear` that Film 06 has no year, and `connections` the
@@ -87,6 +88,8 @@ export async function resetBackend(
 		posters?: 'none';
 		/** No taste profile: `none` (nothing learned from yet), or `lost` (its posters are kept). */
 		profile?: 'none' | 'lost';
+		/** Only the films up to this number: a library too small for a first profile. */
+		movies?: number;
 		/** A rebuild ends well with nothing built: too few liked posters. */
 		rebuildSkipped?: boolean;
 		/** The Welcome page's system check: all passing, or `problems` (the worker not
@@ -132,6 +135,7 @@ export async function resetBackend(
 	if (options.profile) params.set('profile', options.profile);
 	if (options.rebuildSkipped) params.set('rebuildSkipped', '1');
 	if (options.posters) params.set('posters', options.posters);
+	if (options.movies) params.set('movies', String(options.movies));
 	if (options.checks) params.set('checks', options.checks);
 	if (options.unranked) params.set('unranked', '1');
 	const response = await fetch(`${FAKE_URL}/__fake/reset?${params}`, { method: 'POST' });

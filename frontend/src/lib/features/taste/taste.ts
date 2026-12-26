@@ -103,9 +103,9 @@ export function answerAction(
 		}
 		case 'reject':
 			return 'All designs disliked';
-		// An unranked run's answers are never on the Taste page's list.
 		case 'select':
 			return 'Poster chosen';
+		// It teaches nothing, so it is never on the Taste page's list.
 		case 'dismiss':
 			return 'Dismissed';
 		case 'revoke':
