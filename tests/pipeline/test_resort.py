@@ -52,7 +52,7 @@ def test_a_run_keeps_a_compact_record_of_every_poster_the_gate_read(fake_run, tm
     _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
     raw = (folder / engine.RESORT_RECORD).read_bytes()
     record = json.loads(gzip.decompress(raw))
-    assert record["version"] == engine.RECORD_VERSION
+    assert record["version"] == engine.STYLE_AFTER_TEXT_VERSION
     assert set(record["readings"]) == {
         "a_title.png",
         "b_date.png",
@@ -411,6 +411,24 @@ def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(f
     with engine.recorded_settings(record["settings"]):
         assert pipeline_settings.OCR_FOLD_RESCUE is False
         assert pipeline_settings.OCR_COLUMN_TITLE is True
+
+
+def test_only_a_record_of_a_run_that_read_first_has_the_higher_version(
+    fake_run, tmp_path, monkeypatch
+):
+    """Code from before the switch re-sorts without a style gate, so it must refuse a record
+    that holds readings of posters under the floor. It knows version 1 alone."""
+    for on, version in ((True, 2), (False, 1)):
+        _style_first(monkeypatch, on=not on)
+        payload, folder = fake_run(tmp_path / str(on), TITLE_ONLY, aesthetics=UNDER)
+        assert engine.read_record(folder / engine.RESORT_RECORD)["version"] == version
+        outcome = _resort(payload, folder, TITLE_ONLY)
+        assert outcome.payload["diagnostic_ledger"] == payload["diagnostic_ledger"]
+    path = folder / engine.RESORT_RECORD
+    record = {**engine.read_record(path), "version": 3}
+    engine.write_record(path, record)
+    with pytest.raises(engine.RerunRequiredError, match="another version"):
+        engine.read_record(path)
 
 
 def test_the_movies_folded_words_survive_the_record():

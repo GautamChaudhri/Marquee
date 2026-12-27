@@ -47,6 +47,11 @@ if TYPE_CHECKING:
 
 RESORT_RECORD = "resort.json.gz"
 RECORD_VERSION = 1
+STYLE_AFTER_TEXT_VERSION = 2
+"""The version of a record made with GATE_STYLE_AFTER_TEXT on. Such a record holds readings of
+posters the style gate removed. Code that knows only version 1 has no style gate in its
+re-sort and would rank them, so it must refuse the record. Everything else in the two is the
+same, and this code reads both."""
 
 SOURCE_FIELDS: tuple[str, ...] = ("provider", "provider_ref", "provider_meta")
 """What an archive row says about where its poster came from
@@ -201,7 +206,9 @@ def build_record(
 ) -> dict[str, Any]:
     """What a re-sort needs, JSON-native (see the module's docstring)."""
     return {
-        "version": RECORD_VERSION,
+        "version": (
+            STYLE_AFTER_TEXT_VERSION if pipeline_settings.GATE_STYLE_AFTER_TEXT else RECORD_VERSION
+        ),
         "settings": {name: getattr(pipeline_settings, name) for name in _setting_names()},
         "context": _context(text_filter.gate_context()),
         "policy": text_filter.policy_extras(),
@@ -250,7 +257,8 @@ def read_record(path: Path) -> dict[str, Any]:
         raise RerunRequiredError(EARLIER_VERSION) from exc
     except (OSError, ValueError) as exc:
         raise RerunRequiredError(UNREADABLE, f"{path.name}: {exc}") from exc
-    if not isinstance(record, dict) or record.get("version") != RECORD_VERSION:
+    known = (RECORD_VERSION, STYLE_AFTER_TEXT_VERSION)
+    if not isinstance(record, dict) or record.get("version") not in known:
         raise RerunRequiredError("Run record from another version")
     return record
 
