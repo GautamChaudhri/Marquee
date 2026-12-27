@@ -1184,7 +1184,7 @@ boxes the ranking's `text_residual` counts. With no phrases nothing runs and no 
 changes; with phrases each region carries `is_allowed_extra`, the decision `extra_allowed`
 and `allowed_extra_count`, and the run page labels a covered region "Additional allowed text".
 
-**Seven rules of the deciding step,** each behind a switch and on by default. They change what
+**Eight rules of the deciding step,** each behind a switch and on by default. They change what
 is decided from a reading and never what is read (`_DecidingRules`; the reader's choice of
 passes takes none of them), so a record can be decided again with any of them on or off. Their
 bounds are constants beside each rule. The first six were measured on the 2,128 readings of 26
@@ -1215,6 +1215,12 @@ evaluation (22 of 3,085 accepted posters now rejected, none of them the owner's)
 - **Made-up tokens** (`OCR_IGNORE_BRACKET_TOKENS`). The reader invents tokens such as "[Table]"
   on artwork. A whole token in square brackets is never title evidence, unless what stands in
   them is the title or a whole word of it ("[REC]").
+- **A studio mark is never a piece of the title** (`OCR_STUDIO_MARK_NEVER_TITLE`). A mark beside
+  the title was taken into it ("MARVEL THEDARKWORLD", "HIGH LIFE A24") and so never counted. A
+  box read at 0.80 or more that has a studio's name as a whole word (a known one, or one of the
+  movie's own production companies) is left out before a title is looked for, unless the title
+  or a kept other title holds that word (The Marvels). Of the 9,615 readings of the sixth blind
+  evaluation it rejects eight of 4,397 accepted posters, each with such a mark on it.
 
 **A movie's other titles** (`OCR_TITLE_ALIASES`, **off by default**). The library knows one title
 for a movie, and a poster may carry a longer one: "2010: The Year We Make Contact" for "2010". With
