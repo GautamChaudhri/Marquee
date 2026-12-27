@@ -994,8 +994,8 @@ the run used (the `OCR_`, `GATE_`, `STACK_`, `WEIGHT_`, `RESIDUAL_`, and `DEDUP_
 residual ranked, its artifact's file name and context, the candidates' order and
 resolutions, every poster's `TextReading`, the style features, and the detail features of
 every poster that reached that stage, with its DINOv2 signal (base64) and title box. The
-posters the text gate rejected are measured too, after the run's own measuring and in a
-separate call, so the survivors' batches and every value the run ranks with are exactly as
+posters the text gate or the style gate rejected are measured too, after the run's own
+measuring and in a separate call, so the survivors' batches and every value the run ranks with are exactly as
 before; a masked run measures none of them. The record is about 2 KB a measured poster (144
 to 412 KB for runs of 60 to 164 candidates, beside their 12 to 19 MB of downloads), and
 measuring the rejected posters adds about 8% to a run's time. The job stores the policy on the run (`text_policy`).
@@ -1003,15 +1003,20 @@ measuring the rejected posters adds about 8% to a run's time. The job stores the
 **A re-sort** (`artwork/resort.py`, with the engine's `pipeline/resort.py::resort`) sorts a
 run again under its movie's policy now from that record alone: no reader, no download, no
 GPU. It decides every poster from its recorded reading, then runs the post-gate steps the
-run itself runs (`runner.dedup_survivors`, `score_and_gate`, `rank_passed`), with the run's
-own recorded engine values swapped in for the call. A poster's DINOv2 vector depends on the
+run itself runs (`runner.gate_by_style`, `dedup_survivors`, `score_and_gate`,
+`rank_passed`), with the run's own recorded engine values swapped in for the call. **A run
+keeps the rules it was made with:** a switch added after runs were already waiting for review
+(`resort.ADDED_SWITCHES`) that a record does not name is off for that record, whatever this
+process has, so an older run is never re-sorted under a rule it was not made with. Any other
+value a record lacks keeps this process's. A poster's DINOv2 vector depends on the
 other posters in its batch (by up to 2e-4 a component), so a re-sort and a real rerun
 under the new policy agree on every reason and the ranked set and differ in score only
 through `dino_knn`, by at most about 1e-5. Only the movie's run awaiting review can be
 re-sorted, and only when it is a completed run of the product loop, no run of the movie is
 queued or running, it has no answer, it recorded its policy and its record, and a residual
-that ranked it is still kept; a decision that would move a poster's title box (possible
-only with the title-piece rule on) needs a rerun. Each refusal says which. It happens in the
+that ranked it is still kept; a decision that would move a poster's title box needs a rerun
+(possible with the title-piece rule on, and between Textless and a profile that takes a title
+for a poster only the letter-folding look accepts). Each refusal says which. It happens in the
 request under the movie's write lock: the archive is replaced through a temporary name, the
 candidate rows are updated in place (ids kept; the pick moves), the run's `text_policy` and
 `resorted_at` are set, and a `poster_large` job is queued for the newly ranked posters'
@@ -1108,6 +1113,25 @@ masked run has the movie's own exemplar removed. Since the fit used the hand pic
 later blind evaluation is in sample by about four picks. Any weight can still be set in
 `.env` by name.
 
+### The order of the stages
+
+Fetch (the resolution floor before any download), exact duplicates, resolution, style
+features (CLIP: taste similarity, aesthetic, the axes), the text gate, the style gate, design
+grouping or the perceptual dedup, detail features, the last gate, and the ranking.
+
+**The style gate runs after the text gate** (`GATE_STYLE_AFTER_TEXT`, on by default): the
+reader reads every poster past the resolution and duplicate checks, and the style gate (the
+aesthetic floor with its taste rescue, and the off-style floor) removes from what the text
+gate accepts. It asks only for the style features, so with the switch off it runs first, as it
+used to, and spares the reader a few posters a movie. The ranking is the same either way. What
+changes is what is known about a poster under a floor: it has a kept reading and
+measurements, it shows its text reason when it has one, and a re-sort, which applies the same
+gate at the same point, can move it. The no-text fallback (`OCR_ACCEPT_NO_TEXT`, off by
+default) still looks only among the posters that pass the style gate. In this order the
+gate reports no progress event of its own: the Activity page names it and the style
+features alike and joins them only side by side, so what it removes is counted with the
+detail stage; the run's log, timings, and counts (`style_gated`) have it as before.
+
 ### The text gate
 
 `pipeline/ocr_filter.py` decides which text a candidate may carry by the run's text profile
@@ -1148,6 +1172,38 @@ format word. Nothing else changes: it is not title evidence and stays among the 
 boxes the ranking's `text_residual` counts. With no phrases nothing runs and no trace
 changes; with phrases each region carries `is_allowed_extra`, the decision `extra_allowed`
 and `allowed_extra_count`, and the run page labels a covered region "Additional allowed text".
+
+**Seven rules of the deciding step,** each behind a switch and on by default. They change what
+is decided from a reading and never what is read (`_DecidingRules`; the reader's choice of
+passes takes none of them), so a record can be decided again with any of them on or off. Their
+bounds are constants beside each rule. The first six were measured on the 2,128 readings of 26
+runs (997 posters accepted before, 993 after: 16 with other text now rejected, 12 title-only
+ones recovered, none lost) and the first three on 6,926 readings of the fifth blind
+evaluation (22 of 3,085 accepted posters now rejected, none of them the owner's).
+
+- **Confident text near the title counts** (`OCR_CONFIDENT_NEAR_TITLE_COUNTS`). A small box
+  whose centre lies within `OCR_TITLE_PROXIMITY_PIXELS` of the title's was never counted,
+  because pieces of a misread title land there. So do studio marks and dates set over the
+  title. Garble is read with low confidence, so from 0.80 the ordinary word rule decides.
+- **The director's words count** (`OCR_DIRECTOR_WORDS_COUNT`): "A FILM BY ..." is other text.
+  Only a custom profile that allows the director still excuses them.
+- **Short studio marks count** (`OCR_SHORT_STUDIO_MARKS`): A24, MGM, FOX, HBO, and WB, as whole
+  words read at 0.80 or more. The word rule needs four letters. A box that is nothing but
+  such a mark is classified `studio`.
+- **Format marks are whole marks** (`OCR_FORMAT_WHOLE_MARKS`): "ray" alone is none (Ray
+  Winstone; a "Blu-ray" still has its "blu"), and neither is a word of the movie's own title.
+- **Column titles** (`OCR_COLUMN_TITLE`). When nothing else is the title, large single letters
+  stacked in one column that spell at least 60% of it, in order, are (`letter_column`).
+- **A second look with letters folded** (`OCR_FOLD_RESCUE`). The reader answers full-width
+  letters for some thin, spaced capitals, and the comparison drops everything outside a to z
+  and 0 to 9, so a title it read well was "no text". A poster the gate rejects is decided once
+  more with full-width, accented, and look-alike letters read as plain ones, on both the text
+  and the movie's words, and that answer stands only when it accepts and the title found holds
+  at least three letters. It never rejects a poster. The movie's words in this form are kept
+  in the gate context (`GateContext.folded`) and in the run's record when they differ.
+- **Made-up tokens** (`OCR_IGNORE_BRACKET_TOKENS`). The reader invents tokens such as "[Table]"
+  on artwork. A whole token in square brackets is never title evidence, unless what stands in
+  them is the title or a whole word of it ("[REC]").
 
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line
@@ -1214,8 +1270,9 @@ and the third are on by default, the second off:
   accepts six more title-only posters and rejects none that was accepted. Set
   `OCR_SECOND_READ_RULE=false` to switch it off.
 
-With every switch off each decision and the OCR trace are what they were before the three
-rules. With one on, the trace says what happened: `passes_run` lists `small_60` and `small_40`
+With these three and the seven above off, each decision and the OCR trace are what they were
+before them. With the second look on, a `fold_rescue` block says whether it ran and whether its
+answer stands. With one of these three on, the trace says what happened: `passes_run` lists `small_60` and `small_40`
 when they ran, a `small_copy_retry`, a `title_piece_rule`, and a `second_read_rule` block say
 whether each rule ran and what it found, and every region carries `is_title_piece` with the
 title-piece rule on and `is_second_read` with the second-read rule on. The run archive then
