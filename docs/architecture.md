@@ -757,7 +757,10 @@ check. No schedule, and no notification from a health check.
 5. TMDB details for movies with a file that were never enriched, one request a movie and at
    most five at a time. A changed TMDB id clears them, so they are fetched again. A movie
    enriched before its titles were kept is asked for once more, and only the titles are taken
-   from that answer. A failure is logged and does not fail the sync.
+   from that answer; when TMDB no longer has the movie, it is not asked for them again. A failure
+   is logged and does not fail the sync, and any other one is tried again by the next. Characters
+   PostgreSQL refuses (the null character, half of a surrogate pair) are taken out of every text
+   before it is kept, and a title of nothing else is left out.
 
 Everything happens in one transaction, committed at the end (rolled back for `--dry-run`).
 Filesystem work runs off the event loop, and the sync checks an optional cancellation signal
@@ -1217,22 +1220,29 @@ evaluation (22 of 3,085 accepted posters now rejected, none of them the owner's)
 for a movie, and a poster may carry a longer one: "2010: The Year We Make Contact" for "2010". With
 the switch on, a poster rejected under Title only is decided again with each of the movie's other
 titles, one at a time and never pooled, through the way a movie's additional allowed text already
-takes: a leftover box counts for nothing when each of its words is a word of that title. So the
-library title must still be found on the poster, no title box moves, and an accepted poster is
-never looked at again. A title is refused when a box it covers holds a studio, format, or edition
-word that neither title has. The first title that accepts wins, and each region it covers names it
-(`semantic_source` `title_alias`, `semantic_span_text`), which the run page shows beside the
-region. Textless and custom profiles know no other titles.
+takes: a leftover box counts for nothing when each of its words is a word of that title. The
+library title must still be found on the poster, whatever `OCR_REQUIRE_TITLE` says, and an accepted
+poster is never looked at again. A title is refused when a box it covers holds a studio, format, or
+edition word that neither title has, also one run together with other words ("THEATRICALCUT"). The
+first title that accepts wins, and each region it covers names it (`semantic_source` `title_alias`,
+`semantic_span_text`), which the run page shows beside the region. Textless and custom profiles know
+no other titles.
+
+The rule itself moves no title box, but the box of a poster it accepts can differ from the rejected
+decision's, in two cases: the look with folded letters (`OCR_FOLD_RESCUE`) is the one that accepts,
+or a piece has joined the title (`OCR_TITLE_PIECE_RULE`). Such a poster is one of those a re-sort to
+another text profile can need a rerun for.
 
 `pipeline/title_aliases.py` says which titles count, from what TMDB lists (`movies.tmdb_titles`,
-kept unfiltered). A title counts when it comes from the original title, an English-speaking
-country, or the movie's own; keeps every distinguishing word of the library title; is neither an
-edition nor French; and adds a real word that is no name before the title, company, studio word,
-or word of the director's. Every run works its titles out when it starts, records them in its gate
-context (`title_aliases`) whatever the switch says, and is re-sorted with the ones it recorded. The
-rule is off because it was settled after the posters it was measured on had been seen: on 128
-movies it was not made on, the first form was right for 14 of the 32 posters it admitted, the final
-one for 12 of 12.
+kept unfiltered). A title counts when it comes from the original title, an English-speaking country,
+or the movie's own; keeps every distinguishing word of the library title, or has all its letters in
+a row with the spaces left out; is neither an edition nor French; and adds a real word that is no
+name before the title, company, studio word, or word of the director's. The letters in a row are
+meant for "Spiderman", and may also cross words: "The Heathen" holds "Heat". Every run works its
+titles out when it starts, records them in its gate context (`title_aliases`) whatever the switch
+says, and is re-sorted with the ones it recorded. The rule is off because it was settled after the
+posters it was measured on had been seen: on 128 movies it was not made on, the first form was right
+for 14 of the 32 posters it admitted, the final one for 12 of 12.
 
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line

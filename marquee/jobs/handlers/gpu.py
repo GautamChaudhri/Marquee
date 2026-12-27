@@ -252,7 +252,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
     """Run one movie through the real pipeline in the run folder the worker named.
 
     The payload carries everything the engine needs (the folder's name, the movie's id,
-    title, and TMDB id, the three text-gate fields from the movies table, and the engine
+    title, and TMDB id, the four text-gate fields from the movies table, and the engine
     values for this run: :func:`apply_engine`), the active
     profile's and residual artifact's identity as the worker read them, and for a masked run
     the exemplars to leave out. The result is small; the archive the pipeline writes into
