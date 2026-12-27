@@ -42,7 +42,7 @@ from marquee.logging import PlainMessageError
 from marquee.pipeline.types import CandidateScore, FeatureVector, OCRCandidateResult
 
 if TYPE_CHECKING:
-    from marquee.pipeline.ocr_filter import PosterTextFilter
+    from marquee.pipeline.ocr_filter import GateContext, PosterTextFilter
     from marquee.pipeline.scorer import PosterScorer, ResidualRuntimeContext
 
 RESORT_RECORD = "resort.json.gz"
@@ -64,6 +64,20 @@ SETTING_FAMILIES: tuple[str, ...] = (
 """The engine settings the text gate, the final gate, the scorer, the dedup, and the stacker
 read. A run records them; a re-sort applies them. Every other setting (paths, models) is
 the process's own and is never touched."""
+
+ADDED_SWITCHES: tuple[str, ...] = (
+    "OCR_CONFIDENT_NEAR_TITLE_COUNTS",
+    "OCR_DIRECTOR_WORDS_COUNT",
+    "OCR_SHORT_STUDIO_MARKS",
+    "OCR_FORMAT_WHOLE_MARKS",
+    "OCR_COLUMN_TITLE",
+    "OCR_FOLD_RESCUE",
+    "OCR_IGNORE_BRACKET_TOKENS",
+)
+"""Rules added after runs were already waiting for review. A record that lacks one of these
+was made before the rule existed and is replayed with it off, so a run keeps the rules it was
+made with until the movie is run again. Any other setting a record lacks keeps this process's
+value."""
 
 _SETTINGS_LOCK = threading.Lock()
 
@@ -137,6 +151,38 @@ def _bbox(value: object) -> list | None:
     return [[float(x), float(y)] for x, y in value]  # type: ignore[attr-defined]
 
 
+def _context(value: GateContext) -> dict[str, Any]:
+    """The movie's context for the text gate; its folded form only when there is one."""
+    kept: dict[str, Any] = {
+        "title_tokens": sorted(value.title_tokens),
+        "director_tokens": sorted(value.director_tokens),
+        "title_text": value.title_text,
+        "studio_tokens": sorted(value.studio_tokens),
+        "tagline": value.tagline_text,
+        "season_number": value.season_number,
+        "season_title": value.season_title_text,
+    }
+    if value.folded is not None:
+        kept["folded"] = _context(value.folded)
+    return kept
+
+
+def _context_from(value: Mapping[str, Any]) -> GateContext:
+    from marquee.pipeline.ocr_filter import GateContext
+
+    folded = value.get("folded")
+    return GateContext(
+        title_tokens=set(value["title_tokens"]),
+        director_tokens=set(value["director_tokens"]),
+        title_text=value["title_text"],
+        studio_tokens=set(value["studio_tokens"]),
+        tagline_text=value["tagline"],
+        season_number=value["season_number"],
+        season_title_text=value["season_title"],
+        folded=_context_from(folded) if folded is not None else None,
+    )
+
+
 def build_record(
     *,
     text_filter: PosterTextFilter,
@@ -153,19 +199,10 @@ def build_record(
     resolution_by_name: Mapping[str, tuple[int, int]],
 ) -> dict[str, Any]:
     """What a re-sort needs, JSON-native (see the module's docstring)."""
-    context = text_filter.gate_context()
     return {
         "version": RECORD_VERSION,
         "settings": {name: getattr(pipeline_settings, name) for name in _setting_names()},
-        "context": {
-            "title_tokens": sorted(context.title_tokens),
-            "director_tokens": sorted(context.director_tokens),
-            "title_text": context.title_text,
-            "studio_tokens": sorted(context.studio_tokens),
-            "tagline": context.tagline_text,
-            "season_number": context.season_number,
-            "season_title": context.season_title_text,
-        },
+        "context": _context(text_filter.gate_context()),
         "policy": text_filter.policy_extras(),
         "personalization_mode": personalization_mode,
         "primary_name": primary_name,
@@ -224,7 +261,9 @@ def read_record(path: Path) -> dict[str, Any]:
 def recorded_settings(values: Mapping[str, Any]) -> Iterator[None]:
     """Apply a run's recorded engine settings to this process's ``pipeline_settings`` for
     the time the block runs, under a lock, then put the old values back. The values are
-    checked first, the same way the engine's settings are."""
+    checked first, the same way the engine's settings are. One of :data:`ADDED_SWITCHES` the
+    record lacks is off."""
+    values = {**dict.fromkeys(ADDED_SWITCHES, False), **values}
     names = [name for name in _setting_names() if name in values]
     checked = PipelineSettings.model_validate(
         {**pipeline_settings.model_dump(), **{name: values[name] for name in names}}
@@ -344,7 +383,6 @@ def resort(
     from marquee.pipeline import runner
     from marquee.pipeline.gate import PosterGate
     from marquee.pipeline.ocr_filter import (
-        GateContext,
         TextReading,
         apply_no_text_fallback,
         decide_reading,
@@ -362,16 +400,7 @@ def resort(
         raise RerunRequiredError("The run record holds no posters")
     with recorded_settings(record.get("settings") or {}):
         records = {str(row["orig_filename"]): _candidate_from_row(row) for row in rows}
-        raw_context = record["context"]
-        context = GateContext(
-            title_tokens=set(raw_context["title_tokens"]),
-            director_tokens=set(raw_context["director_tokens"]),
-            title_text=raw_context["title_text"],
-            studio_tokens=set(raw_context["studio_tokens"]),
-            tagline_text=raw_context["tagline"],
-            season_number=raw_context["season_number"],
-            season_title_text=raw_context["season_title"],
-        )
+        context = _context_from(record["context"])
         style = record.get("style") or {}
         readings = record.get("readings") or {}
         order: list[str] = [name for name in record.get("order") or [] if name in records]

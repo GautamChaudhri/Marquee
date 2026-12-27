@@ -222,3 +222,26 @@ def test_the_runs_recorded_settings_apply_and_are_put_back(fake_run, tmp_path):
     }
     assert scores != original
     assert before == pipeline_settings.WEIGHT_FACE_AREA
+
+
+def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
+    _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    assert {name: record["settings"][name] for name in engine.ADDED_SWITCHES} == dict.fromkeys(
+        engine.ADDED_SWITCHES, True
+    )
+    record["settings"]["OCR_FOLD_RESCUE"] = False
+    with engine.recorded_settings(record["settings"]):
+        assert pipeline_settings.OCR_FOLD_RESCUE is False
+        assert pipeline_settings.OCR_COLUMN_TITLE is True
+
+
+def test_the_movies_folded_words_survive_the_record():
+    context = PosterTextFilter(
+        "Amélie", director="Jean-Pierre Jeunet", studios=["Canal+"], tagline="Ça", num_workers=1
+    ).gate_context()
+    kept = json.loads(json.dumps(engine._context(context)))
+    assert kept["folded"]["title_text"] == "amelie"
+    assert engine._context_from(kept) == context
+    plain = engine._context(PosterTextFilter("Dune", num_workers=1).gate_context())
+    assert "folded" not in plain

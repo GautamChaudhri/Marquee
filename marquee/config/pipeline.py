@@ -354,6 +354,27 @@ class PipelineSettings(BaseSettings):
     # another pass's misread of a title box it lies inside (the bottom strip reading the
     # title again as "NATT"). It adds no title evidence. Bounds in ocr_filter.py.
     OCR_SECOND_READ_RULE: bool = True
+    # The rules below change only what the gate decides from what was read, never what is
+    # read. Bounds in ocr_filter.py. A run made before them replays with them off
+    # (ADDED_SWITCHES in pipeline/resort.py).
+    # Text near the title counts when it was read with confidence: OCR_TITLE_PROXIMITY_PIXELS
+    # forgives garble there, and a studio mark set over the title is not garble.
+    OCR_CONFIDENT_NEAR_TITLE_COUNTS: bool = True
+    # The director's name is other text like any other ("A FILM BY ..."), except under a
+    # custom profile that allows the director.
+    OCR_DIRECTOR_WORDS_COUNT: bool = True
+    # A24, MGM, FOX, HBO, and WB count although they are under the word rule's four letters.
+    OCR_SHORT_STUDIO_MARKS: bool = True
+    # "ray" alone is not a format mark (Ray Winstone; a "Blu-ray" still has its "blu"), and
+    # neither is a word of the movie's own title.
+    OCR_FORMAT_WHOLE_MARKS: bool = True
+    # Single letters stacked in one column that spell most of the title are the title.
+    OCR_COLUMN_TITLE: bool = True
+    # A poster the gate rejects is decided once more with full-width, accented, and
+    # look-alike letters read as a to z, and that answer stands only when it accepts.
+    OCR_FOLD_RESCUE: bool = True
+    # A token in square brackets ("[Table]") is something the reader made up, never the title.
+    OCR_IGNORE_BRACKET_TOKENS: bool = True
 
     # ── Text-gate mode presets ───────────────────────────────────────
     # "title_only" = current strict behaviour (require title, reject residual).
@@ -543,6 +564,13 @@ class PipelineSettings(BaseSettings):
                 "small_copy_retry": self.OCR_SMALL_COPY_RETRY,
                 "title_piece_rule": self.OCR_TITLE_PIECE_RULE,
                 "second_read_rule": self.OCR_SECOND_READ_RULE,
+                "confident_near_title_counts": self.OCR_CONFIDENT_NEAR_TITLE_COUNTS,
+                "director_words_count": self.OCR_DIRECTOR_WORDS_COUNT,
+                "short_studio_marks": self.OCR_SHORT_STUDIO_MARKS,
+                "format_whole_marks": self.OCR_FORMAT_WHOLE_MARKS,
+                "column_title": self.OCR_COLUMN_TITLE,
+                "fold_rescue": self.OCR_FOLD_RESCUE,
+                "ignore_bracket_tokens": self.OCR_IGNORE_BRACKET_TOKENS,
                 "document_preprocessor": OCR_DOCUMENT_PREPROCESSOR,
             },
             "extended_features": {

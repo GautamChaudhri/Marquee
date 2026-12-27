@@ -13,9 +13,11 @@ import re
 import signal
 import sys
 import time
+import unicodedata
 import warnings
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
@@ -122,6 +124,11 @@ STUDIO_KEYWORDS: frozenset[str] = frozenset(
         "legendary",
     }
 )
+# Studio marks too short for the word rule, which needs four letters
+# (OCR_SHORT_STUDIO_MARKS). Whole words only, and only when read this surely: a two or
+# three letter piece of a misread title is mostly read under it.
+SHORT_STUDIO_MARKS: frozenset[str] = frozenset({"a24", "mgm", "fox", "hbo", "wb"})
+_SHORT_MARK_MIN_CONFIDENCE = 0.80
 TOP_STRIP_FRACTION = 0.18
 _DIGIT_WORDS = {
     "1": "one",
@@ -181,7 +188,70 @@ class _CustomTextDecision:
     denied_area_fraction: float
 
 
+# Letters read as a to z (OCR_FOLD_RESCUE). The reader answers full-width letters for some
+# thin, widely spaced capitals ("ＡＢＩＧＡＩＬ" at 0.99), and _normalise drops every character
+# outside a-z0-9, so a title it read well is "no text". NFKD turns full-width letters,
+# ligatures, and accented letters into plain ones; these are the look-alikes it leaves.
+_LOOK_ALIKE_LETTERS = str.maketrans(
+    {
+        # Greek
+        "Λ": "a",
+        "λ": "a",
+        "Α": "a",
+        "Ε": "e",
+        "Ν": "n",
+        "Μ": "m",
+        "Ο": "o",
+        # Cyrillic
+        "А": "a",
+        "Е": "e",
+        "О": "o",
+        # Latin letters with no decomposition
+        "ı": "i",
+        "ß": "ss",
+        "ø": "o",
+        "Ø": "o",
+        "æ": "ae",
+        "Æ": "ae",
+        "đ": "d",
+        "ł": "l",
+        "Ł": "l",
+        # A raised digit is a word of its own ("Alien³" is "alien 3", not "alien3").
+        "¹": " 1",
+        "²": " 2",
+        "³": " 3",
+    }
+)
+# Fewest letters a title recognised only through folding may hold. A 2 on a street sign, read
+# as "②", made a textless Zootopia 2 poster a titled one.
+_FOLD_MIN_TITLE_LETTERS = 3
+
+_letters_folded: ContextVar[bool] = ContextVar("letters_folded", default=False)
+"""Whether :func:`_normalise` folds letters. Per context, so a re-sort in one thread of the
+API never changes how another thread reads."""
+
+
+@contextmanager
+def _folding_letters() -> Iterator[None]:
+    """Fold letters in every comparison the block makes."""
+    token = _letters_folded.set(True)
+    try:
+        yield
+    finally:
+        _letters_folded.reset(token)
+
+
+def _fold_letters(text: str) -> str:
+    """``text`` with full-width, accented, and look-alike letters as plain ones."""
+    if text.isascii():
+        return text
+    decomposed = unicodedata.normalize("NFKD", text.translate(_LOOK_ALIKE_LETTERS))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def _normalise(text: str) -> str:
+    if _letters_folded.get():
+        text = _fold_letters(text)
     text = re.sub(r"[^a-z0-9\s]", " ", text.lower())
     return " ".join(text.split())
 
@@ -416,6 +486,64 @@ _SECOND_READ_MIN_HEIGHT_RATIO = 0.2
 # 0.26 of the title) is still a studio mark.
 _SECOND_READ_KEPT_CATEGORIES = frozenset({"studio", "director"})
 
+# Text near the title (OCR_CONFIDENT_NEAR_TITLE_COUNTS). A small box whose centre lies within
+# OCR_TITLE_PROXIMITY_PIXELS of the title's was never counted, because pieces of a misread
+# title land there. So do marks and dates set over the title (MARVEL STUDIOS at 0.83, JUNE 15).
+# Garble is read with low confidence, so from this confidence on the ordinary word rule
+# decides. In the 26 runs measured it rejects 10 posters, all with other text, and counting
+# every such box whatever its confidence would reject 2 clean ones too.
+_NEAR_TITLE_GARBLE_BELOW = 0.80
+
+# Column titles (OCR_COLUMN_TITLE). Titles are grouped by line, so M / A / D / S set down the
+# poster was four stray letters. Only when nothing else is the title: large single letters in
+# one column that spell most of it, in order. The bounds were set on three posters of one
+# MadS design, with two Hokum posters of an older set found as well, and they change none of
+# the 6,926 posters of the fifth blind evaluation.
+_COLUMN_MIN_CONFIDENCE = 0.70
+# Least height of a letter, as a share of the poster: the letter band's own bound.
+_COLUMN_MIN_GLYPH_HEIGHT_FRACTION = _BAND_MIN_GLYPH_HEIGHT_FRACTION
+# Furthest a letter's centre may lie sideways from the column's, in glyph heights.
+_COLUMN_MAX_SIDEWAYS_RATIO = 0.6
+_COLUMN_MIN_LETTERS = 3
+# Least share of the title's letters the column spells: a letter may be missed, half may not.
+_COLUMN_MIN_TITLE_SHARE = 0.60
+
+# A whole token in square brackets (OCR_IGNORE_BRACKET_TOKENS): "[Table]", "[a]", "[]".
+_BRACKET_TOKEN = re.compile(r"\s*\[([^\[\]]*)\]\s*")
+
+
+@dataclass(frozen=True)
+class _DecidingRules:
+    """The switched rules the deciding step decides with. The reader's choice of passes takes
+    none of them (:data:`_NO_RULES`): what is read, and so what a run keeps, never depends on
+    how it will be decided."""
+
+    confident_near_title: bool = False
+    director_words: bool = False
+    short_marks: bool = False
+    whole_format_marks: bool = False
+    column_title: bool = False
+    ignore_brackets: bool = False
+
+
+_NO_RULES = _DecidingRules()
+
+
+def _deciding_rules(knobs: Mapping[str, Any]) -> _DecidingRules:
+    """The rules switched on, for a decision under ``knobs`` (:func:`effective_gate_knobs`).
+    The director's words count except where a custom profile allows the director: one word of
+    a name ("GUILLERMO") is not enough for the classifier to call the box a director's, so
+    counting it would reject the very text the profile allows."""
+    allows_director = knobs["mode"] == "custom" and knobs["allow_map"]["director"]
+    return _DecidingRules(
+        confident_near_title=pipeline_settings.OCR_CONFIDENT_NEAR_TITLE_COUNTS,
+        director_words=pipeline_settings.OCR_DIRECTOR_WORDS_COUNT and not allows_director,
+        short_marks=pipeline_settings.OCR_SHORT_STUDIO_MARKS,
+        whole_format_marks=pipeline_settings.OCR_FORMAT_WHOLE_MARKS,
+        column_title=pipeline_settings.OCR_COLUMN_TITLE,
+        ignore_brackets=pipeline_settings.OCR_IGNORE_BRACKET_TOKENS,
+    )
+
 
 def _band_letters(boxes: list[_DetectedBox]) -> set[str]:
     return {ch for box in boxes for ch in _compact_text(box.text) if ch.isalpha()}
@@ -512,6 +640,56 @@ def _letter_band_evidence(
     return evidence
 
 
+def _is_made_up_token(box: _DetectedBox, title_compact: str, title_tokens: set[str]) -> bool:
+    """Whether the box is one token in square brackets that does not name the title
+    (OCR_IGNORE_BRACKET_TOKENS). The reader makes such tokens up on artwork, and its loose
+    matching took "[Table]" on a textless Alien: Romulus poster for ALIEN. What stands in the
+    brackets must be the title or a whole word of it, so [REC] is still a title."""
+    found = _BRACKET_TOKEN.fullmatch(box.text)
+    if found is None:
+        return False
+    inside = _compact_text(found.group(1))
+    return inside != title_compact and not (len(inside) >= 3 and inside in title_tokens)
+
+
+def _column_evidence(
+    boxes: list[_DetectedBox], *, title_compact: str, image_height: int
+) -> dict[int, _TitleEvidence]:
+    """Single letters stacked in one column that spell most of the title
+    (OCR_COLUMN_TITLE)."""
+    title = "".join(ch for ch in title_compact if ch.isalpha())
+    if not title:
+        return {}
+    letters = [
+        box
+        for box in boxes
+        if box.geometry_valid
+        and box.confidence >= _COLUMN_MIN_CONFIDENCE
+        and len(_compact_text(box.text)) == 1
+        and _bbox_height(box.bbox) >= _COLUMN_MIN_GLYPH_HEIGHT_FRACTION * image_height
+    ]
+    for anchor in letters:
+        reach = _COLUMN_MAX_SIDEWAYS_RATIO * _bbox_height(anchor.bbox)
+        x_center = _box_center(anchor)[0]
+        column = sorted(
+            (box for box in letters if abs(_box_center(box)[0] - x_center) <= reach),
+            key=lambda box: _box_center(box)[1],
+        )
+        spelled = "".join(_compact_text(box.text) for box in column)
+        if (
+            len(spelled) >= _COLUMN_MIN_LETTERS
+            and len(spelled) / len(title) >= _COLUMN_MIN_TITLE_SHARE
+            and _is_ordered_subsequence(spelled, title)
+        ):
+            return {
+                id(box): _TitleEvidence(
+                    source="letter_column", group_text=spelled, is_fragment=True
+                )
+                for box in column
+            }
+    return {}
+
+
 def _find_title_evidence(
     boxes: list[_DetectedBox],
     *,
@@ -519,10 +697,13 @@ def _find_title_evidence(
     title_tokens: set[str],
     image_width: int,
     image_height: int,
+    rules: _DecidingRules = _NO_RULES,
 ) -> dict[int, _TitleEvidence]:
     title_compact = _compact_text(title_text)
     token_compacts = {_compact_text(token) for token in title_tokens if _compact_text(token)}
     evidence: dict[int, _TitleEvidence] = {}
+    if rules.ignore_brackets:
+        boxes = [box for box in boxes if not _is_made_up_token(box, title_compact, title_tokens)]
 
     for box in boxes:
         compact = _compact_text(box.text)
@@ -575,6 +756,8 @@ def _find_title_evidence(
         image_height=image_height,
     ).items():
         evidence.setdefault(box_id, band_evidence)
+    if rules.column_title and not evidence:
+        evidence = _column_evidence(boxes, title_compact=title_compact, image_height=image_height)
     return evidence
 
 
@@ -1516,6 +1699,7 @@ def classify_text_box(
     season_edition_ids: set[tuple[str, BoundingBox]] | None = None,
     classify_format: bool = False,
     position_guesses: bool = True,
+    rules: _DecidingRules = _NO_RULES,
 ) -> str:
     """Classify a detected text box into a semantic category.
 
@@ -1546,7 +1730,7 @@ def classify_text_box(
     if _is_season_text(text, season_number):
         return "season"
 
-    if classify_format and words & FORMAT_BLOCKLIST:
+    if classify_format and _format_words(text, title_tokens, rules):
         return "format"
 
     if (billing_band_ids and id(box) in billing_band_ids) or (
@@ -1568,6 +1752,13 @@ def classify_text_box(
     if words & STUDIO_KEYWORDS:
         return "studio"
     if studio_tokens and _matches_allowed(box.text, studio_tokens):
+        return "studio"
+    # Only a box that is nothing but the mark: "A. FOX" is an actor's name.
+    if (
+        rules.short_marks
+        and words <= SHORT_STUDIO_MARKS
+        and _has_short_mark(box, words, title_tokens)
+    ):
         return "studio"
 
     compact_tagline = _compact_text(tagline_text or "")
@@ -1624,6 +1815,7 @@ def evaluate_custom_text_profile(
     season_title_ids: set[tuple[str, BoundingBox]] | None = None,
     season_edition_ids: set[tuple[str, BoundingBox]] | None = None,
     classify_format: bool = False,
+    rules: _DecidingRules = _NO_RULES,
 ) -> _CustomTextDecision:
     """Deterministically evaluate classified residual boxes against a resolved profile."""
     allowed: list[OCRTextBox] = []
@@ -1652,6 +1844,7 @@ def evaluate_custom_text_profile(
             season_title_ids=season_title_ids,
             season_edition_ids=season_edition_ids,
             classify_format=classify_format,
+            rules=rules,
         )
         categories[(_normalise(box.text), box.bbox)] = category
         (allowed if allow_map.get(category, False) else denied).append(box)
@@ -1686,6 +1879,7 @@ def _missing_required(
     season_number_ids: set[tuple[str, BoundingBox]] | None,
     season_title_ids: set[tuple[str, BoundingBox]] | None,
     season_edition_ids: set[tuple[str, BoundingBox]] | None,
+    rules: _DecidingRules = _NO_RULES,
 ) -> list[str]:
     """The required elements (other than the title) no leftover box was read as.
 
@@ -1715,6 +1909,7 @@ def _missing_required(
             season_edition_ids=season_edition_ids,
             classify_format=True,
             position_guesses=False,
+            rules=rules,
         )
         if category in PRESENCE_BY_PATTERN:
             present.add(category)
@@ -1862,6 +2057,17 @@ def _is_significant_residual_word(word: str, allowed_tokens: set[str]) -> bool:
     return len(word) >= 4 and not word.isdigit()
 
 
+def _has_short_mark(
+    box: _DetectedBox | OCRTextBox, words: set[str], allowed_tokens: set[str]
+) -> bool:
+    """Whether a leftover box holds a studio mark the word rule is too long for
+    (OCR_SHORT_STUDIO_MARKS): one of them as a whole word, read surely, and not a word of
+    ``allowed_tokens``. ``words`` are the box's own, normalised."""
+    return box.confidence >= _SHORT_MARK_MIN_CONFIDENCE and bool(
+        words & SHORT_STUDIO_MARKS - allowed_tokens
+    )
+
+
 def _bbox_center_distance(b1: BoundingBox, b2: BoundingBox) -> float:
     """Euclidean distance (pixels) between the centres of two bounding boxes."""
     c1x = sum(p[0] for p in b1) / 4
@@ -1879,13 +2085,14 @@ def _residual_significance(
     min_big_width: float,
     prox: float,
     all_tokens: set[str],
+    rules: _DecidingRules = _NO_RULES,
 ) -> tuple[bool, str | None, bool]:
     """Decide whether one residual (non-title) box is "significant" text.
 
     Returns ``(is_significant, reason, proximity_discounted)`` where reason is
-    ``big_area`` / ``big_width`` / ``word_level`` / ``None``. This is the single
-    source of truth for the residual-significance rule — used both by the live
-    gate decision and by the OCR trace builder so they can never drift.
+    ``big_area`` / ``big_width`` / ``word_level`` / ``studio_mark`` / ``None``. This is
+    the single source of truth for the residual-significance rule — used both by the
+    live gate decision and by the OCR trace builder so they can never drift.
     """
     xs = [p[0] for p in box.bbox]
     area = _polygon_area(box.bbox)
@@ -1900,18 +2107,19 @@ def _residual_significance(
         and box.confidence >= pipeline_settings.OCR_CONFIDENCE_THRESHOLD
         and (area >= min_big_area or (max(xs) - min(xs)) >= min_big_width)
     )
-    if (
-        not box_is_big
-        and title_box is not None
-        and _bbox_center_distance(box.bbox, title_box.bbox) <= prox
-    ):
-        return False, None, True
     if box_is_big:
         return True, ("big_area" if area >= min_big_area else "big_width"), False
+    discounted = (
+        title_box is not None
+        and _bbox_center_distance(box.bbox, title_box.bbox) <= prox
+        and not (rules.confident_near_title and box.confidence >= _NEAR_TITLE_GARBLE_BELOW)
+    )
     words_in_box = _normalise(box.text).split()
-    if any(_is_significant_residual_word(w, all_tokens) for w in words_in_box):
+    if not discounted and any(_is_significant_residual_word(w, all_tokens) for w in words_in_box):
         return True, "word_level", False
-    return False, None, False
+    if rules.short_marks and _has_short_mark(box, set(words_in_box), all_tokens):
+        return True, "studio_mark", False
+    return False, None, discounted
 
 
 def _build_detected_boxes_trace(
@@ -1939,6 +2147,7 @@ def _build_detected_boxes_trace(
     pass_by_id: dict[int, str],
     classify_format: bool = False,
     allowed_extra: set[int] | None = None,
+    rules: _DecidingRules = _NO_RULES,
 ) -> list[dict]:
     """Per-box trace: what OCR read, how it was classified, and the significance
     decision for residual boxes. Read-only — never changes the gate outcome."""
@@ -1966,6 +2175,7 @@ def _build_detected_boxes_trace(
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
                 classify_format=classify_format,
+                rules=rules,
             )
         )
         if is_residual:
@@ -1976,6 +2186,7 @@ def _build_detected_boxes_trace(
                 min_big_width=min_big_width,
                 prox=prox,
                 all_tokens=all_tokens,
+                rules=rules,
             )
         else:
             is_sig, sig_reason, discounted = False, None, False
@@ -2159,7 +2370,11 @@ READING_VERSION = 1
 @dataclass(frozen=True)
 class GateContext:
     """One movie's inputs to the text gate that do not depend on its text policy: the title
-    and director tokens, the title as text, the studios, TMDB's tagline, and the season."""
+    and director tokens, the title as text, the studios, TMDB's tagline, and the season.
+
+    ``folded`` is the same movie with its letters folded (OCR_FOLD_RESCUE), when that gives
+    other words: the ones here are normalised already ("Fede Álvarez" is "fede" and
+    "lvarez"), so they cannot be folded afterwards."""
 
     title_tokens: set[str]
     director_tokens: set[str]
@@ -2168,6 +2383,7 @@ class GateContext:
     tagline_text: str | None
     season_number: int | None
     season_title_text: str | None
+    folded: GateContext | None = None
 
 
 def gate_context(
@@ -2201,6 +2417,7 @@ def gate_context(
         tagline_text=tagline_text,
         season_number=season_number,
         season_title_text=season_title_text,
+        folded=(extras or {}).get("folded") or None,
     )
 
 
@@ -2316,16 +2533,16 @@ def _text_state(
     title_pieces: dict[int, _TitleEvidence] | None = None,
     second_reads: set[int] | frozenset[int] = frozenset(),
     allowed_extra: set[int] | frozenset[int] = frozenset(),
+    rules: _DecidingRules = _NO_RULES,
 ) -> _TextState:
     """Which boxes are the title, which are left over, and which of those are significant.
 
     ``title_pieces`` (rule B) add title evidence; ``second_reads`` (rule C) and boxes the
     movie's additional allowed text covers (``allowed_extra``) stay leftover boxes but never
-    count as significant. The reader calls this with none of them, to decide its extra
-    passes on what it read alone; the deciding step with all three.
+    count as significant. The reader calls this with none of them and no ``rules``, to decide
+    its extra passes on what it read alone; the deciding step with all of them.
     """
     title_tokens = context.title_tokens
-    director_tokens = context.director_tokens
     title_text = context.title_text
     season_number = context.season_number
     season_title_text = context.season_title_text
@@ -2357,6 +2574,7 @@ def _text_state(
         title_tokens=title_tokens,
         image_width=image_width,
         image_height=image_height,
+        rules=rules,
     )
     for box_id, piece in title_pieces.items():
         title_evidence.setdefault(box_id, piece)
@@ -2370,7 +2588,7 @@ def _text_state(
         title_boxes,
         fallback_text=title_text or " ".join(sorted(title_tokens)),
     )
-    all_tokens = title_tokens | director_tokens
+    all_tokens = _excused_tokens(context, rules)
     leftover = [box for box in boxes if id(box) not in title_evidence]
     residual = [
         OCRTextBox(
@@ -2414,6 +2632,7 @@ def _text_state(
             min_big_width=min_big_width,
             prox=prox,
             all_tokens=all_tokens,
+            rules=rules,
         )[0]
     ]
     significant_area_fraction = (
@@ -2433,9 +2652,27 @@ def _text_state(
     )
 
 
-def _format_words(text: str) -> set[str]:
-    """The words of ``text`` (normalised) that are format marks (``FORMAT_BLOCKLIST``)."""
-    return set(text.split()) & FORMAT_BLOCKLIST
+def _excused_tokens(context: GateContext, rules: _DecidingRules) -> set[str]:
+    """The words the word rule lets a leftover box hold: the title's, and the director's
+    unless they count (OCR_DIRECTOR_WORDS_COUNT)."""
+    if rules.director_words:
+        return context.title_tokens
+    return context.title_tokens | context.director_tokens
+
+
+def _format_words(
+    text: str,
+    title_tokens: set[str] | frozenset[str] = frozenset(),
+    rules: _DecidingRules = _NO_RULES,
+) -> set[str]:
+    """The words of ``text`` (normalised) that are format marks (``FORMAT_BLOCKLIST``). With
+    OCR_FORMAT_WHOLE_MARKS "ray" is none by itself, because it filed every Ray Winstone poster
+    under format marks (a "Blu-ray" still has its "blu"), and neither is a word of the
+    title."""
+    found = set(text.split()) & FORMAT_BLOCKLIST
+    if rules.whole_format_marks:
+        found -= {"ray"} | title_tokens
+    return found
 
 
 def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateResult:
@@ -2676,8 +2913,55 @@ def decide_reading(
     ``extras`` carries the text policy (the profile's gate payload, its id, name, and scope,
     and the movie's additional allowed text, ``extra_allowed``) as the task's extras do. It
     reads nothing: the live gate calls it on what :func:`read_poster` just read, a re-sort on
-    what a run recorded. The title-piece rule (B) and the second-read rule (C) belong here.
+    what a run recorded.
+
+    With OCR_FOLD_RESCUE a poster this rejects is decided once more with its letters and the
+    movie's folded to a-z, and that answer stands only when it accepts and the title it
+    recognised is long enough. Only a rejected poster is looked at again: folding every
+    poster lost title-only ones, because a full-width piece of a title ("ＥＮ") that nothing
+    saw before began to count as other text.
     """
+    result = _decide_as_read(path, reading, context, extras)
+    if not pipeline_settings.OCR_FOLD_RESCUE:
+        return result
+    looked_again = not result.accepted and _folding_matters(reading, context, extras)
+    rescued = False
+    if looked_again:
+        with _folding_letters():
+            folded = _decide_as_read(path, reading, context.folded or context, extras)
+            title = (folded.diagnostics or {}).get("title") or {}
+            letters = sum(ch.isalpha() for ch in _normalise(str(title.get("text") or "")))
+        if folded.accepted and letters >= _FOLD_MIN_TITLE_LETTERS:
+            result, rescued = folded, True
+    return replace(
+        result,
+        diagnostics={
+            **(result.diagnostics or {}),
+            "fold_rescue": {"triggered": looked_again, "accepted": rescued},
+        },
+    )
+
+
+def _folding_matters(reading: TextReading, context: GateContext, extras: dict | None) -> bool:
+    """Whether folding letters could change a decision: the movie's words, the text read, or
+    the additional allowed text hold a letter outside plain ASCII."""
+    return context.folded is not None or not all(
+        str(text).isascii()
+        for text in (
+            *(box.text for box in reading.boxes),
+            *((extras or {}).get("extra_allowed") or ()),
+        )
+    )
+
+
+def _decide_as_read(
+    path: Path,
+    reading: TextReading,
+    context: GateContext,
+    extras: dict | None,
+) -> OCRCandidateResult:
+    """One decision from a reading, with the letters compared as :func:`_normalise` gives
+    them. The title-piece rule (B) and the second-read rule (C) belong here."""
     profile: dict | None = (extras or {}).get("profile") or None
     profile_id = (extras or {}).get("profile_id")
     profile_name = (extras or {}).get("profile_name")
@@ -2686,8 +2970,11 @@ def decide_reading(
     # skip the format rule when they are allowed, and check required elements.
     custom_rules = isinstance(profile, dict) and "rules" in profile
     extra_phrases = [str(p) for p in ((extras or {}).get("extra_allowed") or ()) if str(p).strip()]
+    knobs = effective_gate_knobs(profile)
+    rules = _deciding_rules(knobs)
     title_tokens = context.title_tokens
     director_tokens = context.director_tokens
+    excused_tokens = _excused_tokens(context, rules)
     title_text = context.title_text
     studio_tokens = context.studio_tokens
     tagline_text = context.tagline_text
@@ -2753,6 +3040,7 @@ def decide_reading(
             title_pieces=title_pieces,
             second_reads=second_reads,
             allowed_extra=allowed_extra,
+            rules=rules,
         )
         season_semantic_evidence = state.season_semantic_evidence
         season_number_ids = state.season_number_ids
@@ -2775,7 +3063,6 @@ def decide_reading(
         detected_text_current: str,
     ) -> dict:
         nonlocal rejection_box_keys
-        knobs = effective_gate_knobs(profile)
         text_mode = knobs["mode"]
         allow_title = knobs["allow_map"]["title"]
         max_residual_boxes = knobs["max_residual_boxes"]
@@ -2794,7 +3081,9 @@ def decide_reading(
             else:
                 accepted = text_mode == "textless" or (text_mode == "custom" and not require_title)
             reason = None if accepted else "no_text"
-        elif _format_words(format_text) and not (custom_rules and knobs["allow_map"]["format"]):
+        elif _format_words(format_text, title_tokens, rules) and not (
+            custom_rules and knobs["allow_map"]["format"]
+        ):
             accepted = False
             reason = "format_blocklist"
         elif text_mode == "textless":
@@ -2829,6 +3118,7 @@ def decide_reading(
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
                 classify_format=custom_rules,
+                rules=rules,
             )
             allowed_count = len(custom.allowed_boxes)
             denied_count = len(custom.denied_boxes)
@@ -2869,6 +3159,7 @@ def decide_reading(
                     season_number_ids=season_number_ids,
                     season_title_ids=season_title_ids,
                     season_edition_ids=season_edition_ids,
+                    rules=rules,
                 )
                 if accepted and missing:
                     accepted = False
@@ -2940,7 +3231,7 @@ def decide_reading(
             boxes,
             title_box=title_box,
             title_evidence=title_evidence,
-            all_tokens=title_tokens | director_tokens,
+            all_tokens=excused_tokens,
             title_tokens=title_tokens,
             director_tokens=director_tokens,
             studio_tokens=studio_tokens,
@@ -2960,6 +3251,7 @@ def decide_reading(
             pass_by_id=pass_by_id,
             classify_format=custom_rules,
             allowed_extra=allowed_extra if extra_phrases else None,
+            rules=rules,
         )
         # The added rules report only when switched on, so with all three off the trace
         # is exactly what it was before them.
@@ -3087,7 +3379,6 @@ def decide_reading(
     ):
         second_read_triggered = True
         anchors = [box for box in boxes if id(box) in title_evidence and box.geometry_valid]
-        all_tokens = title_tokens | director_tokens
         found: set[int] = set()
         for box in boxes:
             if id(box) in title_evidence:
@@ -3100,7 +3391,8 @@ def decide_reading(
                 min_big_area=min_big_area,
                 min_big_width=min_big_width,
                 prox=prox,
-                all_tokens=all_tokens,
+                all_tokens=excused_tokens,
+                rules=rules,
             )[0]:
                 continue
             category = classify_text_box(
@@ -3117,6 +3409,7 @@ def decide_reading(
                 season_number_ids=season_number_ids,
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
+                rules=rules,
             )
             if _is_second_read(box, anchors, pass_by_id=pass_by_id, category=category):
                 found.add(id(box))
@@ -3215,6 +3508,30 @@ def apply_no_text_fallback(
     ]
 
 
+def _movie_context(
+    title: str,
+    *,
+    director: str | None,
+    studios: Sequence[str] | None,
+    tagline: str | None,
+    season_number: int | None,
+    season_title: str | None,
+) -> GateContext:
+    """A movie's context from its own words, normalised as the block it runs in compares."""
+    title_text = _normalise(title)
+    title_tokens = set(title_text.split())
+    _add_digit_words(title_tokens)
+    return GateContext(
+        title_tokens=title_tokens,
+        director_tokens=set(_normalise(director or "").split()),
+        title_text=title_text,
+        studio_tokens={word for studio in studios or () for word in _normalise(studio).split()},
+        tagline_text=_normalise(tagline or "") or None,
+        season_number=season_number,
+        season_title_text=_normalise(season_title or "") or None,
+    )
+
+
 class PosterTextFilter:
     def __init__(
         self,
@@ -3254,6 +3571,21 @@ class PosterTextFilter:
         # The movie's additional allowed text: allowed on its posters under any profile.
         self.extra_allowed = [phrase for phrase in extra_allowed if phrase.strip()]
 
+        def context() -> GateContext:
+            return _movie_context(
+                title,
+                director=director,
+                studios=studios,
+                tagline=tagline,
+                season_number=season_number,
+                season_title=season_title,
+            )
+
+        # The movie's context with its letters folded, when that gives other words.
+        with _folding_letters():
+            folded = context()
+        self.folded = folded if folded != context() else None
+
     def gate_context(self) -> GateContext:
         """The movie context every task of this filter is decided with."""
         return gate_context(self.title_tokens, self.director_tokens, self.title, self.task_extras())
@@ -3288,6 +3620,8 @@ class PosterTextFilter:
             extras["season_number"] = self.season_number
         if self.season_title:
             extras["season_title"] = self.season_title
+        if self.folded is not None:
+            extras["folded"] = self.folded
         return extras or None
 
     def filter_batch(

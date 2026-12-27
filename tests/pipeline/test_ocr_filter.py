@@ -32,6 +32,15 @@ from marquee.pipeline.types import OCRCandidateResult
 
 FIXTURES = Path(__file__).parent / "ocr_reads"
 FIXED_FIXTURES = Path(__file__).parent / "ocr_reads_fixed_reader"
+DECIDING_RULES = (
+    "OCR_CONFIDENT_NEAR_TITLE_COUNTS",
+    "OCR_DIRECTOR_WORDS_COUNT",
+    "OCR_SHORT_STUDIO_MARKS",
+    "OCR_FORMAT_WHOLE_MARKS",
+    "OCR_COLUMN_TITLE",
+    "OCR_FOLD_RESCUE",
+    "OCR_IGNORE_BRACKET_TOKENS",
+)
 
 
 def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
@@ -106,9 +115,12 @@ def _run(
     title_piece: bool,
     second_read: bool = False,
 ) -> tuple[OCRCandidateResult, _RecordedReader]:
-    """The second-read rule is off unless a test turns it on: the tests written before it
-    compare against what the gate decided and traced without it."""
+    """The second-read rule is off unless a test turns it on, and so are the deciding rules
+    added after it: the tests written before them compare against what the gate decided and
+    traced without them."""
     _defaults(monkeypatch)
+    for name in DECIDING_RULES:
+        monkeypatch.setattr(ocr_filter.pipeline_settings, name, False)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_SMALL_COPY_RETRY", small_copy)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_TITLE_PIECE_RULE", title_piece)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_SECOND_READ_RULE", second_read)
@@ -1247,3 +1259,324 @@ def test_the_text_reader_writes_no_log_of_its_own(caplog: pytest.LogCaptureFixtu
     finally:
         own.handlers[:], own.propagate = before[0], before[1]
         own.setLevel(before[2])
+
+
+# The deciding rules: what a kept reading decides with each of them on and off. A box is its
+# text, its place, and how surely it was read (0.99 when not given); the poster is 500 by 750.
+
+_TITLE_ONLY = {"mode": "title_only"}
+_TEXTLESS = {"mode": "textless"}
+
+
+def _custom(**rules: str) -> dict:
+    return {"mode": "custom", "rules": {"title": "required", **rules}}
+
+
+def _decide(
+    monkeypatch: pytest.MonkeyPatch,
+    boxes: list[tuple],
+    *on: str,
+    title: str = "Dune",
+    director: str | None = None,
+    studios: tuple[str, ...] = (),
+    tagline: str | None = None,
+    profile: dict | None = None,
+    extra_allowed: tuple[str, ...] = (),
+) -> OCRCandidateResult:
+    """Decide a reading of ``boxes`` with only the rules ``on`` switched on."""
+    _defaults(monkeypatch)
+    for name in DECIDING_RULES:
+        monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
+    movie = ocr_filter.PosterTextFilter(
+        title,
+        director=director,
+        studios=list(studios),
+        tagline=tagline,
+        num_workers=1,
+        extra_allowed=list(extra_allowed),
+    )
+    reading = ocr_filter.TextReading(
+        image_width=500,
+        image_height=750,
+        boxes=[
+            ocr_filter._DetectedBox(
+                text=text,
+                confidence=confidence[0] if confidence else 0.99,
+                bbox=((x0, y0), (x1, y0), (x1, y1), (x0, y1)),
+            )
+            for text, x0, y0, x1, y1, *confidence in boxes
+        ],
+        passes=["full"] * len(boxes),
+        passes_run=["full"],
+    )
+    extras = {**movie.policy_extras(), "profile": profile or _TITLE_ONLY}
+    return ocr_filter.decide_reading(Path("poster.png"), reading, movie.gate_context(), extras)
+
+
+DUNE_LINE = ("DUNE", 60, 500, 440, 620)
+OVER_TITLE = (210, 570, 290, 585)
+"""A small box whose centre is within OCR_TITLE_PROXIMITY_PIXELS of the title's."""
+NEAR = "OCR_CONFIDENT_NEAR_TITLE_COUNTS"
+DIRECTOR = "OCR_DIRECTOR_WORDS_COUNT"
+MARKS = "OCR_SHORT_STUDIO_MARKS"
+FORMATS = "OCR_FORMAT_WHOLE_MARKS"
+COLUMN = "OCR_COLUMN_TITLE"
+FOLD = "OCR_FOLD_RESCUE"
+BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
+
+
+def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mark over the title was excused as garble because of where it stood."""
+    boxes = [DUNE_LINE, ("PICTURES", *OVER_TITLE, 0.83)]
+    assert _decide(monkeypatch, boxes).accepted
+    counted = _decide(monkeypatch, boxes, NEAR)
+    assert counted.reason == "text_heavy"
+    region = _boxes(counted)[1]
+    assert region["is_significant"] and region["significant_reason"] == "word_level"
+    assert region["proximity_discounted"] is False
+
+
+def test_garble_near_the_title_is_still_excused(monkeypatch: pytest.MonkeyPatch) -> None:
+    for text, confidence in (("PICTVRES", 0.79), ("15", 0.95), ("NE", 0.99)):
+        boxes = [DUNE_LINE, (text, *OVER_TITLE, confidence)]
+        assert _decide(monkeypatch, boxes, NEAR).accepted, text
+    at_the_bound = [DUNE_LINE, ("PICTURES", *OVER_TITLE, 0.80)]
+    assert not _decide(monkeypatch, at_the_bound, NEAR).accepted
+
+
+def test_the_directors_words_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [DUNE_LINE, ("DENIS VILLENEUVE", 180, 100, 300, 115)]
+    movie = {"director": "Denis Villeneuve"}
+    assert _decide(monkeypatch, boxes, **movie).accepted
+    assert _decide(monkeypatch, boxes, DIRECTOR, **movie).reason == "text_heavy"
+    # A word the title holds as well stays excused.
+    title_word = [("DENIS THE MENACE", 60, 500, 440, 620), ("DENIS", 180, 100, 300, 115)]
+    assert _decide(
+        monkeypatch, title_word, DIRECTOR, title="Denis the Menace", director="Denis Villeneuve"
+    ).accepted
+
+
+def test_a_custom_profile_that_allows_the_director_still_allows_one_word_of_the_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [DUNE_LINE, ("VILLENEUVE", 180, 100, 300, 115)]
+    for rule in ("optional", "required"):
+        profile = _custom(director=rule)
+        before = _decide(monkeypatch, boxes, director="Denis Villeneuve", profile=profile)
+        after = _decide(monkeypatch, boxes, DIRECTOR, director="Denis Villeneuve", profile=profile)
+        assert after.accepted is before.accepted and after.reason == before.reason
+    other = _custom(rating="optional")
+    assert _decide(monkeypatch, boxes, director="Denis Villeneuve", profile=other).accepted
+    assert not _decide(
+        monkeypatch, boxes, DIRECTOR, director="Denis Villeneuve", profile=other
+    ).accepted
+
+
+@pytest.mark.parametrize("mark", ["A24", "MGM", "FOX", "HBO", "WB"])
+def test_a_short_studio_mark_counts(mark: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [DUNE_LINE, (mark, 220, 40, 280, 60)]
+    assert _decide(monkeypatch, boxes).accepted
+    counted = _decide(monkeypatch, boxes, MARKS)
+    assert counted.reason == "text_heavy"
+    assert _boxes(counted)[1]["significant_reason"] == "studio_mark"
+    assert _boxes(counted)[1]["category"] == "studio"
+    # Near the title too: the mark is the reason, not the place.
+    assert not _decide(monkeypatch, [DUNE_LINE, (mark, *OVER_TITLE)], MARKS).accepted
+
+
+def test_a_short_mark_is_a_whole_word_read_surely_and_not_the_titles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for text, confidence in (("A24", 0.79), ("FOXY", 0.79), ("WBX", 0.99), ("A 24", 0.99)):
+        boxes = [DUNE_LINE, (text, *OVER_TITLE, confidence)]
+        assert _decide(monkeypatch, boxes, MARKS).accepted, text
+    fox = [("FANTASTIC MR FOX", 60, 500, 440, 620), ("FOX", 220, 40, 280, 60)]
+    assert _decide(monkeypatch, fox, MARKS, title="Fantastic Mr. Fox").accepted
+
+
+def test_a_custom_profile_that_allows_the_studio_allows_a_short_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [DUNE_LINE, ("WB", 220, 40, 280, 60)]
+    assert _decide(monkeypatch, boxes, MARKS, profile=_custom(studio="optional")).accepted
+    assert not _decide(monkeypatch, boxes, MARKS, profile=_custom(rating="optional")).accepted
+    # FOX in an actor's name counts, and is not the studio's.
+    name = _decide(monkeypatch, [DUNE_LINE, ("A. FOX", 220, 40, 280, 60)], MARKS)
+    assert name.reason == "text_heavy" and _boxes(name)[1]["category"] != "studio"
+
+
+def test_ray_alone_is_not_a_format_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every Ray Winstone poster was filed under format marks. It stays rejected, for its
+    other text."""
+    boxes = [DUNE_LINE, ("RAY WINSTONE", 180, 100, 300, 115)]
+    assert _decide(monkeypatch, boxes).reason == "format_blocklist"
+    assert _decide(monkeypatch, boxes, FORMATS).reason == "text_heavy"
+    blu_ray = [DUNE_LINE, ("BLU-RAY", 180, 100, 300, 115)]
+    assert _decide(monkeypatch, blu_ray, FORMATS).reason == "format_blocklist"
+
+
+def test_a_word_of_the_title_is_not_a_format_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("ULTRA VIOLET", 60, 500, 440, 620)]
+    assert _decide(monkeypatch, boxes, title="Ultra Violet").reason == "format_blocklist"
+    assert _decide(monkeypatch, boxes, FORMATS, title="Ultra Violet").accepted
+    assert _decide(monkeypatch, boxes, FORMATS).reason == "format_blocklist"
+
+
+MADS_COLUMN = [
+    (letter, 230 + shift, 150 + 120 * place, 290 + shift, 230 + 120 * place)
+    for place, (letter, shift) in enumerate((("M", 0), ("A", 12), ("D", -10), ("S", 0)))
+]
+
+
+def test_letters_set_down_the_poster_are_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = _decide(monkeypatch, MADS_COLUMN, title="MadS")
+    assert before.reason == "no_title"
+    found = _decide(monkeypatch, MADS_COLUMN, COLUMN, title="MadS")
+    assert found.accepted and found.residual_boxes == []
+    assert {box["title_match_source"] for box in _boxes(found)} == {"letter_column"}
+    # One letter in four missed is still most of the title.
+    assert _decide(monkeypatch, MADS_COLUMN[:3], COLUMN, title="MadS").accepted
+
+
+def test_a_column_that_does_not_spell_most_of_the_title_is_not_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_of_order = [MADS_COLUMN[i][:1] + MADS_COLUMN[j][1:] for i, j in enumerate((3, 2, 1, 0))]
+    # Far enough apart that they are not one band of letters either.
+    apart = [("M", 230, 60, 290, 120), ("A", 230, 300, 290, 360), ("D", 230, 560, 290, 620)]
+    assert _decide(monkeypatch, apart, COLUMN, title="MadS").accepted
+    aside = [apart[0], ("A", 280, 300, 340, 360), apart[2]]
+    small = [(text, x0, y0, x1, y0 + 20) for text, x0, y0, x1, _y1 in MADS_COLUMN]
+    unsure = [(*box, 0.69) for box in MADS_COLUMN]
+    for boxes in (MADS_COLUMN[:2], out_of_order, aside, small, unsure):
+        assert _decide(monkeypatch, boxes, COLUMN, title="MadS").reason == "no_title"
+    long_title = _decide(monkeypatch, MADS_COLUMN, COLUMN, title="Mad Scientists")
+    assert long_title.reason == "no_title"
+
+
+def test_a_column_is_looked_for_only_when_nothing_else_is_the_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [("MADS", 60, 30, 440, 120), *MADS_COLUMN]
+    result = _decide(monkeypatch, boxes, COLUMN, title="MadS")
+    sources = {box["title_match_source"] for box in _boxes(result) if box["is_title"]}
+    assert "letter_column" not in sources
+
+
+def test_a_title_in_full_width_letters_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("ＡＢＩＧＡＩＬ", 60, 500, 440, 560)]
+    before = _decide(monkeypatch, boxes, title="Abigail")
+    assert before.reason == "no_text" and "fold_rescue" not in before.diagnostics
+    found = _decide(monkeypatch, boxes, FOLD, title="Abigail")
+    assert found.accepted and found.title_bbox is not None
+    assert found.diagnostics["fold_rescue"] == {"triggered": True, "accepted": True}
+    # The trace keeps the letters the reader gave.
+    assert _boxes(found)[0]["text"] == "ＡＢＩＧＡＩＬ"
+
+
+@pytest.mark.parametrize(
+    ("text", "title"),
+    [("AD ΛSTRΛ", "Ad Astra"), ("AMÉLIE", "Amelie"), ("ΛMELIE", "Amélie"), ("ＲＯＭＡ", "Roma")],
+)
+def test_accented_and_look_alike_letters_are_read_as_plain_ones(
+    text: str, title: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _decide(monkeypatch, [(text, 60, 500, 440, 560)], FOLD, title=title).accepted
+
+
+def test_folding_never_rejects_a_poster(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full-width piece of a title nothing saw before would count as other text."""
+    boxes = [DUNE_LINE, ("ＳＣＩＥＮＣＥ", 60, 100, 440, 200)]
+    result = _decide(monkeypatch, boxes, FOLD)
+    assert result.accepted
+    assert result.diagnostics["fold_rescue"] == {"triggered": False, "accepted": False}
+
+
+def test_folding_keeps_the_first_reason_when_it_does_not_accept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [("ＡＢＩＧＡＩＬ", 60, 500, 440, 560), ("ＣＯＭＩＮＧ ＳＯＯＮ", 60, 100, 440, 200)]
+    result = _decide(monkeypatch, boxes, FOLD, title="Abigail")
+    assert result.reason == "no_text"
+    assert result.diagnostics["fold_rescue"] == {"triggered": True, "accepted": False}
+
+
+def test_a_title_found_by_folding_needs_three_letters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 2 on a street sign, read as "②", made a textless poster a titled one."""
+    assert not _decide(monkeypatch, [("②", 200, 500, 300, 600)], FOLD, title="Zootopia 2").accepted
+    assert _decide(monkeypatch, [("ＡＳＨ", 200, 500, 300, 600)], FOLD, title="Ash").accepted
+    assert not _decide(monkeypatch, [("ＩＴ", 200, 500, 300, 600)], FOLD, title="It").accepted
+
+
+def test_folding_is_put_back_and_leaves_the_movies_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    movie = ocr_filter.PosterTextFilter("Amélie", num_workers=1)
+    context = movie.gate_context()
+    assert context.title_text == "am lie"
+    assert context.folded is not None and context.folded.title_text == "amelie"
+    assert context.folded.folded is None
+    assert ocr_filter.PosterTextFilter("Dune", num_workers=1).gate_context().folded is None
+    _decide(monkeypatch, [("ＡＢＩＧＡＩＬ", 60, 500, 440, 560)], FOLD, title="Abigail")
+    assert ocr_filter._normalise("Amélie") == "am lie"
+
+
+def test_a_token_in_square_brackets_is_never_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader made "[Table]" up on a textless poster; it matched ALIEN loosely."""
+    boxes = [("[Table]", 200, 300, 300, 318)]
+    before = _decide(monkeypatch, boxes, title="Alien: Romulus")
+    assert before.accepted
+    assert _decide(monkeypatch, boxes, BRACKETS, title="Alien: Romulus").reason == "no_title"
+    # Beside a real title it is a leftover box like any other.
+    both = [("ALIEN ROMULUS", 60, 500, 440, 620), ("[Ta]", 20, 40, 40, 50)]
+    beside = _decide(monkeypatch, both, BRACKETS, title="Alien: Romulus")
+    assert beside.accepted and [box.text for box in beside.residual_boxes] == ["[Ta]"]
+
+
+def test_a_title_that_is_in_brackets_is_still_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = [("[REC]", 100, 300, 400, 420)]
+    assert _decide(monkeypatch, rec, BRACKETS, title="[REC]").accepted
+    assert _decide(monkeypatch, rec, BRACKETS, title="[REC] 2").accepted
+    # Only a whole token: a bracket inside a misread title changes nothing.
+    assert _decide(monkeypatch, [("[DUNE", 60, 500, 440, 620)], BRACKETS).accepted
+
+
+def test_the_deciding_rules_under_textless(monkeypatch: pytest.MonkeyPatch) -> None:
+    def textless(boxes: list[tuple], *on: str, **movie) -> OCRCandidateResult:
+        return _decide(monkeypatch, boxes, *on, profile=_TEXTLESS, **movie)
+
+    mark = [("A24", 220, 40, 280, 60)]
+    assert textless(mark).accepted and textless(mark, MARKS).reason == "text_heavy"
+    name = [("VILLENEUVE", 180, 100, 300, 115)]
+    assert textless(name, director="Denis Villeneuve").accepted
+    assert textless(name, DIRECTOR, director="Denis Villeneuve").reason == "text_heavy"
+    assert textless(MADS_COLUMN, title="MadS").accepted
+    assert textless(MADS_COLUMN, COLUMN, title="MadS").reason == "has_title"
+    # Folding only ever looks for an acceptance, so it finds no title on a textless poster.
+    full_width = [("ＡＢＩＧＡＩＬ", 200, 500, 300, 520)]
+    assert textless(full_width, FOLD, title="Abigail").accepted
+
+
+def test_the_reader_does_not_ask_the_deciding_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is read is the same whatever is switched on, so a run's record can be decided
+    again with other switches."""
+    for boxes in (
+        [("A24", 220, 40, 280, 60)],
+        [("RAY WINSTONE", 180, 100, 300, 115)],
+        [("[Dune]", 100, 300, 400, 420)],
+        [("ＤＵＮＥ", 60, 500, 440, 560)],
+        [(letter, 230, 150 + 120 * at, 290, 230 + 120 * at) for at, letter in enumerate("DUNE")],
+    ):
+        readings = []
+        for on in (True, False):
+            _defaults(monkeypatch)
+            for name in DECIDING_RULES:
+                monkeypatch.setattr(ocr_filter.pipeline_settings, name, on)
+            monkeypatch.setattr(ocr_filter, "_worker_ocr", _OnePass(boxes))
+            path = tmp_path / "dune.png"
+            Image.new("RGB", (500, 750), "black").save(path)
+            context = ocr_filter.PosterTextFilter("Dune", num_workers=1).gate_context()
+            readings.append(ocr_filter.read_poster(path, context).to_json())
+        assert readings[0] == readings[1], boxes

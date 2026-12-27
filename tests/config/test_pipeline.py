@@ -73,6 +73,37 @@ def test_the_title_piece_rule_can_be_switched_on(monkeypatch: pytest.MonkeyPatch
     assert settings.snapshot()["ocr"]["title_piece_rule"] is True
 
 
+DECIDING_RULES = [
+    "OCR_CONFIDENT_NEAR_TITLE_COUNTS",
+    "OCR_DIRECTOR_WORDS_COUNT",
+    "OCR_SHORT_STUDIO_MARKS",
+    "OCR_FORMAT_WHOLE_MARKS",
+    "OCR_COLUMN_TITLE",
+    "OCR_FOLD_RESCUE",
+    "OCR_IGNORE_BRACKET_TOKENS",
+]
+
+
+@pytest.mark.parametrize("name", DECIDING_RULES)
+def test_each_deciding_rule_is_on_can_be_switched_off_and_is_named_in_the_archive(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = name.removeprefix("OCR_").lower()
+    monkeypatch.delenv(name, raising=False)
+    settings = PipelineSettings(_env_file=None)
+    assert getattr(settings, name) is True
+    assert settings.snapshot()["ocr"][key] is True
+    monkeypatch.setenv(name, "false")
+    settings = PipelineSettings(_env_file=None)
+    assert getattr(settings, name) is False
+    assert settings.snapshot()["ocr"][key] is False
+
+
+@pytest.mark.parametrize("name", DECIDING_RULES)
+def test_the_settings_page_does_not_offer_the_deciding_rules(name: str) -> None:
+    assert name not in pipeline_config.ENGINE_FIELDS
+
+
 def test_the_run_archive_says_the_reader_has_no_document_preprocessor() -> None:
     assert pipeline_config.OCR_DOCUMENT_PREPROCESSOR is False
     ocr = PipelineSettings(_env_file=None).snapshot()["ocr"]
