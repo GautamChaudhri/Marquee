@@ -29,8 +29,10 @@ One sync, in order:
    origin ``library`` and the report counts it. The ``deployments`` audit is never touched.
 5. **TMDB details** (director, production companies, tagline, titles) for movies with a file
    that were never enriched, at most five requests at a time. A movie enriched before its titles
-   were kept is asked for once more, and only its titles are taken from that answer. A failure
-   is logged and does not fail the sync.
+   were kept is asked for once more, and only its titles are taken from that answer; when TMDB
+   no longer has it, that is the end of it. Any other failure is tried again by the next sync.
+   A failure is logged and does not fail the sync, and neither does odd text in an answer
+   (:func:`_storable`).
 
 Everything happens in one transaction, committed at the end; a dry run rolls it back.
 Filesystem work runs off the event loop. Nothing here writes to the media library.
@@ -42,6 +44,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import stat
 import time
 from collections.abc import Awaitable, Sequence
@@ -67,6 +70,7 @@ from marquee.db.models.artwork import ORIGINS
 from marquee.fs.boundary import FilesystemBoundary, FilesystemBoundaryError, boundary_for_roots
 from marquee.fs.paths import SOURCE_ENVIRONMENT, PathMapper, PathMappingError, UnsafePathError
 from marquee.integrations.arr.exceptions import ArrConnectionError
+from marquee.integrations.tmdb.exceptions import TMDBNotFoundError
 from marquee.library import app_settings, poster_name
 from marquee.library.folders import folder_label, visible_subfolders
 
@@ -627,6 +631,35 @@ async def _sync_posters(
     await session.flush()
 
 
+# What a PostgreSQL text or JSONB column refuses, though a JSON answer may hold it: the null
+# character, and half of a surrogate pair. One of them would fail the whole sync.
+_NOT_STORABLE = re.compile("[\x00\ud800-\udfff]")
+
+
+def _storable(value: Any) -> Any:
+    """Text from an answer, also inside lists and dicts, without the characters the database
+    refuses."""
+    if isinstance(value, str):
+        return _NOT_STORABLE.sub("", value)
+    if isinstance(value, list):
+        return [_storable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _storable(item) for key, item in value.items()}
+    return value
+
+
+def _storable_titles(titles: dict[str, Any]) -> dict[str, Any]:
+    """The titles as TMDB gives them, less what cannot be stored and any title of nothing else."""
+    kept = _storable(titles)
+    if "original_title" in kept:
+        kept["original_title"] = kept["original_title"] or None
+    if "alternative_titles" in kept:
+        kept["alternative_titles"] = [
+            entry for entry in kept["alternative_titles"] if entry["title"].strip()
+        ]
+    return kept
+
+
 async def _enrich_from_tmdb(
     tmdb: MovieDetailsSource, listed: dict[int, Movie], now: datetime, report: SyncReport
 ) -> None:
@@ -639,10 +672,10 @@ async def _enrich_from_tmdb(
     ]
     limit = asyncio.Semaphore(TMDB_CONCURRENCY)
 
-    async def fetch(movie: Movie) -> tuple[Movie, Any]:
+    async def fetch(movie: Movie) -> tuple[Movie, Any, Exception | None]:
         async with limit:
             try:
-                return movie, await tmdb.get_movie_details(movie.tmdb_id)  # type: ignore[arg-type]
+                return movie, await tmdb.get_movie_details(movie.tmdb_id), None  # type: ignore[arg-type]
             except Exception as exc:  # noqa: BLE001 - one movie's details never fail a sync
                 logger.warning(
                     "SYNC | TMDB details failed for radarr_id=%s tmdb_id=%s: %s",
@@ -650,17 +683,21 @@ async def _enrich_from_tmdb(
                     movie.tmdb_id,
                     type(exc).__name__,
                 )
-                return movie, None
+                return movie, None, exc
 
-    for movie, details in await asyncio.gather(*(fetch(movie) for movie in todo)):
-        if details is None:
+    for movie, details, error in await asyncio.gather(*(fetch(movie) for movie in todo)):
+        if error is not None:
             report.tmdb_failed += 1
+            if isinstance(error, TMDBNotFoundError):
+                # No titles, which is an answer: a movie that has its details is done.
+                movie.tmdb_titles = {}
             continue
-        movie.tmdb_titles = details.titles
+        movie.tmdb_titles = _storable_titles(details.titles)
         if movie.tmdb_enriched_at is None:
-            movie.director = details.director
-            movie.production_companies = list(details.production_companies)
-            movie.tagline = details.tagline
+            movie.director = _storable(details.director) or None
+            companies = _storable(list(details.production_companies))
+            movie.production_companies = [name for name in dict.fromkeys(companies) if name]
+            movie.tagline = _storable(details.tagline) or None
             movie.tmdb_enriched_at = now
         report.tmdb_enriched += 1
 

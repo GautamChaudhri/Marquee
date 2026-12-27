@@ -21,6 +21,7 @@ from marquee.db.models import Artwork, Movie
 from marquee.fs.paths import SOURCE_ENVIRONMENT, SOURCE_SETTINGS, PathMapper, RootMapping
 from marquee.integrations.arr.exceptions import ArrConnectionError
 from marquee.integrations.tmdb.client import MovieDetails
+from marquee.integrations.tmdb.exceptions import TMDBConnectionError, TMDBNotFoundError
 from marquee.library import sync
 from marquee.library.sync import (
     MovieDataError,
@@ -435,9 +436,7 @@ async def test_tmdb_details_fill_in_once(run: Run, factory: async_sessionmaker) 
 async def test_a_movie_enriched_before_its_titles_were_kept_gets_only_them(
     run: Run, factory: async_sessionmaker
 ) -> None:
-    await run(FakeRadarr([_radarr_movie()]), tmdb=FakeTMDB())
-    async with factory() as session, session.begin():
-        await session.execute(update(Movie).values(tmdb_titles=null()))
+    await _without_titles(run, factory)
     (before,) = await _movies(factory)
     assert before.tmdb_titles is None
     # TMDB's other details have changed since. They stay: nobody asked for new decisions.
@@ -457,6 +456,96 @@ async def test_a_movie_tmdb_has_no_titles_for_is_asked_about_once(run: Run) -> N
     for _ in range(2):
         await run(FakeRadarr([_radarr_movie()]), tmdb=tmdb)
     assert tmdb.calls == [438631]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("refused", ["\x00", "\ud800", "\udfff"], ids=["null", "high", "low"])
+async def test_text_the_database_refuses_does_not_fail_the_sync(
+    run: Run, factory: async_sessionmaker, refused: str
+) -> None:
+    """One odd title at TMDB failed every sync: the whole library went unsynced."""
+    odd = MovieDetails(
+        director=f"Denis{refused} Villeneuve",
+        production_companies=[refused, f"Legendary{refused}", "Legendary"],
+        tagline=refused,
+        titles={
+            "original_title": f"Du{refused}ne",
+            "origin_country": [f"US{refused}"],
+            "alternative_titles": [
+                {"iso_3166_1": f"G{refused}B", "title": f"Dune{refused} Two", "type": refused},
+                {"iso_3166_1": "US", "title": f" {refused}", "type": ""},
+                {"iso_3166_1": "CN", "title": "沙丘 🎬", "type": ""},
+            ],
+        },
+    )
+
+    class OneOdd(FakeTMDB):
+        async def get_movie_details(self, tmdb_id: int) -> MovieDetails:
+            plain = await super().get_movie_details(tmdb_id)
+            return odd if tmdb_id == 1 else plain
+
+    listed = [_radarr_movie(id=1, tmdbId=1), _radarr_movie(id=2, tmdbId=2)]
+    report = await run(FakeRadarr(listed), tmdb=OneOdd())
+    assert (report.created, report.tmdb_enriched, report.tmdb_failed, report.ok) == (2, 2, 0, True)
+    cleaned, other = await _movies(factory)
+    assert (cleaned.director, cleaned.tagline) == ("Denis Villeneuve", None)
+    assert cleaned.production_companies == ["Legendary"]
+    assert cleaned.tmdb_titles == {
+        "original_title": "Dune",
+        "origin_country": ["US"],
+        "alternative_titles": [
+            {"iso_3166_1": "GB", "title": "Dune Two", "type": ""},
+            {"iso_3166_1": "CN", "title": "沙丘 🎬", "type": ""},
+        ],
+    }
+    assert other.tmdb_titles == TITLES and other.director == "Denis Villeneuve"
+
+
+async def _without_titles(run: Run, factory: async_sessionmaker) -> None:
+    """A movie whose details were fetched before its titles were kept."""
+    await run(FakeRadarr([_radarr_movie()]), tmdb=FakeTMDB())
+    async with factory() as session, session.begin():
+        await session.execute(update(Movie).values(tmdb_titles=null()))
+
+
+@pytest.mark.db
+async def test_a_movie_tmdb_no_longer_has_is_asked_for_its_titles_once(
+    run: Run, factory: async_sessionmaker
+) -> None:
+    await _without_titles(run, factory)
+    gone = FakeTMDB(TMDBNotFoundError("Not found on TMDB"))
+    failed = [(await run(FakeRadarr([_radarr_movie()]), tmdb=gone)).tmdb_failed for _ in range(3)]
+    assert gone.calls == [438631] and failed == [1, 0, 0]
+    (movie,) = await _movies(factory)
+    assert movie.tmdb_titles == {} and movie.director == "Denis Villeneuve"
+    # Another TMDB id is another movie there, and is asked for.
+    found = FakeTMDB()
+    await run(FakeRadarr([_radarr_movie(tmdbId=99)]), tmdb=found)
+    assert found.calls == [99]
+    assert (await _movies(factory))[0].tmdb_titles == TITLES
+
+
+@pytest.mark.db
+async def test_any_other_failure_is_tried_again(run: Run, factory: async_sessionmaker) -> None:
+    await _without_titles(run, factory)
+    silent = FakeTMDB(TMDBConnectionError("TMDB request timed out"))
+    for _ in range(2):
+        await run(FakeRadarr([_radarr_movie()]), tmdb=silent)
+    assert silent.calls == [438631, 438631]
+    assert (await _movies(factory))[0].tmdb_titles is None
+
+
+@pytest.mark.db
+async def test_a_movie_never_enriched_is_asked_for_until_tmdb_has_it(
+    run: Run, factory: async_sessionmaker
+) -> None:
+    gone = FakeTMDB(TMDBNotFoundError("Not found on TMDB"))
+    for _ in range(2):
+        await run(FakeRadarr([_radarr_movie()]), tmdb=gone)
+    assert gone.calls == [438631, 438631]
+    await run(FakeRadarr([_radarr_movie()]), tmdb=FakeTMDB())
+    (movie,) = await _movies(factory)
+    assert movie.director == "Denis Villeneuve" and movie.tmdb_titles == TITLES
 
 
 @pytest.mark.db

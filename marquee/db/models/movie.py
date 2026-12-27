@@ -43,7 +43,8 @@ class Movie(TimestampMixin, Base):
     radarr_added_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # From TMDB, for the text gate: who directed it, the studios, the tagline, and every title
-    # it lists, unfiltered (``MovieDetails.titles``; no value: never asked for).
+    # it lists, unfiltered (``MovieDetails.titles``; no value: never asked for; empty: TMDB has
+    # none, or no longer has the movie).
     director: Mapped[str | None] = mapped_column(Text)
     production_companies: Mapped[list[str] | None] = mapped_column(JSONB)
     tagline: Mapped[str | None] = mapped_column(Text)
