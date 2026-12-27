@@ -27,9 +27,10 @@ One sync, in order:
    alone. A poster Marquee wrote (origin ``marquee``) is treated the same way, with one
    difference: when its bytes changed, the owner replaced it by hand, so its row becomes
    origin ``library`` and the report counts it. The ``deployments`` audit is never touched.
-5. **TMDB details** (director, production companies, tagline) for movies with a file that
-   were never enriched, at most five requests at a time. A failure is logged and does not
-   fail the sync.
+5. **TMDB details** (director, production companies, tagline, titles) for movies with a file
+   that were never enriched, at most five requests at a time. A movie enriched before its titles
+   were kept is asked for once more, and only its titles are taken from that answer. A failure
+   is logged and does not fail the sync.
 
 Everything happens in one transaction, committed at the end; a dry run rolls it back.
 Filesystem work runs off the event loop. Nothing here writes to the media library.
@@ -248,7 +249,13 @@ def parse_radarr_movie(data: Any) -> RadarrMovie:
 
 
 _RADARR_FIELDS = tuple(RadarrMovie.__dataclass_fields__)
-_TMDB_FIELDS = ("director", "production_companies", "tagline", "tmdb_enriched_at")
+_TMDB_FIELDS = (
+    "director",
+    "production_companies",
+    "tagline",
+    "tmdb_titles",
+    "tmdb_enriched_at",
+)
 
 
 def apply_radarr_movie(movie: Movie, record: RadarrMovie, now: datetime) -> bool:
@@ -623,7 +630,13 @@ async def _sync_posters(
 async def _enrich_from_tmdb(
     tmdb: MovieDetailsSource, listed: dict[int, Movie], now: datetime, report: SyncReport
 ) -> None:
-    todo = [m for m in listed.values() if m.has_file and m.tmdb_id and m.tmdb_enriched_at is None]
+    todo = [
+        movie
+        for movie in listed.values()
+        if movie.has_file
+        and movie.tmdb_id
+        and (movie.tmdb_enriched_at is None or movie.tmdb_titles is None)
+    ]
     limit = asyncio.Semaphore(TMDB_CONCURRENCY)
 
     async def fetch(movie: Movie) -> tuple[Movie, Any]:
@@ -643,10 +656,12 @@ async def _enrich_from_tmdb(
         if details is None:
             report.tmdb_failed += 1
             continue
-        movie.director = details.director
-        movie.production_companies = list(details.production_companies)
-        movie.tagline = details.tagline
-        movie.tmdb_enriched_at = now
+        movie.tmdb_titles = details.titles
+        if movie.tmdb_enriched_at is None:
+            movie.director = details.director
+            movie.production_companies = list(details.production_companies)
+            movie.tagline = details.tagline
+            movie.tmdb_enriched_at = now
         report.tmdb_enriched += 1
 
 

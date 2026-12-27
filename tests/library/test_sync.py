@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import null, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from marquee.cancellation import JobCancelledError
@@ -71,12 +71,23 @@ class FakeRadarr:
         return self.movies
 
 
+TITLES = {
+    "original_title": "Dune",
+    "origin_country": ["US"],
+    "alternative_titles": [
+        {"iso_3166_1": "US", "title": "Dune: Part One", "type": ""},
+        {"iso_3166_1": "CN", "title": "沙丘", "type": ""},
+    ],
+}
+
+
 class FakeTMDB:
     def __init__(self, details: MovieDetails | Exception | None = None) -> None:
         self.details = details or MovieDetails(
             director="Denis Villeneuve",
             production_companies=["Legendary Pictures", "Warner Bros."],
             tagline="It begins.",
+            titles=TITLES,
         )
         self.calls: list[int] = []
 
@@ -412,9 +423,39 @@ async def test_tmdb_details_fill_in_once(run: Run, factory: async_sessionmaker) 
     assert movie.director == "Denis Villeneuve"
     assert movie.production_companies == ["Legendary Pictures", "Warner Bros."]
     assert movie.tagline == "It begins."
+    # As TMDB gives them: what counts is decided when a run starts.
+    assert movie.tmdb_titles == TITLES
     assert movie.tmdb_enriched_at is not None
 
     await run(FakeRadarr([_radarr_movie()]), tmdb=tmdb)
+    assert tmdb.calls == [438631]
+
+
+@pytest.mark.db
+async def test_a_movie_enriched_before_its_titles_were_kept_gets_only_them(
+    run: Run, factory: async_sessionmaker
+) -> None:
+    await run(FakeRadarr([_radarr_movie()]), tmdb=FakeTMDB())
+    async with factory() as session, session.begin():
+        await session.execute(update(Movie).values(tmdb_titles=null()))
+    (before,) = await _movies(factory)
+    assert before.tmdb_titles is None
+    # TMDB's other details have changed since. They stay: nobody asked for new decisions.
+    tmdb = FakeTMDB(MovieDetails(director="Another", tagline="New", titles=TITLES))
+    report = await run(FakeRadarr([_radarr_movie()]), tmdb=tmdb)
+    (movie,) = await _movies(factory)
+    assert report.tmdb_enriched == 1 and movie.tmdb_titles == TITLES
+    assert (movie.director, movie.tagline) == ("Denis Villeneuve", "It begins.")
+    assert movie.tmdb_enriched_at == before.tmdb_enriched_at
+    await run(FakeRadarr([_radarr_movie()]), tmdb=tmdb)
+    assert tmdb.calls == [438631]
+
+
+@pytest.mark.db
+async def test_a_movie_tmdb_has_no_titles_for_is_asked_about_once(run: Run) -> None:
+    tmdb = FakeTMDB(MovieDetails(director="Someone"))
+    for _ in range(2):
+        await run(FakeRadarr([_radarr_movie()]), tmdb=tmdb)
     assert tmdb.calls == [438631]
 
 
@@ -434,6 +475,7 @@ async def test_a_changed_tmdb_id_fetches_the_details_again(
     await run(FakeRadarr([_radarr_movie(tmdbId=438631)]), tmdb=tmdb)
     (movie,) = await _movies(factory)
     assert movie.tmdb_id == 438631
+    assert movie.tmdb_titles == {}
     assert (movie.director, movie.production_companies, movie.tagline) == (
         "Another",
         ["New"],

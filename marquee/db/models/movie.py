@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Identity, Integer, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -41,10 +42,12 @@ class Movie(TimestampMixin, Base):
     radarr_file_id: Mapped[int | None] = mapped_column(Integer)
     radarr_added_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # From TMDB, for the text gate: who directed it, the studios, and the tagline.
+    # From TMDB, for the text gate: who directed it, the studios, the tagline, and every title
+    # it lists, unfiltered (``MovieDetails.titles``; no value: never asked for).
     director: Mapped[str | None] = mapped_column(Text)
     production_companies: Mapped[list[str] | None] = mapped_column(JSONB)
     tagline: Mapped[str | None] = mapped_column(Text)
+    tmdb_titles: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     tmdb_enriched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # False once Radarr no longer lists the movie; the row is kept, never deleted.

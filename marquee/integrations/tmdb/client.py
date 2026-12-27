@@ -8,6 +8,7 @@ Image CDN: https://image.tmdb.org/t/p/{size}{file_path}
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 
@@ -26,11 +27,16 @@ IMAGE_BASE_URL = TMDB_IMAGE_BASE
 
 @dataclass
 class MovieDetails:
-    """TMDB movie metadata used to classify poster text."""
+    """TMDB movie metadata used to classify poster text.
+
+    ``titles`` is every title TMDB lists, as it gives them: ``original_title``,
+    ``origin_country`` (country codes), and ``alternative_titles`` (each with ``iso_3166_1``,
+    ``title``, and TMDB's free-text ``type``). Empty when TMDB gave none."""
 
     director: str | None = None
     production_companies: list[str] = field(default_factory=list)
     tagline: str | None = None
+    titles: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -50,6 +56,26 @@ class TVDetails:
     production_companies: list[str] = field(default_factory=list)
     tagline: str | None = None
     seasons: list[TVSeasonDetails] = field(default_factory=list)
+
+
+def _movie_titles(data: dict[str, Any]) -> dict[str, Any]:
+    """The titles in TMDB's answer for one movie (:class:`MovieDetails`)."""
+    listed = data.get("alternative_titles")
+    entries = listed.get("titles") if isinstance(listed, dict) else None
+    countries = data.get("origin_country")
+    return {
+        "original_title": str(data.get("original_title") or "") or None,
+        "origin_country": [str(code) for code in countries] if isinstance(countries, list) else [],
+        "alternative_titles": [
+            {
+                "iso_3166_1": str(entry.get("iso_3166_1") or "") or None,
+                "title": str(entry["title"]),
+                "type": str(entry.get("type") or ""),
+            }
+            for entry in (entries if isinstance(entries, list) else [])
+            if isinstance(entry, dict) and entry.get("title")
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -198,12 +224,13 @@ class TMDBClient:
     async def get_movie_details(self, tmdb_id: int) -> MovieDetails:
         """Fetch movie metadata used by the OCR text gate.
 
-        Pulls the director from credits, the production company names, and the
-        public TMDB tagline. Missing values stay ``None`` / ``[]``.
+        Pulls the director from credits, the production company names, the public TMDB
+        tagline, and every title but the translated ones. Missing values stay ``None`` /
+        ``[]``.
         """
         data = await self._get(
             f"/movie/{tmdb_id}",
-            params={"append_to_response": "credits"},
+            params={"append_to_response": "credits,alternative_titles"},
         )
         if not isinstance(data, dict):
             return MovieDetails()
@@ -233,6 +260,7 @@ class TMDBClient:
             director=director,
             production_companies=companies,
             tagline=tagline,
+            titles=_movie_titles(data),
         )
 
     # ── TV Endpoints ─────────────────────────────────────────────────
