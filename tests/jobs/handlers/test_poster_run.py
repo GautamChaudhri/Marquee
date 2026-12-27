@@ -94,6 +94,7 @@ async def _movie(sessions: async_sessionmaker[AsyncSession], **values: Any) -> i
         "tmdb_id": 562,
         "director": "John McTiernan",
         "production_companies": ["Gordon Company"],
+        "tmdb_titles": {"original_title": "Die Hard", "alternative_titles": []},
         "tagline": "Twelve terrorists.",
         "tmdb_enriched_at": now,
         "last_seen_at": now,
@@ -251,6 +252,7 @@ async def test_a_run_leaves_its_record_candidates_and_pick(
         "director": "John McTiernan",
         "production_companies": ["Gordon Company"],
         "tagline": "Twelve terrorists.",
+        "tmdb_titles": {"original_title": "Die Hard", "alternative_titles": []},
         # No profile is registered in this test, so there is nothing to name, and no residual.
         "profile": None,
         "residual": None,

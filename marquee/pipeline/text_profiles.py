@@ -123,7 +123,7 @@ BUILTINS: dict[str, TextProfile] = {
 class OcrGateContext:
     """One movie's inputs for the text gate, resolved once per run.
 
-    Carries TMDB's metadata (director, studios, tagline), the run's text profile, and the
+    Carries TMDB's metadata (director, studios, tagline, titles), the run's text profile, and the
     movie's additional allowed text (``extra_allowed``: phrases always optional, under any
     profile), so every pipeline path builds the ``PosterTextFilter`` the same way.
     """
@@ -131,6 +131,7 @@ class OcrGateContext:
     director: str | None = None
     studios: list[str] | None = None
     tagline: str | None = None
+    tmdb_titles: dict[str, Any] | None = None
     profile: TextProfile | None = None
     extra_allowed: list[str] = field(default_factory=list)
     scope: str = "movie"
@@ -145,6 +146,7 @@ class OcrGateContext:
             director=getattr(movie, "director", None),
             studios=getattr(movie, "production_companies_json", None),
             tagline=getattr(movie, "tagline", None),
+            tmdb_titles=getattr(movie, "tmdb_titles", None),
             profile=profile or TITLE_ONLY_PROFILE,
             scope="movie",
         )

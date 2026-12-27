@@ -100,7 +100,7 @@ def child_payload(
     residual: dict[str, Any] | None = None,
     mask: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
-    """What the child needs: the folder, the movie, the three text-gate fields, the active
+    """What the child needs: the folder, the movie, the four text-gate fields, the active
     profile's and residual artifact's identity, and for a masked run what to leave out."""
     payload: dict[str, Any] = {
         "run_folder": run_folder,
@@ -110,6 +110,7 @@ def child_payload(
         "director": movie.director,
         "production_companies": list(movie.production_companies or []),
         "tagline": movie.tagline,
+        "tmdb_titles": movie.tmdb_titles,
         "profile": profile,
         "residual": residual,
     }

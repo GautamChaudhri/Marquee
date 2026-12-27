@@ -376,6 +376,7 @@ def _older(folder: Path) -> dict:
     for name in engine.ADDED_SWITCHES:
         del record["settings"][name]
     record["context"].pop("folded", None)
+    record["context"].pop("title_aliases", None)
     engine.write_record(path, record)
     return record
 
@@ -404,9 +405,10 @@ def test_a_record_without_the_added_switches_is_replayed_with_them_off(
 def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
     _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
     record = engine.read_record(folder / engine.RESORT_RECORD)
-    assert {name: record["settings"][name] for name in engine.ADDED_SWITCHES} == dict.fromkeys(
-        engine.ADDED_SWITCHES, True
-    )
+    assert {name: record["settings"][name] for name in engine.ADDED_SWITCHES} == {
+        **dict.fromkeys(engine.ADDED_SWITCHES, True),
+        "OCR_TITLE_ALIASES": False,
+    }
     record["settings"]["OCR_FOLD_RESCUE"] = False
     with engine.recorded_settings(record["settings"]):
         assert pipeline_settings.OCR_FOLD_RESCUE is False
@@ -440,3 +442,58 @@ def test_the_movies_folded_words_survive_the_record():
     assert engine._context_from(kept) == context
     plain = engine._context(PosterTextFilter("Dune", num_workers=1).gate_context())
     assert "folded" not in plain
+
+
+# The movie's other titles (OCR_TITLE_ALIASES).
+
+DUNE_TITLES = {
+    "original_title": "Dune",
+    "origin_country": ["US"],
+    "alternative_titles": [
+        {"iso_3166_1": "US", "title": "Dune: In Theaters December", "type": ""},
+        {"iso_3166_1": "DE", "title": "Der Wüstenplanet", "type": ""},
+    ],
+}
+"""A title that covers the other text of ``b_date.png``."""
+
+
+def test_a_run_records_the_movies_other_titles_and_is_resorted_with_them(
+    fake_run, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(pipeline_settings, "OCR_TITLE_ALIASES", True)
+    payload, folder = fake_run(tmp_path / "on", TITLE_ONLY, tmdb_titles=DUNE_TITLES)
+    assert _reasons(payload)["b_date.png"] is None
+    kept = {"title": "Dune: In Theaters December", "text": "dune in theaters december"}
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    assert record["context"]["title_aliases"] == [kept]
+    assert payload["config"]["ocr"]["title_aliases"] is True
+    # The run's switch and titles count, not this process's.
+    monkeypatch.setattr(pipeline_settings, "OCR_TITLE_ALIASES", False)
+    outcome = _resort(payload, folder, TITLE_ONLY)
+    assert outcome.payload["diagnostic_ledger"] == payload["diagnostic_ledger"]
+    # A custom profile knows none of them, and going back to Title only brings the poster back.
+    custom = _resort(payload, folder, RATING_REQUIRED).payload
+    assert _reasons(custom)["b_date.png"] is not None
+    again = _resort(custom, folder, TITLE_ONLY).payload
+    assert again["diagnostic_ledger"] == payload["diagnostic_ledger"]
+
+
+def test_a_run_keeps_the_titles_while_the_rule_is_off_and_does_not_use_them(fake_run, tmp_path):
+    with_titles, folder = fake_run(tmp_path / "with", TITLE_ONLY, tmdb_titles=DUNE_TITLES)
+    without, other = fake_run(tmp_path / "without", TITLE_ONLY)
+    assert _rows(with_titles) == _rows(without)
+    record, plain = (engine.read_record(f / engine.RESORT_RECORD) for f in (folder, other))
+    assert len(record["context"].pop("title_aliases")) == 1
+    assert record["context"] == plain["context"] and record["readings"] == plain["readings"]
+
+
+def test_a_record_without_other_titles_is_decided_without_them(fake_run, tmp_path, monkeypatch):
+    payload, folder = fake_run(tmp_path / "old", TITLE_ONLY)
+    monkeypatch.setattr(pipeline_settings, "OCR_TITLE_ALIASES", True)
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    assert "title_aliases" not in record["context"]
+    assert engine._context_from(record["context"]).title_aliases == ()
+    record["settings"]["OCR_TITLE_ALIASES"] = True
+    engine.write_record(folder / engine.RESORT_RECORD, record)
+    outcome = _resort(payload, folder, TITLE_ONLY)
+    assert outcome.payload["diagnostic_ledger"] == payload["diagnostic_ledger"]

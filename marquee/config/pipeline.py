@@ -381,6 +381,11 @@ class PipelineSettings(BaseSettings):
     OCR_FOLD_RESCUE: bool = True
     # A token in square brackets ("[Table]") is something the reader made up, never the title.
     OCR_IGNORE_BRACKET_TOKENS: bool = True
+    # Under Title only, a poster the gate rejects is decided again with each other title TMDB
+    # lists for the movie (pipeline/title_aliases.py). Off: on the 128 movies it was not made on
+    # its first form was right for 14 of 32 posters, its final form for 12 of 12, but that form
+    # was settled after those posters were seen.
+    OCR_TITLE_ALIASES: bool = False
 
     # ── Text-gate mode presets ───────────────────────────────────────
     # "title_only" = current strict behaviour (require title, reject residual).
@@ -578,6 +583,7 @@ class PipelineSettings(BaseSettings):
                 "column_title": self.OCR_COLUMN_TITLE,
                 "fold_rescue": self.OCR_FOLD_RESCUE,
                 "ignore_bracket_tokens": self.OCR_IGNORE_BRACKET_TOKENS,
+                "title_aliases": self.OCR_TITLE_ALIASES,
                 "document_preprocessor": OCR_DOCUMENT_PREPROCESSOR,
             },
             "extended_features": {

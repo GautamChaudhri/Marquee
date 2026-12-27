@@ -30,6 +30,7 @@ from marquee.config.pipeline import OCR_DOCUMENT_PREPROCESSOR, pipeline_settings
 
 if TYPE_CHECKING:
     from marquee.pipeline.text_profiles import TextProfile
+    from marquee.pipeline.title_aliases import TitleAlias
 from marquee.logging import PlainMessageError, setup_logging, with_detail
 from marquee.ml.hardware import active_backend, effective_ocr_omp_threads, effective_ocr_workers
 from marquee.ml.native_log import importing_paddle
@@ -129,6 +130,44 @@ STUDIO_KEYWORDS: frozenset[str] = frozenset(
 # three letter piece of a misread title is mostly read under it.
 SHORT_STUDIO_MARKS: frozenset[str] = frozenset({"a24", "mgm", "fox", "hbo", "wb"})
 _SHORT_MARK_MIN_CONFIDENCE = 0.80
+# Words of an edition's name, never part of a movie's title unless its library title has them
+# (OCR_TITLE_ALIASES).
+EDITION_WORDS: frozenset[str] = frozenset(
+    {
+        "edition",
+        "editions",
+        "special",
+        "extended",
+        "cut",
+        "remastered",
+        "remaster",
+        "restored",
+        "restoration",
+        "anniversary",
+        "collector",
+        "collectors",
+        "unrated",
+        "uncut",
+        "theatrical",
+        "redux",
+        "version",
+        "deluxe",
+        "ultimate",
+        "limited",
+        "director",
+        "directors",
+        "3d",
+        "2d",
+        "4dx",
+        "70mm",
+        "35mm",
+        "imax",
+        "bluray",
+        "dvd",
+        "vhs",
+        "steelbook",
+    }
+)
 TOP_STRIP_FRACTION = 0.18
 _DIGIT_WORDS = {
     "1": "one",
@@ -2395,7 +2434,10 @@ class GateContext:
 
     ``folded`` is the same movie with its letters folded (OCR_FOLD_RESCUE), when that gives
     other words: the ones here are normalised already ("Fede Álvarez" is "fede" and
-    "lvarez"), so they cannot be folded afterwards."""
+    "lvarez"), so they cannot be folded afterwards.
+
+    ``title_aliases`` are the movie's other titles that count (OCR_TITLE_ALIASES). Only the
+    deciding step looks at them, never the reader."""
 
     title_tokens: set[str]
     director_tokens: set[str]
@@ -2405,6 +2447,7 @@ class GateContext:
     season_number: int | None
     season_title_text: str | None
     folded: GateContext | None = None
+    title_aliases: tuple[TitleAlias, ...] = ()
 
 
 def gate_context(
@@ -2439,6 +2482,7 @@ def gate_context(
         season_number=season_number,
         season_title_text=season_title_text,
         folded=(extras or {}).get("folded") or None,
+        title_aliases=tuple((extras or {}).get("title_aliases") or ()),
     )
 
 
@@ -2942,7 +2986,83 @@ def decide_reading(
     reads nothing: the live gate calls it on what :func:`read_poster` just read, a re-sort on
     what a run recorded.
 
-    With OCR_FOLD_RESCUE a poster this rejects is decided once more with its letters and the
+    With OCR_TITLE_ALIASES a poster rejected under Title only is decided again with each of the
+    movie's other titles, one at a time and never pooled, as if that title were additional
+    allowed text: a leftover box counts for nothing when each of its words is a word of it. So
+    the library title must still be on the poster, no title box moves, and a poster accepted
+    without the rule keeps its decision and its trace. Another title is refused when a box it
+    covers holds a studio, format, or edition word that neither title has, because the word
+    match is loose ("4K" is near "4"). The first one that accepts wins.
+    """
+    result = _decide_by_title(path, reading, context, extras)
+    profile = (extras or {}).get("profile") or {}
+    if (
+        result.accepted
+        or not pipeline_settings.OCR_TITLE_ALIASES
+        or not context.title_aliases
+        or profile.get("mode") != "title_only"
+    ):
+        return result
+    own = [str(phrase) for phrase in (extras or {}).get("extra_allowed") or ()]
+    for alias in context.title_aliases:
+        again = _decide_by_title(
+            path, reading, context, {**(extras or {}), "extra_allowed": [*own, alias.text]}
+        )
+        if not again.accepted:
+            continue
+        covered = _boxes_of_alias(reading.boxes, alias, own)
+        if not _alias_covers_a_mark(reading.boxes, covered, alias, context):
+            return _admitted_by_alias(again, reading.boxes, covered, alias)
+    return result
+
+
+def _boxes_of_alias(boxes: list[_DetectedBox], alias: TitleAlias, own: list[str]) -> set[int]:
+    """The boxes one of the movie's other titles covers, in either look at the letters. A box
+    the movie's own additional allowed text covers is the owner's word, not the alias's."""
+    covered = allowed_extra_boxes(boxes, [alias.text]) - allowed_extra_boxes(boxes, own)
+    with _folding_letters():
+        return covered | (
+            allowed_extra_boxes(boxes, [alias.text]) - allowed_extra_boxes(boxes, own)
+        )
+
+
+def _alias_covers_a_mark(
+    boxes: list[_DetectedBox], covered: set[int], alias: TitleAlias, context: GateContext
+) -> bool:
+    """Whether a covered box holds a studio, format, or edition word of neither title."""
+    titles = {*(context.folded or context).title_text.split(), *alias.text.split()}
+    marks = (FORMAT_BLOCKLIST | STUDIO_KEYWORDS | SHORT_STUDIO_MARKS | EDITION_WORDS) - titles
+    with _folding_letters():
+        return any(
+            id(box) in covered and marks & set(_normalise(box.text).split()) for box in boxes
+        )
+
+
+def _admitted_by_alias(
+    result: OCRCandidateResult, boxes: list[_DetectedBox], covered: set[int], alias: TitleAlias
+) -> OCRCandidateResult:
+    """The decision with each leftover box the alias covers naming it, as TMDB writes it."""
+    diagnostics = dict(result.diagnostics or {})
+    diagnostics["detected_boxes"] = [
+        {**traced, "semantic_source": "title_alias", "semantic_span_text": alias.title}
+        if id(box) in covered and traced["is_allowed_extra"] and not traced["is_title"]
+        else traced
+        for box, traced in zip(boxes, diagnostics["detected_boxes"], strict=True)
+    ]
+    diagnostics["title_alias"] = alias.title
+    return replace(result, diagnostics=diagnostics)
+
+
+def _decide_by_title(
+    path: Path,
+    reading: TextReading,
+    context: GateContext,
+    extras: dict | None,
+) -> OCRCandidateResult:
+    """One decision with the library title: the letters as read, then as OCR_FOLD_RESCUE has
+    them.
+
+    With that switch a poster this rejects is decided once more with its letters and the
     movie's folded to a-z, and that answer stands only when it accepts and the title it
     recognised is long enough. Only a rejected poster is looked at again: folding every
     poster lost title-only ones, because a full-width piece of a title ("ＥＮ") that nothing
@@ -3585,6 +3705,7 @@ class PosterTextFilter:
         num_workers: int | None = None,
         profile: TextProfile | None = None,
         extra_allowed: list[str] | tuple[str, ...] = (),
+        title_aliases: Sequence[TitleAlias] = (),
     ):
         self.title = _normalise(title)
         self.director = _normalise(director) if director else ""
@@ -3609,6 +3730,8 @@ class PosterTextFilter:
         self.profile_name = profile.name if profile else None
         # The movie's additional allowed text: allowed on its posters under any profile.
         self.extra_allowed = [phrase for phrase in extra_allowed if phrase.strip()]
+        # Its other titles that count, whatever the switch says: a run records them.
+        self.title_aliases = tuple(title_aliases)
 
         def context() -> GateContext:
             return _movie_context(
@@ -3661,6 +3784,8 @@ class PosterTextFilter:
             extras["season_title"] = self.season_title
         if self.folded is not None:
             extras["folded"] = self.folded
+        if self.title_aliases:
+            extras["title_aliases"] = self.title_aliases
         return extras or None
 
     def filter_batch(

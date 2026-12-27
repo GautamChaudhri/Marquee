@@ -282,7 +282,8 @@ def _region_key(text: Any, confidence: Any) -> tuple[str, float | None]:
 
 
 ALLOWED_FOR_MOVIE = "Additional allowed text"
-"""A region the movie's additional allowed text covers (``is_allowed_extra``)."""
+"""A region the movie's additional allowed text covers, or another of its titles
+(``is_allowed_extra``)."""
 
 
 def _kind(region: Mapping[str, Any]) -> str:
@@ -301,6 +302,9 @@ def _note(region: Mapping[str, Any]) -> str | None:
         return "Repeated title reading · Ignored"
     if region.get("is_title_piece") is True:
         return "Part of the title"
+    if region.get("semantic_source") == "title_alias":
+        # The title from TMDB that covers it, and nothing but the title.
+        return _text(region.get("semantic_span_text"))
     # Whether it counted is the region's ``counted``, which the page shows as its swatch; no
     # note repeats it.
     return None

@@ -84,6 +84,7 @@ def _run_payload(**values: Any) -> dict[str, Any]:
         "director": "John McTiernan",
         "production_companies": ["Twentieth Century Fox", "Gordon Company"],
         "tagline": "Twelve terrorists. One cop.",
+        "tmdb_titles": {"original_title": "Die Hard"},
     }
     payload.update(values)
     return payload
@@ -129,6 +130,7 @@ def test_poster_run_hands_the_engine_the_gate_fields_by_its_names(
     assert gate.director == "John McTiernan"
     assert gate.studios == ["Twentieth Century Fox", "Gordon Company"]
     assert gate.tagline == "Twelve terrorists. One cop."
+    assert gate.tmdb_titles == {"original_title": "Die Hard"}
     assert result["pick_file"] == "a.jpg"
     assert result["status"] == "completed"
     assert result["stages"] == [{"stage": "fetch", "survivors": 3, "seconds": 0.5}]

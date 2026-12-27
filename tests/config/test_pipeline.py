@@ -100,7 +100,20 @@ def test_each_deciding_rule_is_on_can_be_switched_off_and_is_named_in_the_archiv
     assert settings.snapshot()[block][key.lower()] is False
 
 
-@pytest.mark.parametrize("name", [*DECIDING_RULES, "GATE_STYLE_AFTER_TEXT"])
+def test_the_title_alias_rule_is_off_can_be_switched_on_and_is_named_in_the_archive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OCR_TITLE_ALIASES", raising=False)
+    settings = PipelineSettings(_env_file=None)
+    assert settings.OCR_TITLE_ALIASES is False
+    assert settings.snapshot()["ocr"]["title_aliases"] is False
+    monkeypatch.setenv("OCR_TITLE_ALIASES", "true")
+    settings = PipelineSettings(_env_file=None)
+    assert settings.OCR_TITLE_ALIASES is True
+    assert settings.snapshot()["ocr"]["title_aliases"] is True
+
+
+@pytest.mark.parametrize("name", [*DECIDING_RULES, "GATE_STYLE_AFTER_TEXT", "OCR_TITLE_ALIASES"])
 def test_the_settings_page_does_not_offer_the_deciding_rules(name: str) -> None:
     assert name not in pipeline_config.ENGINE_FIELDS
 

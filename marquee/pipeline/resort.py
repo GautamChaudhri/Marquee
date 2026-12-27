@@ -78,6 +78,7 @@ ADDED_SWITCHES: tuple[str, ...] = (
     "OCR_COLUMN_TITLE",
     "OCR_FOLD_RESCUE",
     "OCR_IGNORE_BRACKET_TOKENS",
+    "OCR_TITLE_ALIASES",
     "GATE_STYLE_AFTER_TEXT",
 )
 """Rules added after runs were already waiting for review. A record that lacks one of these
@@ -158,7 +159,8 @@ def _bbox(value: object) -> list | None:
 
 
 def _context(value: GateContext) -> dict[str, Any]:
-    """The movie's context for the text gate; its folded form only when there is one."""
+    """The movie's context for the text gate; its folded form and its other titles only when
+    there are any."""
     kept: dict[str, Any] = {
         "title_tokens": sorted(value.title_tokens),
         "director_tokens": sorted(value.director_tokens),
@@ -170,11 +172,14 @@ def _context(value: GateContext) -> dict[str, Any]:
     }
     if value.folded is not None:
         kept["folded"] = _context(value.folded)
+    if value.title_aliases:
+        kept["title_aliases"] = [asdict(alias) for alias in value.title_aliases]
     return kept
 
 
 def _context_from(value: Mapping[str, Any]) -> GateContext:
     from marquee.pipeline.ocr_filter import GateContext
+    from marquee.pipeline.title_aliases import TitleAlias
 
     folded = value.get("folded")
     return GateContext(
@@ -186,6 +191,8 @@ def _context_from(value: Mapping[str, Any]) -> GateContext:
         season_number=value["season_number"],
         season_title_text=value["season_title"],
         folded=_context_from(folded) if folded is not None else None,
+        # A run made before they were recorded is decided without them.
+        title_aliases=tuple(TitleAlias(**alias) for alias in value.get("title_aliases") or ()),
     )
 
 

@@ -81,6 +81,7 @@ from marquee.pipeline.scorer import (
 )
 from marquee.pipeline.stacker import assign_stacks
 from marquee.pipeline.text_profiles import OcrGateContext
+from marquee.pipeline.title_aliases import kept_aliases
 from marquee.pipeline.types import (
     BoundingBox,
     CandidateScore,
@@ -1171,6 +1172,12 @@ def run_sync_stages(
         season_title=gate_ctx.season_title,
         profile=gate_ctx.profile,
         extra_allowed=gate_ctx.extra_allowed,
+        title_aliases=kept_aliases(
+            gate_ctx.tmdb_titles,
+            ocr_title or movie_title,
+            director=gate_ctx.director,
+            studios=gate_ctx.studios,
+        ),
     )
     ocr_results = text_filter.filter_batch(
         to_read,

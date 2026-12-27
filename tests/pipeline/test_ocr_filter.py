@@ -28,6 +28,7 @@ from PIL import Image
 
 from marquee.config.pipeline import PipelineSettings
 from marquee.pipeline import ocr_filter
+from marquee.pipeline.title_aliases import TitleAlias
 from marquee.pipeline.types import OCRCandidateResult
 
 FIXTURES = Path(__file__).parent / "ocr_reads"
@@ -1282,10 +1283,12 @@ def _decide(
     tagline: str | None = None,
     profile: dict | None = None,
     extra_allowed: tuple[str, ...] = (),
+    aliases: tuple[str, ...] = (),
 ) -> OCRCandidateResult:
-    """Decide a reading of ``boxes`` with only the rules ``on`` switched on."""
+    """Decide a reading of ``boxes`` with only the rules ``on`` switched on. ``aliases`` are
+    the movie's other titles, in plain words."""
     _defaults(monkeypatch)
-    for name in DECIDING_RULES:
+    for name in (*DECIDING_RULES, ALIASES):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
     movie = ocr_filter.PosterTextFilter(
         title,
@@ -1294,6 +1297,7 @@ def _decide(
         tagline=tagline,
         num_workers=1,
         extra_allowed=list(extra_allowed),
+        title_aliases=[TitleAlias(alias, alias.lower()) for alias in aliases],
     )
     reading = ocr_filter.TextReading(
         image_width=500,
@@ -1323,6 +1327,7 @@ FORMATS = "OCR_FORMAT_WHOLE_MARKS"
 COLUMN = "OCR_COLUMN_TITLE"
 FOLD = "OCR_FOLD_RESCUE"
 BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
+ALIASES = "OCR_TITLE_ALIASES"
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1742,3 +1747,115 @@ def test_the_rules_decide_together(monkeypatch: pytest.MonkeyPatch) -> None:
     ray = [*column, token, ("RAY WINSTONE", 40, 40, 160, 60)]
     assert _decide(monkeypatch, ray, *ALL_RULES, **movie).reason == "text_heavy"
     assert without(FORMATS, ray).reason == "format_blocklist"
+
+
+# ── The movie's other titles (OCR_TITLE_ALIASES) ──────────────────────────
+
+
+CONTACT = "2010 The Year We Make Contact"
+YEAR_2010 = [("2010", 60, 400, 440, 540), ("THE YEAR WE MAKE CONTACT", 60, 560, 440, 600)]
+
+
+def test_another_title_of_the_movie_admits_its_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    movie = {"title": "2010", "aliases": ("2010 Odyssey Two", CONTACT)}
+    before = _decide(monkeypatch, YEAR_2010, **movie)
+    assert before.reason == "text_heavy" and "title_alias" not in before.diagnostics
+    found = _decide(monkeypatch, YEAR_2010, ALIASES, **movie)
+    assert found.accepted and found.title_bbox == before.title_bbox
+    assert found.diagnostics["title_alias"] == CONTACT
+    title, subtitle = _boxes(found)
+    assert title["is_title"] and title["semantic_span_text"] is None
+    # The trace names the title that covers the box, as TMDB writes it.
+    assert (subtitle["semantic_source"], subtitle["semantic_span_text"]) == ("title_alias", CONTACT)
+    assert subtitle["is_allowed_extra"] and not subtitle["counts_toward_rejection"]
+
+
+def test_an_accepted_poster_keeps_its_decision_and_its_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    movie = {"title": "2010", "aliases": (CONTACT,)}
+    plain = _decide(monkeypatch, YEAR_2010[:1], **movie)
+    assert plain.accepted
+    assert _decide(monkeypatch, YEAR_2010[:1], ALIASES, **movie) == plain
+
+
+def test_a_rejection_no_other_title_lifts_is_the_one_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    movie = {"title": "2010", "aliases": (CONTACT,)}
+    credited = [*YEAR_2010, ("STARRING ROY SCHEIDER", 60, 40, 440, 80)]
+    assert _decide(monkeypatch, credited, ALIASES, **movie) == _decide(
+        monkeypatch, credited, **movie
+    )
+
+
+def test_the_library_title_must_still_be_on_the_poster(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody reads the stylised "F1", and "THE MOVIE" alone is no title of it."""
+    movie = {"title": "F1", "aliases": ("F1 The Movie",)}
+    alone = [("THE MOVIE", 60, 400, 440, 540)]
+    missed = _decide(monkeypatch, alone, ALIASES, **movie)
+    assert not missed.accepted and missed.title_bbox is None
+    both = [("F1", 60, 200, 440, 380), *alone]
+    assert _decide(monkeypatch, both, ALIASES, **movie).accepted
+
+
+def test_words_of_two_titles_do_not_combine(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [*YEAR_2010, ("ODYSSEY TWO", 60, 620, 440, 660)]
+    movie = {"title": "2010", "aliases": ("2010 Odyssey Two", CONTACT)}
+    assert _decide(monkeypatch, boxes, ALIASES, **movie).reason == "text_heavy"
+
+
+def test_another_title_is_refused_when_it_covers_a_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate's word match is loose: a title word inside a longer one is enough."""
+    movie = {"title": "Dune", "aliases": ("Dune Cut Loose",)}
+    for text, accepted in (("LOOSE", True), ("UNCUT", False), ("LOOSE UNCUT", False)):
+        boxes = [DUNE_LINE, (text, 60, 300, 440, 380)]
+        assert _decide(monkeypatch, boxes, extra_allowed=("Dune Cut Loose",)).accepted, text
+        assert _decide(monkeypatch, boxes, ALIASES, **movie).accepted is accepted, text
+    foxes = {"title": "Dune", "aliases": ("Dune Foxes of War",)}
+    for text, accepted in (("FOXES OF WAR", True), ("FOX", False)):
+        boxes = [DUNE_LINE, (text, 60, 300, 440, 380)]
+        assert _decide(monkeypatch, boxes, MARKS, ALIASES, **foxes).accepted is accepted, text
+    # The library title's own words are no marks.
+    own = [("THE FINAL CUT", 60, 500, 440, 620), ("OF MEMORIES", 60, 300, 440, 380)]
+    known = {"title": "The Final Cut", "aliases": ("The Final Cut of Memories",)}
+    assert _decide(monkeypatch, own, ALIASES, **known).accepted
+
+
+@pytest.mark.parametrize(
+    "profile", [_TEXTLESS, _custom(), _custom(studio="optional", rating="optional")]
+)
+def test_the_other_profiles_know_no_other_titles(
+    profile: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie = {"title": "2010", "aliases": (CONTACT,), "profile": profile}
+    for boxes in (YEAR_2010, YEAR_2010[:1], []):
+        assert _decide(monkeypatch, boxes, ALIASES, **movie) == _decide(monkeypatch, boxes, **movie)
+    assert not _decide(monkeypatch, YEAR_2010, ALIASES, **movie).accepted
+
+
+def test_the_movies_own_allowed_text_stands_beside_another_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner's text counts under every profile, also where a title may not: a studio."""
+    boxes = [*YEAR_2010, ("PARAMOUNT", 60, 40, 440, 100)]
+    movie = {"title": "2010", "aliases": (CONTACT,)}
+    assert _decide(monkeypatch, boxes, ALIASES, **movie).reason == "text_heavy"
+    own = _decide(monkeypatch, boxes, extra_allowed=("Paramount",), **movie)
+    assert own.reason == "text_heavy"
+    found = _decide(monkeypatch, boxes, ALIASES, extra_allowed=("Paramount",), **movie)
+    assert found.accepted
+    named = [box["semantic_span_text"] for box in _boxes(found)]
+    assert named == [None, CONTACT, None]
+    assert _boxes(found)[2]["is_allowed_extra"]
+
+
+def test_another_title_works_with_folded_letters(monkeypatch: pytest.MonkeyPatch) -> None:
+    wide = [("ＡＢＩＧＡＩＬ", 60, 500, 440, 560), ("ＡＢＤＵＣＴＩＮＧ", 60, 300, 440, 380)]
+    movie = {"title": "Abigail", "aliases": ("Abducting Abigail",)}
+    assert not _decide(monkeypatch, wide, FOLD, **movie).accepted
+    found = _decide(monkeypatch, wide, FOLD, ALIASES, **movie)
+    assert found.accepted and _boxes(found)[1]["semantic_span_text"] == "Abducting Abigail"
+    marked = [wide[0], ("ＡＢＤＵＣＴＩＮＧ ＵＮＣＵＴ", 60, 300, 440, 380)]
+    loose = {"title": "Abigail", "aliases": ("Abducting Abigail Cut",)}
+    assert not _decide(monkeypatch, marked, FOLD, ALIASES, **loose).accepted

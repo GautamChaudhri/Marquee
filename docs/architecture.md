@@ -224,7 +224,7 @@ The library schema is movies only (the job tables are described under [Jobs](#jo
 
 | Table | Holds |
 |---|---|
-| `movies` | Every movie Radarr lists, with or without a file (`has_file`): Radarr's id (unique), the TMDB and IMDb ids (`tmdb_id` is indexed but not unique), title, sort title, year, genres, Radarr's folder path, the movie file's relative path, size, and Radarr id, the TMDB details the text gate uses (director, production companies, tagline), and presence: a movie Radarr stops listing is kept, with `is_present` false and `retired_at` set |
+| `movies` | Every movie Radarr lists, with or without a file (`has_file`): Radarr's id (unique), the TMDB and IMDb ids (`tmdb_id` is indexed but not unique), title, sort title, year, genres, Radarr's folder path, the movie file's relative path, size, and Radarr id, the TMDB details the text gate uses (director, production companies, tagline, and `tmdb_titles`: the original title, the countries of origin, and every alternative title as TMDB gives them; null until a sync has asked), and presence: a movie Radarr stops listing is kept, with `is_present` false and `retired_at` set |
 | `artwork` | One row per movie per artwork kind, for the file in the movie folder: the file's name (never a path), its SHA-256, size, and modification time when it was hashed, its origin, and when it was first and last seen. The origin is `library` (found there by a sync: the owner's) or `marquee` (written by a deploy). `subject_kind` and `artwork_kind` accept one value today (`movie`, `poster`); every value set is a check constraint, and adding a value is a migration. Rows go with their movie (`ON DELETE CASCADE`) |
 | `poster_runs` | One row per pipeline run of one movie: the movie (no cascade: movies are retired, never deleted), the job that ran it (unique, so a job has one run; set null if the job is deleted), the state (`running`, `completed`, `failed`, `cancelled`), the run folder's name inside the runs directory (never a path), the engine's run id and status, the scorer that ranked it and, when that was the residual, which training's artifact (`residual_id`), the model, the taste profile's SHA-256 when it started, the counts and stage timings (JSONB), each poster source's part in it (`providers`: asked or skipped and why, found, downloaded, errors), how many candidates and how many ranked, a one-line error, when it started and finished, `run_type` (`ranked` or `unranked`, see [Unranked runs](#unranked-runs); migration `0024`), and `masked`: a blind evaluation's run, never part of the product loop and always ranked. Migration `0019` adds `text_policy` (the policy the run is sorted with: the profile's key, name, and rules and the additional text; null for a run made before) and `resorted_at` (the last re-sort) |
 | `run_candidates` | One row per candidate a run considered (unique per run and file name: TMDB's own, `fanart-<id>.jpg`, or `mediux-<uuid>.jpg`), with its source (`provider`: `tmdb`, `fanart`, `mediux`; migration `0018`), the source's id for the image (`provider_ref`), and what the source said about it (`provider_meta`: size, language, likes, and for Mediux the creator, set, and edition): the SHA-256 of the 500 px file it downloaded (null when it never downloaded it), the stage it reached, its gate decision and rejection reason, its rank, final score, and design stack, and whether it is the pick (a partial unique index allows one per run). A poster an unranked run shows has its design's number and its place in it there, and no rank, score, or gate decision. Feature values stay in the archive. Rows go with their run |
@@ -754,9 +754,10 @@ check. No schedule, and no notification from a health check.
    name needs a movie file it does not have) is counted and its row left alone. A row of origin `marquee` is treated
    the same way, except that new bytes make it origin `library` (see
    [Writing a poster](#writing-a-poster)).
-5. TMDB details for movies with a file that were never enriched, at most five requests at a
-   time. A changed TMDB id clears them, so they are fetched again. A failure is logged and
-   does not fail the sync.
+5. TMDB details for movies with a file that were never enriched, one request a movie and at
+   most five at a time. A changed TMDB id clears them, so they are fetched again. A movie
+   enriched before its titles were kept is asked for once more, and only the titles are taken
+   from that answer. A failure is logged and does not fail the sync.
 
 Everything happens in one transaction, committed at the end (rolled back for `--dry-run`).
 Filesystem work runs off the event loop, and the sync checks an optional cancellation signal
@@ -947,7 +948,7 @@ and keeps the database work around the GPU child's:
    and it is set running again, so a job never has two rows, folders, or sets of candidates. A
    run of the same movie still marked running whose job is no longer active is marked failed.
 3. It awaits the child with a plain JSON payload: the folder's name, the movie's id, title, and
-   TMDB id, the three text-gate fields from the `movies` table, and the active profile's and
+   TMDB id, the four text-gate fields from the `movies` table, and the active profile's and
    active residual artifact's identity (id, SHA-256, file name). In the child,
    `jobs/handlers/gpu.py::poster_run` hands the engine those fields by the names it reads
    (`production_companies_json` for the table's `production_companies`), builds the residual's
@@ -1211,6 +1212,27 @@ evaluation (22 of 3,085 accepted posters now rejected, none of them the owner's)
 - **Made-up tokens** (`OCR_IGNORE_BRACKET_TOKENS`). The reader invents tokens such as "[Table]"
   on artwork. A whole token in square brackets is never title evidence, unless what stands in
   them is the title or a whole word of it ("[REC]").
+
+**A movie's other titles** (`OCR_TITLE_ALIASES`, **off by default**). The library knows one title
+for a movie, and a poster may carry a longer one: "2010: The Year We Make Contact" for "2010". With
+the switch on, a poster rejected under Title only is decided again with each of the movie's other
+titles, one at a time and never pooled, through the way a movie's additional allowed text already
+takes: a leftover box counts for nothing when each of its words is a word of that title. So the
+library title must still be found on the poster, no title box moves, and an accepted poster is
+never looked at again. A title is refused when a box it covers holds a studio, format, or edition
+word that neither title has. The first title that accepts wins, and each region it covers names it
+(`semantic_source` `title_alias`, `semantic_span_text`), which the run page shows beside the
+region. Textless and custom profiles know no other titles.
+
+`pipeline/title_aliases.py` says which titles count, from what TMDB lists (`movies.tmdb_titles`,
+kept unfiltered). A title counts when it comes from the original title, an English-speaking
+country, or the movie's own; keeps every distinguishing word of the library title; is neither an
+edition nor French; and adds a real word that is no name before the title, company, studio word,
+or word of the director's. Every run works its titles out when it starts, records them in its gate
+context (`title_aliases`) whatever the switch says, and is re-sorted with the ones it recorded. The
+rule is off because it was settled after the posters it was measured on had been seen: on 128
+movies it was not made on, the first form was right for 14 of the 32 posters it admitted, the final
+one for 12 of 12.
 
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line

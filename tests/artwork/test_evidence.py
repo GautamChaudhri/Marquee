@@ -584,6 +584,19 @@ def test_a_format_mark_is_named_and_a_saved_custom_profile_quotes_the_runs_limit
     assert not any(line.label == "Allowed" for line in older.text_summary)
 
 
+def test_a_region_another_title_covers_names_that_title() -> None:
+    row = _ocr_row(None, rank=3)
+    row["ocr_display_regions"][1] |= {
+        "is_allowed_extra": True,
+        "semantic_source": "title_alias",
+        "semantic_span_text": "2010: The Year We Make Contact",
+    }
+    found = evidence.explain(row, CONFIG)
+    assert found.regions[1].kind == "Additional allowed text"
+    assert found.regions[1].note == "2010: The Year We Make Contact"
+    assert found.regions[0].note is None
+
+
 def test_a_region_the_movies_own_text_allowed_says_so() -> None:
     row = _ocr_row(None, rank=3)
     row["ocr_display_regions"][1]["is_allowed_extra"] = True

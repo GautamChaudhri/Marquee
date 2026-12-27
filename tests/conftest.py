@@ -588,7 +588,7 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
     ``TextProfile``) and returns the run's archive payload and its folder, which holds the
     posters, ``pipeline_run.json``, and the re-sort record. ``aesthetics`` is
     :class:`FakeExtractor`'s; ``progress`` gets the stages' events; ``outcomes``, a list,
-    gets what the stages returned."""
+    gets what the stages returned. ``tmdb_titles`` is what the movie keeps of TMDB's titles."""
     from PIL import Image
 
     from marquee.config.pipeline import PipelineSettings
@@ -622,7 +622,14 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
     monkeypatch.setattr(ocr_filter.PosterTextFilter, "filter_batch", filter_batch)
 
     def run(  # noqa: ANN001
-        folder: Path, profile, extra_allowed=(), *, aesthetics=None, progress=None, outcomes=None
+        folder: Path,
+        profile,
+        extra_allowed=(),
+        *,
+        aesthetics=None,
+        progress=None,
+        outcomes=None,
+        tmdb_titles=None,
     ) -> tuple[dict, Path]:
         folder.mkdir(parents=True, exist_ok=True)
         records, candidates, sizes, files = {}, {}, {}, []
@@ -653,7 +660,9 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
             resolution_by_name=sizes,
             timings={},
             feature_extractor=FakeExtractor(aesthetics),  # type: ignore[arg-type]
-            ocr_gate=OcrGateContext(profile=profile, extra_allowed=list(extra_allowed)),
+            ocr_gate=OcrGateContext(
+                profile=profile, extra_allowed=list(extra_allowed), tmdb_titles=tmdb_titles
+            ),
             progress=progress,
         )
         if outcomes is not None:

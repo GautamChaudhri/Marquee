@@ -93,6 +93,7 @@ class _MovieGateInputs:
     director: str | None
     production_companies_json: list[str]
     tagline: str | None
+    tmdb_titles: dict[str, Any] | None
 
 
 def _run_folder(payload: dict[str, Any]) -> str:
@@ -297,6 +298,7 @@ def poster_run(payload: dict[str, Any], cancel: Any, progress: ProgressFn) -> di
             director=payload.get("director"),
             production_companies_json=list(payload.get("production_companies") or []),
             tagline=payload.get("tagline"),
+            tmdb_titles=payload.get("tmdb_titles"),
         )
     )
     gate.profile = policy.profile
