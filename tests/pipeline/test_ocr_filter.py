@@ -1405,6 +1405,52 @@ def test_a_custom_profile_that_allows_the_studio_allows_a_short_mark(
     assert name.reason == "text_heavy" and _boxes(name)[1]["category"] != "studio"
 
 
+HIGH, LOW = (220, 200, 280, 220), (220, 700, 280, 715)
+"""Where a short box is read as a tagline, and where as part of a billing block."""
+
+
+@pytest.mark.parametrize("text", ["HBO MAX", "FOX 2000", "A. FOX"])
+def test_a_mark_among_other_words_is_allowed_where_the_studio_is(
+    text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With words beside the mark the box's class is a guess from its place, and none of those
+    words counts by itself. A profile that allows the studio accepted it before the rule."""
+    for place, guess in ((HIGH, "tagline"), (LOW, "billing")):
+        boxes = [DUNE_LINE, (text, *place)]
+        assert _decide(monkeypatch, boxes, MARKS).reason == "text_heavy"
+        for profile in (_custom(studio="optional"), _custom(**{guess: "optional"})):
+            assert _decide(monkeypatch, boxes, profile=profile).accepted
+            allowed = _decide(monkeypatch, boxes, MARKS, profile=profile)
+            region = _boxes(allowed)[1]
+            assert allowed.accepted and region["category"] == guess
+            assert region["is_significant"] and not region["counts_toward_rejection"]
+        other = _decide(monkeypatch, boxes, MARKS, profile=_custom(rating="optional"))
+        assert other.reason == "text_heavy" and _boxes(other)[1]["counts_toward_rejection"]
+
+
+def test_a_mark_among_other_words_is_no_studio_a_profile_requires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An actor called Fox does not make a poster one that shows its studio."""
+    boxes = [DUNE_LINE, ("A. FOX", *HIGH)]
+    profile = _custom(studio="required")
+    for on in ((), (MARKS,)):
+        assert _decide(monkeypatch, boxes, *on, profile=profile).reason == "missing_required"
+    alone = [DUNE_LINE, ("FOX", *HIGH)]
+    assert _decide(monkeypatch, alone, MARKS, profile=profile).accepted
+
+
+def test_the_studio_allows_a_mark_and_not_the_words_that_count_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = _custom(studio="optional")
+    credited = [DUNE_LINE, ("FOX PRESENTS TIMOTHEE", *HIGH)]
+    large = [DUNE_LINE, ("HBO MAX", 40, 150, 460, 300)]
+    for boxes in (credited, large):
+        for on in ((), (MARKS,)):
+            assert _decide(monkeypatch, boxes, *on, profile=profile).reason == "text_heavy"
+
+
 def test_ray_alone_is_not_a_format_mark(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every Ray Winstone poster was filed under format marks. It stays rejected, for its
     other text."""
@@ -1452,6 +1498,28 @@ def test_a_column_that_does_not_spell_most_of_the_title_is_not_it(
         assert _decide(monkeypatch, boxes, COLUMN, title="MadS").reason == "no_title"
     long_title = _decide(monkeypatch, MADS_COLUMN, COLUMN, title="Mad Scientists")
     assert long_title.reason == "no_title"
+
+
+@pytest.mark.parametrize(("title", "glyphs"), [("Se7en", "SE7EN"), ("M3GAN", "M3GAN")])
+def test_a_digit_in_a_column_stands_where_the_title_has_it(
+    title: str, glyphs: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def column(text: str) -> list[tuple]:
+        return [(ch, 230, 40 + 130 * i, 290, 130 + 130 * i) for i, ch in enumerate(text)]
+
+    assert _decide(monkeypatch, column(glyphs), title=title).reason == "no_title"
+    found = _decide(monkeypatch, column(glyphs), COLUMN, title=title)
+    assert found.accepted
+    assert {box["title_match_source"] for box in _boxes(found)} == {"letter_column"}
+    # Another digit, or the same one elsewhere, is no title.
+    moved = "".join(ch for ch in glyphs if ch.isalpha()) + next(filter(str.isdigit, glyphs))
+    for wrong in (glyphs.replace("7", "9").replace("3", "9"), moved):
+        assert not _decide(monkeypatch, column(wrong), COLUMN, title=title).accepted
+
+
+def test_a_column_of_digits_alone_is_no_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    year = [(ch, 230, 60 + 150 * i, 290, 150 + 150 * i) for i, ch in enumerate("2010")]
+    assert not _decide(monkeypatch, year, COLUMN, title="2010: Odyssey").accepted
 
 
 def test_a_column_is_looked_for_only_when_nothing_else_is_the_title(
@@ -1607,3 +1675,70 @@ def test_the_no_text_fallback_looks_only_among_the_posters_it_is_given(
     assert [r.accepted for r in everywhere] == [True, False, False]
     among = ocr_filter.apply_no_text_fallback(list(results), among={Path("plain.jpg")})
     assert [r.accepted for r in among] == [True, True, False]
+
+
+def test_a_bracket_token_is_no_piece_of_the_title_either(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("ALIEN", 100, 400, 400, 480), ("[Ali Nel]", 130, 485, 370, 555)]
+    pieces = "OCR_TITLE_PIECE_RULE"
+
+    def decided(*on: str) -> OCRCandidateResult:
+        # _decide pins this rule off with the other old ones, so it is set for the call.
+        defaults = _defaults
+
+        def with_pieces(patch: pytest.MonkeyPatch) -> None:
+            defaults(patch)
+            patch.setattr(ocr_filter.pipeline_settings, pieces, True)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(sys.modules[__name__], "_defaults", with_pieces)
+            return _decide(patch, boxes, *on, title="Alien Romulus")
+
+    taken = decided()
+    assert taken.accepted and _boxes(taken)[1]["title_match_source"] == "title_piece"
+    left = decided(BRACKETS)
+    assert left.reason == "text_heavy" and not _boxes(left)[1]["is_title"]
+
+
+ALL_RULES = (NEAR, DIRECTOR, MARKS, FORMATS, COLUMN, FOLD, BRACKETS)
+
+
+def test_the_rules_decide_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MadS set down the poster in full-width letters with a made-up token beside it: the
+    folded look, the column, and the bracket rule each have a part in accepting it, and each
+    of the other rules rejects it for its own text. Without any one of them the answer is
+    another."""
+    assert set(ALL_RULES) == set(DECIDING_RULES)
+    monkeypatch.setattr(ocr_filter.pipeline_settings, "GATE_STYLE_AFTER_TEXT", True)
+    wide = {"M": "Ｍ", "A": "Ａ", "D": "Ｄ", "S": "Ｓ"}
+    column = [(wide[letter], *place) for letter, *place in MADS_COLUMN]
+    token = ("[mad]", 20, 20, 60, 35)
+    movie = {"title": "MadS", "director": "David Moreau"}
+
+    accepted = _decide(monkeypatch, [*column, token], *ALL_RULES, **movie)
+    assert accepted.accepted
+    assert accepted.diagnostics["fold_rescue"] == {"triggered": True, "accepted": True}
+    sources = [box["title_match_source"] for box in _boxes(accepted)]
+    assert sources == ["letter_column"] * 4 + [None]
+
+    def without(rule: str, boxes: list[tuple]) -> OCRCandidateResult:
+        return _decide(monkeypatch, boxes, *(r for r in ALL_RULES if r != rule), **movie)
+
+    for rule in (COLUMN, FOLD):
+        assert not without(rule, [*column, token]).accepted, rule
+    # The made-up token was the title.
+    assert _boxes(without(BRACKETS, [*column, token]))[-1]["is_title"]
+
+    near_title = (225, 380, 295, 395)
+    for text, place, confidence, rule in (
+        ("STUDIOCANAL", near_title, 0.85, NEAR),
+        ("DAVID MOREAU", (40, 40, 140, 55), 0.99, DIRECTOR),
+        ("HBO MAX", (40, 40, 110, 55), 0.99, MARKS),
+    ):
+        boxes = [*column, token, (text, *place, confidence)]
+        rejected = _decide(monkeypatch, boxes, *ALL_RULES, **movie)
+        assert rejected.reason == "text_heavy", text
+        assert rejected.diagnostics["fold_rescue"] == {"triggered": True, "accepted": False}
+        assert without(rule, boxes).accepted, text
+    ray = [*column, token, ("RAY WINSTONE", 40, 40, 160, 60)]
+    assert _decide(monkeypatch, ray, *ALL_RULES, **movie).reason == "text_heavy"
+    assert without(FORMATS, ray).reason == "format_blocklist"

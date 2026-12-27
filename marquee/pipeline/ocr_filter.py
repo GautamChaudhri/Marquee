@@ -652,15 +652,27 @@ def _is_made_up_token(box: _DetectedBox, title_compact: str, title_tokens: set[s
     return inside != title_compact and not (len(inside) >= 3 and inside in title_tokens)
 
 
+def _may_be_title(
+    boxes: list[_DetectedBox], *, title_text: str, title_tokens: set[str], rules: _DecidingRules
+) -> list[_DetectedBox]:
+    """The boxes title evidence may come from: all of them, or with OCR_IGNORE_BRACKET_TOKENS
+    all but the reader's made-up tokens."""
+    if not rules.ignore_brackets:
+        return boxes
+    title_compact = _compact_text(title_text)
+    return [box for box in boxes if not _is_made_up_token(box, title_compact, title_tokens)]
+
+
 def _column_evidence(
     boxes: list[_DetectedBox], *, title_compact: str, image_height: int
 ) -> dict[int, _TitleEvidence]:
     """Single letters stacked in one column that spell most of the title
-    (OCR_COLUMN_TITLE)."""
-    title = "".join(ch for ch in title_compact if ch.isalpha())
-    if not title:
+    (OCR_COLUMN_TITLE). A digit must stand where the title has it ("SE7EN"), and only
+    letters count toward the bounds, so a column of digits alone is never a title."""
+    title_letters = sum(ch.isalpha() for ch in title_compact)
+    if not title_letters:
         return {}
-    letters = [
+    glyphs = [
         box
         for box in boxes
         if box.geometry_valid
@@ -668,18 +680,19 @@ def _column_evidence(
         and len(_compact_text(box.text)) == 1
         and _bbox_height(box.bbox) >= _COLUMN_MIN_GLYPH_HEIGHT_FRACTION * image_height
     ]
-    for anchor in letters:
+    for anchor in glyphs:
         reach = _COLUMN_MAX_SIDEWAYS_RATIO * _bbox_height(anchor.bbox)
         x_center = _box_center(anchor)[0]
         column = sorted(
-            (box for box in letters if abs(_box_center(box)[0] - x_center) <= reach),
+            (box for box in glyphs if abs(_box_center(box)[0] - x_center) <= reach),
             key=lambda box: _box_center(box)[1],
         )
         spelled = "".join(_compact_text(box.text) for box in column)
+        letters = sum(ch.isalpha() for ch in spelled)
         if (
-            len(spelled) >= _COLUMN_MIN_LETTERS
-            and len(spelled) / len(title) >= _COLUMN_MIN_TITLE_SHARE
-            and _is_ordered_subsequence(spelled, title)
+            letters >= _COLUMN_MIN_LETTERS
+            and letters / title_letters >= _COLUMN_MIN_TITLE_SHARE
+            and _is_ordered_subsequence(spelled, title_compact)
         ):
             return {
                 id(box): _TitleEvidence(
@@ -702,8 +715,7 @@ def _find_title_evidence(
     title_compact = _compact_text(title_text)
     token_compacts = {_compact_text(token) for token in title_tokens if _compact_text(token)}
     evidence: dict[int, _TitleEvidence] = {}
-    if rules.ignore_brackets:
-        boxes = [box for box in boxes if not _is_made_up_token(box, title_compact, title_tokens)]
+    boxes = _may_be_title(boxes, title_text=title_text, title_tokens=title_tokens, rules=rules)
 
     for box in boxes:
         compact = _compact_text(box.text)
@@ -1815,9 +1827,14 @@ def evaluate_custom_text_profile(
     season_title_ids: set[tuple[str, BoundingBox]] | None = None,
     season_edition_ids: set[tuple[str, BoundingBox]] | None = None,
     classify_format: bool = False,
+    short_mark_only: Collection[tuple[str, BoundingBox]] = frozenset(),
     rules: _DecidingRules = _NO_RULES,
 ) -> _CustomTextDecision:
-    """Deterministically evaluate classified residual boxes against a resolved profile."""
+    """Deterministically evaluate classified residual boxes against a resolved profile.
+
+    A box of ``short_mark_only`` counts for nothing but the studio mark in it, and with other
+    words beside the mark ("HBO MAX") its class is a guess from its place. So a profile that
+    allows the studio allows it, whatever that class; the class stays what it is."""
     allowed: list[OCRTextBox] = []
     denied: list[OCRTextBox] = []
     categories: dict[tuple[str, BoundingBox], str] = {}
@@ -1846,8 +1863,12 @@ def evaluate_custom_text_profile(
             classify_format=classify_format,
             rules=rules,
         )
-        categories[(_normalise(box.text), box.bbox)] = category
-        (allowed if allow_map.get(category, False) else denied).append(box)
+        key = (_normalise(box.text), box.bbox)
+        categories[key] = category
+        allows = allow_map.get(category, False) or (
+            key in short_mark_only and allow_map.get("studio", False)
+        )
+        (allowed if allows else denied).append(box)
 
     denominator = image_area if image_area > 0 else 1.0
     allowed_area = sum(box.area for box in allowed) / denominator
@@ -2522,6 +2543,8 @@ class _TextState:
     significant_residual: list[OCRTextBox]
     significant_area_fraction: float
     billing_band_ids: set[int]
+    short_mark_only: set[tuple[str, BoundingBox]]
+    """The significant boxes that count only through a short studio mark they hold."""
 
 
 def _text_state(
@@ -2620,12 +2643,12 @@ def _text_state(
     # must stay subject to the word rule. Small artifacts within
     # OCR_TITLE_PROXIMITY_PIXELS of the title are discounted as title noise. The
     # rule lives in _residual_significance (shared with the trace builder).
-    significant_residual = [
-        box
-        for detected, box in zip(leftover, residual, strict=True)
-        if id(detected) not in second_reads
-        and id(detected) not in allowed_extra
-        and _residual_significance(
+    significant_residual: list[OCRTextBox] = []
+    short_mark_only: set[tuple[str, BoundingBox]] = set()
+    for detected, box in zip(leftover, residual, strict=True):
+        if id(detected) in second_reads or id(detected) in allowed_extra:
+            continue
+        significant, reason, _ = _residual_significance(
             box,
             title_box=title_box,
             min_big_area=min_big_area,
@@ -2633,8 +2656,11 @@ def _text_state(
             prox=prox,
             all_tokens=all_tokens,
             rules=rules,
-        )[0]
-    ]
+        )
+        if significant:
+            significant_residual.append(box)
+        if reason == "studio_mark":
+            short_mark_only.add((_normalise(box.text), box.bbox))
     significant_area_fraction = (
         sum(box.area for box in significant_residual) / image_area if image_area > 0 else 0.0
     )
@@ -2649,6 +2675,7 @@ def _text_state(
         significant_residual=significant_residual,
         significant_area_fraction=significant_area_fraction,
         billing_band_ids=billing_band_ids,
+        short_mark_only=short_mark_only,
     )
 
 
@@ -3014,6 +3041,7 @@ def _decide_as_read(
     season_title_ids: set[tuple[str, BoundingBox]] = set()
     season_edition_ids: set[tuple[str, BoundingBox]] = set()
     season_semantic_evidence: dict[tuple[str, BoundingBox], _SemanticEvidence] = {}
+    short_mark_only: set[tuple[str, BoundingBox]] = set()
     rejection_box_keys: set[tuple[str, BoundingBox]] = set()
     # Leftover boxes rule B made title pieces; _build_state adds them to the evidence.
     title_pieces: dict[int, _TitleEvidence] = {}
@@ -3031,7 +3059,7 @@ def _decide_as_read(
         set[int],
     ]:
         nonlocal season_number_ids, season_title_ids, season_edition_ids
-        nonlocal season_semantic_evidence
+        nonlocal season_semantic_evidence, short_mark_only
         state = _text_state(
             boxes,
             context,
@@ -3046,6 +3074,7 @@ def _decide_as_read(
         season_number_ids = state.season_number_ids
         season_title_ids = state.season_title_ids
         season_edition_ids = state.season_edition_ids
+        short_mark_only = state.short_mark_only
         return (
             state.title_evidence,
             state.title_box,
@@ -3118,6 +3147,7 @@ def _decide_as_read(
                 season_title_ids=season_title_ids,
                 season_edition_ids=season_edition_ids,
                 classify_format=custom_rules,
+                short_mark_only=short_mark_only,
                 rules=rules,
             )
             allowed_count = len(custom.allowed_boxes)
@@ -3346,7 +3376,9 @@ def _decide_as_read(
     ):
         title_piece_triggered = True
         title_pieces = _title_piece_evidence(
-            boxes,
+            _may_be_title(
+                boxes, title_text=title_text or "", title_tokens=title_tokens, rules=rules
+            ),
             title_evidence,
             title_text=title_text or "",
             image_height=image_height,
