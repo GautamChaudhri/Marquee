@@ -1015,8 +1015,12 @@ through `dino_knn`, by at most about 1e-5. Only the movie's run awaiting review 
 re-sorted, and only when it is a completed run of the product loop, no run of the movie is
 queued or running, it has no answer, it recorded its policy and its record, and a residual
 that ranked it is still kept; a decision that would move a poster's title box needs a rerun
-(possible with the title-piece rule on, and between Textless and a profile that takes a title
-for a poster only the letter-folding look accepts). Each refusal says which. It happens in the
+(possible with the title-piece rule on, and for a movie with a poster whose title only the
+letter-folding look recognizes). That second case is a change of profile that changes which
+look decides such a poster: between Textless and any profile that takes a title, and also
+from Title only to a custom profile that allows the text beside the title. One such poster
+stops the re-sort of the whole movie, and the rerun settles that one change only: the next
+change of the same kind needs a rerun again. Each refusal says which. It happens in the
 request under the movie's write lock: the archive is replaced through a temporary name, the
 candidate rows are updated in place (ids kept; the pick moves), the run's `text_policy` and
 `resorted_at` are set, and a `poster_large` job is queued for the newly ranked posters'
@@ -1129,8 +1133,11 @@ measurements, it shows its text reason when it has one, and a re-sort, which app
 gate at the same point, can move it. The no-text fallback (`OCR_ACCEPT_NO_TEXT`, off by
 default) still looks only among the posters that pass the style gate. In this order the
 gate reports no progress event of its own: the Activity page names it and the style
-features alike and joins them only side by side, so what it removes is counted with the
-detail stage; the run's log, timings, and counts (`style_gated`) have it as before.
+features alike and joins them only side by side, so what it removes shows with the next
+stage that reports. That is the detail stage while stacking is on and there is a taste
+profile. When the perceptual dedup runs (stacking off, or no profile yet) it is the dedup, so
+the page counts those posters as duplicates. The run's log, timings, and counts
+(`style_gated`) have the gate as before.
 
 ### The text gate
 

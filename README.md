@@ -50,10 +50,10 @@ title. The cheapest signals run first:
    TMDB's posters are read at its 500 px size; Marquee makes its own 500 px copy of the
    others. A source other than TMDB that fails is left out of that run, which says why.
 2. Drop byte-identical duplicates (SHA-256).
-3. Style features with CLIP: taste similarity, aesthetic score, zero-shot style axes. Style gate.
+3. Style features with CLIP: taste similarity, aesthetic score, zero-shot style axes.
 4. OCR text gate: by default the title must be present and nothing else (taglines, credits,
    dates) may be. A text profile, chosen on the Review page or the Engine tab, can require or
-   allow other text, or no text at all.
+   allow other text, or no text at all. Then the style gate, on what the text gate accepts.
 5. Group variants of the same design into stacks instead of deleting them.
 6. Detail features: faces, people, palette, composition, artifacts, title geometry. Final gate.
 7. Rank with a weighted scorer, plus a small learned correction once there is enough feedback.
