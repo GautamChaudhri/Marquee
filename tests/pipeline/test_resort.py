@@ -487,6 +487,29 @@ def test_a_run_keeps_the_titles_while_the_rule_is_off_and_does_not_use_them(fake
     assert record["context"] == plain["context"] and record["readings"] == plain["readings"]
 
 
+def test_a_recorded_title_with_a_field_nobody_knows_is_read_without_it(
+    fake_run, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(pipeline_settings, "OCR_TITLE_ALIASES", True)
+    payload, folder = fake_run(tmp_path / "later", TITLE_ONLY, tmdb_titles=DUNE_TITLES)
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    record["context"]["title_aliases"][0]["country"] = "US"
+    engine.write_record(folder / engine.RESORT_RECORD, record)
+    outcome = _resort(payload, folder, TITLE_ONLY)
+    assert outcome.payload["diagnostic_ledger"] == payload["diagnostic_ledger"]
+
+
+@pytest.mark.parametrize("stored", [[{"title": "Dune: Part One"}], ["Dune: Part One"], [None], 1])
+def test_a_recorded_title_that_does_not_fit_needs_a_rerun(fake_run, tmp_path, stored):
+    payload, folder = fake_run(tmp_path / "other", TITLE_ONLY, tmdb_titles=DUNE_TITLES)
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    record["context"]["title_aliases"] = stored
+    engine.write_record(folder / engine.RESORT_RECORD, record)
+    with pytest.raises(engine.RerunRequiredError) as refused:
+        _resort(payload, folder, TITLE_ONLY)
+    assert refused.value.reason == engine.OTHER_VERSION
+
+
 def test_a_record_without_other_titles_is_decided_without_them(fake_run, tmp_path, monkeypatch):
     payload, folder = fake_run(tmp_path / "old", TITLE_ONLY)
     monkeypatch.setattr(pipeline_settings, "OCR_TITLE_ALIASES", True)

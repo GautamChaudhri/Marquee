@@ -29,8 +29,8 @@ import gzip
 import json
 import math
 import threading
-from collections.abc import Iterator, Mapping
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -44,6 +44,7 @@ from marquee.pipeline.types import CandidateScore, FeatureVector, OCRCandidateRe
 if TYPE_CHECKING:
     from marquee.pipeline.ocr_filter import GateContext, PosterTextFilter
     from marquee.pipeline.scorer import PosterScorer, ResidualRuntimeContext
+    from marquee.pipeline.title_aliases import TitleAlias
 
 RESORT_RECORD = "resort.json.gz"
 RECORD_VERSION = 1
@@ -90,6 +91,7 @@ _SETTINGS_LOCK = threading.Lock()
 
 
 EARLIER_VERSION = "The run was made by an earlier version"
+OTHER_VERSION = "Run record from another version"
 UNREADABLE = "Run record unreadable"
 CORRECTION_GONE = "The run's learned correction is no longer kept"
 
@@ -179,7 +181,6 @@ def _context(value: GateContext) -> dict[str, Any]:
 
 def _context_from(value: Mapping[str, Any]) -> GateContext:
     from marquee.pipeline.ocr_filter import GateContext
-    from marquee.pipeline.title_aliases import TitleAlias
 
     folded = value.get("folded")
     return GateContext(
@@ -192,8 +193,23 @@ def _context_from(value: Mapping[str, Any]) -> GateContext:
         season_title_text=value["season_title"],
         folded=_context_from(folded) if folded is not None else None,
         # A run made before they were recorded is decided without them.
-        title_aliases=tuple(TitleAlias(**alias) for alias in value.get("title_aliases") or ()),
+        title_aliases=_aliases_from(value.get("title_aliases") or ()),
     )
+
+
+def _aliases_from(stored: Iterable[Mapping[str, Any]]) -> tuple[TitleAlias, ...]:
+    """The other titles a run recorded. A field this version does not know is left out; without
+    one it needs, only a rerun helps."""
+    from marquee.pipeline.title_aliases import TitleAlias
+
+    known = {each.name for each in fields(TitleAlias)}
+    try:
+        return tuple(
+            TitleAlias(**{name: item for name, item in alias.items() if name in known})
+            for alias in stored
+        )
+    except (AttributeError, TypeError) as exc:
+        raise RerunRequiredError(OTHER_VERSION, f"title_aliases: {exc}") from exc
 
 
 def build_record(
@@ -266,7 +282,7 @@ def read_record(path: Path) -> dict[str, Any]:
         raise RerunRequiredError(UNREADABLE, f"{path.name}: {exc}") from exc
     known = (RECORD_VERSION, STYLE_AFTER_TEXT_VERSION)
     if not isinstance(record, dict) or record.get("version") not in known:
-        raise RerunRequiredError("Run record from another version")
+        raise RerunRequiredError(OTHER_VERSION)
     return record
 
 
