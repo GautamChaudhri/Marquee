@@ -2988,11 +2988,16 @@ def decide_reading(
 
     With OCR_TITLE_ALIASES a poster rejected under Title only is decided again with each of the
     movie's other titles, one at a time and never pooled, as if that title were additional
-    allowed text: a leftover box counts for nothing when each of its words is a word of it. So
-    the library title must still be on the poster, no title box moves, and a poster accepted
-    without the rule keeps its decision and its trace. Another title is refused when a box it
-    covers holds a studio, format, or edition word that neither title has, because the word
-    match is loose ("4K" is near "4"). The first one that accepts wins.
+    allowed text: a leftover box counts for nothing when each of its words is a word of it. The
+    library title must still be on the poster, whatever OCR_REQUIRE_TITLE says, and a poster
+    accepted without the rule keeps its decision and its trace. Another title is refused when a
+    box it covers holds a studio, format, or edition word that neither title has, also run
+    together with other words, because the word match is loose ("4K" is near "4", and
+    "THEATRICALCUT" holds a "the"). The first one that accepts wins.
+
+    The rule itself moves no title box, but the title box of the poster it accepts can differ
+    from the rejected decision's: with OCR_FOLD_RESCUE the look with folded letters may be the
+    one that accepts, and with OCR_TITLE_PIECE_RULE a piece may have joined the title.
     """
     result = _decide_by_title(path, reading, context, extras)
     profile = (extras or {}).get("profile") or {}
@@ -3008,7 +3013,7 @@ def decide_reading(
         again = _decide_by_title(
             path, reading, context, {**(extras or {}), "extra_allowed": [*own, alias.text]}
         )
-        if not again.accepted:
+        if not again.accepted or not (again.diagnostics or {}).get("title"):
             continue
         covered = _boxes_of_alias(reading.boxes, alias, own)
         if not _alias_covers_a_mark(reading.boxes, covered, alias, context):
@@ -3029,13 +3034,39 @@ def _boxes_of_alias(boxes: list[_DetectedBox], alias: TitleAlias, own: list[str]
 def _alias_covers_a_mark(
     boxes: list[_DetectedBox], covered: set[int], alias: TitleAlias, context: GateContext
 ) -> bool:
-    """Whether a covered box holds a studio, format, or edition word of neither title."""
+    """Whether a covered box holds a studio, format, or edition word of neither title, alone or
+    run together with other words."""
     titles = {*(context.folded or context).title_text.split(), *alias.text.split()}
     marks = (FORMAT_BLOCKLIST | STUDIO_KEYWORDS | SHORT_STUDIO_MARKS | EDITION_WORDS) - titles
     with _folding_letters():
         return any(
-            id(box) in covered and marks & set(_normalise(box.text).split()) for box in boxes
+            _holds_a_mark(word, marks, titles)
+            for box in boxes
+            if id(box) in covered
+            for word in _normalise(box.text).split()
         )
+
+
+def _holds_a_mark(word: str, marks: frozenset[str], titles: set[str]) -> bool:
+    """Whether a word is one of ``marks`` or holds one ("HBOMAX"). Letters that belong to the
+    words of ``titles`` are no mark: "FOXES" holds a "fox", "3DREAMS" a "3d". A misread title
+    word may be taken for a mark, and then the poster stays rejected as it was."""
+    if word in marks:
+        return True
+    ends = {0}  # where a run of whole title words from the start of the word may end
+    for start in range(len(word)):
+        if start in ends:
+            ends |= {start + len(own) for own in titles if word.startswith(own, start)}
+    if len(word) in ends:
+        return False
+    for mark in marks:
+        rest = word
+        for own in titles:
+            if mark in own:
+                rest = rest.replace(own, " ")
+        if mark in rest:
+            return True
+    return False
 
 
 def _admitted_by_alias(

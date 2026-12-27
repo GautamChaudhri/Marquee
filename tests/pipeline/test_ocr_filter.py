@@ -1284,10 +1284,12 @@ def _decide(
     profile: dict | None = None,
     extra_allowed: tuple[str, ...] = (),
     aliases: tuple[str, ...] = (),
+    require_title: bool = True,
 ) -> OCRCandidateResult:
     """Decide a reading of ``boxes`` with only the rules ``on`` switched on. ``aliases`` are
     the movie's other titles, in plain words."""
     _defaults(monkeypatch)
+    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_REQUIRE_TITLE", require_title)
     for name in (*DECIDING_RULES, ALIASES):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
     movie = ocr_filter.PosterTextFilter(
@@ -1799,6 +1801,18 @@ def test_the_library_title_must_still_be_on_the_poster(monkeypatch: pytest.Monke
     assert _decide(monkeypatch, both, ALIASES, **movie).accepted
 
 
+def test_the_library_title_is_needed_whatever_the_setting_says(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alone = [("THE MOVIE", 60, 400, 440, 540)]
+    for required in (True, False):
+        movie = {"title": "F1", "aliases": ("F1 The Movie",), "require_title": required}
+        plain = _decide(monkeypatch, alone, **movie)
+        assert _decide(monkeypatch, alone, ALIASES, **movie) == plain and not plain.accepted
+        both = [("F1", 60, 200, 440, 380), *alone]
+        assert _decide(monkeypatch, both, ALIASES, **movie).accepted
+
+
 def test_words_of_two_titles_do_not_combine(monkeypatch: pytest.MonkeyPatch) -> None:
     boxes = [*YEAR_2010, ("ODYSSEY TWO", 60, 620, 440, 660)]
     movie = {"title": "2010", "aliases": ("2010 Odyssey Two", CONTACT)}
@@ -1820,6 +1834,37 @@ def test_another_title_is_refused_when_it_covers_a_mark(monkeypatch: pytest.Monk
     own = [("THE FINAL CUT", 60, 500, 440, 620), ("OF MEMORIES", 60, 300, 440, 380)]
     known = {"title": "The Final Cut", "aliases": ("The Final Cut of Memories",)}
     assert _decide(monkeypatch, own, ALIASES, **known).accepted
+
+
+@pytest.mark.parametrize(
+    ("title", "alias", "text", "accepted"),
+    [
+        ("2010", CONTACT, "THEATRICALCUT", False),
+        ("2010", CONTACT, "THEATRICAL", False),
+        ("2010", CONTACT, "THEYEARWE MAKECONTACT", True),
+        ("2010", CONTACT, "CONTACTCUT", False),
+        ("Dune", "Dune to the Max", "HBOMAX", False),
+        ("Dune", "Dune to the Max", "IMAX3D", False),
+        ("Dune", "Dune to the Max", "THEHBOMAX", False),
+        ("Dune", "Dune to the Max", "TOTHEMAX", True),
+        # The letters of a title's own words are no mark, alone or run together.
+        ("Dune", "Dune Foxes of War", "FOXESOFWAR", True),
+        ("Dune", "Dune Foxes of War", "FOXESOFWARR", True),
+        ("Dune", "Dune Foxes of War", "FOXOFWAR", False),
+        ("Dune", "Dune 3 Dreams", "3DREAMS", True),
+        ("Dune", "Dune 3 Dreams", "DREAMS3D", False),
+        ("The Final Cut", "The Final Cut of Memories", "THEFINALCUT", True),
+        ("The Final Cut", "The Final Cut of Memories", "MEMORIESVERSION", False),
+    ],
+)
+def test_a_mark_run_together_with_other_words_is_seen(
+    title: str, alias: str, text: str, accepted: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    boxes = [(title.upper(), 60, 500, 440, 620), (text, 60, 300, 440, 380)]
+    # The loose word match covers each of them.
+    assert _decide(monkeypatch, boxes, title=title, extra_allowed=(alias,)).accepted
+    found = _decide(monkeypatch, boxes, ALIASES, title=title, aliases=(alias,))
+    assert found.accepted is accepted
 
 
 @pytest.mark.parametrize(
