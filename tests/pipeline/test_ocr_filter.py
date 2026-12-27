@@ -120,7 +120,7 @@ def _run(
     added after it: the tests written before them compare against what the gate decided and
     traced without them."""
     _defaults(monkeypatch)
-    for name in DECIDING_RULES:
+    for name in (*DECIDING_RULES, NEVER_TITLE):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, False)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_SMALL_COPY_RETRY", small_copy)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_TITLE_PIECE_RULE", title_piece)
@@ -1290,7 +1290,7 @@ def _decide(
     the movie's other titles, in plain words."""
     _defaults(monkeypatch)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_REQUIRE_TITLE", require_title)
-    for name in (*DECIDING_RULES, ALIASES):
+    for name in (*DECIDING_RULES, NEVER_TITLE, ALIASES):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
     movie = ocr_filter.PosterTextFilter(
         title,
@@ -1329,6 +1329,7 @@ FORMATS = "OCR_FORMAT_WHOLE_MARKS"
 COLUMN = "OCR_COLUMN_TITLE"
 FOLD = "OCR_FOLD_RESCUE"
 BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
+NEVER_TITLE = "OCR_STUDIO_MARK_NEVER_TITLE"
 ALIASES = "OCR_TITLE_ALIASES"
 
 
@@ -1904,3 +1905,200 @@ def test_another_title_works_with_folded_letters(monkeypatch: pytest.MonkeyPatch
     marked = [wide[0], ("ＡＢＤＵＣＴＩＮＧ ＵＮＣＵＴ", 60, 300, 440, 380)]
     loose = {"title": "Abigail", "aliases": ("Abducting Abigail Cut",)}
     assert not _decide(monkeypatch, marked, FOLD, ALIASES, **loose).accepted
+
+
+# ── A studio mark is never a piece of the title (OCR_STUDIO_MARK_NEVER_TITLE) ─
+
+
+CIVIL_WAR = [("CIVIL", 104, 615, 258, 673), ("WAR", 258, 615, 396, 674)]
+A24_BELOW = (223, 670, 276, 700)
+SPIDER_VERSE = {"title": "Spider-Man: Across the Spider-Verse", "studios": ("Marvel Studios",)}
+SPIDER_LINES = [
+    ("ACROSS THE SPIDER-VERSE", 123, 676, 378, 706),
+    ("SPIDER-MAN", 46, 562, 444, 692),
+]
+MARVEL_ABOVE = ("MARVEL", 233, 588, 266, 605, 0.95)
+APARTMENT = {"title": "Apartment 7A", "studios": ("Paramount Pictures",)}
+"""The places three real posters have their titles and marks in, rounded."""
+
+
+@pytest.mark.parametrize(
+    ("path", "title_boxes", "mark", "on", "movie"),
+    [
+        (
+            "box",
+            [("APARTMENT 7A", 60, 440, 440, 500)],
+            ("Paramount+", 170, 600, 330, 630, 0.95),
+            (),
+            APARTMENT,
+        ),
+        (
+            "line_window",
+            CIVIL_WAR,
+            ("A24", *A24_BELOW, 0.95),
+            (MARKS,),
+            {"title": "Civil War"},
+        ),
+        ("line_window", SPIDER_LINES, MARVEL_ABOVE, (), SPIDER_VERSE),
+        (
+            "letter_band",
+            [("H I G H", 100, 500, 400, 540), ("L I F E", 100, 545, 400, 585)],
+            ("A24", 225, 590, 275, 612, 0.95),
+            (MARKS,),
+            {"title": "High Life"},
+        ),
+    ],
+    ids=["box", "line-window-a24", "line-window-marvel", "letter-band"],
+)
+def test_a_studio_mark_is_never_a_piece_of_the_title(
+    path: str,
+    title_boxes: list[tuple],
+    mark: tuple,
+    on: tuple[str, ...],
+    movie: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [*title_boxes, mark]
+    taken = _decide(monkeypatch, boxes, *on, **movie)
+    assert taken.accepted and _boxes(taken)[-1]["title_match_source"] == path
+
+    left = _decide(monkeypatch, boxes, *on, NEVER_TITLE, **movie)
+    assert left.reason == "text_heavy"
+    *title, region = _boxes(left)
+    assert all(box["is_title"] for box in title)
+    assert not region["is_title"] and region["category"] == "studio"
+    assert region["counts_toward_rejection"]
+    # The title's box is what it is on the same poster without the mark.
+    assert left.title_bbox == _decide(monkeypatch, title_boxes, *on, **movie).title_bbox
+
+    # A profile that allows the studio still accepts the poster, and shows the mark as one.
+    allowed = _decide(
+        monkeypatch, boxes, *on, NEVER_TITLE, profile=_custom(studio="optional"), **movie
+    )
+    assert allowed.accepted and allowed.title_bbox == left.title_bbox
+    region = _boxes(allowed)[-1]
+    assert region["category"] == "studio" and not region["counts_toward_rejection"]
+
+
+def test_a_mark_the_title_has_stays_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("THE", 200, 470, 300, 495), ("MARVEL", 60, 500, 440, 620)]
+    studios = ("Marvel Studios",)
+    for movie in (
+        {"title": "The Marvels", "studios": studios},
+        # A word of another of the movie's titles is no mark either.
+        {"title": "The Marvin", "studios": studios, "aliases": ("The Marvel Man",)},
+    ):
+        kept = _decide(monkeypatch, boxes, NEVER_TITLE, **movie)
+        assert kept.accepted and all(box["is_title"] for box in _boxes(kept)), movie
+        assert kept == _decide(monkeypatch, boxes, **movie)
+    # Without that title it is the studio's.
+    marked = _decide(monkeypatch, boxes, NEVER_TITLE, title="The Marvin", studios=studios)
+    assert not marked.accepted and _boxes(marked)[1]["category"] == "studio"
+
+
+def test_a_mark_read_less_surely_may_still_be_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    for confidence, is_title in ((0.79, True), (0.80, False)):
+        boxes = [*CIVIL_WAR, ("A24", *A24_BELOW, confidence)]
+        result = _decide(monkeypatch, boxes, MARKS, NEVER_TITLE, title="Civil War")
+        assert result.accepted is is_title and _boxes(result)[-1]["is_title"] is is_title
+
+
+def test_a_generic_word_of_a_company_is_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both boxes are near a title word; one of them names the company."""
+    boxes = [("PICTURES", 60, 500, 440, 560), ("PARAMOUNT", 60, 570, 440, 620)]
+    movie = {"title": "Pictured Apartment", "studios": ("Paramount Pictures",)}
+    before = _decide(monkeypatch, boxes, **movie)
+    assert before.accepted and [box["is_title"] for box in _boxes(before)] == [True, True]
+    after = _decide(monkeypatch, boxes, NEVER_TITLE, **movie)
+    assert not after.accepted and [box["is_title"] for box in _boxes(after)] == [True, False]
+
+
+def test_a_mark_is_no_misread_piece_of_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("ALIEN", 100, 400, 400, 480), ("NELIAL", 130, 485, 370, 555)]
+    movie = {"title": "Alien Romulus", "studios": ("Nelial Films",)}
+    defaults = _defaults
+
+    def with_pieces(patch: pytest.MonkeyPatch) -> None:
+        defaults(patch)
+        patch.setattr(ocr_filter.pipeline_settings, "OCR_TITLE_PIECE_RULE", True)
+
+    # _decide sets every older rule to its default, and this one's is off.
+    monkeypatch.setattr(sys.modules[__name__], "_defaults", with_pieces)
+    taken = _decide(monkeypatch, boxes, **movie)
+    assert taken.accepted and _boxes(taken)[1]["title_match_source"] == "title_piece"
+    left = _decide(monkeypatch, boxes, NEVER_TITLE, **movie)
+    assert left.reason == "text_heavy" and _boxes(left)[1]["category"] == "studio"
+
+
+def test_the_marks_are_the_known_ones_and_the_movies_own_companies() -> None:
+    def marks(title: str, *studios: str) -> frozenset[str]:
+        movie = ocr_filter.PosterTextFilter(title, studios=list(studios), num_workers=1)
+        return ocr_filter._studio_marks(movie.gate_context())
+
+    known = ocr_filter.STUDIO_KEYWORDS | ocr_filter.SHORT_STUDIO_MARKS
+    assert marks("Dune") == known
+    # Four letters or more, and none of the words every company has.
+    own = marks("Dune", "Rovio Animation", "Big Talk Productions", "Ley Film Group")
+    assert own == known | {"rovio", "talk"}
+    # The title's own words, a number's name among them, and what a longer word holds.
+    assert marks("7 Days", "Seven Arts") == known | {"arts"}
+    assert "fox" not in marks("Foxcatcher") and "fox" in marks("Dune")
+
+
+def test_a_mark_like_a_title_word_counts_as_other_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The word match is loose: "ROVIO" is near "movie". Out of the title, that does not
+    excuse it."""
+    lines = [("THE ANGRY BIRDS", 60, 500, 440, 560), ("MOVIE", 150, 570, 350, 620)]
+    boxes = [*lines, ("ROVIO", 225, 650, 275, 662)]
+    movie = {"title": "The Angry Birds Movie", "studios": ("Rovio Animation",)}
+    assert _decide(monkeypatch, boxes, NEAR, **movie).accepted
+    counted = _decide(monkeypatch, boxes, NEAR, NEVER_TITLE, **movie)
+    assert counted.reason == "text_heavy"
+    assert _boxes(counted)[-1]["significant_reason"] == "word_level"
+
+
+def test_a_mark_is_no_piece_of_a_title_found_with_folded_letters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wide = [("ＣＩＶＩＬ", *CIVIL_WAR[0][1:]), ("ＷＡＲ", *CIVIL_WAR[1][1:])]
+    boxes = [*wide, ("A24", *A24_BELOW, 0.95)]
+    on = (FOLD, MARKS)
+    assert _decide(monkeypatch, wide, *on, NEVER_TITLE, title="Civil War").accepted
+    assert _decide(monkeypatch, boxes, *on, title="Civil War").accepted
+    left = _decide(monkeypatch, boxes, *on, NEVER_TITLE, title="Civil War")
+    assert left.reason == "text_heavy"
+
+
+def test_another_title_does_not_cover_a_mark_of_the_movies_company(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    movie = {"title": "Dune", "studios": ("Rovio Animation",), "aliases": ("Dune The Movie",)}
+    for text, accepted in (("THE MOVIE", True), ("ROVIO", False)):
+        boxes = [DUNE_LINE, (text, 60, 300, 440, 380)]
+        assert _decide(monkeypatch, boxes, ALIASES, **movie).accepted, text
+        found = _decide(monkeypatch, boxes, ALIASES, NEVER_TITLE, **movie)
+        assert found.accepted is accepted, text
+
+
+def test_the_reader_does_not_ask_whether_a_mark_may_be_the_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run's record is decided again with the switch on or off, so what is read, the later
+    passes included, may not depend on it."""
+    path = tmp_path / "poster.png"
+    Image.new("RGB", (500, 750), "black").save(path)
+    context = ocr_filter.PosterTextFilter("Apartment 7A", num_workers=1).gate_context()
+    readings = []
+    for on in (True, False):
+        _defaults(monkeypatch)
+        monkeypatch.setattr(ocr_filter.pipeline_settings, NEVER_TITLE, on)
+        # The mark is all the reader finds, so the title recovery hangs on what it is.
+        reader = _OnePass([("Paramount+", 170, 600, 330, 630)])
+        monkeypatch.setattr(ocr_filter, "_worker_ocr", reader)
+        readings.append(ocr_filter.read_poster(path, context))
+    assert readings[0].to_json() == readings[1].to_json()
+    decided = []
+    for on in (True, False):
+        monkeypatch.setattr(ocr_filter.pipeline_settings, NEVER_TITLE, on)
+        decided.append(ocr_filter.decide_reading(path, readings[0], context, {}).title_bbox)
+    assert decided[0] is None and decided[1] is not None

@@ -550,6 +550,33 @@ _COLUMN_MIN_TITLE_SHARE = 0.60
 # A whole token in square brackets (OCR_IGNORE_BRACKET_TOKENS): "[Table]", "[a]", "[]".
 _BRACKET_TOKEN = re.compile(r"\s*\[([^\[\]]*)\]\s*")
 
+# Studio marks beside the title (OCR_STUDIO_MARK_NEVER_TITLE). A mark on the title's line was
+# taken into it ("MARVEL THEDARKWORLD", "HIGH LIFE A24"), and "Paramount+" is a loose match for
+# "Apartment". Least confidence a mark is read with, as for the short marks.
+_STUDIO_MARK_MIN_CONFIDENCE = 0.80
+# Fewest letters a word of the movie's own production companies needs to be a mark.
+_COMPANY_WORD_MIN_LETTERS = 4
+# Words of a company's name that name no company.
+GENERIC_COMPANY_WORDS: frozenset[str] = frozenset(
+    {
+        "picture",
+        "pictures",
+        "film",
+        "films",
+        "studio",
+        "studios",
+        "entertainment",
+        "production",
+        "productions",
+        "animation",
+        "cinema",
+        "company",
+        "group",
+        "media",
+        "international",
+    }
+)
+
 
 @dataclass(frozen=True)
 class _DecidingRules:
@@ -563,13 +590,17 @@ class _DecidingRules:
     whole_format_marks: bool = False
     column_title: bool = False
     ignore_brackets: bool = False
+    studio_marks: frozenset[str] = frozenset()
+    """The words that are a studio mark on this movie's posters and never a piece of its title
+    (:func:`_studio_marks`); none with OCR_STUDIO_MARK_NEVER_TITLE off."""
 
 
 _NO_RULES = _DecidingRules()
 
 
-def _deciding_rules(knobs: Mapping[str, Any]) -> _DecidingRules:
-    """The rules switched on, for a decision under ``knobs`` (:func:`effective_gate_knobs`).
+def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _DecidingRules:
+    """The rules switched on, for a decision on one of the movie's posters under ``knobs``
+    (:func:`effective_gate_knobs`).
     The director's words count except where a custom profile allows the director: one word of
     a name ("GUILLERMO") is not enough for the classifier to call the box a director's, so
     counting it would reject the very text the profile allows."""
@@ -581,6 +612,35 @@ def _deciding_rules(knobs: Mapping[str, Any]) -> _DecidingRules:
         whole_format_marks=pipeline_settings.OCR_FORMAT_WHOLE_MARKS,
         column_title=pipeline_settings.OCR_COLUMN_TITLE,
         ignore_brackets=pipeline_settings.OCR_IGNORE_BRACKET_TOKENS,
+        studio_marks=(
+            _studio_marks(context) if pipeline_settings.OCR_STUDIO_MARK_NEVER_TITLE else frozenset()
+        ),
+    )
+
+
+def _studio_marks(context: GateContext) -> frozenset[str]:
+    """The words that are a studio mark on the movie's posters: the known ones and those of its
+    own production companies, but for generic words and every word its title or one of its kept
+    other titles holds ("marvel" for The Marvels)."""
+    companies = {
+        word
+        for word in context.studio_tokens - GENERIC_COMPANY_WORDS
+        if sum(ch.isalpha() for ch in word) >= _COMPANY_WORD_MIN_LETTERS
+    }
+    titles = [context.title_text, *(alias.text for alias in context.title_aliases)]
+    compacts = [_compact_text(title) for title in titles]
+    return frozenset(
+        word
+        for word in (STUDIO_KEYWORDS | SHORT_STUDIO_MARKS | companies) - context.title_tokens
+        if not any(word in compact for compact in compacts)
+    )
+
+
+def _is_studio_mark(box: _DetectedBox | OCRTextBox, marks: frozenset[str]) -> bool:
+    """Whether a box is surely a studio mark: one of its whole words is one of ``marks``, never
+    by the loose match, which would take a title word away ("Apartment" is near "Paramount")."""
+    return box.confidence >= _STUDIO_MARK_MIN_CONFIDENCE and not marks.isdisjoint(
+        _normalise(box.text).split()
     )
 
 
@@ -694,12 +754,14 @@ def _is_made_up_token(box: _DetectedBox, title_compact: str, title_tokens: set[s
 def _may_be_title(
     boxes: list[_DetectedBox], *, title_text: str, title_tokens: set[str], rules: _DecidingRules
 ) -> list[_DetectedBox]:
-    """The boxes title evidence may come from: all of them, or with OCR_IGNORE_BRACKET_TOKENS
-    all but the reader's made-up tokens."""
-    if not rules.ignore_brackets:
-        return boxes
-    title_compact = _compact_text(title_text)
-    return [box for box in boxes if not _is_made_up_token(box, title_compact, title_tokens)]
+    """The boxes title evidence may come from: all of them but the reader's made-up tokens
+    (OCR_IGNORE_BRACKET_TOKENS) and the studio marks (OCR_STUDIO_MARK_NEVER_TITLE)."""
+    if rules.ignore_brackets:
+        title_compact = _compact_text(title_text)
+        boxes = [box for box in boxes if not _is_made_up_token(box, title_compact, title_tokens)]
+    if rules.studio_marks:
+        boxes = [box for box in boxes if not _is_studio_mark(box, rules.studio_marks)]
+    return boxes
 
 
 def _column_evidence(
@@ -2175,7 +2237,13 @@ def _residual_significance(
         and not (rules.confident_near_title and box.confidence >= _NEAR_TITLE_GARBLE_BELOW)
     )
     words_in_box = _normalise(box.text).split()
-    if not discounted and any(_is_significant_residual_word(w, all_tokens) for w in words_in_box):
+    # A studio mark is not excused for being like a title word ("ROVIO" is near "movie").
+    marks = (
+        rules.studio_marks - all_tokens if _is_studio_mark(box, rules.studio_marks) else frozenset()
+    )
+    if not discounted and any(
+        _is_significant_residual_word(w, set() if w in marks else all_tokens) for w in words_in_box
+    ):
         return True, "word_level", False
     if rules.short_marks and _has_short_mark(box, set(words_in_box), all_tokens):
         return True, "studio_mark", False
@@ -3035,15 +3103,21 @@ def _alias_covers_a_mark(
     boxes: list[_DetectedBox], covered: set[int], alias: TitleAlias, context: GateContext
 ) -> bool:
     """Whether a covered box holds a studio, format, or edition word of neither title, alone or
-    run together with other words."""
+    run together with other words, or is surely a mark of the movie's own companies
+    (OCR_STUDIO_MARK_NEVER_TITLE)."""
     titles = {*(context.folded or context).title_text.split(), *alias.text.split()}
     marks = (FORMAT_BLOCKLIST | STUDIO_KEYWORDS | SHORT_STUDIO_MARKS | EDITION_WORDS) - titles
     with _folding_letters():
+        own = (
+            _studio_marks(_folded_context(context))
+            if pipeline_settings.OCR_STUDIO_MARK_NEVER_TITLE
+            else frozenset()
+        )
         return any(
-            _holds_a_mark(word, marks, titles)
+            _is_studio_mark(box, own)
+            or any(_holds_a_mark(word, marks, titles) for word in _normalise(box.text).split())
             for box in boxes
             if id(box) in covered
-            for word in _normalise(box.text).split()
         )
 
 
@@ -3106,7 +3180,7 @@ def _decide_by_title(
     rescued = False
     if looked_again:
         with _folding_letters():
-            folded = _decide_as_read(path, reading, context.folded or context, extras)
+            folded = _decide_as_read(path, reading, _folded_context(context), extras)
             title = (folded.diagnostics or {}).get("title") or {}
             letters = sum(ch.isalpha() for ch in _normalise(str(title.get("text") or "")))
         if folded.accepted and letters >= _FOLD_MIN_TITLE_LETTERS:
@@ -3118,6 +3192,11 @@ def _decide_by_title(
             "fold_rescue": {"triggered": looked_again, "accepted": rescued},
         },
     )
+
+
+def _folded_context(context: GateContext) -> GateContext:
+    """The movie's context for a look with folded letters, its other titles included."""
+    return replace(context.folded or context, title_aliases=context.title_aliases)
 
 
 def _folding_matters(reading: TextReading, context: GateContext, extras: dict | None) -> bool:
@@ -3149,7 +3228,7 @@ def _decide_as_read(
     custom_rules = isinstance(profile, dict) and "rules" in profile
     extra_phrases = [str(p) for p in ((extras or {}).get("extra_allowed") or ()) if str(p).strip()]
     knobs = effective_gate_knobs(profile)
-    rules = _deciding_rules(knobs)
+    rules = _deciding_rules(knobs, context)
     title_tokens = context.title_tokens
     director_tokens = context.director_tokens
     excused_tokens = _excused_tokens(context, rules)

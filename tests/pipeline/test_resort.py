@@ -415,6 +415,29 @@ def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(f
         assert pipeline_settings.OCR_COLUMN_TITLE is True
 
 
+def test_a_record_without_the_studio_mark_switch_is_replayed_with_it_off(
+    fake_run, tmp_path, monkeypatch
+):
+    """The mark lies within the letters of the title, so the measured title box is the same
+    whether it is a piece of it or not."""
+    letters = [("D", 60, 140), ("U", 160, 240), ("N", 260, 340), ("E", 360, 440)]
+    boxes = [
+        *((letter, x0, 500, x1, 620) for letter, x0, x1 in letters),
+        ("A24", 230, 590, 270, 618),
+    ]
+    monkeypatch.setitem(fake_run.__globals__["FAKE_POSTERS"], "a_title.png", boxes)
+    name = "OCR_STUDIO_MARK_NEVER_TITLE"
+    payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
+    assert _reasons(payload)["a_title.png"] == "text_heavy"
+    path = folder / engine.RESORT_RECORD
+    record = engine.read_record(path)
+    assert record["settings"].pop(name) is True
+    engine.write_record(path, record)
+    older = _resort(payload, folder, TITLE_ONLY)
+    assert _reasons(older.payload)["a_title.png"] is None and "a_title.png" in older.ranked
+    assert getattr(pipeline_settings, name) is True
+
+
 def test_only_a_record_of_a_run_that_read_first_has_the_higher_version(
     fake_run, tmp_path, monkeypatch
 ):
