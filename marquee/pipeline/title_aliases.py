@@ -131,8 +131,10 @@ def _accents(text: str) -> set[str]:
 
 
 def _keeps_title(title: str, other: str) -> bool:
-    """Whether ``other`` holds every distinguishing word of the library title, or the whole
-    title run together. "28 Days Later 2" is no title of "28 Weeks Later"."""
+    """Whether ``other`` holds every distinguishing word of the library title, or all its
+    letters in a row with the spaces left out, wherever they fall: "Spiderman" for
+    "Spider-Man", and also "The Heathen" for "Heat". "28 Days Later 2" is no title of
+    "28 Weeks Later"."""
     words, theirs = _words(title), _words(other)
     needed = {_canonical(word) for word in words if word not in WEAK_WORDS} or {
         _canonical(word) for word in words
@@ -246,9 +248,11 @@ def judge_titles(
             found = JudgedTitle(raw, country, dropped_by=LOSES_TITLE_WORDS)
         else:
             found = _judge_words(raw, country, kind, title, director, studios or ())
-            if found.dropped_by is None and found.text in seen:
-                found = JudgedTitle(raw, country, found.text, DUPLICATE)
-            seen.add(found.text)
+            if found.dropped_by is None:
+                # Only a kept title makes a later one a duplicate, whatever TMDB's order.
+                if found.text in seen:
+                    found = JudgedTitle(raw, country, found.text, DUPLICATE)
+                seen.add(found.text)
         judged.append(found)
     return judged
 

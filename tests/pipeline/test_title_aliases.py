@@ -158,3 +158,28 @@ def test_what_a_title_adds_is_a_new_word(library: str, other: str, why: str | No
 def test_a_title_listed_twice_is_kept_once() -> None:
     listed = [("Dune: Part One", "US"), ("Dune - Part One", "GB")]
     assert _judged("Dune", *listed) == [None, title_aliases.DUPLICATE]
+
+
+@pytest.mark.parametrize(
+    ("library", "dropped", "plain", "why"),
+    [
+        (
+            "Frankenstein",
+            ("Frankenstein Reborn", "US", "Director's Cut"),
+            ("Frankenstein: Reborn", "GB"),
+            title_aliases.EDITION,
+        ),
+        (
+            "2010",
+            ("2010 Contact", "CA", "titre français"),
+            ("2010: Contact", "US"),
+            title_aliases.NOT_ENGLISH,
+        ),
+    ],
+)
+def test_a_dropped_title_makes_no_other_one_a_duplicate(
+    library: str, dropped: tuple[str, ...], plain: tuple[str, ...], why: str
+) -> None:
+    """The answer does not hang on TMDB's order."""
+    assert _judged(library, dropped, plain) == [why, None]
+    assert _judged(library, plain, dropped) == [None, why]
