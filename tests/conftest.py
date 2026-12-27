@@ -516,7 +516,12 @@ class FakeReader:
 
 
 class FakeExtractor:
-    """Measures a poster from its name and its text gate result, deterministically."""
+    """Measures a poster from its name and its text gate result, deterministically.
+    ``aesthetics`` gives named posters an aesthetic score of their own, to put them under
+    the style gate's floor."""
+
+    def __init__(self, aesthetics: dict[str, float] | None = None) -> None:
+        self.aesthetics = aesthetics or {}
 
     def _seed(self, name: str) -> float:
         import hashlib
@@ -532,7 +537,7 @@ class FakeExtractor:
             out.append(
                 FeatureVector(
                     knn_sim=0.7 + 0.2 * seed,
-                    aesthetic=5.0 + 2.0 * seed,
+                    aesthetic=self.aesthetics.get(path.name, 5.0 + 2.0 * seed),
                     title_colorfulness=0.0,
                     text_residual=0.0,
                     resolution=0.3,
@@ -581,7 +586,9 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
     """``fake_run(folder, profile, extra_allowed=())`` runs the six posters of
     :data:`FAKE_POSTERS` through the real stages in ``folder`` under ``profile`` (a
     ``TextProfile``) and returns the run's archive payload and its folder, which holds the
-    posters, ``pipeline_run.json``, and the re-sort record."""
+    posters, ``pipeline_run.json``, and the re-sort record. ``aesthetics`` is
+    :class:`FakeExtractor`'s; ``progress`` gets the stages' events; ``outcomes``, a list,
+    gets what the stages returned."""
     from PIL import Image
 
     from marquee.config.pipeline import PipelineSettings
@@ -597,7 +604,7 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
     reader = FakeReader()
     monkeypatch.setattr(ocr_filter, "_worker_ocr", reader)
 
-    def filter_batch(self, paths, *, progress=None, pool=None):  # noqa: ANN001, ANN202
+    def filter_batch(self, paths, *, progress=None, pool=None, fallback_among=None):  # noqa: ANN001, ANN202
         results = []
         for path in paths:
             reader.boxes, reader.calls = FAKE_POSTERS[path.name], 0
@@ -610,11 +617,13 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
                     extras=self.task_extras(),
                 )
             )
-        return ocr_filter.apply_no_text_fallback(results)
+        return ocr_filter.apply_no_text_fallback(results, among=fallback_among)
 
     monkeypatch.setattr(ocr_filter.PosterTextFilter, "filter_batch", filter_batch)
 
-    def run(folder: Path, profile, extra_allowed=()) -> tuple[dict, Path]:  # noqa: ANN001
+    def run(  # noqa: ANN001
+        folder: Path, profile, extra_allowed=(), *, aesthetics=None, progress=None, outcomes=None
+    ) -> tuple[dict, Path]:
         folder.mkdir(parents=True, exist_ok=True)
         records, candidates, sizes, files = {}, {}, {}, []
         for index, name in enumerate(FAKE_POSTERS):
@@ -643,9 +652,12 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[dict, Path]
             all_files=sorted(files),
             resolution_by_name=sizes,
             timings={},
-            feature_extractor=FakeExtractor(),  # type: ignore[arg-type]
+            feature_extractor=FakeExtractor(aesthetics),  # type: ignore[arg-type]
             ocr_gate=OcrGateContext(profile=profile, extra_allowed=list(extra_allowed)),
+            progress=progress,
         )
+        if outcomes is not None:
+            outcomes.append(outcome)
         # What place_ranked does to each ranked poster (no original is fetched here).
         (folder / "ranked").mkdir(exist_ok=True)
         for record in outcome.ranked:

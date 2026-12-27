@@ -244,6 +244,12 @@ class PipelineSettings(BaseSettings):
     # are on-brand — the taste profile is the higher-quality signal here.
     GATE_AESTHETIC_RESCUE_KNN: float = 0.55
     GATE_MIN_AESTHETIC_RESCUED: float = 2.0
+    # When the style gate (the two floors above) runs. On: the text reader reads every
+    # poster past the resolution and duplicate checks, and the style gate removes from the
+    # ones it accepts, so a poster under a floor has a kept reading, shows its text reason
+    # when it has one, and can come back in a re-sort. Off: before the reader, as it was.
+    # What is ranked is the same either way.
+    GATE_STYLE_AFTER_TEXT: bool = True
 
     PROV_PRIOR_MEAN: float = 6.5
     PROV_CONFIDENCE: float = 25.0
@@ -528,6 +534,7 @@ class PipelineSettings(BaseSettings):
                 "aesthetic_rescue_knn": self.GATE_AESTHETIC_RESCUE_KNN,
                 "min_aesthetic_rescued": self.GATE_MIN_AESTHETIC_RESCUED,
                 "min_knn_sim": self.GATE_MIN_KNN_SIM,
+                "style_after_text": self.GATE_STYLE_AFTER_TEXT,
                 "fan_junk_enabled": self.GATE_FAN_JUNK_ENABLED,
                 "fan_junk_max_aesthetic": self.GATE_FAN_JUNK_MAX_AESTHETIC,
                 "fan_junk_max_provenance": self.GATE_FAN_JUNK_MAX_PROVENANCE,

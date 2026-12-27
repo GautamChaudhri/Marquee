@@ -15,7 +15,7 @@ import sys
 import time
 import unicodedata
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -3479,6 +3479,8 @@ def _process_image(
 
 def apply_no_text_fallback(
     results: list[OCRCandidateResult],
+    *,
+    among: Collection[Path] | None = None,
 ) -> list[OCRCandidateResult]:
     """Rescue no_text/no_title posters ONLY when the opt-in fallback is enabled.
 
@@ -3486,12 +3488,17 @@ def apply_no_text_fallback(
     title-only text). The default is to keep no_text/no_title rejected; when
     ``OCR_ACCEPT_NO_TEXT`` is manually enabled, apply this over one subject's
     result subset, never over a multi-subject collection.
+
+    ``among`` names the posters it looks at and may rescue, when that is not all of them:
+    with GATE_STYLE_AFTER_TEXT the reader also reads posters the style gate will remove,
+    and a titled one of those must not stand in the way of the rescue.
     """
     if not pipeline_settings.OCR_ACCEPT_NO_TEXT:
         return results
-    if any(result.accepted for result in results):
+    looked_at = [r for r in results if among is None or r.image_path in among]
+    if any(result.accepted for result in looked_at):
         return results
-    rescuable = [result for result in results if result.reason in ("no_text", "no_title")]
+    rescuable = [result for result in looked_at if result.reason in ("no_text", "no_title")]
     if not rescuable:
         return results
     logger.warning(
@@ -3630,6 +3637,7 @@ class PosterTextFilter:
         *,
         progress: Callable[[int, int], None] | None = None,
         pool: OcrPool | None = None,
+        fallback_among: Collection[Path] | None = None,
     ) -> list[OCRCandidateResult]:
         """Single-movie batch: every poster matched against this movie's title.
 
@@ -3638,6 +3646,7 @@ class PosterTextFilter:
         this stage. Ownership stays with the caller — running the tasks consumes
         the pool's workers, but releasing the queues is the starter's job. With
         no pool this falls back to starting and stopping a private one.
+        ``fallback_among`` is ``apply_no_text_fallback``'s ``among``.
         """
         if not paths:
             return []
@@ -3651,7 +3660,7 @@ class PosterTextFilter:
             results = self.run_ocr_batch(items, num_workers=self.num_workers, progress=progress)
         # Safe here because a filter_batch call is by definition one subject:
         # the rescue must never reach across to another subject's posters.
-        results = apply_no_text_fallback(results)
+        results = apply_no_text_fallback(results, among=fallback_among)
         logger.info(
             "OCR complete: %d accepted, %d rejected",
             sum(result.accepted for result in results),

@@ -224,6 +224,183 @@ def test_the_runs_recorded_settings_apply_and_are_put_back(fake_run, tmp_path):
     assert before == pipeline_settings.WEIGHT_FACE_AREA
 
 
+# The style gate after the reader (GATE_STYLE_AFTER_TEXT): posters under its floor are read.
+
+UNDER = {"a_title.png": 1.0, "b_date.png": 1.0, "d_textless.png": 1.0}
+"""One the text gate accepts, one with other text, and one with none, all under the floor."""
+
+
+def _reasons(payload: dict) -> dict[str, str | None]:
+    return {name: row["rejection_reason"] for name, row in _rows(payload).items()}
+
+
+def _style_first(monkeypatch: pytest.MonkeyPatch, on: bool = True) -> None:
+    monkeypatch.setattr(pipeline_settings, "GATE_STYLE_AFTER_TEXT", not on)
+
+
+def test_the_order_of_the_style_gate_changes_reasons_and_not_the_ranking(
+    fake_run, tmp_path, monkeypatch
+):
+    _style_first(monkeypatch)
+    first, first_folder = fake_run(tmp_path / "first", TITLE_ONLY, aesthetics=UNDER)
+    _style_first(monkeypatch, on=False)
+    after, after_folder = fake_run(tmp_path / "after", TITLE_ONLY, aesthetics=UNDER)
+
+    ranked = [
+        [
+            {k: v for k, v in row.items() if k != "image_path"}
+            for row in payload["diagnostic_ledger"]["candidates"]
+            if row["rank"] is not None
+        ]
+        for payload in (first, after)
+    ]
+    assert ranked[0] == ranked[1] and [r["orig_filename"] for r in ranked[0]] == ["f_title.png"]
+    assert first["recommendation"] == after["recommendation"]
+    assert {name: _reasons(first)[name] for name in UNDER} == dict.fromkeys(
+        UNDER, "aesthetic_floor"
+    )
+    assert _reasons(after) == {
+        **_reasons(first),
+        "b_date.png": "text_heavy",
+        "d_textless.png": "no_text",
+    }
+    # The poster under the floor that the reader accepts keeps what was read on it.
+    row = _rows(after)["a_title.png"]
+    assert (row["stage_reached"], row["gate_reason"]) == ("gate", "aesthetic_floor")
+    assert row["ocr_detected_text"] == "dune" and row["ocr_title_bbox"]
+    before, now = (
+        engine.read_record(folder / engine.RESORT_RECORD) for folder in (first_folder, after_folder)
+    )
+    assert set(before["readings"]) == set(_rows(after)) - set(UNDER)
+    assert set(now["readings"]) == set(now["measured"]) == set(_rows(after))
+
+
+def test_the_stages_of_a_run_that_reads_first_add_up(fake_run, tmp_path, monkeypatch):
+    seen: dict[str, tuple[list, dict]] = {}
+    for name, first in (("style first", True), ("text first", False)):
+        _style_first(monkeypatch, on=first)
+        events: list = []
+        outcomes: list = []
+        fake_run(
+            tmp_path / name,
+            TITLE_ONLY,
+            aesthetics=UNDER,
+            progress=events.append,
+            outcomes=outcomes,
+        )
+        ends = [(e.stage, e.survivors) for e in events if e.state == "end"]
+        starts = {e.stage: e.total for e in events if e.state == "start"}
+        seen[name] = (ends, starts, outcomes[0].counts)
+
+    ends, starts, counts = seen["style first"]
+    assert ends[2:] == [
+        ("style-features", 6),
+        ("gate-style", 3),
+        ("ocr", 1),
+        ("detail-features", 1),
+        ("rank", 1),
+    ]
+    assert starts["ocr"] == 3
+    assert (counts["style_gated"], counts["ocr_survivors"], counts["gated"]) == (3, 1, 3)
+    # The reader gets every poster; what the style gate then removes shows in the next stage.
+    ends, starts, counts = seen["text first"]
+    assert ends[2:] == [("style-features", 6), ("ocr", 2), ("detail-features", 1), ("rank", 1)]
+    assert (starts["ocr"], starts["detail-features"]) == (6, 1)
+    assert (counts["style_gated"], counts["ocr_survivors"], counts["gated"]) == (1, 2, 1)
+
+
+@pytest.mark.parametrize(
+    ("profile", "extra"),
+    [(TITLE_ONLY, ()), (TEXTLESS, ()), (OTHER_OPTIONAL, ()), (TITLE_ONLY, (DATE,))],
+    ids=["title-only", "textless", "other-optional", "title-only+date"],
+)
+def test_a_resort_applies_the_style_gate_where_the_run_did(fake_run, tmp_path, profile, extra):
+    outcomes: list = []
+    base, folder = fake_run(tmp_path / "base", TITLE_ONLY, aesthetics=UNDER)
+    real, _ = fake_run(tmp_path / "real", profile, extra, aesthetics=UNDER, outcomes=outcomes)
+    outcome = _resort(base, folder, profile, extra)
+    assert _rows(outcome.payload) == _rows(real)
+    assert outcome.payload["recommendation"] == real["recommendation"]
+    assert outcome.status == real["status"]
+    for key, value in outcome.counts.items():
+        assert outcomes[0].counts.get(key, 0) == value, key
+    if profile is TITLE_ONLY and not extra:
+        assert outcome.payload["diagnostic_ledger"] == base["diagnostic_ledger"]
+
+
+def test_a_resort_follows_the_floor_in_the_record(fake_run, tmp_path):
+    base, folder = fake_run(tmp_path / "base", TITLE_ONLY, aesthetics=UNDER)
+    path = folder / engine.RESORT_RECORD
+    record = engine.read_record(path)
+
+    record["settings"]["GATE_MIN_AESTHETIC"] = 0.5
+    engine.write_record(path, record)
+    lowered = _resort(base, folder, TITLE_ONLY)
+    assert set(lowered.ranked) == {"a_title.png", "f_title.png"}
+    assert lowered.counts["style_gated"] == 0
+    assert _reasons(lowered.payload)["b_date.png"] == "text_heavy"
+
+    record["settings"] |= {"GATE_MIN_AESTHETIC": 9.0, "GATE_AESTHETIC_RESCUE_KNN": 0.99}
+    engine.write_record(path, record)
+    raised = _resort(base, folder, TITLE_ONLY)
+    assert raised.ranked == [] and raised.status == "flagged_manual"
+    assert _reasons(raised.payload)["f_title.png"] == "aesthetic_floor"
+
+
+def test_the_no_text_fallback_sees_the_posters_past_the_style_gate(fake_run, tmp_path, monkeypatch):
+    """A titled poster under the floor is read now; it must not stand in the way."""
+    monkeypatch.setattr(pipeline_settings, "OCR_ACCEPT_NO_TEXT", True)
+    under = dict.fromkeys(("a_title.png", "f_title.png"), 1.0)
+    ranked = {}
+    for first in (True, False):
+        _style_first(monkeypatch, on=first)
+        payload, folder = fake_run(tmp_path / str(first), TITLE_ONLY, aesthetics=under)
+        ranked[first] = payload["recommendation"]
+        assert (
+            _resort(payload, folder, TITLE_ONLY).payload["diagnostic_ledger"]
+            == (payload["diagnostic_ledger"])
+        )
+    assert ranked[True] == ranked[False]
+    assert ranked[False]["orig_filename"] == "d_textless.png"
+    # One under the floor itself is not rescued.
+    under["d_textless.png"] = 1.0
+    payload, _ = fake_run(tmp_path / "none", TITLE_ONLY, aesthetics=under)
+    assert payload["recommendation"] is None
+    assert _reasons(payload)["d_textless.png"] == "no_text"
+
+
+def _older(folder: Path) -> dict:
+    """The run's record as a run made before the added switches wrote it."""
+    path = folder / engine.RESORT_RECORD
+    record = engine.read_record(path)
+    for name in engine.ADDED_SWITCHES:
+        del record["settings"][name]
+    record["context"].pop("folded", None)
+    engine.write_record(path, record)
+    return record
+
+
+def test_a_record_without_the_added_switches_is_replayed_with_them_off(
+    fake_run, tmp_path, monkeypatch
+):
+    for name in engine.ADDED_SWITCHES:
+        monkeypatch.setattr(pipeline_settings, name, False)
+    before, folder = fake_run(tmp_path / "old", TITLE_ONLY, aesthetics=UNDER)
+    textless = _resort(before, folder, TEXTLESS).payload["diagnostic_ledger"]
+    record = _older(folder)
+    # This process has them on, as an installation that was updated does.
+    for name in engine.ADDED_SWITCHES:
+        monkeypatch.setattr(pipeline_settings, name, True)
+    with engine.recorded_settings(record["settings"]):
+        assert not any(getattr(pipeline_settings, name) for name in engine.ADDED_SWITCHES)
+    assert all(getattr(pipeline_settings, name) for name in engine.ADDED_SWITCHES)
+
+    outcome = _resort(before, folder, TITLE_ONLY)
+    assert outcome.payload["diagnostic_ledger"] == before["diagnostic_ledger"]
+    assert "style_gated" not in outcome.counts
+    assert _resort(before, folder, TEXTLESS).payload["diagnostic_ledger"] == textless
+
+
 def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
     _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
     record = engine.read_record(folder / engine.RESORT_RECORD)

@@ -84,22 +84,23 @@ DECIDING_RULES = [
 ]
 
 
-@pytest.mark.parametrize("name", DECIDING_RULES)
+@pytest.mark.parametrize("name", [*DECIDING_RULES, "GATE_STYLE_AFTER_TEXT"])
 def test_each_deciding_rule_is_on_can_be_switched_off_and_is_named_in_the_archive(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    key = name.removeprefix("OCR_").lower()
+    family, key = name.split("_", 1)
+    block = {"OCR": "ocr", "GATE": "gates"}[family]
     monkeypatch.delenv(name, raising=False)
     settings = PipelineSettings(_env_file=None)
     assert getattr(settings, name) is True
-    assert settings.snapshot()["ocr"][key] is True
+    assert settings.snapshot()[block][key.lower()] is True
     monkeypatch.setenv(name, "false")
     settings = PipelineSettings(_env_file=None)
     assert getattr(settings, name) is False
-    assert settings.snapshot()["ocr"][key] is False
+    assert settings.snapshot()[block][key.lower()] is False
 
 
-@pytest.mark.parametrize("name", DECIDING_RULES)
+@pytest.mark.parametrize("name", [*DECIDING_RULES, "GATE_STYLE_AFTER_TEXT"])
 def test_the_settings_page_does_not_offer_the_deciding_rules(name: str) -> None:
     assert name not in pipeline_config.ENGINE_FIELDS
 

@@ -1580,3 +1580,30 @@ def test_the_reader_does_not_ask_the_deciding_rules(
             context = ocr_filter.PosterTextFilter("Dune", num_workers=1).gate_context()
             readings.append(ocr_filter.read_poster(path, context).to_json())
         assert readings[0] == readings[1], boxes
+
+
+def _bare(name: str, *, accepted: bool = False, reason: str | None = None) -> OCRCandidateResult:
+    return OCRCandidateResult(
+        image_path=Path(name),
+        accepted=accepted,
+        reason=reason,
+        detected_text="",
+        title_bbox=None,
+        residual_boxes=[],
+        diagnostics={"decision": {}},
+    )
+
+
+def test_the_no_text_fallback_looks_only_among_the_posters_it_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_ACCEPT_NO_TEXT", True)
+    results = [
+        _bare("titled.jpg", accepted=True),
+        _bare("plain.jpg", reason="no_text"),
+        _bare("outside.jpg", reason="no_text"),
+    ]
+    everywhere = ocr_filter.apply_no_text_fallback(list(results))
+    assert [r.accepted for r in everywhere] == [True, False, False]
+    among = ocr_filter.apply_no_text_fallback(list(results), among={Path("plain.jpg")})
+    assert [r.accepted for r in among] == [True, True, False]

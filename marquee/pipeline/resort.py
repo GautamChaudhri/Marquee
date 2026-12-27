@@ -73,6 +73,7 @@ ADDED_SWITCHES: tuple[str, ...] = (
     "OCR_COLUMN_TITLE",
     "OCR_FOLD_RESCUE",
     "OCR_IGNORE_BRACKET_TOKENS",
+    "GATE_STYLE_AFTER_TEXT",
 )
 """Rules added after runs were already waiting for review. A record that lacks one of these
 was made before the rule existed and is replayed with it off, so a run keeps the rules it was
@@ -387,7 +388,7 @@ def resort(
         apply_no_text_fallback,
         decide_reading,
     )
-    from marquee.pipeline.output import ranked_filename
+    from marquee.pipeline.output import gated_filename, ranked_filename
     from marquee.pipeline.types import SubjectRef
 
     if record.get("personalization_mode") != "personalized" or not record.get(
@@ -419,7 +420,20 @@ def resort(
                 raise RerunRequiredError(UNREADABLE, f"the reading of {name}: {exc}") from exc
             results.append(decide_reading(path, parsed, context, dict(extras)))
             decided.append(name)
-        results = apply_no_text_fallback(results)
+        # A run that read the posters under the style gate's floors decides that gate here,
+        # where the run did. One that did not has no reading of them, and their rows stay.
+        gate = PosterGate(pipeline_settings)
+        style_after_text = pipeline_settings.GATE_STYLE_AFTER_TEXT
+        results = apply_no_text_fallback(
+            results,
+            among={
+                folder / name
+                for name in decided
+                if name in style and gate.evaluate_style(_features_from(style[name])).passed
+            }
+            if style_after_text
+            else None,
+        )
 
         survivors: list[OCRCandidateResult] = []
         for name, result in zip(decided, results, strict=True):
@@ -437,6 +451,18 @@ def resort(
             else:
                 survivors.append(result)
             records[name] = fresh
+
+        style_gated: list[CandidateScore] = []
+        if style_after_text:
+            style_gated = runner.gate_by_style(
+                [records[r.image_path.name] for r in survivors],
+                gate,
+                personalization_mode="personalized",
+            )
+            removed = {candidate.orig_filename for candidate in style_gated}
+            survivors = [r for r in survivors if r.image_path.name not in removed]
+            for candidate in style_gated:
+                candidate.image_path = folder / "gated" / gated_filename(candidate)
 
         survivors = runner.dedup_survivors(
             survivors,
@@ -483,7 +509,7 @@ def resort(
             records,
             items,
             scorer=scorer,
-            gate=PosterGate(pipeline_settings),
+            gate=gate,
             signal=_recorded_signal,
             personalization_mode="personalized",
             errored_dir=None,
@@ -579,6 +605,8 @@ def resort(
         "detail_gated": len(detail_gated),
         "ranked": len(ranked),
     }
+    if style_after_text:
+        counts["style_gated"] = len(style_gated)
     return ResortOutcome(
         payload=_finite(rebuilt),
         status=status,

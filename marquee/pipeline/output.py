@@ -78,16 +78,20 @@ def ranked_filename(score: CandidateScore) -> str:
     )
 
 
+def gated_filename(candidate: CandidateScore) -> str:
+    """The name a gated poster has in the ``gated`` stage folder."""
+    reason = candidate.gate_reason or "unknown_gate"
+    stem = Path(candidate.orig_filename).stem
+    return f"{reason}__{stem}{_orig_suffix(candidate.orig_filename)}"
+
+
 def place_gated(
     candidates: list[CandidateScore],
     gated_dir: Path,
 ) -> int:
     gated_dir.mkdir(parents=True, exist_ok=True)
     for candidate in candidates:
-        reason = candidate.gate_reason or "unknown_gate"
-        destination = gated_dir / (
-            f"{reason}__{Path(candidate.orig_filename).stem}{_orig_suffix(candidate.orig_filename)}"
-        )
+        destination = gated_dir / gated_filename(candidate)
         shutil.copy2(candidate.image_path, destination)
         candidate.image_path = destination
     return len(candidates)

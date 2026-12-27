@@ -6,7 +6,8 @@ expensive stages never run on candidates that are already dead:
   - ``evaluate_metadata``: resolution floor — TMDB metadata, available
     before anything is computed.
   - ``evaluate_style``: aesthetic floor (with the knn rescue) and off-style
-    floor — needs only the CLIP embedding, runs before OCR.
+    floor — needs only the CLIP embedding. Runs on what OCR accepts, or before
+    OCR with GATE_STYLE_AFTER_TEXT off.
   - ``evaluate_detail``: the optional fan-junk combo — needs the full vector.
 
 ``evaluate`` chains all three for callers that have everything at once.

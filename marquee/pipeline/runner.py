@@ -16,10 +16,13 @@ Stage order (cheapest signal first):
 
   FETCH (metadata gate pre-download) -> SHA-256 -> GATE:resolution (safety net)
         -> STYLE FEATURES (batched CLIP: knn_sim, aesthetic, metadata scalars)
+        -> OCR (text gate + title/residual geometry, every poster still standing)
         -> GATE:style (aesthetic floor + rescue, off-style floor)
-        -> OCR (text gate + title/residual geometry, style survivors only)
         -> pHash -> DETAIL FEATURES (face, colorfulness, sharpness, residual)
         -> GATE:fan-junk -> RANK -> OUTPUT
+
+With GATE_STYLE_AFTER_TEXT off the style gate comes before OCR, which then reads its
+survivors only. What is ranked is the same.
 """
 
 from __future__ import annotations
@@ -1127,36 +1130,27 @@ def run_sync_stages(
         )
     _stage_done("style-features", stage_started, timings, survivors=len(styled), progress=progress)
 
-    # Gate 2: style gates (aesthetic floor + rescue, off-style floor).
-    stage_started = _stage_start("gate-style", total=len(styled), progress=progress)
-    style_survivors: list[Path] = []
-    style_gated = 0
-    for path in styled:
-        check_cancelled()
-        record = records[path.name]
-        decision = gate.evaluate_style(record.features, personalization_mode=personalization_mode)
-        if decision.passed:
-            style_survivors.append(path)
-            continue
-        record.stage_reached = "gate"
-        record.gate_decision = "gated"
-        record.gate_reason = decision.reason
-        record.rejection_reason = decision.reason
-        gated.append(record)
-        style_gated += 1
-        logger.info(
-            "GATE REJECT | file=%s | reason=%s | detail=%s",
-            path.name,
-            decision.reason,
-            decision.detail,
+    # Gate 2: style gates (aesthetic floor + rescue, off-style floor). Before the reader
+    # they spare it the posters under a floor; after it (GATE_STYLE_AFTER_TEXT) those are
+    # read as well, and the gates apply to what the reader accepts.
+    style_after_text = pipeline_settings.GATE_STYLE_AFTER_TEXT
+    to_read = styled
+    if not style_after_text:
+        stage_started = _stage_start("gate-style", total=len(styled), progress=progress)
+        style_gated = gate_by_style(
+            [records[path.name] for path in styled],
+            gate,
+            personalization_mode=personalization_mode,
+            check_cancelled=check_cancelled,
         )
-    outcome.counts["style_gated"] = style_gated
-    _stage_done(
-        "gate-style", stage_started, timings, survivors=len(style_survivors), progress=progress
-    )
+        gated.extend(style_gated)
+        outcome.counts["style_gated"] = len(style_gated)
+        removed = {record.orig_filename for record in style_gated}
+        to_read = [path for path in styled if path.name not in removed]
+        _stage_done("gate-style", stage_started, timings, survivors=len(to_read), progress=progress)
 
-    # Stage 3: OCR text gate and geometry emission — style survivors only.
-    stage_started = _stage_start("ocr", total=len(style_survivors), progress=progress)
+    # Stage 3: OCR text gate and geometry emission.
+    stage_started = _stage_start("ocr", total=len(to_read), progress=progress)
     ocr_rejected_dir = out_dir / "2-ocr-rejected"
     ocr_rejected_dir.mkdir()
 
@@ -1178,7 +1172,19 @@ def run_sync_stages(
         profile=gate_ctx.profile,
         extra_allowed=gate_ctx.extra_allowed,
     )
-    ocr_results = text_filter.filter_batch(style_survivors, progress=_ocr_tick, pool=ocr_pool)
+    ocr_results = text_filter.filter_batch(
+        to_read,
+        progress=_ocr_tick,
+        pool=ocr_pool,
+        # The no-text fallback looks at the posters it always has: those past the style gate.
+        fallback_among={
+            path
+            for path in to_read
+            if gate.evaluate_style(
+                records[path.name].features, personalization_mode=personalization_mode
+            ).passed
+        },
+    )
     ocr_survivors: list[OCRCandidateResult] = []
     # What a re-sort needs (pipeline/resort.py): each poster's reading, its style-only
     # features (the detail phase fills the same vector in place), and its gate result.
@@ -1218,6 +1224,23 @@ def run_sync_stages(
         ocr_survivors.append(replace(result, image_path=result.image_path))
     outcome.counts["ocr_survivors"] = len(ocr_survivors)
     _stage_done("ocr", stage_started, timings, survivors=len(ocr_survivors), progress=progress)
+
+    if style_after_text:
+        # No progress event: a page that lists the stages names this one and the style
+        # features alike and joins them only side by side, so what this gate removes shows
+        # with the next stage. The log and the timings have it as before.
+        stage_started = _stage_start("gate-style", total=len(ocr_survivors))
+        style_gated = gate_by_style(
+            [records[result.image_path.name] for result in ocr_survivors],
+            gate,
+            personalization_mode=personalization_mode,
+            check_cancelled=check_cancelled,
+        )
+        gated.extend(style_gated)
+        outcome.counts["style_gated"] = len(style_gated)
+        removed = {record.orig_filename for record in style_gated}
+        ocr_survivors = [r for r in ocr_survivors if r.image_path.name not in removed]
+        _stage_done("gate-style", stage_started, timings, survivors=len(ocr_survivors))
 
     # Stage 2b: perceptual dedup on OCR survivors (skipped when stacks group designs).
     ocr_survivors = dedup_survivors(
@@ -1370,6 +1393,35 @@ def run_sync_stages(
     outcome.counts["ranked"] = len(ranked)
     _stage_done("rank", stage_started, timings, survivors=len(ranked), progress=progress)
     return outcome
+
+
+def gate_by_style(
+    candidates: Sequence[CandidateScore],
+    gate: PosterGate,
+    *,
+    personalization_mode: str,
+    check_cancelled: Callable[[], None] = lambda: None,
+) -> list[CandidateScore]:
+    """Apply the style gate to ``candidates``, which hold their style features, and return
+    the ones it removed, marked so. Shared by a run and a re-sort."""
+    removed: list[CandidateScore] = []
+    for record in candidates:
+        check_cancelled()
+        decision = gate.evaluate_style(record.features, personalization_mode=personalization_mode)
+        if decision.passed:
+            continue
+        record.stage_reached = "gate"
+        record.gate_decision = "gated"
+        record.gate_reason = decision.reason
+        record.rejection_reason = decision.reason
+        removed.append(record)
+        logger.info(
+            "GATE REJECT | file=%s | reason=%s | detail=%s",
+            record.orig_filename,
+            decision.reason,
+            decision.detail,
+        )
+    return removed
 
 
 def dedup_survivors(
