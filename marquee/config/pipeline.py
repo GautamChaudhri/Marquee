@@ -360,6 +360,11 @@ class PipelineSettings(BaseSettings):
     # another pass's misread of a title box it lies inside (the bottom strip reading the
     # title again as "NATT"). It adds no title evidence. Bounds in ocr_filter.py.
     OCR_SECOND_READ_RULE: bool = True
+    # Short finds: the title recovery or a smaller copy that read only one or two characters of
+    # the title ("d" for Ad Astra) has not found it, unless they were read at the full pass's
+    # confidence and are exactly a piece of it. That pass then keeps nothing. This changes what
+    # is read, so it never changes a run that is sorted again.
+    OCR_RECOVERY_SHORT_PIECE_RULE: bool = True
     # The rules below change only what the gate decides from what was read, never what is
     # read. Bounds in ocr_filter.py. A run made before them replays with them off
     # (ADDED_SWITCHES in pipeline/resort.py).
@@ -579,6 +584,7 @@ class PipelineSettings(BaseSettings):
                 "small_copy_retry": self.OCR_SMALL_COPY_RETRY,
                 "title_piece_rule": self.OCR_TITLE_PIECE_RULE,
                 "second_read_rule": self.OCR_SECOND_READ_RULE,
+                "recovery_short_piece_rule": self.OCR_RECOVERY_SHORT_PIECE_RULE,
                 "confident_near_title_counts": self.OCR_CONFIDENT_NEAR_TITLE_COUNTS,
                 "director_words_count": self.OCR_DIRECTOR_WORDS_COUNT,
                 "short_studio_marks": self.OCR_SHORT_STUDIO_MARKS,

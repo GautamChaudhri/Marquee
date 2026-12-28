@@ -72,6 +72,7 @@ read. A run records them; a re-sort applies them. Every other setting (paths, mo
 the process's own and is never touched."""
 
 ADDED_SWITCHES: tuple[str, ...] = (
+    "OCR_RECOVERY_SHORT_PIECE_RULE",
     "OCR_CONFIDENT_NEAR_TITLE_COUNTS",
     "OCR_DIRECTOR_WORDS_COUNT",
     "OCR_SHORT_STUDIO_MARKS",
@@ -86,7 +87,8 @@ ADDED_SWITCHES: tuple[str, ...] = (
 """Rules added after runs were already waiting for review. A record that lacks one of these
 was made before the rule existed and is replayed with it off, so a run keeps the rules it was
 made with until the movie is run again. Any other setting a record lacks keeps this process's
-value."""
+value. OCR_RECOVERY_SHORT_PIECE_RULE belongs to the reader, which a re-sort never runs: it
+changes no replay, and stands here so that a record is not said to have been read with it."""
 
 _SETTINGS_LOCK = threading.Lock()
 

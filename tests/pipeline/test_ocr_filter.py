@@ -116,11 +116,11 @@ def _run(
     title_piece: bool,
     second_read: bool = False,
 ) -> tuple[OCRCandidateResult, _RecordedReader]:
-    """The second-read rule is off unless a test turns it on, and so are the deciding rules
-    added after it: the tests written before them compare against what the gate decided and
-    traced without them."""
+    """The second-read rule is off unless a test turns it on, and so are the rules added after
+    it: the tests written before them compare against what the gate decided and traced without
+    them."""
     _defaults(monkeypatch)
-    for name in (*DECIDING_RULES, NEVER_TITLE):
+    for name in (*DECIDING_RULES, NEVER_TITLE, SHORT_PIECE):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, False)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_SMALL_COPY_RETRY", small_copy)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_TITLE_PIECE_RULE", title_piece)
@@ -1331,6 +1331,7 @@ FOLD = "OCR_FOLD_RESCUE"
 BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
 NEVER_TITLE = "OCR_STUDIO_MARK_NEVER_TITLE"
 ALIASES = "OCR_TITLE_ALIASES"
+SHORT_PIECE = "OCR_RECOVERY_SHORT_PIECE_RULE"
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2102,3 +2103,213 @@ def test_the_reader_does_not_ask_whether_a_mark_may_be_the_title(
         monkeypatch.setattr(ocr_filter.pipeline_settings, NEVER_TITLE, on)
         decided.append(ocr_filter.decide_reading(path, readings[0], context, {}).title_bbox)
     assert decided[0] is None and decided[1] is not None
+
+
+# ── A recovery step has not found the title on one or two characters ───────
+# (OCR_RECOVERY_SHORT_PIECE_RULE). A 500 by 750 poster, with what each copy of it reads.
+
+COPIES = {(1500, 1000): "title_recovery", (450, 300): "small_60", (300, 200): "small_40"}
+SCALES = {"full": 1.0, "title_recovery": 2.0, "small_60": 0.6, "small_40": 0.4}
+MIDDLE, ABOVE = (200, 500, 300, 560), (200, 300, 300, 360)
+
+
+class _ByCopy:
+    """Reads each copy of the poster as given for it, in the poster's own coordinates. The
+    whole poster ("full") is what the first call sees."""
+
+    def __init__(self, reads: dict[str, list[tuple]]):
+        self.reads = reads
+        self.calls = 0
+
+    def predict(self, image: np.ndarray):
+        self.calls += 1
+        name = "full" if self.calls == 1 else COPIES.get(image.shape[:2], "strip")
+        boxes = self.reads.get(name, [])
+        if not boxes:
+            return []
+        scale = SCALES[name]
+        return [
+            {
+                "rec_texts": [text for text, _place, _confidence in boxes],
+                "rec_scores": [confidence for _text, _place, confidence in boxes],
+                "rec_polys": [
+                    np.asarray([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=np.float32) * scale
+                    for _text, (x0, y0, x1, y1), _confidence in boxes
+                ],
+            }
+        ]
+
+
+def _read_copies(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    title: str,
+    *,
+    rule: bool = True,
+    **reads: list[tuple],
+) -> ocr_filter.TextReading:
+    monkeypatch.setattr(ocr_filter.pipeline_settings, SHORT_PIECE, rule)
+    monkeypatch.setattr(ocr_filter, "_worker_ocr", _ByCopy(reads))
+    path = tmp_path / "poster.png"
+    Image.new("RGB", (500, 750), "black").save(path)
+    context = ocr_filter.PosterTextFilter(title, num_workers=1).gate_context()
+    reading = ocr_filter.read_poster(path, context)
+    assert isinstance(reading, ocr_filter.TextReading)
+    assert reading.title_recovery_error is None and reading.small_copy_error is None
+    return reading
+
+
+def _kept(reading: ocr_filter.TextReading) -> list[tuple[str, str]]:
+    """What the reading holds, sorted: each text with the pass that read it."""
+    return sorted(
+        (box.text, read_by) for box, read_by in zip(reading.boxes, reading.passes, strict=True)
+    )
+
+
+def test_a_short_piece_from_the_title_recovery_does_not_end_the_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Panic Room: "OM" at a low confidence was the title, and the smaller copy that reads
+    all of it never ran."""
+    copies = {
+        "title_recovery": [("OM", MIDDLE, 0.74)],
+        "small_60": [("PANIC", ABOVE, 0.99), ("ROOM", MIDDLE, 0.98)],
+    }
+    before = _read_copies(monkeypatch, tmp_path, "Panic Room", rule=False, **copies)
+    assert _kept(before) == [("OM", "title_recovery")]
+    assert before.title_recovery_recovered and not before.small_copy_triggered
+
+    reading = _read_copies(monkeypatch, tmp_path, "Panic Room", **copies)
+    assert reading.title_recovery_triggered and not reading.title_recovery_recovered
+    assert reading.passes_run[-3:] == ["title_recovery", "small_60", "small_40"]
+    assert reading.small_copy_recovered
+    assert _kept(reading) == [("PANIC", "small_60"), ("ROOM", "small_60")]
+
+
+def test_a_short_piece_read_surely_that_is_a_piece_of_the_title_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for confidence, kept in ((0.75, True), (0.74, False)):
+        found = [("ME", MIDDLE, confidence)]
+        reading = _read_copies(monkeypatch, tmp_path, "Good Time", title_recovery=found)
+        assert reading.title_recovery_recovered is kept, confidence
+        assert reading.small_copy_triggered is not kept
+        assert _kept(reading) == ([("ME", "title_recovery")] if kept else [])
+    # The bound is the full pass's own, not a number beside it.
+    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_CONFIDENCE_THRESHOLD", 0.60)
+    for confidence, kept in ((0.60, True), (0.59, False)):
+        found = [("ME", MIDDLE, confidence)]
+        reading = _read_copies(monkeypatch, tmp_path, "Good Time", title_recovery=found)
+        assert reading.title_recovery_recovered is kept, confidence
+
+
+def test_a_short_read_that_only_resembles_the_title_is_not_it_however_sure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "KA" is close to "a", and to no piece of the title. In "DA中国" the two letters are one,
+    but the box holds two more that are not."""
+    title = "A Good Day to Die Hard"
+    for text, kept in (("KA", False), ("KA中国", False), ("DA中国", False), ("DA", True)):
+        found = [(text, MIDDLE, 0.99)]
+        for copy in ("title_recovery", "small_60"):
+            before = _read_copies(monkeypatch, tmp_path, title, rule=False, **{copy: found})
+            assert _kept(before) == [(text, copy)]
+            reading = _read_copies(monkeypatch, tmp_path, title, **{copy: found})
+            assert _kept(reading) == ([(text, copy)] if kept else []), text
+
+
+def test_a_smaller_copy_that_read_a_short_piece_keeps_nothing_unless_it_is_believable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever else the copy read goes with it, as when it finds no title at all."""
+    title = "Kill Bill: Vol. 1"
+    for confidence, kept in ((0.80, True), (0.56, False)):
+        read = [("1", MIDDLE, confidence), ("TARANTINO", ABOVE, 0.90)]
+        for copy in ("small_60", "small_40"):
+            reading = _read_copies(monkeypatch, tmp_path, title, **{copy: read})
+            assert reading.small_copy_triggered and reading.small_copy_recovered is kept
+            assert reading.passes_run[-2:] == ["small_60", "small_40"]
+            assert _kept(reading) == ([("1", copy), ("TARANTINO", copy)] if kept else [])
+
+
+def test_what_was_read_before_a_dropped_smaller_copy_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = {"full": [("TARANTINO", ABOVE, 0.90)], "small_60": [("1", MIDDLE, 0.56)]}
+    before = _read_copies(monkeypatch, tmp_path, "Kill Bill: Vol. 1", rule=False, **reads)
+    assert _kept(before) == [("1", "small_60"), ("TARANTINO", "full")]
+    reading = _read_copies(monkeypatch, tmp_path, "Kill Bill: Vol. 1", **reads)
+    assert _kept(reading) == [("TARANTINO", "full")]
+
+
+def test_the_characters_of_all_boxes_count_together_and_each_must_be_believable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        ([("A", ABOVE, 0.60), ("D", MIDDLE, 0.60)], False),
+        ([("A", ABOVE, 0.95), ("D", MIDDLE, 0.60)], False),
+        ([("A", ABOVE, 0.60), ("D", MIDDLE, 0.95)], False),
+        ([("A", ABOVE, 0.95), ("D", MIDDLE, 0.95)], True),
+        # Three characters together are found as before, however unsure.
+        ([("AD", ABOVE, 0.60), ("A", MIDDLE, 0.60)], True),
+    ]
+    for found, kept in cases:
+        texts = sorted((text, "title_recovery") for text, _place, _confidence in found)
+        before = _read_copies(monkeypatch, tmp_path, "Ad Astra", rule=False, title_recovery=found)
+        assert _kept(before) == texts
+        reading = _read_copies(monkeypatch, tmp_path, "Ad Astra", title_recovery=found)
+        assert _kept(reading) == (texts if kept else []), found
+
+
+def test_a_title_read_in_full_width_letters_is_not_short(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader's own answer for one Ad Astra poster: only its "D" is a plain letter."""
+    for text, kept in (("ＡD ＡＳＴＲＡ", True), ("D", False)):
+        found = [(text, MIDDLE, 0.67)]
+        reading = _read_copies(monkeypatch, tmp_path, "Ad Astra", title_recovery=found)
+        assert _kept(reading) == ([(text, "title_recovery")] if kept else []), text
+
+
+def test_a_title_of_two_characters_is_found_by_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for text, kept in (("F1", True), ("F", False)):
+        for copy in ("title_recovery", "small_60"):
+            reading = _read_copies(monkeypatch, tmp_path, "F1", **{copy: [(text, MIDDLE, 0.57)]})
+            assert _kept(reading) == ([(text, copy)] if kept else []), text
+
+
+def test_a_short_piece_is_compared_with_the_title_as_it_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate knows Léon as "l on"; "LE" is a piece of the title all the same."""
+    for text, kept in (("LE", True), ("LÉ", True), ("LA", False)):
+        found = [(text, MIDDLE, 0.95)]
+        reading = _read_copies(monkeypatch, tmp_path, "Léon", title_recovery=found)
+        assert _kept(reading) == ([(text, "title_recovery")] if kept else []), text
+
+
+def test_three_characters_and_the_whole_posters_own_reads_are_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a short piece of a recovery step is held to more."""
+    same = [
+        {"title_recovery": [("AST", MIDDLE, 0.51)]},
+        {"small_60": [("AST", MIDDLE, 0.51), ("BRAD", ABOVE, 0.60)]},
+        {"title_recovery": [("BRAD PITT", MIDDLE, 0.60)]},
+        {"full": [("D", MIDDLE, 0.76)]},
+        {},
+    ]
+    for reads in same:
+        on, off = (
+            _read_copies(monkeypatch, tmp_path, "Ad Astra", rule=rule, **reads).to_json()
+            for rule in (True, False)
+        )
+        assert on == off, reads
+    short = {"title_recovery": [("D", MIDDLE, 0.51)]}
+    on, off = (
+        _read_copies(monkeypatch, tmp_path, "Ad Astra", rule=rule, **short).to_json()
+        for rule in (True, False)
+    )
+    assert on != off

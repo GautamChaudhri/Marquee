@@ -496,6 +496,14 @@ _PIECE_MIN_SHARE_OF_TALLEST = 0.4
 # 500 px image and every box is mapped back to the poster's own coordinates.
 _SMALL_COPY_PASSES = (("small_60", 0.6), ("small_40", 0.4))
 
+# Short finds of a recovery step (OCR_RECOVERY_SHORT_PIECE_RULE). The title recovery and the
+# smaller copies read at a low confidence and keep whatever matches the title, and one or two
+# characters match loosely: "d" is close to the "ad" of Ad Astra, "KA" to the "a" of A Good Day
+# to Die Hard. Of the 22 posters accepted on so little from these two steps (the sixth blind
+# evaluation and the review queue, looked at by eye) 13 had no title on them; all 27 accepted
+# on three or four characters had one. Least characters a recovery step's title evidence spells.
+_RECOVERY_MIN_CHARACTERS = 3
+
 # Second reads (OCR_SECOND_READ_RULE). The gate reads a poster in several passes (the whole
 # poster, the top and bottom strips at twice their size, the contrast and recovery passes,
 # the smaller copies), and _dedupe_boxes drops a box only when another one has the same
@@ -2814,6 +2822,46 @@ def _format_words(
     return found
 
 
+def _letters_and_digits(text: str) -> str:
+    """``text`` folded and lower-cased with every letter and digit it holds, those of other
+    scripts too (:func:`_compact_text` drops them: "KA中国" is "ka" there)."""
+    return "".join(ch for ch in _fold_letters(text).lower() if ch.isalnum())
+
+
+def _title_recovered(
+    boxes: list[_DetectedBox], context: GateContext, *, image_width: int, image_height: int
+) -> list[_DetectedBox]:
+    """The boxes in which a recovery step (the title recovery, the smaller copies) found the
+    title; none when it did not.
+
+    With OCR_RECOVERY_SHORT_PIECE_RULE on, evidence that spells fewer than
+    ``_RECOVERY_MIN_CHARACTERS`` characters, or than the title has, is the title only when it
+    is believable alone: every box of it read at the full pass's confidence, and exactly a
+    piece of the title.
+    """
+    evidence = _find_title_evidence(
+        boxes,
+        title_text=context.title_text or "",
+        title_tokens=context.title_tokens,
+        image_width=image_width,
+        image_height=image_height,
+    )
+    found = [box for box in boxes if id(box) in evidence]
+    if not found or not pipeline_settings.OCR_RECOVERY_SHORT_PIECE_RULE:
+        return found
+    title = _letters_and_digits((context.folded or context).title_text or "")
+    spelled = sum(len(_compact_text(_fold_letters(box.text))) for box in found)
+    if spelled >= min(_RECOVERY_MIN_CHARACTERS, len(title)):
+        return found
+    for box in found:
+        piece = _letters_and_digits(box.text)
+        if box.confidence < pipeline_settings.OCR_CONFIDENCE_THRESHOLD:
+            return []
+        if not piece or piece not in title:
+            return []
+    return found
+
+
 def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateResult:
     """Read one poster: the reading step of the text gate (needs the worker's reader).
 
@@ -2824,12 +2872,10 @@ def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateR
     retry when no title was found and no format word was read. Under Title only with the
     code's default settings these are exactly the posters the gate used to read again (a
     poster it rejected as ``no_text`` or ``no_title``, or for any reason but a format word
-    with no title found). Each keeps its own switch. A reader failure answers the
-    gate's ``ocr_error`` result.
+    with no title found). Each keeps its own switch, and each keeps what it read only when it
+    found the title (:func:`_title_recovered`). A reader failure answers the gate's
+    ``ocr_error`` result.
     """
-    title_tokens = context.title_tokens
-    title_text = context.title_text
-
     try:
         image = np.asarray(Image.open(path).convert("RGB"))
         height = image.shape[0]
@@ -2942,14 +2988,9 @@ def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateR
                     scale=2.0,
                 )
             )
-            recovery_evidence = _find_title_evidence(
-                recovery_boxes,
-                title_text=title_text or "",
-                title_tokens=title_tokens,
-                image_width=image_width,
-                image_height=image_height,
+            recovered_title_boxes = _title_recovered(
+                recovery_boxes, context, image_width=image_width, image_height=image_height
             )
-            recovered_title_boxes = [box for box in recovery_boxes if id(box) in recovery_evidence]
             if recovered_title_boxes:
                 title_recovery_recovered = True
                 for box in recovered_title_boxes:
@@ -2995,12 +3036,8 @@ def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateR
                     small_pass_by_id[id(box)] = pass_name
                 small_boxes.extend(read)
             merged = _dedupe_boxes(boxes + small_boxes)
-            if _find_title_evidence(
-                merged,
-                title_text=title_text or "",
-                title_tokens=title_tokens,
-                image_width=image_width,
-                image_height=image_height,
+            if _title_recovered(
+                merged, context, image_width=image_width, image_height=image_height
             ):
                 small_copy_recovered = True
                 pass_by_id.update(small_pass_by_id)

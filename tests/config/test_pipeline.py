@@ -54,8 +54,20 @@ def test_the_second_read_rule_is_on_by_default_and_named_in_the_archive() -> Non
     assert settings.snapshot()["ocr"]["second_read_rule"] is True
 
 
+def test_the_short_piece_rule_is_on_by_default_and_named_in_the_archive() -> None:
+    settings = PipelineSettings(_env_file=None)
+    assert settings.OCR_RECOVERY_SHORT_PIECE_RULE is True
+    assert settings.snapshot()["ocr"]["recovery_short_piece_rule"] is True
+
+
 @pytest.mark.parametrize(
-    "name", ["OCR_SMALL_COPY_RETRY", "OCR_TITLE_PIECE_RULE", "OCR_SECOND_READ_RULE"]
+    "name",
+    [
+        "OCR_SMALL_COPY_RETRY",
+        "OCR_TITLE_PIECE_RULE",
+        "OCR_SECOND_READ_RULE",
+        "OCR_RECOVERY_SHORT_PIECE_RULE",
+    ],
 )
 def test_each_text_gate_rule_can_be_switched_off(
     name: str, monkeypatch: pytest.MonkeyPatch
@@ -114,7 +126,15 @@ def test_the_title_alias_rule_is_off_can_be_switched_on_and_is_named_in_the_arch
     assert settings.snapshot()["ocr"]["title_aliases"] is True
 
 
-@pytest.mark.parametrize("name", [*DECIDING_RULES, "GATE_STYLE_AFTER_TEXT", "OCR_TITLE_ALIASES"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *DECIDING_RULES,
+        "GATE_STYLE_AFTER_TEXT",
+        "OCR_TITLE_ALIASES",
+        "OCR_RECOVERY_SHORT_PIECE_RULE",
+    ],
+)
 def test_the_settings_page_does_not_offer_the_deciding_rules(name: str) -> None:
     assert name not in pipeline_config.ENGINE_FIELDS
 
