@@ -1258,12 +1258,15 @@ says, and is re-sorted with the ones it recorded. The rule is off because it was
 posters it was measured on had been seen: on 128 movies it was not made on, the first form was right
 for 14 of the 32 posters it admitted, the final one for 12 of 12.
 
-The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.6.0 with the
+The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.7.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line
-orientation on (a single line set vertically is read through it). PaddleOCR's **document
-preprocessor is off**. It is made for scanned pages: it classifies the whole image as upright
-or turned and turns it by 90°, 180°, or 270°, then unwarps it as if it were a photographed
-sheet. On posters the classifier turned about a third of them before reading, so their text
+orientation on (`PP-LCNet_x1_0_textline_ori`; a single line set vertically is read through it).
+All three models are named there, because the ones the library takes by itself change with its
+release: from 3.7.0 its recogniser is a PP-OCRv6 one. With them named, 3.7.0 reads as 3.6.0 did.
+
+PaddleOCR's **document preprocessor is off**. It is made for scanned pages: it classifies the
+whole image as upright or turned and turns it by 90°, 180°, or 270°, then unwarps it as if it
+were a photographed sheet. On posters the classifier turned about a third of them before reading, so their text
 boxes came back in the turned image's coordinates, every rule about size and position saw the
 wrong place, and the title often went unread; the unwarping bent every poster, turned or
 not. With it off the reader reads the poster as it is and every box is in the poster's own

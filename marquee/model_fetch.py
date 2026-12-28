@@ -102,8 +102,8 @@ DINO_WEIGHTS_URL = "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_v
 DINO_WEIGHTS_SHA256 = "b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9"
 DINO_WEIGHTS_MAX_BYTES = 128 * 1024 * 1024
 
-# The three model folders PaddleOCR 3.6.0 downloads on its first load
-# (pipeline/ocr_filter.py::_load_ocr), each pinned by model_manifest.folder_digest.
+# The three model folders PaddleOCR downloads on its first load, for the models
+# pipeline/ocr_filter.py::_load_ocr names, each pinned by model_manifest.folder_digest.
 OCR_FOLDER_SHA256 = {
     "PP-LCNet_x1_0_textline_ori_safetensors": "3609ec4738d5d5cc336bb2715a7c1646b021a18db464a3b3f8344d8b8b4263ca",
     "PP-OCRv5_mobile_det_safetensors": "ac22688ac2f5d83107c5918d4324e8bbfbfc3eaf61dae13524505cc332f5247f",
