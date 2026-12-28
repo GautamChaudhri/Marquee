@@ -1214,11 +1214,13 @@ def _load_ocr(device: str | None = None) -> object:
                 "The text reader cannot use the GPU", f"{device}: {cuda_diagnostic}"
             )
     logger.info("Loading PaddleOCR on device=%s", device)
-    # The detection model is named below, so the library says it ignores the language. Known.
+    # The models are named below, so the library says it ignores the language. Known.
     warnings.filterwarnings("ignore", message="`lang` and `ocr_version` will be ignored")
     # Without the document preprocessor nothing turns or unwarps the poster before it is
     # read, so every box is in the poster's own frame (see OCR_DOCUMENT_PREPROCESSOR).
     # Text-line orientation stays on: a single line set vertically is read through it.
+    # Every model the reader opens is named: what the library takes by itself changes with its
+    # release (from 3.7.0 its recognition model is a PP-OCRv6 one).
     return PaddleOCR(
         use_doc_orientation_classify=OCR_DOCUMENT_PREPROCESSOR,
         use_doc_unwarping=OCR_DOCUMENT_PREPROCESSOR,
@@ -1227,6 +1229,8 @@ def _load_ocr(device: str | None = None) -> object:
         device=device,
         engine="paddle_dynamic",
         text_detection_model_name="PP-OCRv5_mobile_det",
+        text_recognition_model_name="PP-OCRv5_server_rec",
+        textline_orientation_model_name="PP-LCNet_x1_0_textline_ori",
         text_det_box_thresh=0.3,
         text_det_unclip_ratio=2.0,
     )

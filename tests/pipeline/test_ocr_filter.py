@@ -46,7 +46,8 @@ DECIDING_RULES = (
 
 def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
     """No document preprocessor: nothing turns the poster or bends it before it is read, so
-    boxes come back in the poster's own frame. Every other argument is as it was."""
+    boxes come back in the poster's own frame. All three models are named, so another release
+    of the library cannot change one. Every other argument is as it was."""
     created: dict[str, object] = {}
 
     class FakePaddleOCR:
@@ -66,6 +67,8 @@ def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
         "device": "cpu",
         "engine": "paddle_dynamic",
         "text_detection_model_name": "PP-OCRv5_mobile_det",
+        "text_recognition_model_name": "PP-OCRv5_server_rec",
+        "textline_orientation_model_name": "PP-LCNet_x1_0_textline_ori",
         "text_det_box_thresh": 0.3,
         "text_det_unclip_ratio": 2.0,
     }
