@@ -1264,6 +1264,18 @@ orientation on (`PP-LCNet_x1_0_textline_ori`; a single line set vertically is re
 All three models are named there, because the ones the library takes by itself change with its
 release: from 3.7.0 its recogniser is a PP-OCRv6 one. With them named, 3.7.0 reads as 3.6.0 did.
 
+The recogniser is a setting, `OCR_RECOGNITION_MODEL`: `PP-OCRv5_server_rec`, or the newer
+`PP-OCRv6_medium_rec`, which is **off**. On labelled posters the newer one reads stylised titles
+better and finds more of the other text, and it also reads stray digits out of artwork, which then
+pass for a title; a blind evaluation has to score it first. It is not on the Settings page. The run
+archive reports it as `config.ocr.recognition_model`; an archive without that field was read with
+`PP-OCRv5_server_rec`. It changes what is read, so it applies to new runs only: a run that is sorted
+again is never read again. After a change, `marquee models fetch` downloads the model, checks it
+against its pin, and lists in the manifest the three folders the reader then opens. Until then the
+library downloads a model it lacks by itself, unchecked, when a reader starts. The taste profile
+holds title measurements made with the reader, so it is rebuilt too (`marquee taste rebuild
+--force`).
+
 PaddleOCR's **document preprocessor is off**. It is made for scanned pages: it classifies the
 whole image as upright or turned and turns it by 90°, 180°, or 270°, then unwarps it as if it
 were a photographed sheet. On posters the classifier turned about a third of them before reading, so their text
