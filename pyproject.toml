@@ -29,8 +29,8 @@ dependencies = [
     "psutil>=5.9,<8.0",
     "tqdm>=4.65,<5.0",
     # Pinned: another release can read differently, and the engine's OCR rules were tuned on
-    # what the reader gives. With its models named (pipeline/ocr_filter.py::_load_ocr) this one
-    # reads as 3.6.0, which they were tuned with, did; its default recognition model is newer.
+    # what 3.6.0 read. This one reads the same, because pipeline/ocr_filter.py::_load_ocr names
+    # every model; left to itself it would take a newer recognition model.
     "paddleocr==3.7.0",
     # The one database driver: SQLAlchemy's async engine and Alembic both use psycopg 3.
     "psycopg[binary]>=3.2,<4.0",
