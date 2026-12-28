@@ -402,6 +402,38 @@ def test_a_record_without_the_added_switches_is_replayed_with_them_off(
     assert _resort(before, folder, TEXTLESS).payload["diagnostic_ledger"] == textless
 
 
+def test_a_record_names_the_recognition_model_it_was_read_with(fake_run, tmp_path, monkeypatch):
+    newer = "PP-OCRv6_medium_rec"
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline_settings, "OCR_RECOGNITION_MODEL", newer)
+        _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
+    record = engine.read_record(folder / engine.RESORT_RECORD)
+    assert record["settings"]["OCR_RECOGNITION_MODEL"] == newer
+    with engine.recorded_settings(record["settings"]):
+        assert newer == pipeline_settings.OCR_RECOGNITION_MODEL
+    assert pipeline_settings.OCR_RECOGNITION_MODEL == "PP-OCRv5_server_rec"
+
+
+@pytest.mark.parametrize("profile", [TITLE_ONLY, TEXTLESS], ids=["title only", "textless"])
+def test_a_record_without_a_recognition_model_is_resorted_as_before(
+    fake_run, tmp_path, monkeypatch, profile
+):
+    """A reader setting, not a rule: no switch, and nothing a re-sort decides asks it."""
+    assert "OCR_RECOGNITION_MODEL" not in engine.ADDED_SWITCHES
+    payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
+    before = _resort(payload, folder, profile).payload
+    path = folder / engine.RESORT_RECORD
+    record = engine.read_record(path)
+    del record["settings"]["OCR_RECOGNITION_MODEL"]
+    engine.write_record(path, record)
+    for model in ("PP-OCRv5_server_rec", "PP-OCRv6_medium_rec"):
+        monkeypatch.setattr(pipeline_settings, "OCR_RECOGNITION_MODEL", model)
+        with engine.recorded_settings(record["settings"]):
+            assert model == pipeline_settings.OCR_RECOGNITION_MODEL
+        after = _resort(payload, folder, profile).payload
+        assert after["diagnostic_ledger"] == before["diagnostic_ledger"]
+
+
 def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
     _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
     record = engine.read_record(folder / engine.RESORT_RECORD)

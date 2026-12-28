@@ -27,6 +27,9 @@ _TMDB_SIZES = {"w92", "w154", "w185", "w342", "w500", "w780", "original"}
 # made by the reader before this change.
 OCR_DOCUMENT_PREPROCESSOR = False
 
+RecognitionModel = Literal["PP-OCRv5_server_rec", "PP-OCRv6_medium_rec"]
+"""The models OCR_RECOGNITION_MODEL may name: today's, and the newer one."""
+
 
 class PipelineSettings(BaseSettings):
     """All tunable knobs for the GATE-then-RANK poster pipeline."""
@@ -295,6 +298,12 @@ class PipelineSettings(BaseSettings):
     # The text reader runs on the processor's device (marquee/ml/backends/).
     # 0 = the processor's default count (cpu_count based, capped).
     OCR_WORKERS: int = 0
+    # The model that turns each text box into letters. PP-OCRv6_medium_rec is newer and stays
+    # off until a blind evaluation has scored it: it reads stylised titles better, and also
+    # reads stray digits out of artwork, which then pass for a title. It changes what is read,
+    # never a run that is sorted again. After changing it, run `marquee models fetch`, which gets
+    # the model and checks it, and rebuild the taste profile, whose title boxes the reader found.
+    OCR_RECOGNITION_MODEL: RecognitionModel = "PP-OCRv5_server_rec"
     # Run the extra top-strip and 2x-upscaled bottom-strip OCR passes.
     # Disable on very weak CPUs (e.g. Intel N150) to cut OCR time ~60% at the
     # cost of occasionally missing faint credit-block text.
@@ -555,6 +564,7 @@ class PipelineSettings(BaseSettings):
             },
             "ocr": {
                 "workers": self.OCR_WORKERS,
+                "recognition_model": self.OCR_RECOGNITION_MODEL,
                 "detail_passes": self.OCR_DETAIL_PASSES,
                 "max_residual_boxes": self.OCR_MAX_RESIDUAL_BOXES,
                 "max_residual_area_fraction": self.OCR_MAX_RESIDUAL_AREA_FRACTION,

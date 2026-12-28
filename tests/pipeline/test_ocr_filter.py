@@ -44,10 +44,16 @@ DECIDING_RULES = (
 )
 
 
-def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("recognition", [None, "PP-OCRv6_medium_rec"])
+def test_load_ocr_reads_the_poster_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, recognition: str | None
+):
     """No document preprocessor: nothing turns the poster or bends it before it is read, so
     boxes come back in the poster's own frame. All three models are named, so another release
-    of the library cannot change one. Every other argument is as it was."""
+    of the library cannot change one; the setting names the recognition model and nothing else.
+    Every other argument is as it was."""
+    if recognition is not None:
+        monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_RECOGNITION_MODEL", recognition)
     created: dict[str, object] = {}
 
     class FakePaddleOCR:
@@ -67,11 +73,31 @@ def test_load_ocr_reads_the_poster_as_it_is(monkeypatch: pytest.MonkeyPatch):
         "device": "cpu",
         "engine": "paddle_dynamic",
         "text_detection_model_name": "PP-OCRv5_mobile_det",
-        "text_recognition_model_name": "PP-OCRv5_server_rec",
+        "text_recognition_model_name": recognition or "PP-OCRv5_server_rec",
         "textline_orientation_model_name": "PP-LCNet_x1_0_textline_ori",
         "text_det_box_thresh": 0.3,
         "text_det_unclip_ratio": 2.0,
     }
+
+
+def test_a_line_in_the_env_file_reaches_a_reader_in_a_process_of_its_own(tmp_path: Path):
+    """An OCR worker is spawned: it reads the settings afresh and builds its own reader."""
+    env_file = tmp_path / "marquee.env"
+    env_file.write_text("OCR_RECOGNITION_MODEL=PP-OCRv6_medium_rec\n")
+    code = (
+        "import sys, types\n"
+        "class Reader:\n"
+        "    def __init__(self, **kwargs): print(kwargs['text_recognition_model_name'])\n"
+        "sys.modules['paddleocr'] = types.SimpleNamespace(PaddleOCR=Reader)\n"
+        "from marquee.pipeline import ocr_filter\n"
+        "ocr_filter._load_ocr('cpu')\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "OCR_RECOGNITION_MODEL"}
+    env |= {"MARQUEE_ENV_FILE": str(env_file), "DATA_DIR": str(tmp_path)}
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert done.stdout.split() == ["PP-OCRv6_medium_rec"], done.stderr
 
 
 def _fixture(name: str) -> dict:

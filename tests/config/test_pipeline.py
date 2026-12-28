@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from marquee.config import pipeline as pipeline_config
 from marquee.config.pipeline import PipelineSettings
@@ -133,10 +134,30 @@ def test_the_title_alias_rule_is_off_can_be_switched_on_and_is_named_in_the_arch
         "GATE_STYLE_AFTER_TEXT",
         "OCR_TITLE_ALIASES",
         "OCR_RECOVERY_SHORT_PIECE_RULE",
+        "OCR_RECOGNITION_MODEL",
     ],
 )
 def test_the_settings_page_does_not_offer_the_deciding_rules(name: str) -> None:
     assert name not in pipeline_config.ENGINE_FIELDS
+
+
+def test_the_reader_reads_with_todays_recognition_model_and_the_archive_names_it() -> None:
+    settings = PipelineSettings(_env_file=None)
+    assert settings.OCR_RECOGNITION_MODEL == "PP-OCRv5_server_rec"
+    assert settings.snapshot()["ocr"]["recognition_model"] == "PP-OCRv5_server_rec"
+
+
+def test_the_newer_recognition_model_can_be_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OCR_RECOGNITION_MODEL", "PP-OCRv6_medium_rec")
+    settings = PipelineSettings(_env_file=None)
+    assert settings.snapshot()["ocr"]["recognition_model"] == "PP-OCRv6_medium_rec"
+
+
+@pytest.mark.parametrize("name", ["PP-OCRv6_small_rec", "pp-ocrv5_server_rec", "v6", ""])
+def test_any_other_recognition_model_is_refused(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv("OCR_RECOGNITION_MODEL", name)
+    with pytest.raises(ValidationError, match="OCR_RECOGNITION_MODEL"):
+        PipelineSettings(_env_file=None)
 
 
 def test_the_run_archive_says_the_reader_has_no_document_preprocessor() -> None:
