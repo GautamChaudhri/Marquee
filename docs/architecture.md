@@ -1174,6 +1174,14 @@ every decision and trace is unchanged (proved on 1,001 posters of 20 runs, trace
 under another profile a poster may now be read by a pass it skipped before, because that
 profile's decision no longer stops it. `_process_image` is the two steps in a row.
 
+The title recovery and the smaller copies read at a low confidence, where one or two stray
+characters often resemble the title ("d" for Ad Astra, on a poster with no title). So such a
+pass has found the title only when its title evidence spells three characters or more (or the
+whole of a shorter title), or when every box of it was read at the full pass's confidence
+(`OCR_CONFIDENCE_THRESHOLD`) and is exactly a piece of the title; otherwise it keeps nothing it
+read, and the reader goes on as if nothing had matched (`OCR_RECOVERY_SHORT_PIECE_RULE`, on by
+default). The rule belongs to the reader, so it reaches new runs only: a re-sort never reads.
+
 **Additional allowed text.** A movie may list phrases (see [A movie's text
 settings](#a-movies-text-settings)). They are always optional, never required, and work
 under every profile, built-ins included. A leftover box is covered when every word of it is a word
@@ -1315,8 +1323,8 @@ and the third are on by default, the second off:
   accepts six more title-only posters and rejects none that was accepted. Set
   `OCR_SECOND_READ_RULE=false` to switch it off.
 
-With these three and the seven above off, each decision and the OCR trace are what they were
-before them. With the second look on, a `fold_rescue` block says whether it ran and whether its
+With these three, the eight above, and the reader's rule for short finds off, each decision and
+the OCR trace are what they were before them. With the second look on, a `fold_rescue` block says whether it ran and whether its
 answer stands. With one of these three on, the trace says what happened: `passes_run` lists `small_60` and `small_40`
 when they ran, a `small_copy_retry`, a `title_piece_rule`, and a `second_read_rule` block say
 whether each rule ran and what it found, and every region carries `is_title_piece` with the
