@@ -4,11 +4,13 @@ import hashlib
 import io
 import zipfile
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
 
 from marquee import cli, model_fetch
+from marquee.config.pipeline import RecognitionModel
 from marquee.ml import model_manifest
 from marquee.ml.artifact_codec import unicode_array, unicode_scalar
 from marquee.ml.zeroshot import AXIS_PROMPTS
@@ -631,6 +633,91 @@ def test_the_ocr_folders_must_be_the_pinned_ones_with_their_digests(
     (official / "rec" / "inference.safetensors").write_bytes(b"another recognizer")
     with pytest.raises(model_fetch.BuildError, match="rec has digest"):
         model_fetch.check_ocr_folders(official, ["det", "rec"])
+
+
+TEXT_LINE = "PP-LCNet_x1_0_textline_ori_safetensors"
+DETECTION = "PP-OCRv5_mobile_det_safetensors"
+RECOGNITION = {
+    "PP-OCRv5_server_rec": "PP-OCRv5_server_rec_safetensors",
+    "PP-OCRv6_medium_rec": "PP-OCRv6_medium_rec_safetensors",
+}
+
+
+@pytest.mark.parametrize("model", [None, *RECOGNITION])
+def test_the_pinned_ocr_folders_are_the_ones_the_reader_opens(
+    monkeypatch: pytest.MonkeyPatch, model: str | None
+) -> None:
+    if model is not None:
+        monkeypatch.setattr(model_fetch.pipeline_settings, "OCR_RECOGNITION_MODEL", model)
+    recognition = RECOGNITION[model or "PP-OCRv5_server_rec"]
+    assert model_fetch.pinned_ocr_folders() == {
+        name: model_fetch.OCR_FOLDER_SHA256[name] for name in (TEXT_LINE, DETECTION, recognition)
+    }
+
+
+def test_every_recognition_model_the_setting_takes_has_a_pin() -> None:
+    assert set(RECOGNITION) == set(get_args(RecognitionModel))
+    assert set(model_fetch.OCR_FOLDER_SHA256) == {TEXT_LINE, DETECTION, *RECOGNITION.values()}
+    assert len(set(model_fetch.OCR_FOLDER_SHA256.values())) == 4
+
+
+def test_the_folders_must_be_those_of_the_named_recognition_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    official = tmp_path / "official_models"
+    names = (TEXT_LINE, DETECTION, *RECOGNITION.values())
+    pins = {name: _ocr_folder(official, name, name.encode()) for name in names}
+    monkeypatch.setattr(model_fetch, "OCR_FOLDER_SHA256", pins)
+    todays = [TEXT_LINE, DETECTION, RECOGNITION["PP-OCRv5_server_rec"]]
+    newer = [TEXT_LINE, DETECTION, RECOGNITION["PP-OCRv6_medium_rec"]]
+    model_fetch.check_ocr_folders(official, todays)
+    with pytest.raises(BuildError, match="PaddleOCR opened .*PP-OCRv6_medium_rec_safetensors;"):
+        model_fetch.check_ocr_folders(official, newer)
+
+    monkeypatch.setattr(
+        model_fetch.pipeline_settings, "OCR_RECOGNITION_MODEL", "PP-OCRv6_medium_rec"
+    )
+    model_fetch.check_ocr_folders(official, newer)
+    with pytest.raises(BuildError, match="PaddleOCR opened .*PP-OCRv5_server_rec_safetensors;"):
+        model_fetch.check_ocr_folders(official, todays)
+
+
+def test_naming_another_recognition_model_builds_the_reader_again(
+    paths: ModelPaths, calls: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest then lists what the reader opens now; the other folder stays on disk."""
+
+    def build(paths: ModelPaths) -> Built:
+        calls.append("ocr")
+        official = paths.ocr_dir / "official_models"
+        entries = []
+        for name in model_fetch.pinned_ocr_folders():
+            (official / name).mkdir(parents=True, exist_ok=True)
+            (official / name / "model.safetensors").write_bytes(name.encode())
+            entries.append(
+                model_manifest.describe(paths.data_dir, official / name, item="ocr", source="fake")
+            )
+        return Built(entries, "loaded")
+
+    def listed() -> set[str]:
+        manifest = model_manifest.load_manifest(paths.manifest)
+        assert manifest is not None and model_manifest.verify(manifest, paths.data_dir) == []
+        return {Path(entry.path).name for entry in manifest.for_item("ocr")}
+
+    monkeypatch.setitem(model_fetch.BUILDERS, "ocr", build)
+    _run(paths)
+    assert listed() == {TEXT_LINE, DETECTION, RECOGNITION["PP-OCRv5_server_rec"]}
+
+    for model in ("PP-OCRv6_medium_rec", "PP-OCRv5_server_rec"):
+        monkeypatch.setattr(model_fetch.pipeline_settings, "OCR_RECOGNITION_MODEL", model)
+        calls.clear()
+        code, lines = _run(paths)
+        assert (code, calls, _status(lines, "ocr")) == (0, ["ocr"], "built")
+        assert listed() == {TEXT_LINE, DETECTION, RECOGNITION[model]}
+        calls.clear()
+        code, lines = _run(paths)
+        assert (code, calls, _status(lines, "ocr")) == (0, [], "present")
+    assert (paths.ocr_dir / "official_models" / RECOGNITION["PP-OCRv6_medium_rec"]).is_dir()
 
 
 def test_the_yolo_weights_are_checked_before_the_exporter_runs(

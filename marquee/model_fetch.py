@@ -51,11 +51,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from multiprocessing import get_context
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 import numpy as np
 
 from marquee.config import pipeline_settings, settings
+from marquee.config.pipeline import RecognitionModel
 from marquee.ml import model_manifest
 from marquee.ml.model_manifest import Manifest, ManifestEntry, ManifestError
 
@@ -102,12 +103,14 @@ DINO_WEIGHTS_URL = "https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_v
 DINO_WEIGHTS_SHA256 = "b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9"
 DINO_WEIGHTS_MAX_BYTES = 128 * 1024 * 1024
 
-# The three model folders PaddleOCR downloads on its first load, for the models
-# pipeline/ocr_filter.py::_load_ocr names, each pinned by model_manifest.folder_digest.
+# The model folders PaddleOCR downloads on its first load, for the models
+# pipeline/ocr_filter.py::_load_ocr names, each pinned by model_manifest.folder_digest. The
+# reader opens three: of the recognition models, the one OCR_RECOGNITION_MODEL names.
 OCR_FOLDER_SHA256 = {
     "PP-LCNet_x1_0_textline_ori_safetensors": "3609ec4738d5d5cc336bb2715a7c1646b021a18db464a3b3f8344d8b8b4263ca",
     "PP-OCRv5_mobile_det_safetensors": "ac22688ac2f5d83107c5918d4324e8bbfbfc3eaf61dae13524505cc332f5247f",
     "PP-OCRv5_server_rec_safetensors": "c66223effa3ef17133dc0e785a448241ccf95e3ca4d13fafc2d557bcf0dbe375",
+    "PP-OCRv6_medium_rec_safetensors": "24198a94dfb4a9c7a4297ce78bc98bb65fd7d6b36c0fb763d10b5fea13aa6677",
 }
 
 # The YOLO exporter runs in an isolated uv tool environment: Ultralytics depends on
@@ -645,18 +648,31 @@ def _ocr_probe() -> dict[str, object]:
     }
 
 
+def _unused_recognition_folders() -> set[str]:
+    """The folders of the recognition models OCR_RECOGNITION_MODEL does not name."""
+    used = pipeline_settings.OCR_RECOGNITION_MODEL
+    return {f"{name}_safetensors" for name in get_args(RecognitionModel) if name != used}
+
+
+def pinned_ocr_folders() -> dict[str, str]:
+    """The folders the reader opens under this process's settings, each with its digest."""
+    unused = _unused_recognition_folders()
+    return {name: digest for name, digest in OCR_FOLDER_SHA256.items() if name not in unused}
+
+
 def check_ocr_folders(official: Path, folders: list[str]) -> None:
     """The folders PaddleOCR opened must be the pinned ones, each with its pinned digest."""
-    if sorted(folders) != sorted(OCR_FOLDER_SHA256):
+    pinned = pinned_ocr_folders()
+    if sorted(folders) != sorted(pinned):
         raise BuildError(
             f"PaddleOCR opened {', '.join(sorted(folders))}; the pinned folders are "
-            f"{', '.join(sorted(OCR_FOLDER_SHA256))}"
+            f"{', '.join(sorted(pinned))}"
         )
     for folder in folders:
         digest, _ = model_manifest.folder_digest(official / folder)
-        if digest != OCR_FOLDER_SHA256[folder]:
+        if digest != pinned[folder]:
             raise BuildError(
-                f"{folder} has digest {digest}, expected {OCR_FOLDER_SHA256[folder]}; "
+                f"{folder} has digest {digest}, expected {pinned[folder]}; "
                 "delete the folder to fetch it again"
             )
 
@@ -771,7 +787,12 @@ BUILDERS: dict[str, Builder] = {
 def _item_targets(item: str, paths: ModelPaths, previous: Manifest | None) -> list[Path]:
     if item == "ocr":
         recorded = previous.for_item("ocr") if previous else []
-        return [paths.data_dir / entry.path for entry in recorded]
+        targets = [paths.data_dir / entry.path for entry in recorded]
+        # Recorded with the other recognition model: load the reader again, so the manifest
+        # lists what it opens now.
+        if any(target.name in _unused_recognition_folders() for target in targets):
+            return []
+        return targets
     if item == "aesthetic":
         return list(paths.aesthetic_files())
     return [getattr(paths, item)]
