@@ -1174,6 +1174,12 @@ every decision and trace is unchanged (proved on 1,001 posters of 20 runs, trace
 under another profile a poster may now be read by a pass it skipped before, because that
 profile's decision no longer stops it. `_process_image` is the two steps in a row.
 
+Both steps also look for season text, on a movie's posters too, and a phrase of it may be split
+over two to five boxes. Only boxes that form a chain along one line or down one stack, each
+related to the next, can be such a phrase, so only those chains are tried
+(`_season_span_candidates`). The answer is the same as from trying every set of boxes, which took
+minutes on a poster covered in text.
+
 The title recovery and the smaller copies read at a low confidence, where one or two stray
 characters often resemble the title ("d" for Ad Astra, on a poster with no title). So such a
 pass has found the title only when its title evidence spells three characters or more (or the

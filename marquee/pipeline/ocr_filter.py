@@ -1685,6 +1685,44 @@ def _ordered_semantic_span(
     return None
 
 
+# Most boxes one phrase of season text may be split over.
+_SEASON_SPAN_MAX_BOXES = 5
+
+
+def _season_span_candidates(
+    boxes: list[_DetectedBox], *, image_width: int, image_height: int
+) -> list[tuple[_DetectedBox, ...]]:
+    """The sets of two to five of ``boxes`` that can be one phrase, in the order
+    ``combinations`` gives them.
+
+    :func:`_ordered_semantic_span` takes a set only when its boxes, put in order along a line
+    or down a stack, are each related to the next. So only such chains are built here. Trying
+    every set took a minute and more for one poster: "the" is a word of the season vocabulary,
+    and two posters of The Report hold a few dozen boxes with it, so over a million sets.
+    """
+    relation: dict[tuple[int, int], str | None] = {}
+    for one, other in combinations(range(len(boxes)), 2):
+        relation[one, other] = relation[other, one] = _season_box_relation(
+            boxes[one], boxes[other], image_width=image_width, image_height=image_height
+        )
+    found: set[tuple[int, ...]] = set()
+    for axis, kinds in ((0, {"same_line", "overlap"}), (1, {"stacked", "overlap"})):
+        # Boxes with the same centre stay in their given order, as in the span's own sort.
+        order = sorted(range(len(boxes)), key=lambda index: _box_center(boxes[index])[axis])
+        following = {
+            index: [later for later in order[place + 1 :] if relation[index, later] in kinds]
+            for place, index in enumerate(order)
+        }
+        chains = [(index,) for index in order]
+        for _ in range(_SEASON_SPAN_MAX_BOXES - 1):
+            chains = [(*chain, later) for chain in chains for later in following[chain[-1]]]
+            found.update(tuple(sorted(chain)) for chain in chains)
+    return [
+        tuple(boxes[index] for index in members)
+        for members in sorted(found, key=lambda members: (len(members), members))
+    ]
+
+
 def _season_semantic_evidence(
     boxes: list[_DetectedBox],
     *,
@@ -1733,20 +1771,21 @@ def _season_semantic_evidence(
 
     # Enumerate short spatially coherent spans. Poster phrases are small, while the
     # five-box ceiling and context vocabulary avoid joining an entire credit block.
-    for width in range(2, min(5, len(semantic_candidates)) + 1):
-        for members in combinations(semantic_candidates, width):
-            ordered_span = _ordered_semantic_span(
-                members, image_width=image_width, image_height=image_height
-            )
-            if ordered_span is None:
-                continue
-            ordered, source = ordered_span
-            joined = " ".join(box.text for box in ordered)
-            category = _season_semantic_category(
-                joined, season_number=season_number, season_title=season_title
-            )
-            if category:
-                record(ordered, category, source, joined)
+    for members in _season_span_candidates(
+        semantic_candidates, image_width=image_width, image_height=image_height
+    ):
+        ordered_span = _ordered_semantic_span(
+            members, image_width=image_width, image_height=image_height
+        )
+        if ordered_span is None:
+            continue
+        ordered, source = ordered_span
+        joined = " ".join(box.text for box in ordered)
+        category = _season_semantic_category(
+            joined, season_number=season_number, season_title=season_title
+        )
+        if category:
+            record(ordered, category, source, joined)
 
     # A whole-phrase detection from one pass often overlaps word detections from
     # another. Project its meaning only to exact contiguous token fragments with a

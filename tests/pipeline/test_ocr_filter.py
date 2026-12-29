@@ -10,6 +10,7 @@ The fixtures in ``ocr_reads/`` were recorded with the reader as it was before se
 (PaddleOCR's document preprocessor on, so some boxes are in a turned frame); they are
 inputs to the rules' logic and still test it. ``ocr_reads_fixed_reader/`` holds answers
 recorded with the reader as ``_load_ocr`` builds it now, for the tests of that reader.
+``readings/`` holds whole readings (:class:`TextReading`) of posters covered in text.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
 import subprocess
 import sys
 import types
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +36,7 @@ from marquee.pipeline.types import OCRCandidateResult
 
 FIXTURES = Path(__file__).parent / "ocr_reads"
 FIXED_FIXTURES = Path(__file__).parent / "ocr_reads_fixed_reader"
+READINGS = Path(__file__).parent / "readings"
 DECIDING_RULES = (
     "OCR_CONFIDENT_NEAR_TITLE_COUNTS",
     "OCR_DIRECTOR_WORDS_COUNT",
@@ -2342,3 +2346,73 @@ def test_three_characters_and_the_whole_posters_own_reads_are_left_alone(
         for rule in (True, False)
     )
     assert on != off
+
+
+# ── The search for season text split over several boxes ─────────────────────
+
+
+@pytest.mark.parametrize("name", ["the-report-316778", "the-report-316779"])
+def test_a_poster_covered_in_text_is_searched_for_season_text_quickly(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two posters of The Report as the newer recognition model reads them, with 178 and 166
+    boxes, a few dozen of them holding a "the". Every set of two to five of those was tried,
+    over a million, which took a minute and more; the answer is the same."""
+    recorded = json.loads((READINGS / f"{name}.json").read_text())
+    reading = ocr_filter.TextReading.from_json(recorded["reading"])
+    span = ocr_filter._ordered_semantic_span
+    asked = 0
+
+    def counted(*args, **kwargs):
+        nonlocal asked
+        asked += 1
+        assert asked <= 10_000, "the search tries sets of boxes that cannot be one phrase"
+        return span(*args, **kwargs)
+
+    monkeypatch.setattr(ocr_filter, "_ordered_semantic_span", counted)
+    evidence = ocr_filter._season_semantic_evidence(
+        reading.boxes,
+        image_width=reading.image_width,
+        image_height=reading.image_height,
+        season_number=None,
+        season_title=None,
+    )
+    assert asked > 1_000
+    assert [
+        [text, [list(point) for point in bbox], found.category, found.source, found.span_text]
+        for (text, bbox), found in evidence.items()
+    ] == recorded["evidence"]
+
+
+def test_the_season_search_tries_every_set_that_is_one_phrase_in_the_same_order() -> None:
+    """Against every combination of the boxes, on drawn layouts: words on a line, stacked, over
+    one another, and at the same place."""
+    draw = random.Random(20261228)
+    size = {"image_width": 500, "image_height": 750}
+    seen = {"paired_same_line": 0, "paired_stacked": 0}
+    for _ in range(150):
+        boxes = []
+        for _ in range(draw.randint(2, 9)):
+            text, height = draw.choice(["SEASON", "FIVE", "THE", "PART"]), draw.choice([12, 24, 40])
+            left, top = draw.choice([60, 60, 120, 200, 300]), draw.choice([100, 130, 170, 600])
+            right, bottom = left + 0.6 * height * len(text), top + height
+            polygon = ((left, top), (right, top), (right, bottom), (left, bottom))
+            boxes.append(ocr_filter._DetectedBox(text, 0.9, polygon, draw.random() > 0.05))
+        tried = ocr_filter._season_span_candidates(boxes, **size)
+        phrases = [
+            (members, span)
+            for width in range(2, 6)
+            for members in combinations(boxes, width)
+            if (span := ocr_filter._ordered_semantic_span(members, **size)) is not None
+        ]
+        found = [
+            (members, span)
+            for members in tried
+            if (span := ocr_filter._ordered_semantic_span(members, **size)) is not None
+        ]
+        assert [[id(box) for box in members] for members, _ in found] == [
+            [id(box) for box in members] for members, _ in phrases
+        ]
+        for _, (_, source) in found:
+            seen[source] += 1
+    assert min(seen.values()) > 100, seen
