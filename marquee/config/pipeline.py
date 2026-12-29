@@ -403,6 +403,13 @@ class PipelineSettings(BaseSettings):
     # its first form was right for 14 of 32 posters, its final form for 12 of 12, but that form
     # was settled after those posters were seen.
     OCR_TITLE_ALIASES: bool = False
+    # Four rules for what the newer recognition model (OCR_RECOGNITION_MODEL) gets wrong. They
+    # were worked out on its readings of the sixth blind evaluation's posters and change little
+    # with today's model. Off until a blind evaluation has scored them with it. Bounds in
+    # ocr_filter.py.
+    # Several passes' reads of one mark ("007", "0075", "L00") are one member of a row of spaced
+    # letters, not a row by themselves.
+    OCR_BAND_GLYPH_ONCE: bool = False
 
     # ── Text-gate mode presets ───────────────────────────────────────
     # "title_only" = current strict behaviour (require title, reject residual).
@@ -604,6 +611,7 @@ class PipelineSettings(BaseSettings):
                 "ignore_bracket_tokens": self.OCR_IGNORE_BRACKET_TOKENS,
                 "studio_mark_never_title": self.OCR_STUDIO_MARK_NEVER_TITLE,
                 "title_aliases": self.OCR_TITLE_ALIASES,
+                "band_glyph_once": self.OCR_BAND_GLYPH_ONCE,
                 "document_preprocessor": OCR_DOCUMENT_PREPROCESSOR,
             },
             "extended_features": {

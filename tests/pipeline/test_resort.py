@@ -434,12 +434,16 @@ def test_a_record_without_a_recognition_model_is_resorted_as_before(
         assert after["diagnostic_ledger"] == before["diagnostic_ledger"]
 
 
+NEWER_MODEL_RULES = ("OCR_BAND_GLYPH_ONCE",)
+
+
 def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
     _payload, folder = fake_run(tmp_path / "run", TITLE_ONLY)
     record = engine.read_record(folder / engine.RESORT_RECORD)
     assert {name: record["settings"][name] for name in engine.ADDED_SWITCHES} == {
         **dict.fromkeys(engine.ADDED_SWITCHES, True),
         "OCR_TITLE_ALIASES": False,
+        **dict.fromkeys(NEWER_MODEL_RULES, False),
     }
     record["settings"]["OCR_FOLD_RESCUE"] = False
     with engine.recorded_settings(record["settings"]):
@@ -468,6 +472,42 @@ def test_a_record_without_the_studio_mark_switch_is_replayed_with_it_off(
     older = _resort(payload, folder, TITLE_ONLY)
     assert _reasons(older.payload)["a_title.png"] is None and "a_title.png" in older.ranked
     assert getattr(pipeline_settings, name) is True
+
+
+@pytest.mark.parametrize(
+    ("name", "boxes", "off", "on"),
+    [
+        (
+            "OCR_BAND_GLYPH_ONCE",
+            [("D U", 100, 500, 340, 620), ("D", 100, 500, 200, 620), ("U", 240, 500, 340, 620)],
+            None,
+            "text_heavy",
+        ),
+    ],
+)
+def test_a_rule_for_the_newer_model_is_replayed_as_the_record_has_it(
+    fake_run, tmp_path, monkeypatch, name, boxes, off, on
+):
+    """Recorded on it replays on although it is off here, and a record from before it replays
+    with it off although it is on here."""
+    monkeypatch.setitem(fake_run.__globals__["FAKE_POSTERS"], "a_title.png", boxes)
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline_settings, name, True)
+        payload, folder = fake_run(tmp_path / "on", TITLE_ONLY)
+    assert _reasons(payload)["a_title.png"] == on
+    assert getattr(pipeline_settings, name) is False
+    replayed = _resort(payload, folder, TITLE_ONLY).payload
+    assert replayed["diagnostic_ledger"] == payload["diagnostic_ledger"]
+
+    payload, folder = fake_run(tmp_path / "before", TITLE_ONLY)
+    assert _reasons(payload)["a_title.png"] == off
+    path = folder / engine.RESORT_RECORD
+    record = engine.read_record(path)
+    assert record["settings"].pop(name) is False
+    engine.write_record(path, record)
+    monkeypatch.setattr(pipeline_settings, name, True)
+    replayed = _resort(payload, folder, TITLE_ONLY).payload
+    assert replayed["diagnostic_ledger"] == payload["diagnostic_ledger"]
 
 
 def test_only_a_record_of_a_run_that_read_first_has_the_higher_version(

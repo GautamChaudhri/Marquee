@@ -1323,7 +1323,7 @@ def _decide(
     the movie's other titles, in plain words."""
     _defaults(monkeypatch)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_REQUIRE_TITLE", require_title)
-    for name in (*DECIDING_RULES, NEVER_TITLE, ALIASES):
+    for name in (*DECIDING_RULES, NEVER_TITLE, ALIASES, *NEWER_MODEL_RULES):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
     movie = ocr_filter.PosterTextFilter(
         title,
@@ -1365,6 +1365,8 @@ BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
 NEVER_TITLE = "OCR_STUDIO_MARK_NEVER_TITLE"
 ALIASES = "OCR_TITLE_ALIASES"
 SHORT_PIECE = "OCR_RECOVERY_SHORT_PIECE_RULE"
+GLYPH_ONCE = "OCR_BAND_GLYPH_ONCE"
+NEWER_MODEL_RULES = (GLYPH_ONCE,)
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2416,3 +2418,76 @@ def test_the_season_search_tries_every_set_that_is_one_phrase_in_the_same_order(
         for _, (_, source) in found:
             seen[source] += 1
     assert min(seen.values()) > 100, seen
+
+
+# ── Four rules for the newer recognition model, all off ─────────────────────
+
+
+# One glyph once (OCR_BAND_GLYPH_ONCE).
+
+ASH_READS = [
+    ("S", 217, 628, 276, 688, 0.999),
+    ("V", 130, 632, 194, 688, 0.998),
+    ("A S", 130, 625, 285, 690, 0.99),
+]
+"""A real poster: two letters of a spaced A S H, and the full pass's read of both."""
+
+
+def test_reads_of_one_piece_of_lettering_are_no_row_of_letters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = _decide(monkeypatch, ASH_READS, title="Ash")
+    assert before.accepted
+    assert {box["title_match_source"] for box in _boxes(before)} == {"letter_band"}
+    after = _decide(monkeypatch, ASH_READS, GLYPH_ONCE, title="Ash")
+    assert after.title_bbox is None and after.reason == "text_heavy"
+
+
+def test_three_reads_of_one_mark_do_not_join_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No Time to Die's one 007, read by three passes, beside its DIE."""
+    reads = [
+        ('"DIE', 276, 632, 392, 702, 0.94),
+        ("007", 216, 704, 296, 736, 0.99),
+        ("0075", 214, 702, 300, 738, 0.89),
+        ("L00", 215, 703, 295, 737, 0.80),
+    ]
+    title = "No Time to Die"
+    before = _decide(monkeypatch, reads, title=title)
+    assert before.accepted and all(box["is_title"] for box in _boxes(before))
+    after = _decide(monkeypatch, reads, GLYPH_ONCE, title=title)
+    assert [box["is_title"] for box in _boxes(after)] == [True, False, False, False]
+    assert after.reason == "text_heavy"
+
+
+def test_letters_side_by_side_are_still_a_row_and_a_second_read_goes_with_its_letter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    letters = [
+        ("L", 60, 300, 150, 420, 0.99),
+        ("I", 200, 300, 230, 420, 0.95),
+        ("N", 280, 300, 420, 420, 0.97),
+    ]
+    second = ("H", 198, 302, 232, 418, 0.80)
+    title = "Alien"
+    alone = _decide(monkeypatch, letters, GLYPH_ONCE, title=title)
+    assert alone.accepted and alone.title_bbox is not None
+    # The second read comes first in the list: the most confident read is the one kept.
+    both = _decide(monkeypatch, [second, *letters], GLYPH_ONCE, title=title)
+    assert both.accepted and all(box["is_title"] for box in _boxes(both))
+    twin, _, kept, _ = _boxes(both)
+    assert twin["title_match_source"] == kept["title_match_source"]
+    assert (
+        twin["title_group_text"] == kept["title_group_text"]
+        and "H" not in kept["title_group_text"].split()
+    )
+
+
+def test_boxes_that_share_less_than_half_are_two_pieces_of_lettering() -> None:
+    def box(text: str, x0: float, x1: float, confidence: float = 0.9) -> ocr_filter._DetectedBox:
+        return ocr_filter._DetectedBox(text, confidence, ((x0, 0), (x1, 0), (x1, 10), (x0, 10)))
+
+    wide, half, less = box("wide", 0, 100, 0.99), box("half", 90, 110), box("less", 91, 111)
+    kept, twins = ocr_filter._reads_of_one_glyph([half, wide])
+    assert kept == [wide] and twins == {id(half): wide}
+    kept, twins = ocr_filter._reads_of_one_glyph([less, wide])
+    assert kept == [less, wide] and not twins

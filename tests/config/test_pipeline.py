@@ -127,10 +127,29 @@ def test_the_title_alias_rule_is_off_can_be_switched_on_and_is_named_in_the_arch
     assert settings.snapshot()["ocr"]["title_aliases"] is True
 
 
+NEWER_MODEL_RULES = [
+    "OCR_BAND_GLYPH_ONCE",
+]
+
+
+@pytest.mark.parametrize("name", NEWER_MODEL_RULES)
+def test_each_rule_for_the_newer_model_is_off_can_be_switched_on_and_is_named_in_the_archive(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = name.removeprefix("OCR_").lower()
+    monkeypatch.delenv(name, raising=False)
+    settings = PipelineSettings(_env_file=None)
+    assert getattr(settings, name) is False and settings.snapshot()["ocr"][key] is False
+    monkeypatch.setenv(name, "true")
+    settings = PipelineSettings(_env_file=None)
+    assert getattr(settings, name) is True and settings.snapshot()["ocr"][key] is True
+
+
 @pytest.mark.parametrize(
     "name",
     [
         *DECIDING_RULES,
+        *NEWER_MODEL_RULES,
         "GATE_STYLE_AFTER_TEXT",
         "OCR_TITLE_ALIASES",
         "OCR_RECOVERY_SHORT_PIECE_RULE",

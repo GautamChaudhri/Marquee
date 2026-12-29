@@ -82,6 +82,7 @@ ADDED_SWITCHES: tuple[str, ...] = (
     "OCR_IGNORE_BRACKET_TOKENS",
     "OCR_STUDIO_MARK_NEVER_TITLE",
     "OCR_TITLE_ALIASES",
+    "OCR_BAND_GLYPH_ONCE",
     "GATE_STYLE_AFTER_TEXT",
 )
 """Rules added after runs were already waiting for review. A record that lacks one of these

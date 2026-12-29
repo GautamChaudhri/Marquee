@@ -558,6 +558,17 @@ _COLUMN_MIN_TITLE_SHARE = 0.60
 # A whole token in square brackets (OCR_IGNORE_BRACKET_TOKENS): "[Table]", "[a]", "[]".
 _BRACKET_TOKEN = re.compile(r"\s*\[([^\[\]]*)\]\s*")
 
+# The next four rules are for the newer recognition model (OCR_RECOGNITION_MODEL) and off. It
+# reads fragments, stylised lettering, and stray digits with high confidence, which the rules
+# above trust. They were worked out offline on its readings of the sixth blind evaluation's
+# 9,615 posters, 1,770 of them labelled by eye, half of the movies held back: all bounds below
+# come from that trial, set by what a rule is about and not searched for one by one. Together
+# they rank 801 clean posters and 136 unwanted ones, where the model alone ranks 754 and 165.
+# One glyph once (OCR_BAND_GLYPH_ONCE). Three passes read No Time to Die's one "007" as "007",
+# "0075", and "L00", which looked like a row of spaced letters. Least share of the smaller
+# rectangle two boxes have in common to be reads of the same lettering.
+_BAND_TWIN_MIN_OVERLAP = 0.5
+
 # Studio marks beside the title (OCR_STUDIO_MARK_NEVER_TITLE). A mark on the title's line was
 # taken into it ("MARVEL THEDARKWORLD", "HIGH LIFE A24"), and "Paramount+" is a loose match for
 # "Apartment". Least confidence a mark is read with, as for the short marks.
@@ -601,6 +612,7 @@ class _DecidingRules:
     studio_marks: frozenset[str] = frozenset()
     """The words that are a studio mark on this movie's posters and never a piece of its title
     (:func:`_studio_marks`); none with OCR_STUDIO_MARK_NEVER_TITLE off."""
+    band_glyph_once: bool = False
 
 
 _NO_RULES = _DecidingRules()
@@ -623,6 +635,7 @@ def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _Deciding
         studio_marks=(
             _studio_marks(context) if pipeline_settings.OCR_STUDIO_MARK_NEVER_TITLE else frozenset()
         ),
+        band_glyph_once=pipeline_settings.OCR_BAND_GLYPH_ONCE,
     )
 
 
@@ -747,6 +760,23 @@ def _letter_band_evidence(
     return evidence
 
 
+def _reads_of_one_glyph(
+    boxes: list[_DetectedBox],
+) -> tuple[list[_DetectedBox], dict[int, _DetectedBox]]:
+    """``boxes`` with each piece of lettering once (OCR_BAND_GLYPH_ONCE): the most confident
+    read of it, in the given order, and for every other read, by its id, the one kept."""
+    kept: list[_DetectedBox] = []
+    twins: dict[int, _DetectedBox] = {}
+    for box in sorted(boxes, key=lambda box: -box.confidence):
+        for other in kept:
+            if _box_overlap_fraction(box.bbox, other.bbox) >= _BAND_TWIN_MIN_OVERLAP:
+                twins[id(box)] = other
+                break
+        else:
+            kept.append(box)
+    return [box for box in boxes if id(box) not in twins], twins
+
+
 def _is_made_up_token(box: _DetectedBox, title_compact: str, title_tokens: set[str]) -> bool:
     """Whether the box is one token in square brackets that does not name the title
     (OCR_IGNORE_BRACKET_TOKENS). The reader makes such tokens up on artwork, and its loose
@@ -869,13 +899,16 @@ def _find_title_evidence(
 
     # Spaced-title band: absorb whole rows of large glyphs that cover a title
     # token but never matched as text. Existing per-box / line-window matches win.
-    for box_id, band_evidence in _letter_band_evidence(
-        boxes,
+    band_boxes, twins = _reads_of_one_glyph(boxes) if rules.band_glyph_once else (boxes, {})
+    band = _letter_band_evidence(
+        band_boxes,
         title_compact=title_compact,
         title_token_compacts=token_compacts,
         image_width=image_width,
         image_height=image_height,
-    ).items():
+    )
+    band |= {box_id: band[id(kept)] for box_id, kept in twins.items() if id(kept) in band}
+    for box_id, band_evidence in band.items():
         evidence.setdefault(box_id, band_evidence)
     if rules.column_title and not evidence:
         evidence = _column_evidence(boxes, title_compact=title_compact, image_height=image_height)
