@@ -2952,7 +2952,7 @@ def test_how_like_a_stretch_of_the_title_a_box_is() -> None:
     wake_up = "wakeupdeadmanaknivesoutmystery"
     assert likeness("deadman", wake_up) == 1.0
     assert likeness("hakehp", wake_up) >= 0.70
-    assert likeness("", wake_up) == likeness("hakehp", "") == 0.0
+    assert likeness("", wake_up) == likeness("hakehp", "") == likeness("", "") == 0.0
     # One letter more or fewer than the box: "panthere" on "panther", "pnther" on "panther".
     assert likeness("panthere", "blackpanther") == pytest.approx(14 / 15)
     assert likeness("pnther", "blackpanther") == pytest.approx(12 / 13)
