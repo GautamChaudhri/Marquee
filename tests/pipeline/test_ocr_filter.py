@@ -1323,7 +1323,7 @@ def _decide(
     the movie's other titles, in plain words."""
     _defaults(monkeypatch)
     monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_REQUIRE_TITLE", require_title)
-    for name in (*DECIDING_RULES, NEVER_TITLE, ALIASES, *NEWER_MODEL_RULES):
+    for name in (*DECIDING_RULES, NEVER_TITLE, ALIASES, *NEWER_MODEL_RULES, BIG_LETTERING):
         monkeypatch.setattr(ocr_filter.pipeline_settings, name, name in on)
     movie = ocr_filter.PosterTextFilter(
         title,
@@ -1370,6 +1370,7 @@ GLYPH_ONCE = "OCR_BAND_GLYPH_ONCE"
 ODD_SPELLING = "OCR_ODD_SPELLING_RULE"
 TITLE_SIZE = "OCR_TITLE_SIZE_MISREAD_RULE"
 NEWER_MODEL_RULES = (SHORT_FIND, GLYPH_ONCE, ODD_SPELLING, TITLE_SIZE)
+BIG_LETTERING = "OCR_BIG_TITLE_LETTERING_RULE"
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2811,3 +2812,191 @@ def test_the_four_rules_off_leave_the_trace_as_it_was(monkeypatch: pytest.Monkey
     assert set(_set_aside(result)) == {"triggered", "second_reads"}
     for name in NEWER_MODEL_RULES:
         assert PipelineSettings.model_fields[name].default is False
+
+
+# Big title lettering (OCR_BIG_TITLE_LETTERING_RULE).
+
+BIG = (60, 100, 440, 220)
+"""A box the size clause counts for its size, far from the title at the foot of the poster."""
+
+
+def _foot(title: str) -> tuple:
+    return (title, 60, 500, 440, 620)
+
+
+@pytest.mark.parametrize(
+    ("title", "found", "text", "confidence", "counts"),
+    [
+        ("Black Panther", "PANTHER", "PANTHER E", 0.84, False),
+        ("Black Panther", "PANTHER", "BL", 1.00, False),  # a piece, however surely read
+        ("Tucker and Dale vs. Evil", "TUCKER AND DALE", "ER", 0.95, False),
+        ("Tucker and Dale vs. Evil", "TUCKER AND DALE", "V'ER", 0.95, True),
+        ("Die Hard", "DIE HARD", "IER", 0.95, True),
+        ("Deadpool", "DEADPOOL", "I'm Deadpool!", 0.99, True),
+        ("Deadpool", "DEADPOOL", "I'm Deadpool!", 0.98, False),
+        ("No Time to Die", "NO TIME TO DIE", "007", 0.95, True),
+        ("Civil War", "CIVIL WAR", "A21", 0.95, True),
+    ],
+)
+def test_the_titles_own_lettering_does_not_count_for_its_size(
+    title: str,
+    found: str,
+    text: str,
+    confidence: float,
+    counts: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the short-find rule on, as the newer model is run: without it "IER" is the title."""
+    boxes = [_foot(found), (text, *BIG, confidence)]
+    before = _decide(monkeypatch, boxes, SHORT_FIND, title=title)
+    assert before.reason == "text_heavy"
+    assert _boxes(before)[1]["significant_reason"] == "big_area"
+    after = _decide(monkeypatch, boxes, SHORT_FIND, BIG_LETTERING, title=title)
+    region = _boxes(after)[1]
+    if counts:
+        assert after.reason == "text_heavy" and after.diagnostics == before.diagnostics
+        return
+    assert after.accepted
+    # It stays a leftover box, and the title is what it was.
+    assert not region["is_title"] and region["is_residual"]
+    assert not region["is_significant"] and region["significant_reason"] is None
+    assert not region["counts_toward_rejection"]
+    assert after.title_bbox == before.title_bbox
+    assert [box.text for box in after.residual_boxes] == [text]
+    assert set(region) == set(_boxes(before)[1])
+
+
+def test_one_box_that_is_not_the_titles_still_rejects(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [
+        _foot("TUCKER AND DALE"),
+        ("ER", 60, 100, 440, 220, 0.95),
+        ("V'ER", 60, 300, 440, 420, 0.95),
+    ]
+    title = "Tucker and Dale vs. Evil"
+    result = _decide(monkeypatch, boxes, BIG_LETTERING, title=title)
+    assert result.reason == "text_heavy"
+    assert [box["counts_toward_rejection"] for box in _boxes(result)] == [False, False, True]
+
+
+def test_a_box_excused_for_its_size_is_judged_by_its_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [_foot("BLACK PANTHER"), ("PANT HERE", *BIG, 0.90)]
+    before = _decide(monkeypatch, boxes, title="Black Panther")
+    assert _boxes(before)[1]["significant_reason"] == "big_area"
+    after = _decide(monkeypatch, boxes, BIG_LETTERING, title="Black Panther")
+    region = _boxes(after)[1]
+    assert after.reason == "text_heavy" and region["counts_toward_rejection"]
+    assert region["is_significant"] and region["significant_reason"] == "word_level"
+    # And by the studio-mark test: "WB" is a piece of this title's letters and a mark.
+    marked = [_foot("SNOW BEAR"), ("WB", *BIG, 0.95)]
+    assert _decide(monkeypatch, marked, BIG_LETTERING, title="Snow Bear").accepted
+    mark = _decide(monkeypatch, marked, BIG_LETTERING, MARKS, title="Snow Bear")
+    assert mark.reason == "text_heavy" and _boxes(mark)[1]["significant_reason"] == "studio_mark"
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        _TEXTLESS,
+        {"mode": "custom", "rules": {"title": "not_allowed", "studio": "optional"}},
+    ],
+    ids=["textless", "custom"],
+)
+def test_where_the_title_is_not_allowed_its_lettering_counts(
+    profile: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie = {"title": "Black Panther", "profile": profile}
+    for boxes in ([_foot("PANTHER"), ("PANTHER E", *BIG, 0.84)], [("PANTHER E", *BIG, 0.84)]):
+        off = _decide(monkeypatch, boxes, **movie)
+        on = _decide(monkeypatch, boxes, BIG_LETTERING, **movie)
+        assert not on.accepted and on.diagnostics == off.diagnostics
+        assert _boxes(on)[-1]["counts_toward_rejection"]
+    # A custom profile that allows the title is one of those the rule is for.
+    allowed = _decide(
+        monkeypatch,
+        [_foot("PANTHER"), ("PANTHER E", *BIG, 0.84)],
+        BIG_LETTERING,
+        title="Black Panther",
+        profile=_custom(studio="optional"),
+    )
+    assert allowed.accepted
+
+
+def test_the_look_with_folded_letters_compares_with_the_folded_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unfolded the title's letters are "amlie", which "ME" is no piece of."""
+    boxes = [_foot("ＡＭÉＬＩＥ"), ("ME", *BIG, 0.95)]
+    assert not _decide(monkeypatch, boxes, FOLD, title="Amélie").accepted
+    assert not _decide(monkeypatch, boxes, BIG_LETTERING, title="Amélie").accepted
+    assert _decide(monkeypatch, boxes, FOLD, BIG_LETTERING, title="Amélie").accepted
+
+
+def test_a_poster_tried_with_another_title_compares_with_that_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boxes = [
+        _foot("2010"),
+        ("THE YEAR WE MAKE CONTACT", 60, 640, 440, 700),
+        ("KEC", *BIG, 0.95),
+    ]
+    movie = {"title": "2010", "aliases": ("2010 the year we make contact",)}
+    assert not _decide(monkeypatch, boxes, ALIASES, **movie).accepted
+    assert not _decide(monkeypatch, boxes, BIG_LETTERING, **movie).accepted
+    assert _decide(monkeypatch, boxes, ALIASES, BIG_LETTERING, **movie).accepted
+
+
+def test_how_like_a_stretch_of_the_title_a_box_is() -> None:
+    likeness = ocr_filter._title_likeness
+    wake_up = "wakeupdeadmanaknivesoutmystery"
+    assert likeness("deadman", wake_up) == 1.0
+    assert likeness("hakehp", wake_up) >= 0.70
+    assert likeness("", wake_up) == likeness("hakehp", "") == 0.0
+    # One letter more or fewer than the box: "panthere" on "panther", "pnther" on "panther".
+    assert likeness("panthere", "blackpanther") == pytest.approx(14 / 15)
+    assert likeness("pnther", "blackpanther") == pytest.approx(12 / 13)
+    # A title shorter than the box is compared whole.
+    assert likeness("imdeadpool", "deadpool") == pytest.approx(16 / 18)
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "confidence", "lettering"),
+    [
+        ("B", "blackpanther", 0.90, False),  # one character is no piece
+        ("BL", "blackpanther", 1.00, True),
+        ("PANTHER", "blackpanther", 1.00, True),
+        ("EX_N", "exmachina", 0.90, False),  # three characters and no piece
+        ("ABCXXX", "abcdefghij", 0.90, False),  # 0.60: half of six letters and a stretch of four
+        ("ABCDEXXX", "abcdefghij", 0.90, False),  # 0.67
+        ("ABCDEFXX", "abcdefghij", 0.90, True),  # 0.80
+        ("ABCDXX", "abcdefghij", 0.90, True),  # 0.73
+        ("PANTHERE", "blackpanther", 0.99, False),
+        ("PANTHERE", "blackpanther", 0.989, True),
+        ("PNTH", "blackpanther", 0.90, True),  # four characters are enough
+        ("PTH", "blackpanther", 0.90, False),
+    ],
+)
+def test_what_the_titles_lettering_is(
+    text: str, title: str, confidence: float, lettering: bool
+) -> None:
+    box = ocr_filter._DetectedBox(text, confidence, ((0, 0), (9, 0), (9, 9), (0, 9)))
+    assert ocr_filter._is_title_lettering(box, title) is lettering
+
+
+def test_the_reader_never_asks_about_big_title_lettering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readings = []
+    for on in (True, False):
+        _defaults(monkeypatch)
+        monkeypatch.setattr(ocr_filter.pipeline_settings, BIG_LETTERING, on)
+        assert ocr_filter._reader_rules().title_letters == ""
+        monkeypatch.setattr(
+            ocr_filter, "_worker_ocr", _OnePass([DUNE_LINE, ("UN", 60, 100, 440, 220)])
+        )
+        path = tmp_path / "dune.png"
+        Image.new("RGB", (500, 750), "black").save(path)
+        context = ocr_filter.PosterTextFilter("Dune", num_workers=1).gate_context()
+        readings.append(ocr_filter.read_poster(path, context).to_json())
+    assert readings[0] == readings[1]

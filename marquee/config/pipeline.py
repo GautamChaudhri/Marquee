@@ -422,6 +422,10 @@ class PipelineSettings(BaseSettings):
     # Short lettering as tall as the title's own that is no word and no number ("M:1-4") is the
     # title misread, not other text. Needs OCR_SECOND_READ_RULE.
     OCR_TITLE_SIZE_MISREAD_RULE: bool = False
+    # A big leftover box that spells a piece of the title, or nearly one ("PANTHER E", "BL"), is
+    # not other text for its size alone. Worked out on the newer recognition model's readings
+    # with the four rules above on. Off until a blind evaluation has scored it.
+    OCR_BIG_TITLE_LETTERING_RULE: bool = False
 
     # ── Text-gate mode presets ───────────────────────────────────────
     # "title_only" = current strict behaviour (require title, reject residual).
@@ -627,6 +631,7 @@ class PipelineSettings(BaseSettings):
                 "band_glyph_once": self.OCR_BAND_GLYPH_ONCE,
                 "odd_spelling_rule": self.OCR_ODD_SPELLING_RULE,
                 "title_size_misread_rule": self.OCR_TITLE_SIZE_MISREAD_RULE,
+                "big_title_lettering_rule": self.OCR_BIG_TITLE_LETTERING_RULE,
                 "document_preprocessor": OCR_DOCUMENT_PREPROCESSOR,
             },
             "extended_features": {

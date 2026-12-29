@@ -439,6 +439,7 @@ NEWER_MODEL_RULES = (
     "OCR_BAND_GLYPH_ONCE",
     "OCR_ODD_SPELLING_RULE",
     "OCR_TITLE_SIZE_MISREAD_RULE",
+    "OCR_BIG_TITLE_LETTERING_RULE",
 )
 
 
@@ -498,6 +499,12 @@ def test_a_record_without_the_studio_mark_switch_is_replayed_with_it_off(
         (
             "OCR_TITLE_SIZE_MISREAD_RULE",
             [("DUNE", 60, 500, 440, 620), ("HI", 60, 100, 300, 220)],
+            "text_heavy",
+            None,
+        ),
+        (
+            "OCR_BIG_TITLE_LETTERING_RULE",
+            [("DUNE", 60, 500, 440, 620), ("D.U", 60, 100, 300, 220)],
             "text_heavy",
             None,
         ),

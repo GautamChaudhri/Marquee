@@ -606,6 +606,26 @@ _TITLE_SIZE_MIN_HEIGHT_RATIO = 0.8
 # A word of this many characters is a word, not a misread ("FROM"); one of digits is no word.
 _TITLE_SIZE_WORD_CHARACTERS = 4
 
+# Big title lettering (OCR_BIG_TITLE_LETTERING_RULE). A confident box of two characters counts as
+# other text for its size alone, and most clean posters lost to that are lost to their own title,
+# misread ("PANTHER E", "Hake Hp") or in pieces ("BL" of BLACK PANTHER). Worked out offline on
+# the newer model's readings of 155 movies, where it ranks 27 more clean posters and no unwanted
+# one. Without the size clause altogether 50 clean ones and 68 unwanted ones would be ranked.
+# Fewest characters of a piece of the title: as many as the size clause itself asks for.
+_LETTERING_MIN_PIECE = 2
+# Least likeness of a near-match (_title_likeness): the middle of three values listed before any
+# number was seen (0.60, 0.70, 0.80).
+_LETTERING_MIN_LIKENESS = 0.70
+# A near-match read this surely is print that holds the title, not the title misread:
+# "I'm Deadpool!" and "DRAGONTATTOO.COM" are both read at 1.00.
+_LETTERING_PRINT_CONFIDENCE = 0.99
+# Fewest characters of a near-match. Set after two mistakes were seen: "IER" on Die Hard and
+# "V'ER" on Tucker and Dale match two letters of the title by chance.
+_LETTERING_NEAR_MIN_CHARACTERS = 4
+# How much longer or shorter than the box a stretch of the title may be: one letter read as two,
+# or two as one.
+_LETTERING_LENGTH_SLACK = 1
+
 # Studio marks beside the title (OCR_STUDIO_MARK_NEVER_TITLE). A mark on the title's line was
 # taken into it ("MARVEL THEDARKWORLD", "HIGH LIFE A24"), and "Paramount+" is a loose match for
 # "Apartment". Least confidence a mark is read with, as for the short marks.
@@ -653,6 +673,10 @@ class _DecidingRules:
     band_glyph_once: bool = False
     odd_spelling: bool = False
     title_size_misread: bool = False
+    title_letters: str = ""
+    """The letters and digits of the title this decision looks for, which a big leftover box may
+    be made of (:func:`_is_title_lettering`); none with OCR_BIG_TITLE_LETTERING_RULE off, and
+    none where the text policy does not allow the title."""
 
 
 _NO_RULES = _DecidingRules()
@@ -664,13 +688,18 @@ def _reader_rules() -> _DecidingRules:
     return _DecidingRules(short_finds=pipeline_settings.OCR_SHORT_FIND_RULE)
 
 
-def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _DecidingRules:
+def _deciding_rules(
+    knobs: Mapping[str, Any], context: GateContext, *, title_tried: str | None = None
+) -> _DecidingRules:
     """The rules switched on, for a decision on one of the movie's posters under ``knobs``
-    (:func:`effective_gate_knobs`).
+    (:func:`effective_gate_knobs`). ``title_tried`` is the other title a poster is being decided
+    again with (OCR_TITLE_ALIASES).
     The director's words count except where a custom profile allows the director: one word of
     a name ("GUILLERMO") is not enough for the classifier to call the box a director's, so
     counting it would reject the very text the profile allows."""
     allows_director = knobs["mode"] == "custom" and knobs["allow_map"]["director"]
+    # The built-in Textless pins its mode alone, so its allow map still says the title is allowed.
+    allows_title = knobs["mode"] != "textless" and knobs["allow_map"]["title"]
     return _DecidingRules(
         confident_near_title=pipeline_settings.OCR_CONFIDENT_NEAR_TITLE_COUNTS,
         director_words=pipeline_settings.OCR_DIRECTOR_WORDS_COUNT and not allows_director,
@@ -685,6 +714,11 @@ def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _Deciding
         band_glyph_once=pipeline_settings.OCR_BAND_GLYPH_ONCE,
         odd_spelling=pipeline_settings.OCR_ODD_SPELLING_RULE,
         title_size_misread=pipeline_settings.OCR_TITLE_SIZE_MISREAD_RULE,
+        title_letters=(
+            _compact_text(title_tried or context.title_text or "")
+            if pipeline_settings.OCR_BIG_TITLE_LETTERING_RULE and allows_title
+            else ""
+        ),
     )
 
 
@@ -2435,6 +2469,38 @@ def _bbox_center_distance(b1: BoundingBox, b2: BoundingBox) -> float:
     return ((c1x - c2x) ** 2 + (c1y - c2y) ** 2) ** 0.5
 
 
+def _title_likeness(letters: str, title: str) -> float:
+    """How well a box's letters lie on some stretch of the title's, both as
+    :func:`_compact_text` gives them: 1.0 is a piece of the title."""
+    if not letters or not title:
+        return 0.0
+    if letters in title:
+        return 1.0
+    best = 0.0
+    for size in range(
+        max(1, len(letters) - _LETTERING_LENGTH_SLACK), len(letters) + _LETTERING_LENGTH_SLACK + 1
+    ):
+        for start in range(max(1, len(title) - size + 1)):
+            stretch = title[start : start + size]
+            likeness = difflib.SequenceMatcher(None, letters, stretch, autojunk=False).ratio()
+            best = max(best, likeness)
+    return best
+
+
+def _is_title_lettering(box: _DetectedBox | OCRTextBox, title: str) -> bool:
+    """Whether a big leftover box is the title's own lettering, in pieces or misread
+    (OCR_BIG_TITLE_LETTERING_RULE). ``title`` is the title's letters
+    (``_DecidingRules.title_letters``)."""
+    letters = _compact_text(box.text)
+    if len(letters) >= _LETTERING_MIN_PIECE and letters in title:
+        return True
+    return (
+        len(letters) >= _LETTERING_NEAR_MIN_CHARACTERS
+        and box.confidence < _LETTERING_PRINT_CONFIDENCE
+        and _title_likeness(letters, title) >= _LETTERING_MIN_LIKENESS
+    )
+
+
 def _residual_significance(
     box: _DetectedBox | OCRTextBox,
     *,
@@ -2465,7 +2531,8 @@ def _residual_significance(
         and box.confidence >= pipeline_settings.OCR_CONFIDENCE_THRESHOLD
         and (area >= min_big_area or (max(xs) - min(xs)) >= min_big_width)
     )
-    if box_is_big:
+    # The title's own lettering is not other text for its size; its words are still looked at.
+    if box_is_big and not (rules.title_letters and _is_title_lettering(box, rules.title_letters)):
         return True, ("big_area" if area >= min_big_area else "big_width"), False
     discounted = (
         title_box is not None
@@ -3335,6 +3402,8 @@ def decide_reading(
     box it covers holds a studio, format, or edition word that neither title has, also run
     together with other words, because the word match is loose ("4K" is near "4", and
     "THEATRICALCUT" holds a "the"). The first one that accepts wins.
+    That title, not the library's, is then the one a big leftover box may be the lettering of
+    (OCR_BIG_TITLE_LETTERING_RULE; ``title_tried`` in the extras of that decision).
 
     The rule itself moves no title box, but the title box of the poster it accepts can differ
     from the rejected decision's: with OCR_FOLD_RESCUE the look with folded letters may be the
@@ -3352,7 +3421,10 @@ def decide_reading(
     own = [str(phrase) for phrase in (extras or {}).get("extra_allowed") or ()]
     for alias in context.title_aliases:
         again = _decide_by_title(
-            path, reading, context, {**(extras or {}), "extra_allowed": [*own, alias.text]}
+            path,
+            reading,
+            context,
+            {**(extras or {}), "extra_allowed": [*own, alias.text], "title_tried": alias.text},
         )
         if not again.accepted or not (again.diagnostics or {}).get("title"):
             continue
@@ -3501,7 +3573,7 @@ def _decide_as_read(
     custom_rules = isinstance(profile, dict) and "rules" in profile
     extra_phrases = [str(p) for p in ((extras or {}).get("extra_allowed") or ()) if str(p).strip()]
     knobs = effective_gate_knobs(profile)
-    rules = _deciding_rules(knobs, context)
+    rules = _deciding_rules(knobs, context, title_tried=(extras or {}).get("title_tried"))
     title_tokens = context.title_tokens
     director_tokens = context.director_tokens
     excused_tokens = _excused_tokens(context, rules)
