@@ -564,6 +564,19 @@ _BRACKET_TOKEN = re.compile(r"\s*\[([^\[\]]*)\]\s*")
 # 9,615 posters, 1,770 of them labelled by eye, half of the movies held back: all bounds below
 # come from that trial, set by what a rule is about and not searched for one by one. Together
 # they rank 801 clean posters and 136 unwanted ones, where the model alone ranks 754 and 165.
+#
+# Short finds (OCR_SHORT_FIND_RULE). A lone "2" is a word of "Zootopia 2", and "mm" is close to
+# a word of a longer title. Left out of the four, 42 more unwanted posters and 12 more clean
+# ones are ranked. Fewest characters a box alone needs to be a find, unless it is all of the
+# title.
+_SHORT_FIND_MIN_CHARACTERS = 2
+# Up to this many, a box alone must be exactly a word of the title or a piece of it.
+_SHORT_FIND_MAX_CHARACTERS = 3
+# The title needs one find that spells this many, or all of a shorter title.
+_TITLE_FIND_MIN_CHARACTERS = 3
+# The sources of title evidence that are one box alone, not a line, a band, or a column.
+_ONE_BOX_SOURCES = frozenset({"box", "stray_signs"})
+
 # One glyph once (OCR_BAND_GLYPH_ONCE). Three passes read No Time to Die's one "007" as "007",
 # "0075", and "L00", which looked like a row of spaced letters. Least share of the smaller
 # rectangle two boxes have in common to be reads of the same lettering.
@@ -624,8 +637,8 @@ GENERIC_COMPANY_WORDS: frozenset[str] = frozenset(
 @dataclass(frozen=True)
 class _DecidingRules:
     """The switched rules the deciding step decides with. The reader's choice of passes takes
-    none of them (:data:`_NO_RULES`): what is read, and so what a run keeps, never depends on
-    how it will be decided."""
+    one of them, ``short_finds`` (:func:`_reader_rules`), and never one that hangs on the text
+    policy: what is read, and so what a run keeps, does not depend on how it will be decided."""
 
     confident_near_title: bool = False
     director_words: bool = False
@@ -636,12 +649,19 @@ class _DecidingRules:
     studio_marks: frozenset[str] = frozenset()
     """The words that are a studio mark on this movie's posters and never a piece of its title
     (:func:`_studio_marks`); none with OCR_STUDIO_MARK_NEVER_TITLE off."""
+    short_finds: bool = False
     band_glyph_once: bool = False
     odd_spelling: bool = False
     title_size_misread: bool = False
 
 
 _NO_RULES = _DecidingRules()
+
+
+def _reader_rules() -> _DecidingRules:
+    """What the reader asks when it looks whether the title has been found: nothing but whether
+    a character or two is enough (OCR_SHORT_FIND_RULE)."""
+    return _DecidingRules(short_finds=pipeline_settings.OCR_SHORT_FIND_RULE)
 
 
 def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _DecidingRules:
@@ -661,6 +681,7 @@ def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _Deciding
         studio_marks=(
             _studio_marks(context) if pipeline_settings.OCR_STUDIO_MARK_NEVER_TITLE else frozenset()
         ),
+        short_finds=pipeline_settings.OCR_SHORT_FIND_RULE,
         band_glyph_once=pipeline_settings.OCR_BAND_GLYPH_ONCE,
         odd_spelling=pipeline_settings.OCR_ODD_SPELLING_RULE,
         title_size_misread=pipeline_settings.OCR_TITLE_SIZE_MISREAD_RULE,
@@ -916,6 +937,33 @@ def _spells_turned(text: str, *, title_text: str, title_tokens: set[str]) -> boo
     )
 
 
+def _without_short_finds(
+    evidence: dict[int, _TitleEvidence],
+    boxes: list[_DetectedBox],
+    *,
+    title_compact: str,
+    token_compacts: set[str],
+) -> dict[int, _TitleEvidence]:
+    """The title evidence without the character or two that only happens to match, and none at
+    all when no find spells enough to be the title (OCR_SHORT_FIND_RULE)."""
+    texts = {id(box): _compact_text(box.text) for box in boxes}
+    kept: dict[int, _TitleEvidence] = {}
+    longest = 0
+    for box_id, found in evidence.items():
+        if found.source in _ONE_BOX_SOURCES:
+            spelled = texts[box_id]
+            if len(spelled) < _SHORT_FIND_MIN_CHARACTERS and spelled != title_compact:
+                continue
+            exact = spelled in token_compacts or spelled in title_compact
+            if len(spelled) <= _SHORT_FIND_MAX_CHARACTERS and not exact:
+                continue
+        else:
+            spelled = _compact_text(found.group_text)
+        kept[box_id] = found
+        longest = max(longest, len(spelled))
+    return kept if longest >= min(_TITLE_FIND_MIN_CHARACTERS, len(title_compact)) else {}
+
+
 def _find_title_evidence(
     boxes: list[_DetectedBox],
     *,
@@ -994,6 +1042,10 @@ def _find_title_evidence(
                 evidence[id(box)] = _TitleEvidence(
                     source="stray_signs", group_text=box.text, is_fragment=True
                 )
+    if rules.short_finds:
+        evidence = _without_short_finds(
+            evidence, boxes, title_compact=title_compact, token_compacts=token_compacts
+        )
     return evidence
 
 
@@ -2858,8 +2910,8 @@ def _text_state(
 
     ``title_pieces`` (rule B) add title evidence; ``second_reads`` (rule C) and boxes the
     movie's additional allowed text covers (``allowed_extra``) stay leftover boxes but never
-    count as significant. The reader calls this with none of them and no ``rules``, to decide
-    its extra passes on what it read alone; the deciding step with all of them.
+    count as significant. The reader calls this with none of them and :func:`_reader_rules`, to
+    decide its extra passes on what it read alone; the deciding step with all of them.
     """
     title_tokens = context.title_tokens
     title_text = context.title_text
@@ -3021,6 +3073,7 @@ def _title_recovered(
         title_tokens=context.title_tokens,
         image_width=image_width,
         image_height=image_height,
+        rules=_reader_rules(),
     )
     found = [box for box in boxes if id(box) in evidence]
     if not found or not pipeline_settings.OCR_RECOVERY_SHORT_PIECE_RULE:
@@ -3049,8 +3102,9 @@ def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateR
     code's default settings these are exactly the posters the gate used to read again (a
     poster it rejected as ``no_text`` or ``no_title``, or for any reason but a format word
     with no title found). Each keeps its own switch, and each keeps what it read only when it
-    found the title (:func:`_title_recovered`). A reader failure answers the gate's
-    ``ocr_error`` result.
+    found the title (:func:`_title_recovered`). With OCR_SHORT_FIND_RULE on, a character or two
+    is no title here either, so both also run for a poster on which nothing longer was found. A
+    reader failure answers the gate's ``ocr_error`` result.
     """
     try:
         image = np.asarray(Image.open(path).convert("RGB"))
@@ -3137,7 +3191,13 @@ def read_poster(path: Path, context: GateContext) -> TextReading | OCRCandidateR
     small_copy_error: str | None = None
 
     def _state() -> _TextState:
-        return _text_state(boxes, context, image_width=image_width, image_height=image_height)
+        return _text_state(
+            boxes,
+            context,
+            image_width=image_width,
+            image_height=image_height,
+            rules=_reader_rules(),
+        )
 
     state = _state()
     if (

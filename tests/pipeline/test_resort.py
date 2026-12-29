@@ -435,6 +435,7 @@ def test_a_record_without_a_recognition_model_is_resorted_as_before(
 
 
 NEWER_MODEL_RULES = (
+    "OCR_SHORT_FIND_RULE",
     "OCR_BAND_GLYPH_ONCE",
     "OCR_ODD_SPELLING_RULE",
     "OCR_TITLE_SIZE_MISREAD_RULE",
@@ -481,6 +482,7 @@ def test_a_record_without_the_studio_mark_switch_is_replayed_with_it_off(
 @pytest.mark.parametrize(
     ("name", "boxes", "off", "on"),
     [
+        ("OCR_SHORT_FIND_RULE", [("DU", 60, 500, 90, 515)], None, "no_title"),
         (
             "OCR_BAND_GLYPH_ONCE",
             [("D U", 100, 500, 340, 620), ("D", 100, 500, 200, 620), ("U", 240, 500, 340, 620)],

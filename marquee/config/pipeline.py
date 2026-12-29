@@ -407,6 +407,11 @@ class PipelineSettings(BaseSettings):
     # were worked out on its readings of the sixth blind evaluation's posters and change little
     # with today's model. Off until a blind evaluation has scored them with it. Bounds in
     # ocr_filter.py.
+    # A character or two read out of the artwork (a stray "2" for Zootopia 2) is not the title:
+    # one box alone must be exactly a word or a piece of it, and the title needs one find of
+    # three characters. The only one of the four the reader asks too: its later passes then run,
+    # so it also changes what is read. A run that is sorted again gets its deciding part alone.
+    OCR_SHORT_FIND_RULE: bool = False
     # Several passes' reads of one mark ("007", "0075", "L00") are one member of a row of spaced
     # letters, not a row by themselves.
     OCR_BAND_GLYPH_ONCE: bool = False
@@ -618,6 +623,7 @@ class PipelineSettings(BaseSettings):
                 "ignore_bracket_tokens": self.OCR_IGNORE_BRACKET_TOKENS,
                 "studio_mark_never_title": self.OCR_STUDIO_MARK_NEVER_TITLE,
                 "title_aliases": self.OCR_TITLE_ALIASES,
+                "short_find_rule": self.OCR_SHORT_FIND_RULE,
                 "band_glyph_once": self.OCR_BAND_GLYPH_ONCE,
                 "odd_spelling_rule": self.OCR_ODD_SPELLING_RULE,
                 "title_size_misread_rule": self.OCR_TITLE_SIZE_MISREAD_RULE,

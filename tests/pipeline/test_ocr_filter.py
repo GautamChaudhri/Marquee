@@ -1365,10 +1365,11 @@ BRACKETS = "OCR_IGNORE_BRACKET_TOKENS"
 NEVER_TITLE = "OCR_STUDIO_MARK_NEVER_TITLE"
 ALIASES = "OCR_TITLE_ALIASES"
 SHORT_PIECE = "OCR_RECOVERY_SHORT_PIECE_RULE"
+SHORT_FIND = "OCR_SHORT_FIND_RULE"
 GLYPH_ONCE = "OCR_BAND_GLYPH_ONCE"
 ODD_SPELLING = "OCR_ODD_SPELLING_RULE"
 TITLE_SIZE = "OCR_TITLE_SIZE_MISREAD_RULE"
-NEWER_MODEL_RULES = (GLYPH_ONCE, ODD_SPELLING, TITLE_SIZE)
+NEWER_MODEL_RULES = (SHORT_FIND, GLYPH_ONCE, ODD_SPELLING, TITLE_SIZE)
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2425,6 +2426,135 @@ def test_the_season_search_tries_every_set_that_is_one_phrase_in_the_same_order(
 # ── Four rules for the newer recognition model, all off ─────────────────────
 
 
+# A character or two is not the title (OCR_SHORT_FIND_RULE).
+
+ZOOTOPIA = "Zootopia 2"
+STRAY_TWO = ("2", 300, 300, 330, 350)
+
+
+@pytest.mark.parametrize(
+    ("title", "text", "stays"),
+    [
+        (ZOOTOPIA, "2", False),
+        ("9", "9", True),
+        ("F1", "F1", True),
+        ("Up", "UP", True),
+        ("Run", "RU", False),  # a piece of the title, but no find of three
+        ("Run", "RUN", True),
+        ("No Time to Die", "DIE", True),
+        ("Civil War", "OWR", False),  # three characters that are no piece of it
+        ("Memento", "EMENT", True),
+        ("Civil War", "CIWIL", True),  # longer finds may still be near misses
+    ],
+)
+def test_a_short_find_alone_must_be_the_title(
+    title: str, text: str, stays: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    boxes = [(text, 230, 500, 270, 512)]
+    before = _decide(monkeypatch, boxes, title=title)
+    assert before.accepted and _boxes(before)[0]["title_match_source"] == "box"
+    after = _decide(monkeypatch, boxes, SHORT_FIND, title=title)
+    assert after.accepted is stays
+    if stays:
+        assert after.title_bbox == before.title_bbox
+    else:
+        assert after.reason == "no_title" and after.title_bbox is None
+
+
+def test_letters_on_one_line_that_spell_the_title_are_no_short_find(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    letters = [("R", 60, 300, 160, 420), ("U", 200, 300, 300, 420), ("N", 340, 300, 440, 420)]
+    found = _decide(monkeypatch, letters, SHORT_FIND, title="Run")
+    assert found.accepted
+    assert [box["title_match_source"] for box in _boxes(found)] == ["line_window"] * 3
+    # Two of them are not enough: the line spells no three characters.
+    assert not _decide(monkeypatch, letters[:2], SHORT_FIND, title="Run").title_bbox
+
+
+def test_a_short_find_beside_the_title_stays_only_when_it_is_exact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dropped find is leftover text like any other, and counts when it is large."""
+    title = "A Good Day to Die Hard"
+    hard = ("DIE HARD", 60, 500, 440, 620)
+    for text, stays in (("DA", True), ("GOO", True), ("KA", False), ("DYE", False)):
+        boxes = [hard, (text, 100, 100, 250, 200)]
+        before = _decide(monkeypatch, boxes, title=title)
+        assert before.accepted and _boxes(before)[1]["is_title"], text
+        after = _decide(monkeypatch, boxes, SHORT_FIND, title=title)
+        assert _boxes(after)[0]["is_title"]
+        assert _boxes(after)[1]["is_title"] is stays, text
+        if stays:
+            assert after.accepted
+            continue
+        assert after.reason == "text_heavy" and _boxes(after)[1]["counts_toward_rejection"]
+        assert after.title_bbox == _decide(monkeypatch, [hard], title=title).title_bbox
+
+
+def test_one_character_beside_the_title_is_no_part_of_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    title = "A Good Day to Die Hard"
+    boxes = [("DIE HARD", 60, 500, 440, 620), ("A", 230, 100, 270, 150)]
+    for on, stays in (((), True), ((SHORT_FIND,), False)):
+        result = _decide(monkeypatch, boxes, *on, title=title)
+        assert [box["is_title"] for box in _boxes(result)] == [True, stays]
+
+
+def test_the_reader_goes_on_when_it_found_only_a_character_or_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the rule the title recovery runs for a poster whose own reads hold only a "2"."""
+    copies = {
+        "full": [("2", MIDDLE, 0.99)],
+        "title_recovery": [("ZOOTOPIA", ABOVE, 0.60)],
+    }
+    monkeypatch.setattr(ocr_filter.pipeline_settings, SHORT_FIND, False)
+    before = _read_copies(monkeypatch, tmp_path, ZOOTOPIA, **copies)
+    assert not before.title_recovery_triggered and _kept(before) == [("2", "full")]
+    monkeypatch.setattr(ocr_filter.pipeline_settings, SHORT_FIND, True)
+    reading = _read_copies(monkeypatch, tmp_path, ZOOTOPIA, **copies)
+    assert reading.title_recovery_recovered and not reading.small_copy_triggered
+    assert _kept(reading) == [("2", "full"), ("ZOOTOPIA", "title_recovery")]
+
+
+def test_a_recovery_step_that_found_only_a_character_keeps_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However surely the "2" was read, and although it is a word of the title: the smaller
+    copies then run, and what they read is held to the same."""
+    stray = {"title_recovery": [("2", MIDDLE, 0.99)]}
+    whole = {**stray, "small_60": [("ZOOTOPIA 2", ABOVE, 0.60)]}
+    again = {**stray, "small_60": [("2", MIDDLE, 0.99), ("DISNEY", ABOVE, 0.99)]}
+    for copies, kept in ((whole, [("ZOOTOPIA 2", "small_60")]), (again, [])):
+        monkeypatch.setattr(ocr_filter.pipeline_settings, SHORT_FIND, False)
+        before = _read_copies(monkeypatch, tmp_path, ZOOTOPIA, **copies)
+        assert _kept(before) == [("2", "title_recovery")] and not before.small_copy_triggered
+        monkeypatch.setattr(ocr_filter.pipeline_settings, SHORT_FIND, True)
+        reading = _read_copies(monkeypatch, tmp_path, ZOOTOPIA, **copies)
+        assert reading.title_recovery_triggered and not reading.title_recovery_recovered
+        assert reading.small_copy_triggered and reading.small_copy_recovered is bool(kept)
+        assert _kept(reading) == kept
+
+
+def test_the_reader_asks_none_of_the_other_three(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each would change whether a title was found, and so which passes run."""
+    path = tmp_path / "poster.png"
+    Image.new("RGB", (500, 750), "black").save(path)
+    for title, boxes in (("Possessor", [("POSS三22OR", 60, 500, 440, 620)]), ("Ash", ASH_READS)):
+        context = ocr_filter.PosterTextFilter(title, num_workers=1).gate_context()
+        readings = []
+        for on in (True, False):
+            _defaults(monkeypatch)
+            for name in (GLYPH_ONCE, ODD_SPELLING, TITLE_SIZE):
+                monkeypatch.setattr(ocr_filter.pipeline_settings, name, on)
+            reader = _OnePass([box[:5] for box in boxes])
+            monkeypatch.setattr(ocr_filter, "_worker_ocr", reader)
+            readings.append(ocr_filter.read_poster(path, context).to_json())
+        assert readings[0] == readings[1], title
+
+
 # One glyph once (OCR_BAND_GLYPH_ONCE).
 
 ASH_READS = [
@@ -2506,6 +2636,8 @@ def test_the_title_with_stray_signs_is_the_title(monkeypatch: pytest.MonkeyPatch
     region = _boxes(found)[0]
     assert region["title_match_source"] == "stray_signs" and region["is_title_fragment"]
     assert region["title_group_text"] == "POSS三22OR"
+    # It is a find of one box, and long enough to be the title.
+    assert _decide(monkeypatch, boxes, ODD_SPELLING, SHORT_FIND, title="Possessor").accepted
     # A studio mark is no more the title for its signs.
     marked = [("DUNE", 60, 300, 440, 420), ("PARAM0UNT+ SEARCH", 60, 500, 440, 560)]
     assert not _decide(monkeypatch, marked, ODD_SPELLING, NEVER_TITLE).accepted
@@ -2672,3 +2804,10 @@ def test_the_two_rules_never_look_at_an_accepted_poster_or_without_second_reads(
     reading = ocr_filter.TextReading.from_json(result.reading)
     again = ocr_filter.decide_reading(Path("poster.png"), reading, context, None)
     assert again.reason == "text_heavy" and "second_read_rule" not in again.diagnostics
+
+
+def test_the_four_rules_off_leave_the_trace_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _decide(monkeypatch, NOSSIW, SHORT_FIND, GLYPH_ONCE, title="Mission: Impossible")
+    assert set(_set_aside(result)) == {"triggered", "second_reads"}
+    for name in NEWER_MODEL_RULES:
+        assert PipelineSettings.model_fields[name].default is False

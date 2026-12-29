@@ -82,6 +82,7 @@ ADDED_SWITCHES: tuple[str, ...] = (
     "OCR_IGNORE_BRACKET_TOKENS",
     "OCR_STUDIO_MARK_NEVER_TITLE",
     "OCR_TITLE_ALIASES",
+    "OCR_SHORT_FIND_RULE",
     "OCR_BAND_GLYPH_ONCE",
     "OCR_ODD_SPELLING_RULE",
     "OCR_TITLE_SIZE_MISREAD_RULE",
@@ -91,7 +92,8 @@ ADDED_SWITCHES: tuple[str, ...] = (
 was made before the rule existed and is replayed with it off, so a run keeps the rules it was
 made with until the movie is run again. Any other setting a record lacks keeps this process's
 value. OCR_RECOVERY_SHORT_PIECE_RULE belongs to the reader, which a re-sort never runs: it
-changes no replay, and stands here so that a record is not said to have been read with it."""
+changes no replay, and stands here so that a record is not said to have been read with it.
+OCR_SHORT_FIND_RULE has a reader part as well; a re-sort applies its deciding part alone."""
 
 _SETTINGS_LOCK = threading.Lock()
 
