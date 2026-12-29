@@ -1298,6 +1298,15 @@ classifies as a studio mark or the director's credit is never set aside. The reg
 `is_second_read` like any second read, and the trace's `second_read_rule` says how many were
 `turned_reads` and `title_size_misreads`.
 
+**Big title lettering** (`OCR_BIG_TITLE_LETTERING_RULE`, **off by default** until a blind evaluation
+has scored it). A large leftover box that is read with confidence counts as other text whatever it
+says, and most clean posters lost to that are lost to their own title, misread ("PANTHER E") or read
+in pieces ("BL"). With the switch on, and where the text profile allows the title, such a box does
+not count for its size when its letters are a stretch of the title's, or when it has four or more, is
+at least 0.70 like such a stretch, and was read under 0.99 (what is read more surely is print). It is
+then judged by its words like a small box; neither what is read nor the title found changes, and like
+the four it applies to new runs only.
+
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.7.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line
 orientation on (`PP-LCNet_x1_0_textline_ori`; a single line set vertically is read through it).
