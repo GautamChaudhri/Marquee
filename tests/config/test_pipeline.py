@@ -129,6 +129,8 @@ def test_the_title_alias_rule_is_off_can_be_switched_on_and_is_named_in_the_arch
 
 NEWER_MODEL_RULES = [
     "OCR_BAND_GLYPH_ONCE",
+    "OCR_ODD_SPELLING_RULE",
+    "OCR_TITLE_SIZE_MISREAD_RULE",
 ]
 
 

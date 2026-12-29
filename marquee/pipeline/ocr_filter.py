@@ -569,6 +569,30 @@ _BRACKET_TOKEN = re.compile(r"\s*\[([^\[\]]*)\]\s*")
 # rectangle two boxes have in common to be reads of the same lettering.
 _BAND_TWIN_MIN_OVERLAP = 0.5
 
+# Odd spellings (OCR_ODD_SPELLING_RULE): the title with other signs where letters should be.
+# Marks that stand for nothing and are left out, like white space.
+_STRAY_IGNORED_MARKS = frozenset(":-.,'!?·_")
+# Fewest letters that must still be letters, and their least share of the box's signs: with
+# fewer, a pattern of "any sign" fits too many titles.
+_STRAY_MIN_LETTERS = 5
+_STRAY_MIN_LETTER_SHARE = 0.6
+# The box is at least this long, as a share of the title's shortest word of so many letters.
+_STRAY_MIN_WORD_SHARE = 0.5
+_STRAY_WORD_MIN_LETTERS = 5
+# Fewest characters of a box that is read upside down: a shorter one turns into too much.
+_TURNED_MIN_CHARACTERS = 4
+# What a character looks like upside down; in capitals only these four look like another.
+_TURNED = str.maketrans("mwnudpbq69", "wmunpdqb96")
+_TURNED_CAPITALS = str.maketrans("mw69", "wm96")
+
+# Misreads at the title's size (OCR_TITLE_SIZE_MISREAD_RULE). A confident box of two characters
+# counts as other text by its size alone, and stylised title lettering is read as "M:1-4", "HI",
+# or "EN". Least glyph height as a share of the title boxes' median: marks and credits beside a
+# title are set smaller.
+_TITLE_SIZE_MIN_HEIGHT_RATIO = 0.8
+# A word of this many characters is a word, not a misread ("FROM"); one of digits is no word.
+_TITLE_SIZE_WORD_CHARACTERS = 4
+
 # Studio marks beside the title (OCR_STUDIO_MARK_NEVER_TITLE). A mark on the title's line was
 # taken into it ("MARVEL THEDARKWORLD", "HIGH LIFE A24"), and "Paramount+" is a loose match for
 # "Apartment". Least confidence a mark is read with, as for the short marks.
@@ -613,6 +637,8 @@ class _DecidingRules:
     """The words that are a studio mark on this movie's posters and never a piece of its title
     (:func:`_studio_marks`); none with OCR_STUDIO_MARK_NEVER_TITLE off."""
     band_glyph_once: bool = False
+    odd_spelling: bool = False
+    title_size_misread: bool = False
 
 
 _NO_RULES = _DecidingRules()
@@ -636,6 +662,8 @@ def _deciding_rules(knobs: Mapping[str, Any], context: GateContext) -> _Deciding
             _studio_marks(context) if pipeline_settings.OCR_STUDIO_MARK_NEVER_TITLE else frozenset()
         ),
         band_glyph_once=pipeline_settings.OCR_BAND_GLYPH_ONCE,
+        odd_spelling=pipeline_settings.OCR_ODD_SPELLING_RULE,
+        title_size_misread=pipeline_settings.OCR_TITLE_SIZE_MISREAD_RULE,
     )
 
 
@@ -842,6 +870,52 @@ def _column_evidence(
     return {}
 
 
+def _spells_with_stray_signs(text: str, *, title_compact: str, token_compacts: set[str]) -> bool:
+    """Whether a box spells a stretch of the title with other signs in place of some letters
+    ("POSS三22OR"), each standing for any one character (OCR_ODD_SPELLING_RULE)."""
+    signs = [
+        sign
+        for sign in _fold_letters(text).lower()
+        if not sign.isspace() and sign not in _STRAY_IGNORED_MARKS
+    ]
+    letters = sum("a" <= sign <= "z" for sign in signs)
+    if (
+        letters < _STRAY_MIN_LETTERS
+        or letters == len(signs)
+        or letters / len(signs) < _STRAY_MIN_LETTER_SHARE
+    ):
+        return False
+    shortest = min(
+        (len(token) for token in token_compacts if len(token) >= _STRAY_WORD_MIN_LETTERS),
+        default=len(title_compact),
+    )
+    if len(signs) < _STRAY_MIN_WORD_SHARE * shortest:
+        return False
+    pattern = "".join(sign if "a" <= sign <= "z" else "." for sign in signs)
+    return re.search(pattern, title_compact) is not None
+
+
+def _spells_turned(text: str, *, title_text: str, title_tokens: set[str]) -> bool:
+    """Whether a box is the title read upside down ("NOSSIW" on Mission: Impossible), with its
+    letters turned into the ones they look like or not (OCR_ODD_SPELLING_RULE)."""
+    compact = _compact_text(text)
+    if len(compact) < _TURNED_MIN_CHARACTERS:
+        return False
+    title_compact = _compact_text(title_text)
+    token_compacts = {_compact_text(token) for token in title_tokens if _compact_text(token)}
+    backwards = compact[::-1]
+    return any(
+        _compact_matches_title(
+            spelled, title_compact=title_compact, title_token_compacts=token_compacts
+        )
+        for spelled in (
+            backwards.translate(_TURNED),
+            backwards,
+            backwards.translate(_TURNED_CAPITALS),
+        )
+    )
+
+
 def _find_title_evidence(
     boxes: list[_DetectedBox],
     *,
@@ -912,6 +986,14 @@ def _find_title_evidence(
         evidence.setdefault(box_id, band_evidence)
     if rules.column_title and not evidence:
         evidence = _column_evidence(boxes, title_compact=title_compact, image_height=image_height)
+    if rules.odd_spelling:
+        for box in boxes:
+            if id(box) not in evidence and _spells_with_stray_signs(
+                box.text, title_compact=title_compact, token_compacts=token_compacts
+            ):
+                evidence[id(box)] = _TitleEvidence(
+                    source="stray_signs", group_text=box.text, is_fragment=True
+                )
     return evidence
 
 
@@ -1083,6 +1165,24 @@ def _is_second_read(
         if _polygon_share_inside(box.bbox, anchor.bbox) >= _SECOND_READ_MIN_SHARE:
             return True
     return False
+
+
+def _is_title_size_misread(box: _DetectedBox, anchors: list[_DetectedBox]) -> bool:
+    """Whether a counted leftover box is title lettering misread as something short
+    (OCR_TITLE_SIZE_MISREAD_RULE): about as tall as the title's own, and neither a word nor a
+    number."""
+    if not box.geometry_valid or not anchors:
+        return False
+    compact = _compact_text(box.text)
+    if not compact or compact.isdigit():
+        return False
+    if any(
+        len(word) >= _TITLE_SIZE_WORD_CHARACTERS and not word.isdigit()
+        for word in _normalise(box.text).split()
+    ):
+        return False
+    title_height = _median([_glyph_height(anchor.bbox) for anchor in anchors])
+    return _glyph_height(box.bbox) >= _TITLE_SIZE_MIN_HEIGHT_RATIO * title_height
 
 
 def _detect_top_billing_bands(
@@ -3392,6 +3492,9 @@ def _decide_as_read(
     # out of what counts toward rejection (they stay leftover text, not title evidence).
     second_read_triggered = False
     second_reads: set[int] = set()
+    # Those of them set aside as the title read upside down, and as title lettering misread.
+    turned_reads: set[int] = set()
+    title_size_misreads: set[int] = set()
 
     def _build_state() -> tuple[
         dict[int, _TitleEvidence],
@@ -3652,6 +3755,16 @@ def _decide_as_read(
             extra["second_read_rule"] = {
                 "triggered": second_read_triggered,
                 "second_reads": sum(1 for box in boxes if id(box) in second_reads),
+                # How many of those the two rules in the same step set aside; only with one of
+                # them on, so every other trace is what it was before them.
+                **(
+                    {
+                        "turned_reads": len(turned_reads),
+                        "title_size_misreads": len(title_size_misreads),
+                    }
+                    if rules.odd_spelling or rules.title_size_misread
+                    else {}
+                ),
             }
             for box, region in zip(boxes, detected_boxes, strict=True):
                 region["is_second_read"] = id(box) in second_reads
@@ -3745,7 +3858,9 @@ def _decide_as_read(
     # Rule C, second reads. Only a poster rejected for other text with a title found is
     # looked at again, so a poster accepted today can never change by this rule. A box it
     # sets aside stops counting toward rejection and adds no title evidence: the title box,
-    # and the title geometry measured from it, stay as they were.
+    # and the title geometry measured from it, stay as they were. The title read upside down
+    # and title lettering misread at the title's size are looked for in the same step, on the
+    # same boxes, and set aside in the same way.
     if (
         pipeline_settings.OCR_SECOND_READ_RULE
         and not decision["accepted"]
@@ -3788,6 +3903,15 @@ def _decide_as_read(
             )
             if _is_second_read(box, anchors, pass_by_id=pass_by_id, category=category):
                 found.add(id(box))
+            elif category in _SECOND_READ_KEPT_CATEGORIES:
+                continue
+            elif rules.odd_spelling and _spells_turned(
+                box.text, title_text=title_text or "", title_tokens=title_tokens
+            ):
+                turned_reads.add(id(box))
+            elif rules.title_size_misread and _is_title_size_misread(box, anchors):
+                title_size_misreads.add(id(box))
+        found |= turned_reads | title_size_misreads
         if found:
             second_reads = found
             (

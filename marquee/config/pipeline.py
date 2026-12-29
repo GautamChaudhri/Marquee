@@ -410,6 +410,13 @@ class PipelineSettings(BaseSettings):
     # Several passes' reads of one mark ("007", "0075", "L00") are one member of a row of spaced
     # letters, not a row by themselves.
     OCR_BAND_GLYPH_ONCE: bool = False
+    # The title with other signs where letters should be ("POSS三22OR") is the title, and the
+    # title read upside down ("NOSSIW") is a second read of it. The second needs
+    # OCR_SECOND_READ_RULE.
+    OCR_ODD_SPELLING_RULE: bool = False
+    # Short lettering as tall as the title's own that is no word and no number ("M:1-4") is the
+    # title misread, not other text. Needs OCR_SECOND_READ_RULE.
+    OCR_TITLE_SIZE_MISREAD_RULE: bool = False
 
     # ── Text-gate mode presets ───────────────────────────────────────
     # "title_only" = current strict behaviour (require title, reject residual).
@@ -612,6 +619,8 @@ class PipelineSettings(BaseSettings):
                 "studio_mark_never_title": self.OCR_STUDIO_MARK_NEVER_TITLE,
                 "title_aliases": self.OCR_TITLE_ALIASES,
                 "band_glyph_once": self.OCR_BAND_GLYPH_ONCE,
+                "odd_spelling_rule": self.OCR_ODD_SPELLING_RULE,
+                "title_size_misread_rule": self.OCR_TITLE_SIZE_MISREAD_RULE,
                 "document_preprocessor": OCR_DOCUMENT_PREPROCESSOR,
             },
             "extended_features": {

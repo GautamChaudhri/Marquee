@@ -434,7 +434,11 @@ def test_a_record_without_a_recognition_model_is_resorted_as_before(
         assert after["diagnostic_ledger"] == before["diagnostic_ledger"]
 
 
-NEWER_MODEL_RULES = ("OCR_BAND_GLYPH_ONCE",)
+NEWER_MODEL_RULES = (
+    "OCR_BAND_GLYPH_ONCE",
+    "OCR_ODD_SPELLING_RULE",
+    "OCR_TITLE_SIZE_MISREAD_RULE",
+)
 
 
 def test_a_record_names_the_added_switches_and_keeps_the_ones_it_was_made_with(fake_run, tmp_path):
@@ -482,6 +486,18 @@ def test_a_record_without_the_studio_mark_switch_is_replayed_with_it_off(
             [("D U", 100, 500, 340, 620), ("D", 100, 500, 200, 620), ("U", 240, 500, 340, 620)],
             None,
             "text_heavy",
+        ),
+        (
+            "OCR_ODD_SPELLING_RULE",
+            [("DUNE", 60, 500, 440, 620), ("ENUD", 60, 100, 440, 220)],
+            "text_heavy",
+            None,
+        ),
+        (
+            "OCR_TITLE_SIZE_MISREAD_RULE",
+            [("DUNE", 60, 500, 440, 620), ("HI", 60, 100, 300, 220)],
+            "text_heavy",
+            None,
         ),
     ],
 )

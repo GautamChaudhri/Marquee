@@ -1366,7 +1366,9 @@ NEVER_TITLE = "OCR_STUDIO_MARK_NEVER_TITLE"
 ALIASES = "OCR_TITLE_ALIASES"
 SHORT_PIECE = "OCR_RECOVERY_SHORT_PIECE_RULE"
 GLYPH_ONCE = "OCR_BAND_GLYPH_ONCE"
-NEWER_MODEL_RULES = (GLYPH_ONCE,)
+ODD_SPELLING = "OCR_ODD_SPELLING_RULE"
+TITLE_SIZE = "OCR_TITLE_SIZE_MISREAD_RULE"
+NEWER_MODEL_RULES = (GLYPH_ONCE, ODD_SPELLING, TITLE_SIZE)
 
 
 def test_confident_text_near_the_title_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2491,3 +2493,182 @@ def test_boxes_that_share_less_than_half_are_two_pieces_of_lettering() -> None:
     assert kept == [wide] and twins == {id(half): wide}
     kept, twins = ocr_filter._reads_of_one_glyph([less, wide])
     assert kept == [less, wide] and not twins
+
+
+# Odd spellings (OCR_ODD_SPELLING_RULE).
+
+
+def test_the_title_with_stray_signs_is_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    boxes = [("POSS三22OR", 157, 58, 487, 140)]
+    assert _decide(monkeypatch, boxes, title="Possessor").reason == "text_heavy"
+    found = _decide(monkeypatch, boxes, ODD_SPELLING, title="Possessor")
+    assert found.accepted and found.title_bbox is not None
+    region = _boxes(found)[0]
+    assert region["title_match_source"] == "stray_signs" and region["is_title_fragment"]
+    assert region["title_group_text"] == "POSS三22OR"
+    # A studio mark is no more the title for its signs.
+    marked = [("DUNE", 60, 300, 440, 420), ("PARAM0UNT+ SEARCH", 60, 500, 440, 560)]
+    assert not _decide(monkeypatch, marked, ODD_SPELLING, NEVER_TITLE).accepted
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "taken"),
+    [
+        ("POSS三22OR", "Possessor", True),
+        ("P.O'S-S 三22 OR!", "Possessor", True),  # marks and white space stand for nothing
+        ("ＰＯＳＳ三ＯＲ", "Possessor", False),  # one sign for three letters
+        ("ＰＯＳＳ三三三ＯＲ", "Possessor", True),  # full-width letters are letters
+        ("POSS三", "Possessor", False),  # four letters
+        ("SSESS", "Possessor", False),  # letters only: the other matchers' business
+        ("POSSE三三三三", "Possessor", False),  # five letters of nine
+        ("POSS三222OR", "Possessor", False),  # a sign too many
+        ("TRANS三", "Transubstantiation", False),  # not half as long as the word
+        ("TRAN三UBST", "Transubstantiation", True),
+        ("GET三UT", "Get Out", True),  # half as long as the whole title, which has no long word
+    ],
+)
+def test_what_a_spelling_with_stray_signs_is(text: str, title: str, taken: bool) -> None:
+    compact = title.lower().replace(" ", "")
+    spelled = ocr_filter._spells_with_stray_signs(
+        text, title_compact=compact, token_compacts=set(title.lower().split())
+    )
+    assert spelled is taken
+
+
+NOSSIW = [("POSSIBLE", 62, 380, 459, 480), ("NOSSIW", 144, 258, 425, 360)]
+"""MISSION upside down over IMPOSSIBLE, as the newer model reads one poster."""
+
+
+def _set_aside(result: OCRCandidateResult) -> dict:
+    assert result.diagnostics is not None
+    return result.diagnostics["second_read_rule"]
+
+
+def test_the_title_read_upside_down_is_set_aside(monkeypatch: pytest.MonkeyPatch) -> None:
+    title = "Mission: Impossible"
+    before = _decide(monkeypatch, NOSSIW, title=title)
+    assert before.reason == "text_heavy" and _boxes(before)[1]["counts_toward_rejection"]
+    assert _set_aside(before) == {"triggered": True, "second_reads": 0}
+
+    after = _decide(monkeypatch, NOSSIW, ODD_SPELLING, title=title)
+    assert after.accepted
+    assert _set_aside(after) == {
+        "triggered": True,
+        "second_reads": 1,
+        "turned_reads": 1,
+        "title_size_misreads": 0,
+    }
+    region = _boxes(after)[1]
+    assert region["is_second_read"] and not region["is_title"] and region["is_residual"]
+    assert not region["counts_toward_rejection"]
+    assert after.title_bbox == before.title_bbox
+    assert [box.text for box in after.residual_boxes] == ["NOSSIW"]
+
+
+def test_a_studios_name_is_no_title_upside_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    movie = {"title": "Mission: Impossible", "studios": ("Nossiw Films",)}
+    for rule in (ODD_SPELLING, TITLE_SIZE):
+        result = _decide(monkeypatch, NOSSIW, rule, **movie)
+        assert _boxes(result)[1]["category"] == "studio"
+        assert result.reason == "text_heavy" and _boxes(result)[1]["counts_toward_rejection"]
+
+
+@pytest.mark.parametrize(
+    ("text", "title", "turned"),
+    [
+        ("NOSSIW", "Mission", True),
+        ("OTNWEW", "Memento", True),
+        # Each of these answers to one of the three spellings only.
+        ("WUWINIW", "Minimum", True),  # capitals: the W is an M, the N stays
+        ("wnwiuiw", "Minimum", True),  # small letters: the u is an n too
+        ("MUMINIM", "Minimum", True),  # backwards as it stands
+        ("SIW", "Mission", False),  # three characters
+        ("TARANTINO", "Mission", False),
+        ("MISSOURI", "Memento", False),
+    ],
+)
+def test_what_reads_as_the_title_upside_down(text: str, title: str, turned: bool) -> None:
+    spelled = ocr_filter._spells_turned(text, title_text=title, title_tokens={title.lower()})
+    assert spelled is turned
+
+
+# Misreads at the title's size (OCR_TITLE_SIZE_MISREAD_RULE).
+
+PROTOCOL = ("GHOST PROTOCOL", 60, 400, 440, 500)
+
+
+@pytest.mark.parametrize(
+    ("text", "height", "set_aside"),
+    [
+        ("M:1-4", 100, True),
+        ("M:1-4", 80, True),
+        ("M:1-4", 79, False),
+        ("M:1-4", 50, False),
+        ("HI", 100, True),
+        ("1999 HI", 100, True),  # a number beside it is no word
+        ("2049", 100, False),
+        ("FROM", 100, False),
+        ("HI FROM", 100, False),
+    ],
+)
+def test_a_short_misread_as_tall_as_the_title_is_set_aside(
+    text: str, height: int, set_aside: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    movie = {"title": "Mission: Impossible - Ghost Protocol"}
+    boxes = [PROTOCOL, (text, 60, 100, 300, 100 + height)]
+    before = _decide(monkeypatch, boxes, **movie)
+    assert before.reason == "text_heavy" and _boxes(before)[1]["counts_toward_rejection"]
+    after = _decide(monkeypatch, boxes, TITLE_SIZE, **movie)
+    assert after.accepted is set_aside
+    assert _set_aside(after) == {
+        "triggered": True,
+        "second_reads": int(set_aside),
+        "turned_reads": 0,
+        "title_size_misreads": int(set_aside),
+    }
+    assert _boxes(after)[1]["is_second_read"] is set_aside
+    assert not _boxes(after)[1]["is_title"] and after.title_bbox == before.title_bbox
+
+
+def test_the_title_size_is_the_middle_one_of_its_boxes(monkeypatch: pytest.MonkeyPatch) -> None:
+    movie = {"title": "Mission: Impossible - Ghost Protocol"}
+    lines = [
+        ("MISSION", 60, 300, 440, 340),
+        ("IMPOSSIBLE", 60, 360, 440, 420),
+        ("GHOST PROTOCOL", 60, 450, 440, 600),
+    ]
+    for height, set_aside in ((48, True), (47, False)):
+        misread = ("M:1-4", 60, 100, 300, 100 + height)
+        result = _decide(monkeypatch, [*lines, misread], TITLE_SIZE, **movie)
+        assert result.accepted is set_aside, height
+
+
+def test_a_short_studio_mark_as_tall_as_the_title_still_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for text, category in (("A24", "studio"), ("A2X", None)):
+        result = _decide(monkeypatch, [DUNE_LINE, (text, 60, 100, 300, 220)], TITLE_SIZE)
+        assert (_boxes(result)[1]["category"] == "studio") is (category == "studio")
+        assert result.accepted is (category is None), text
+
+
+def test_the_two_rules_never_look_at_an_accepted_poster_or_without_second_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    small = [PROTOCOL, ("HI", 60, 100, 75, 110)]
+    movie = {"title": "Mission: Impossible - Ghost Protocol"}
+    before = _decide(monkeypatch, small, **movie)
+    after = _decide(monkeypatch, small, ODD_SPELLING, TITLE_SIZE, **movie)
+    assert before.accepted and after.accepted
+    assert not _set_aside(after)["triggered"] and not _set_aside(after)["second_reads"]
+    assert after.title_bbox == before.title_bbox and _boxes(after) == _boxes(before)
+
+    # Both live in the second-read rule's step, and are off with it.
+    large = [PROTOCOL, ("M:1-4", 60, 100, 300, 200)]
+    result = _decide(monkeypatch, large, ODD_SPELLING, TITLE_SIZE, **movie)
+    assert result.accepted
+    monkeypatch.setattr(ocr_filter.pipeline_settings, "OCR_SECOND_READ_RULE", False)
+    context = ocr_filter.PosterTextFilter(movie["title"], num_workers=1).gate_context()
+    reading = ocr_filter.TextReading.from_json(result.reading)
+    again = ocr_filter.decide_reading(Path("poster.png"), reading, context, None)
+    assert again.reason == "text_heavy" and "second_read_rule" not in again.diagnostics
