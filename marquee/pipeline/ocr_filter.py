@@ -2474,8 +2474,6 @@ def _title_likeness(letters: str, title: str) -> float:
     :func:`_compact_text` gives them: 1.0 is a piece of the title."""
     if not letters or not title:
         return 0.0
-    if letters in title:
-        return 1.0
     best = 0.0
     for size in range(
         max(1, len(letters) - _LETTERING_LENGTH_SLACK), len(letters) + _LETTERING_LENGTH_SLACK + 1
