@@ -1264,6 +1264,40 @@ says, and is re-sorted with the ones it recorded. The rule is off because it was
 posters it was measured on had been seen: on 128 movies it was not made on, the first form was right
 for 14 of the 32 posters it admitted, the final one for 12 of 12.
 
+**Four rules for the newer recognition model,** each behind a switch and all **off by default**.
+They answer what `PP-OCRv6_medium_rec` (`OCR_RECOGNITION_MODEL`, below) reads differently, change
+little with today's model, and stay off until a blind evaluation has scored the two together. None
+is on the Settings page. Like the eight above they apply to new runs only, and a run's record says
+which of them it was made with.
+
+- **A character or two is not the title** (`OCR_SHORT_FIND_RULE`). The newer model reads stray digits
+  and letters out of artwork with confidence, and a lone "2" is a word of "Zootopia 2". A box that is
+  the title by itself, not as part of a line or a row of letters, needs two characters, and one of two
+  or three must be exactly a word or a piece of the title; the title needs one find of three
+  characters. A title shorter than that needs all of itself. It is the only one of the four the
+  reader asks as well: a poster on which nothing longer was found is read again by the title
+  recovery and the smaller copies, and those keep nothing they read when a short find is all they
+  found. So it also changes what is read; a re-sort applies its deciding part alone.
+- **One piece of lettering is one letter of a row** (`OCR_BAND_GLYPH_ONCE`). Large boxes close
+  together on one line can be a title set in spaced letters. Three passes' reads of one mark ("007",
+  "0075", "L00") looked like such a row. Of boxes that share at least half of the smaller one's
+  rectangle, the most confident alone takes part in the search, and the others are the title only if
+  it is.
+- **Odd spellings of the title** (`OCR_ODD_SPELLING_RULE`). A box that spells a stretch of the title
+  with other signs in place of some letters ("POSS三22OR") is the title (`stray_signs`): at least five
+  letters, and three signs in five. A leftover box that is the title read upside down ("NOSSIW" on
+  Mission: Impossible) is set aside as a second read of it.
+- **Misreads at the title's size** (`OCR_TITLE_SIZE_MISREAD_RULE`). A leftover box at least 0.8 times
+  as tall as the title's boxes (their median glyph height), with no word of four letters or more and
+  not only a number, is title lettering read as something else ("M:1-4"), and is set aside in the same
+  way.
+
+What the last two set aside is handled in the second-read rule's step, and so only on a poster
+already rejected for other text, and only while `OCR_SECOND_READ_RULE` is on. A box the gate
+classifies as a studio mark or the director's credit is never set aside. The region is marked
+`is_second_read` like any second read, and the trace's `second_read_rule` says how many were
+`turned_reads` and `title_size_misreads`.
+
 The reader is built in `_load_ocr`, once per OCR worker: PaddleOCR 3.7.0 with the
 `PP-OCRv5_mobile_det` detector and `PP-OCRv5_server_rec` recogniser, and text-line
 orientation on (`PP-LCNet_x1_0_textline_ori`; a single line set vertically is read through it).
